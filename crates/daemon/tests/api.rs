@@ -13,11 +13,13 @@ use tower::ServiceExt;
 
 struct Client {
     router: axum::Router,
+    host: &'static str,
+    peer: SocketAddr,
 }
 
 impl Client {
     async fn send(&self, method: &str, path: &str, headers: &[(&str, &str)], body: Option<Value>) -> (StatusCode, Option<String>, Value) {
-        let mut b = Request::builder().method(method).uri(path).header(header::HOST, "likes.example.com");
+        let mut b = Request::builder().method(method).uri(path).header(header::HOST, self.host);
         for (k, v) in headers {
             b = b.header(*k, *v);
         }
@@ -29,7 +31,7 @@ impl Client {
             None => Body::empty(),
         };
         let mut req = b.body(body).unwrap();
-        req.extensions_mut().insert(ConnectInfo::<SocketAddr>(([127, 0, 0, 1], 50000).into()));
+        req.extensions_mut().insert(ConnectInfo::<SocketAddr>(self.peer));
         let res = self.router.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let cookie = res.headers().get(header::SET_COOKIE).map(|v| v.to_str().unwrap().to_string());
@@ -55,7 +57,7 @@ async fn api_flow() {
         trusted_proxies: vec![IpNet::parse("127.0.0.0/8").unwrap()],
     };
     let app: Arc<App> = App::new(Mode::Server(cfg), Box::new(|| {}), Box::new(|| {})).unwrap();
-    let c = Client { router: web::router(&app, dir.join("web")) };
+    let c = Client { router: web::router(&app, dir.join("web")), host: "likes.example.com", peer: ([127, 0, 0, 1], 50000).into() };
 
     // nothing without signing in
     assert_eq!(c.send("GET", "/healthz", &[], None).await.0, StatusCode::OK);
@@ -151,7 +153,24 @@ async fn api_flow() {
     let (s, _, _) = c.send("POST", "/api/v1/auth/login", &[("x-forwarded-for", "198.51.100.2")], Some(json!({ "password": "another password" }))).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
 
-    drop(c);
+    // a desktop: other devices on the home network get the library, not the controls
+    let desktop: Arc<App> = App::new(Mode::Desktop, Box::new(|| {}), Box::new(|| {})).unwrap();
+    let router = web::router(&desktop, dir.join("web"));
+    let phone = Client { router: router.clone(), host: "127.0.0.1:8790", peer: ([192, 168, 1, 5], 40000).into() };
+    let (s, cookie, _) = phone.send("POST", "/api/v1/auth/login", &[], Some(json!({ "password": "another password" }))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let session = cookie.unwrap().split(';').next().unwrap().to_string();
+    let me = [("cookie", session.as_str())];
+    assert_eq!(phone.send("POST", "/api/v1/search", &me, Some(json!({ "tags": [], "limit": 5 }))).await.0, StatusCode::OK);
+    assert_eq!(phone.send("GET", "/api/v1/tags", &me, None).await.0, StatusCode::OK);
+    assert_eq!(phone.send("GET", "/api/v1/settings", &me, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(phone.send("POST", "/api/v1/tokens", &me, Some(json!({ "name": "x" }))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(phone.send("POST", "/api/v1/sync", &me, None).await.0, StatusCode::FORBIDDEN);
+    let here = Client { router, host: "127.0.0.1:8790", peer: ([127, 0, 0, 1], 40001).into() };
+    assert_eq!(here.send("GET", "/api/v1/settings", &me, None).await.0, StatusCode::OK);
+
+    drop((c, phone, here));
+    drop(desktop);
     drop(app);
     std::fs::remove_dir_all(&dir).ok();
 }

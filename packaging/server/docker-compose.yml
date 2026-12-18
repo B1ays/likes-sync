@@ -11,8 +11,9 @@ services:
     environment:
       # the address people open through your proxy
       LIKES_SYNC_PUBLIC_URL: https://likes.example.com
-      # a proxy on the host reaches the container from the Docker network
-      LIKES_SYNC_TRUSTED_PROXIES: 172.16.0.0/12,192.168.0.0/16,10.0.0.0/8,127.0.0.1
+      # a proxy on the host reaches the container through Docker's bridge (172.16.0.0/12);
+      # trust nothing wider, or clients could forge X-Forwarded-For
+      LIKES_SYNC_TRUSTED_PROXIES: 172.16.0.0/12,127.0.0.1
     ports:
       # only the proxy on this machine connects; do not publish it to the network
       - "127.0.0.1:8790:8790"

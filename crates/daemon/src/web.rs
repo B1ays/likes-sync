@@ -480,8 +480,9 @@ async fn guard(State(ctx): State<Ctx>, req: Request, next: Next) -> Response {
         "content-security-policy",
         HeaderValue::from_static("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; frame-ancestors 'none'; form-action 'self'"),
     );
-    if api {
-        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    // the client's files have no version in their names: check for a newer copy each time
+    if !h.contains_key(header::CACHE_CONTROL) {
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static(if api { "no-store" } else { "no-cache" }));
     }
     res
 }
@@ -626,8 +627,27 @@ fn access_of(ctx: &Ctx, headers: &HeaderMap) -> Option<Access> {
     session_valid(&ctx.app, &id).then_some(Access::Session(id))
 }
 
-async fn require_auth(State(ctx): State<Ctx>, mut req: Request, next: Next) -> Response {
+/// What other devices on the home network may use on a desktop: the library, as
+/// before the full API. The rest stays on this computer (or behind a server's proxy).
+fn library_only(method: &Method, path: &str) -> bool {
+    let read = matches!(*method, Method::GET | Method::HEAD);
+    let Some(api) = path.strip_prefix("/api/v1/") else {
+        // the browser client's files
+        return read && !path.starts_with("/api/");
+    };
+    match api {
+        "auth/logout" => *method == Method::POST,
+        "search" => *method == Method::POST,
+        "auth/session" | "info" | "tags" => read,
+        _ => read && api.strip_prefix("media/").is_some_and(|m| m.ends_with("/file") || m.contains("/preview/")),
+    }
+}
+
+async fn require_auth(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
+    if !ctx.app.is_server() && !peer.ip().to_canonical().is_loopback() && !library_only(req.method(), &path) {
+        return error(StatusCode::FORBIDDEN, "С других устройств доступна только библиотека");
+    }
     let Some(access) = access_of(&ctx, req.headers()) else {
         return if path.starts_with("/api/") {
             error(StatusCode::UNAUTHORIZED, "Нужен вход: пароль или токен")
@@ -1125,6 +1145,24 @@ mod tests {
         let c = parse_cookie_header("Cookie: auth_token=abc; ct0=def ; empty=");
         assert_eq!(c.get("auth_token").map(String::as_str), Some("abc"));
         assert_eq!(c.get("ct0").map(String::as_str), Some("def"));
+    }
+
+    #[test]
+    fn library_from_other_devices() {
+        let (get, post) = (Method::GET, Method::POST);
+        assert!(library_only(&get, "/"));
+        assert!(library_only(&get, "/pkg/likes_web_bg.wasm"));
+        assert!(library_only(&post, "/api/v1/search"));
+        assert!(library_only(&get, "/api/v1/tags"));
+        assert!(library_only(&get, "/api/v1/media/42/preview/card"));
+        assert!(library_only(&get, "/api/v1/media/42/file"));
+        assert!(library_only(&post, "/api/v1/auth/logout"));
+        assert!(!library_only(&get, "/api/v1/settings"));
+        assert!(!library_only(&get, "/api/v1/stats"));
+        assert!(!library_only(&get, "/api/v1/media/42"));
+        assert!(!library_only(&post, "/api/v1/tokens"));
+        assert!(!library_only(&post, "/api/v1/sync"));
+        assert!(!library_only(&post, "/"));
     }
 
     #[test]

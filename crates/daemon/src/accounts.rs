@@ -102,7 +102,7 @@ pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: B
         if name.is_empty() || value.is_empty() {
             continue;
         }
-        let bad = |s: &str| s.chars().any(|c| c.is_control() || c == ';' || c == ',' || c.is_whitespace());
+        let bad = |s: &str| s.chars().any(|c| c.is_control() || c == ';' || c.is_whitespace());
         if bad(name) || bad(value) || name.contains('=') {
             bail!("cookie {name:?} содержит недопустимые символы");
         }
