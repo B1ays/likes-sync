@@ -38,8 +38,9 @@ impl Root {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.spawn_in(window, async move |this, cx| {
             let info = http::get::<http::Info>("/api/v1/info").await;
+            // the settings come first: pages must never save over them with defaults.
             // 403: another device on a desktop's home network, the library only
-            let probe = http::fetch("GET", "/api/v1/status", None).await;
+            let probe = http::fetch("GET", "/api/v1/settings", None).await;
             let _ = this.update_in(cx, |root, window, cx| {
                 root.view = match (info, probe) {
                     (_, Ok((401, _))) => {
@@ -47,11 +48,14 @@ impl Root {
                         View::Loading
                     }
                     (Ok(info), Ok((403, _))) => View::Library(cx.new(|cx| LibraryOnly::new(info.folders, window, cx))),
-                    (Ok(info), Ok((s, _))) if (200..300).contains(&s) => {
-                        let caps = Caps { local: false, server: info.mode == "server", windows: info.os == "windows", font: "Inter", compact_ok: true };
-                        let backend = Rc::new(WebBackend { caps });
-                        View::Full(cx.new(|cx| Shell::new(backend, Settings::default(), window, cx)))
-                    }
+                    (Ok(info), Ok((s, body))) if (200..300).contains(&s) => match serde_json::from_str::<Settings>(&body) {
+                        Ok(settings) => {
+                            let caps = Caps { local: false, server: info.mode == "server", windows: info.os == "windows", font: "Inter", compact_ok: true };
+                            let backend = Rc::new(WebBackend { caps });
+                            View::Full(cx.new(|cx| Shell::new(backend, settings, window, cx)))
+                        }
+                        Err(_) => View::Failed("Программа ответила непонятно. Обновите страницу"),
+                    },
                     _ => View::Failed("Нет связи с программой. Обновите страницу"),
                 };
                 cx.notify();
