@@ -1,0 +1,161 @@
+{
+  "data": {
+    "user": {
+      "result": {
+        "__typename": "User",
+        "timeline": {
+          "timeline": {
+            "instructions": [
+              {
+                "type": "TimelineClearCache"
+              },
+              {
+                "type": "TimelineAddEntries",
+                "entries": [
+                  {
+                    "entryId": "tweet-100",
+                    "sortIndex": "100",
+                    "content": {
+                      "entryType": "TimelineTimelineItem",
+                      "itemContent": {
+                        "itemType": "TimelineTweet",
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "100",
+                            "core": {
+                              "user_results": {
+                                "result": {
+                                  "core": {
+                                    "screen_name": "artist"
+                                  }
+                                }
+                              }
+                            },
+                            "legacy": {
+                              "full_text": "text 100",
+                              "created_at": "Wed Oct 10 20:19:24 +0000 2018",
+                              "possibly_sensitive": false,
+                              "extended_entities": {
+                                "media": [
+                                  {
+                                    "type": "photo",
+                                    "media_url_https": "https://pbs.twimg.com/media/AAA.jpg"
+                                  },
+                                  {
+                                    "type": "photo",
+                                    "media_url_https": "https://pbs.twimg.com/media/BBB.png"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-101",
+                    "sortIndex": "101",
+                    "content": {
+                      "entryType": "TimelineTimelineItem",
+                      "itemContent": {
+                        "itemType": "TimelineTweet",
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "TweetWithVisibilityResults",
+                            "tweet": {
+                              "__typename": "Tweet",
+                              "rest_id": "101",
+                              "core": {
+                                "user_results": {
+                                  "result": {
+                                    "legacy": {
+                                      "screen_name": "oldstyle"
+                                    }
+                                  }
+                                }
+                              },
+                              "legacy": {
+                                "full_text": "text 101",
+                                "created_at": "Wed Oct 10 20:19:24 +0000 2018",
+                                "possibly_sensitive": false,
+                                "extended_entities": {
+                                  "media": [
+                                    {
+                                      "type": "animated_gif",
+                                      "media_url_https": "https://pbs.twimg.com/tweet_video_thumb/G.jpg",
+                                      "video_info": {
+                                        "variants": [
+                                          {
+                                            "bitrate": 0,
+                                            "content_type": "video/mp4",
+                                            "url": "https://video.twimg.com/tweet_video/G.mp4"
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-102",
+                    "sortIndex": "102",
+                    "content": {
+                      "entryType": "TimelineTimelineItem",
+                      "itemContent": {
+                        "itemType": "TimelineTweet",
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "102",
+                            "core": {
+                              "user_results": {
+                                "result": {
+                                  "core": {
+                                    "screen_name": "texter"
+                                  }
+                                }
+                              }
+                            },
+                            "legacy": {
+                              "full_text": "text 102",
+                              "created_at": "Wed Oct 10 20:19:24 +0000 2018",
+                              "possibly_sensitive": false
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "cursor-top-1",
+                    "content": {
+                      "entryType": "TimelineTimelineCursor",
+                      "value": "CURSOR-TOP",
+                      "cursorType": "Top"
+                    }
+                  },
+                  {
+                    "entryId": "cursor-bottom-1",
+                    "content": {
+                      "entryType": "TimelineTimelineCursor",
+                      "value": "CURSOR-NEXT",
+                      "cursorType": "Bottom"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

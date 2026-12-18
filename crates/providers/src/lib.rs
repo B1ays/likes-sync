@@ -1,0 +1,47 @@
+//! Fetching liked/saved posts from social networks.
+
+mod error;
+mod http;
+pub mod oauth;
+pub mod reddit;
+pub mod x_api;
+pub mod x_graphql;
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use likes_core::model::{AuthMode, Platform, Post, Source};
+use likes_core::secrets::Credential;
+
+pub use error::{ProviderError, Result};
+
+/// One page of a feed.
+#[derive(Debug, Clone, Default)]
+pub struct Page {
+    /// Posts in feed order (newest first). Posts without media are included
+    /// with an empty `media` list so callers can detect already seen posts.
+    pub posts: Vec<Post>,
+    pub next: Option<String>,
+}
+
+#[async_trait]
+pub trait Provider: Send + Sync {
+    fn platform(&self) -> Platform;
+    /// Verifies the credential and returns the account name.
+    async fn whoami(&self) -> Result<String>;
+    async fn fetch_page(&self, source: Source, cursor: Option<String>) -> Result<Page>;
+}
+
+/// Builds the provider for a platform/mode from a stored credential.
+pub fn build(platform: Platform, mode: AuthMode, cred: Credential) -> anyhow::Result<Arc<dyn Provider>> {
+    Ok(match (platform, mode) {
+        (Platform::Reddit, AuthMode::Cookie) => Arc::new(reddit::RedditClient::cookie(cred)?),
+        (Platform::Reddit, AuthMode::OAuth) => Arc::new(reddit::RedditClient::oauth(cred)?),
+        (Platform::X, AuthMode::Cookie) => Arc::new(x_graphql::XGraphql::new(cred)?),
+        (Platform::X, AuthMode::OAuth) => Arc::new(x_api::XApi::new(cred)?),
+    })
+}
+
+/// Headers/UA that look like the desktop browser the session cookies came from.
+pub const BROWSER_UA: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0";
