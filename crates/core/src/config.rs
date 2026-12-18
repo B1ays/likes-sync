@@ -1,9 +1,13 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+#[cfg(feature = "native")]
+use std::path::Path;
 
+#[cfg(feature = "native")]
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{AuthMode, FolderKind, Platform, Source};
+#[cfg(feature = "native")]
 use crate::paths;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -23,6 +27,23 @@ pub struct Settings {
     pub classifier: ClassifierSettings,
     pub theme: ThemeChoice,
     pub autostart: bool,
+    /// Experimental: the library in a browser.
+    pub web: WebSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WebSettings {
+    pub enabled: bool,
+    /// Listen on the home network too, not only on this computer.
+    pub lan: bool,
+    pub port: u16,
+}
+
+impl Default for WebSettings {
+    fn default() -> Self {
+        Self { enabled: false, lan: false, port: 8790 }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -38,7 +59,10 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             sync_interval_minutes: 60,
+            #[cfg(feature = "native")]
             storage_root: paths::default_storage_root(),
+            #[cfg(not(feature = "native"))]
+            storage_root: PathBuf::new(),
             max_parallel_downloads: 4,
             download_delay_ms: 0,
             initial_limit: 500,
@@ -48,6 +72,7 @@ impl Default for Settings {
             classifier: ClassifierSettings::default(),
             theme: ThemeChoice::System,
             autostart: false,
+            web: WebSettings::default(),
         }
     }
 }
@@ -202,6 +227,7 @@ impl Settings {
         }
     }
 
+    #[cfg(feature = "native")]
     pub fn load_from(path: &Path) -> Result<Self> {
         if !path.exists() {
             return Ok(Self::default());
@@ -210,6 +236,7 @@ impl Settings {
         toml::from_str(&text).with_context(|| format!("parse {}", path.display()))
     }
 
+    #[cfg(feature = "native")]
     pub fn save_to(&self, path: &Path) -> Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -221,10 +248,12 @@ impl Settings {
         Ok(())
     }
 
+    #[cfg(feature = "native")]
     pub fn load() -> Result<Self> {
         Self::load_from(&paths::config_file()?)
     }
 
+    #[cfg(feature = "native")]
     pub fn save(&self) -> Result<()> {
         self.save_to(&paths::config_file()?)
     }
@@ -240,6 +269,10 @@ impl Settings {
             let name = c.folders.get_mut(kind);
             *name = if name.trim().is_empty() { defaults.get(kind).to_string() } else { sanitize_component(name.trim()) };
         }
+        if self.web.port < 1024 {
+            self.web.port = WebSettings::default().port;
+        }
+        let c = &mut self.classifier;
         c.characters.retain(|ch| !ch.name.trim().is_empty());
         for ch in &mut c.characters {
             ch.name = ch.name.trim().to_string();

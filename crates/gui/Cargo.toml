@@ -1,0 +1,11 @@
+[package]
+name = "likes-gui"
+version.workspace = true
+edition.workspace = true
+
+# Pieces of the interface shared by the window (likes-ui) and the browser (likes-web).
+
+[dependencies]
+likes-core = { workspace = true, default-features = false }
+chrono.workspace = true
+gpui-kit = { version = "1", default-features = false, features = ["gpui-pre", "component", "assets"] }

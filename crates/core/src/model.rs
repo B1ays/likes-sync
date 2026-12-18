@@ -166,6 +166,18 @@ pub struct DaemonStatus {
     pub sorting_done: u64,
     #[serde(default)]
     pub sorting_total: u64,
+    /// The library in a browser (experimental).
+    #[serde(default)]
+    pub web: WebStatus,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WebStatus {
+    pub running: bool,
+    /// Addresses to open, this computer's first.
+    pub urls: Vec<String>,
+    pub password_set: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

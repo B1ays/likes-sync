@@ -3,18 +3,23 @@ name = "likes-core"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = ["native"]
+# storage, settings files, secrets, previews: everything but the shared data types
+native = ["dep:anyhow", "dep:serde_json", "dep:rusqlite", "dep:directories", "dep:toml", "dep:image", "dep:windows"]
+
 [dependencies]
-anyhow.workspace = true
+anyhow = { workspace = true, optional = true }
 serde.workspace = true
-serde_json.workspace = true
-toml.workspace = true
-rusqlite.workspace = true
-directories.workspace = true
+serde_json = { workspace = true, optional = true }
 chrono.workspace = true
+toml = { workspace = true, optional = true }
+rusqlite = { workspace = true, optional = true }
+directories = { workspace = true, optional = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"], optional = true }
 
 [dev-dependencies]
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 anyhow.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_System_Memory"] }
+windows = { workspace = true, features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_System_Memory"], optional = true }

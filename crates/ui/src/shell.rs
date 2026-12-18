@@ -9,7 +9,7 @@ use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use likes_core::config::{Settings, ThemeChoice};
-use likes_core::model::{AccountStatus, DaemonStatus, MediaRecord, Platform, StorageStats, SyncPhase, TagCount, TagKind, TagRef};
+use likes_core::model::{AccountStatus, DaemonStatus, MediaRecord, Platform, StorageStats, SyncPhase, TagCount, TagKind};
 use likes_ipc::{Event, LogLevel, Request, Response};
 
 use crate::bridge::{self, Msg};
@@ -49,7 +49,6 @@ pub struct Shell {
     pub(crate) pending_link_login: bool,
     pub lib: crate::pages::library::Library,
     /// A tag picked in the library search field; added in render, which has the window.
-    pub(crate) pending_library_pick: Option<TagRef>,
     pub top_characters: Vec<TagCount>,
     pub top_tags: Vec<TagCount>,
     pub thumbs: crate::thumbs::Thumbs,
@@ -96,7 +95,6 @@ impl Shell {
             service_inputs,
             pending_link_login: false,
             lib,
-            pending_library_pick: None,
             top_characters: Vec::new(),
             top_tags: Vec::new(),
             thumbs: Default::default(),
@@ -500,30 +498,6 @@ pub fn apply_theme(choice: ThemeChoice, window: &mut Window, cx: &mut App) {
         ThemeChoice::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
         ThemeChoice::Light => Theme::change(ThemeMode::Light, Some(window), cx),
     }
-    Theme::update(cx, |t| {
-        let p = Palette::for_dark(t.is_dark());
-        t.font_family = "Segoe UI".into();
-        // a visible scrollbar on long pages such as the library
-        t.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Always;
-        t.background = p.bg;
-        t.foreground = p.text;
-        t.border = p.border;
-        t.input = p.border;
-        t.muted_foreground = p.muted;
-        t.primary = p.accent;
-        t.primary_hover = p.accent;
-        t.primary_foreground = p.on_accent;
-        t.ring = p.accent;
-        t.switch = p.switch_off;
-        t.switch_thumb = p.on_accent;
-        t.slider_bar = p.accent;
-        t.slider_thumb = p.surf;
-        t.popover = p.surf;
-        t.popover_foreground = p.text;
-        t.list_active = p.accent_soft;
-        t.list_hover = p.seg;
-        t.accent = p.seg;
-        t.accent_foreground = p.text;
-    });
+    Theme::update(cx, |t| likes_gui::palette::paint_theme(t, "Segoe UI"));
     window.refresh();
 }

@@ -37,6 +37,8 @@ pub enum Request {
         kind: Option<TagKind>,
         limit: usize,
     },
+    /// Password for the library in a browser; None removes it (and signs everyone out).
+    SetWebPassword { password: Option<String> },
     Subscribe,
     Shutdown,
 }

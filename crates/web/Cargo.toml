@@ -1,0 +1,22 @@
+[package]
+name = "likes-web"
+version.workspace = true
+edition.workspace = true
+
+# The library in a browser: the shared view compiled to WebAssembly.
+# Built by scripts/build-web.ps1; does nothing on other targets.
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+likes-core = { workspace = true, default-features = false }
+likes-gui.workspace = true
+gpui-kit = { version = "1", default-features = false, features = ["gpui-pre", "component", "assets"] }
+gpui_platform_web = { version = "=0.3.0", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Location", "Request", "RequestInit", "RequestCredentials", "Response", "Headers", "MediaQueryList"] }

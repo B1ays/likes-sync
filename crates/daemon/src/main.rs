@@ -9,6 +9,7 @@ mod autostart;
 mod handler;
 mod library;
 mod sync;
+mod web;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -50,6 +51,10 @@ fn main() -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(4).build()?;
     rt.spawn(ipc_server(app.clone()));
     rt.spawn(scheduler(app.clone()));
+    {
+        let app = app.clone();
+        rt.spawn(async move { web::apply(&app) });
+    }
     {
         // load the model in the background so the first sync does not wait for it
         let app = app.clone();

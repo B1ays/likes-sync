@@ -11,6 +11,7 @@ likes-core = { path = "crates/core" }
 likes-ipc = { path = "crates/ipc" }
 likes-providers = { path = "crates/providers" }
 likes-classifier = { path = "crates/classifier" }
+likes-gui = { path = "crates/gui" }
 
 anyhow = "1"
 thiserror = "2"

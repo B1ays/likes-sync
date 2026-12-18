@@ -1,12 +1,19 @@
 //! Shared domain model, configuration, storage and secret handling for likes-sync.
+//! Without the `native` feature only the data types are built (for the browser client).
 
 pub mod config;
+#[cfg(feature = "native")]
 pub mod db;
 pub mod links;
 pub mod model;
+#[cfg(feature = "native")]
 pub mod paths;
+#[cfg(feature = "native")]
+pub mod preview;
+#[cfg(feature = "native")]
 pub mod secrets;
+#[cfg(feature = "native")]
+pub mod xmp;
 
 pub use config::Settings;
 pub use model::*;
-pub mod xmp;

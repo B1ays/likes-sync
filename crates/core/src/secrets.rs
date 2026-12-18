@@ -24,6 +24,9 @@ pub struct Credential {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Vault {
     entries: BTreeMap<String, Credential>,
+    /// Argon2 hash (PHC string) of the password for the library in a browser.
+    #[serde(default)]
+    web_password: Option<String>,
 }
 
 pub struct SecretStore {
@@ -74,6 +77,16 @@ impl SecretStore {
     pub fn remove(&self, p: Platform, m: AuthMode) -> Result<()> {
         let mut v = self.load()?;
         v.entries.remove(&key(p, m));
+        self.store(&v)
+    }
+
+    pub fn web_password_hash(&self) -> Result<Option<String>> {
+        Ok(self.load()?.web_password)
+    }
+
+    pub fn set_web_password_hash(&self, hash: Option<String>) -> Result<()> {
+        let mut v = self.load()?;
+        v.web_password = hash;
         self.store(&v)
     }
 }

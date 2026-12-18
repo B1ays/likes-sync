@@ -1,0 +1,641 @@
+//! Library: search stored files by characters, fandoms, tags and folder.
+
+use gpui_kit::component::IconName;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
+use gpui_kit::component::IndexPath;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::collections::HashMap;
+
+use likes_core::config::FolderNames;
+use likes_core::model::{FolderKind, MediaQuery, MediaRecord, SearchResult, TagCount, TagKind, TagRef};
+
+use crate::fmt;
+use crate::palette::Palette;
+use crate::ui::{self, Kind, on};
+
+/// Preview sizes a host is asked for.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Thumb {
+    Grid,
+    Detail,
+}
+
+pub type Then<H, T> = Box<dyn FnOnce(&mut H, Option<T>, &mut Context<H>)>;
+
+/// What the page needs from the window or the browser client around it.
+pub trait Host: Sized + 'static {
+    fn lib(&self) -> &Library;
+    fn lib_mut(&mut self) -> &mut Library;
+    fn folders(&self) -> &FolderNames;
+    /// Runs the search; `then` gets None when it failed.
+    fn search(&mut self, query: MediaQuery, cx: &mut Context<Self>, then: Then<Self, SearchResult>);
+    fn top_tags(&mut self, kind: TagKind, limit: usize, cx: &mut Context<Self>, then: Then<Self, Vec<TagCount>>);
+    /// The picture to draw for a file, or None while it is not ready.
+    fn preview(&self, m: &MediaRecord, size: Thumb, cx: &mut Context<Self>) -> Option<ImageSource>;
+    /// Buttons under the file details (open, show in folder, post).
+    fn actions(&self, m: &MediaRecord, p: &Palette) -> Vec<AnyElement>;
+    /// Width taken by everything beside the grid: sidebar, padding, panels.
+    fn reserved_width(&self) -> f32;
+}
+
+const KINDS: [TagKind; 3] = [TagKind::Character, TagKind::Fandom, TagKind::General];
+const PAGE: usize = 60;
+const SORTS: [&str; 2] = ["Сначала новые", "Сначала старые"];
+/// Folders offered in the filter, as in the mockup.
+const FOLDERS: [Option<FolderKind>; 5] =
+    [None, Some(FolderKind::Art), Some(FolderKind::Comics), Some(FolderKind::Memes), Some(FolderKind::Photos)];
+
+pub struct Library {
+    pub filters: Vec<TagRef>,
+    pub folder: Option<FolderKind>,
+    pub oldest_first: bool,
+    pub items: Vec<MediaRecord>,
+    pub total: u64,
+    pub selected: Option<i64>,
+    /// Characters, fandoms, content tags: most used first.
+    pub facets: [Vec<TagCount>; 3],
+    pub expanded: [bool; 3],
+    /// Search results and facets need reloading.
+    pub stale: bool,
+    /// Tags recognised in the search field after Enter, and the text left over;
+    /// applied in render, which has the window.
+    pending: Option<(Vec<TagRef>, String)>,
+    /// A suggestion clicked in the search field; applied in render.
+    pub pick: Option<TagRef>,
+    loading: bool,
+    input: Entity<InputState>,
+    sort: Entity<SelectState<SearchableVec<SharedString>>>,
+    _subs: Vec<Subscription>,
+}
+
+impl Library {
+    pub fn new<H: Host>(window: &mut Window, cx: &mut Context<H>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Персонаж или тег…"));
+        let sort = cx.new(|cx| {
+            SelectState::new(SearchableVec::new(SORTS.iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>()), Some(IndexPath::new(0)), window, cx)
+        });
+        let subs = vec![
+            cx.subscribe(&input, |s: &mut H, _, ev: &InputEvent, cx| match ev {
+                InputEvent::PressEnter { .. } => {
+                    let text = s.lib().input.read(cx).value().to_string();
+                    let (tags, rest) = parse_query(s, &text);
+                    if !tags.is_empty() {
+                        s.lib_mut().pending = Some((tags, rest));
+                    }
+                    cx.notify();
+                }
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            }),
+            cx.subscribe(&sort, |s: &mut H, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
+                let SelectEvent::Confirm(Some(v)) = ev else { return };
+                s.lib_mut().oldest_first = v.as_ref() == SORTS[1];
+                search(s, false, cx);
+            }),
+        ];
+        Self {
+            filters: Vec::new(),
+            folder: None,
+            oldest_first: false,
+            items: Vec::new(),
+            total: 0,
+            selected: None,
+            facets: Default::default(),
+            expanded: [false; 3],
+            stale: true,
+            pending: None,
+            pick: None,
+            loading: false,
+            input,
+            sort,
+            _subs: subs,
+        }
+    }
+
+    pub fn has(&self, t: &TagRef) -> bool {
+        self.filters.iter().any(|f| f.kind == t.kind && f.name.eq_ignore_ascii_case(&t.name))
+    }
+}
+
+pub fn toggle<H: Host>(s: &mut H, t: TagRef, cx: &mut Context<H>) {
+    let lib = s.lib_mut();
+    if lib.has(&t) {
+        lib.filters.retain(|f| !(f.kind == t.kind && f.name.eq_ignore_ascii_case(&t.name)));
+    } else {
+        lib.filters.push(t);
+    }
+    search(s, false, cx);
+}
+
+/// Loads the first page (or the next one with `more`).
+pub fn search<H: Host>(s: &mut H, more: bool, cx: &mut Context<H>) {
+    let lib = s.lib_mut();
+    lib.stale = false;
+    lib.loading = true;
+    let query = MediaQuery {
+        tags: lib.filters.clone(),
+        folder: lib.folder,
+        oldest_first: lib.oldest_first,
+        limit: PAGE,
+        offset: if more { lib.items.len() } else { 0 },
+        ..Default::default()
+    };
+    s.search(
+        query,
+        cx,
+        Box::new(move |s, res, cx| {
+            let lib = s.lib_mut();
+            lib.loading = false;
+            if let Some(res) = res {
+                lib.total = res.total;
+                if more {
+                    lib.items.extend(res.items);
+                } else {
+                    lib.items = res.items;
+                }
+                if !lib.items.iter().any(|m| Some(m.id) == lib.selected) {
+                    lib.selected = lib.items.first().map(|m| m.id);
+                }
+            }
+            cx.notify();
+        }),
+    );
+}
+
+pub fn refresh_facets<H: Host>(s: &mut H, cx: &mut Context<H>) {
+    for (i, kind) in KINDS.into_iter().enumerate() {
+        // every known tag, so the search field can suggest rare ones too
+        s.top_tags(
+            kind,
+            20_000,
+            cx,
+            Box::new(move |s, t, cx| {
+                if let Some(t) = t {
+                    s.lib_mut().facets[i] = t;
+                }
+                cx.notify();
+            }),
+        );
+    }
+}
+
+/// Known tags matching what is typed in the search field, best first.
+/// Suggestions for the last comma-separated part of the search field.
+fn suggestions<H: Host>(s: &H, cx: &App) -> Vec<TagRef> {
+    let text = s.lib().input.read(cx).value().to_string();
+    matches(s, text.rsplit(',').next().unwrap_or(""), 6)
+}
+
+fn norm(x: &str) -> String {
+    x.trim().to_lowercase().replace('_', " ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Known tags matching `q`, best first.
+fn matches<H: Host>(s: &H, q: &str, limit: usize) -> Vec<TagRef> {
+    let q = norm(q);
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<(u8, u64, TagRef)> = Vec::new();
+    for (i, list) in s.lib().facets.iter().enumerate() {
+        for t in list {
+            let name = t.name.to_lowercase();
+            let rank = if name == q {
+                0
+            } else if name.starts_with(&q) {
+                1
+            } else if name.split([' ', '_', '(', '-']).any(|w| w.starts_with(&q)) {
+                2
+            } else if q.chars().count() >= 4 && name.contains(&q) {
+                3
+            } else {
+                continue;
+            };
+            let r = TagRef { kind: KINDS[i], name: t.name.clone() };
+            if !s.lib().has(&r) {
+                out.push((rank, t.files, r));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    out.into_iter().take(limit).map(|(_, _, r)| r).collect()
+}
+
+/// Turns typed text into tags: parts split by commas, and inside a part the
+/// longest runs of words that name a known tag ("white rabbit rain" gives
+/// White Rabbit and rain). A word that names nothing exactly takes the best
+/// match that starts with it; words matching nothing are returned as text.
+fn parse_query<H: Host>(s: &H, text: &str) -> (Vec<TagRef>, String) {
+    let mut exact: HashMap<String, TagRef> = HashMap::new();
+    for (i, list) in s.lib().facets.iter().enumerate() {
+        for t in list {
+            exact.entry(norm(&t.name)).or_insert_with(|| TagRef { kind: KINDS[i], name: t.name.clone() });
+        }
+    }
+    let (mut tags, rest) = parse_with(text, &exact, |w| matches(s, w, 1).into_iter().next());
+    tags.retain(|t| !s.lib().has(t));
+    (tags, rest)
+}
+
+fn parse_with(text: &str, exact: &HashMap<String, TagRef>, fallback: impl Fn(&str) -> Option<TagRef>) -> (Vec<TagRef>, String) {
+    let mut tags: Vec<TagRef> = Vec::new();
+    let mut rest: Vec<String> = Vec::new();
+    let add = |t: TagRef, tags: &mut Vec<TagRef>| {
+        if !tags.iter().any(|x| x.kind == t.kind && x.name == t.name) {
+            tags.push(t);
+        }
+    };
+    for part in text.split(',') {
+        let part = norm(part);
+        if part.is_empty() {
+            continue;
+        }
+        let words: Vec<&str> = part.split(' ').collect();
+        let mut i = 0;
+        while i < words.len() {
+            let found = (i + 1..=words.len().min(i + 6)).rev().find_map(|j| exact.get(&words[i..j].join(" ")).map(|t| (j, t.clone())));
+            match found {
+                Some((j, t)) => {
+                    add(t, &mut tags);
+                    i = j;
+                }
+                None => {
+                    match fallback(words[i]).filter(|_| words[i].chars().count() >= 3) {
+                        Some(t) => add(t, &mut tags),
+                        None => rest.push(words[i].to_string()),
+                    }
+                    i += 1;
+                }
+            }
+        }
+    }
+    (tags, rest.join(" "))
+}
+
+/// Called from render, which has the window: adds the tag chosen in the search field.
+fn pick<H: Host>(s: &mut H, t: TagRef, window: &mut Window, cx: &mut Context<H>) {
+    // a suggestion replaces the part being typed; earlier comma-separated parts stay
+    let text = s.lib().input.read(cx).value().to_string();
+    let keep = text.rsplit_once(',').map(|(a, _)| format!("{}, ", a.trim_end())).unwrap_or_default();
+    let (mut tags, rest) = parse_query(s, keep.trim_end_matches([',', ' ']));
+    tags.push(t);
+    add_tags(s, tags, rest, window, cx);
+}
+
+fn add_tags<H: Host>(s: &mut H, tags: Vec<TagRef>, rest: String, window: &mut Window, cx: &mut Context<H>) {
+    let input = s.lib().input.clone();
+    input.update(cx, |i, cx| i.set_value(rest, window, cx));
+    let lib = s.lib_mut();
+    for t in tags {
+        if !lib.has(&t) {
+            lib.filters.push(t);
+        }
+    }
+    search(s, false, cx);
+}
+
+pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Context<H>) -> impl IntoElement + use<H> {
+    if let Some(t) = s.lib_mut().pick.take() {
+        pick(s, t, window, cx);
+    }
+    if let Some((tags, rest)) = s.lib_mut().pending.take() {
+        add_tags(s, tags, rest, window, cx);
+    }
+    if s.lib().stale && !s.lib().loading {
+        search(s, false, cx);
+        refresh_facets(s, cx);
+    }
+    let sugg = suggestions(s, cx);
+
+    let chips: Vec<_> = s.lib().filters.iter().map(|f| {
+        let t = f.clone();
+        ui::tag_chip(p, f.kind, f.name.clone())
+            .self_center()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .py(px(2.))
+            .child(
+                div()
+                    .id(SharedString::from(format!("rm-{}-{}", f.kind.as_str(), f.name)))
+                    .cursor_pointer()
+                    .child(ui::icon(IconName::Close, 11., p.muted))
+                    .on_click(on(cx, move |s, _, cx| toggle(s, t.clone(), cx))),
+            )
+    }).collect();
+    let search_box = div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .child(
+            ui::card(p)
+                .min_h(px(38.))
+                .px(px(10.))
+                .py(px(4.))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .child(ui::icon(IconName::Search, 15., p.muted))
+                .children(chips)
+                .child(div().flex_1().min_w(px(120.)).child(Input::new(&s.lib().input).appearance(false))),
+        )
+        .when(!sugg.is_empty(), |d| {
+            d.child(deferred(
+                ui::card(p)
+                    .absolute()
+                    .top(px(42.))
+                    .left_0()
+                    .w(px(320.))
+                    .py(px(4.))
+                    .shadow_md()
+                    .children(sugg.into_iter().enumerate().map(|(i, t)| {
+                        let kind = match t.kind {
+                            TagKind::Character => "персонаж",
+                            TagKind::Fandom => "фэндом",
+                            TagKind::General => "тег",
+                        };
+                        let tt = t.clone();
+                        div()
+                            .id(SharedString::from(format!("sugg-{i}")))
+                            .px(px(12.))
+                            .py(px(6.))
+                            .flex()
+                            .justify_between()
+                            .cursor_pointer()
+                            .hover(|d| d.bg(p.seg))
+                            .child(div().text_size(px(13.)).child(t.name.clone()))
+                            .child(div().text_size(px(12.)).text_color(p.muted).child(kind))
+                            .on_click(on(cx, move |s: &mut H, _, _| s.lib_mut().pick = Some(tt.clone())))
+                    })),
+            ))
+        });
+
+    let folder_items = FOLDERS
+        .iter()
+        .map(|f| {
+            let label: SharedString = match f {
+                None => "Все".into(),
+                Some(k) => s.folders().get(*k).to_string().into(),
+            };
+            let f = *f;
+            let h = on(cx, move |s: &mut H, _, cx| {
+                s.lib_mut().folder = f;
+                search(s, false, cx);
+            });
+            (label, s.lib().folder == f, h)
+        })
+        .collect();
+
+    let toolbar = div()
+        .flex()
+        .gap(px(12.))
+        .items_center()
+        .child(search_box)
+        .child(div().w(px(340.)).flex_none().child(ui::segmented(p, "lib-folder", folder_items)))
+        .child(div().w(px(160.)).flex_none().child(Select::new(&s.lib().sort)));
+
+    let body = div()
+        .flex()
+        .gap(px(14.))
+        .items_start()
+        .child(facets(s, p, cx))
+        .child(grid(s, p, columns(window, s.reserved_width()), cx))
+        .child(detail(s, p, cx));
+
+    crate::page::frame()
+        .child(crate::page::header(p, "Библиотека", "Поиск по персонажам, фэндомам и тегам", Vec::new()))
+        .child(toolbar)
+        .child(body)
+}
+
+fn facets<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
+    let titles = ["Персонажи", "Фэндомы", "Теги"];
+    ui::card(p).w(px(210.)).flex_none().px(px(16.)).py(px(14.)).flex().flex_col().gap(px(4.)).children(KINDS.into_iter().enumerate().map(|(i, kind)| {
+        let lib = s.lib();
+        let list = &lib.facets[i];
+        let shown = if lib.expanded[i] { 50 } else { 6 };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .when(i > 0, |d| d.mt(px(10.)))
+            .child(ui::lbl(p, titles[i]).mb(px(4.)))
+            .when(list.is_empty(), |d| d.child(ui::sub(p, "Пока нет").text_size(px(12.))))
+            .children(list.iter().take(shown).map(|t| {
+                let r = TagRef { kind, name: t.name.clone() };
+                let checked = lib.has(&r);
+                div()
+                    .id(SharedString::from(format!("facet-{}-{}", kind.as_str(), t.name)))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .py(px(3.))
+                    .cursor_pointer()
+                    .text_size(px(13.))
+                    .child(ui::check_box(p, checked))
+                    .child(div().flex_1().min_w_0().truncate().when(checked, |d| d.font_weight(FontWeight::SEMIBOLD)).child(t.name.clone()))
+                    .child(div().text_size(px(12.)).text_color(p.muted).child(fmt::num(t.files)))
+                    .on_click(on(cx, move |s: &mut H, _, cx| toggle(s, r.clone(), cx)))
+            }))
+            .when(list.len() > 6, |d| {
+                let label = if lib.expanded[i] { "Свернуть" } else { "Показать все" };
+                d.child(
+                    div().pt(px(2.)).child(
+                        ui::link(SharedString::from(format!("more-{i}")), p, label, on(cx, move |s: &mut H, _, _| s.lib_mut().expanded[i] = !s.lib().expanded[i]))
+                            .text_size(px(12.))
+                            .underline(),
+                    ),
+                )
+            })
+    }))
+}
+
+/// Cards about 170–230 px wide, however wide the window is.
+fn columns(window: &Window, reserved: f32) -> u16 {
+    // page padding, facets, detail panel and the gaps between them, plus the host's own
+    let side = reserved + 64. + 210. + 270. + 28.;
+    let w = f32::from(window.viewport_size().width) - side;
+    ((w + 10.) / 210.).floor().clamp(2., 8.) as u16
+}
+
+fn grid<H: Host>(s: &H, p: &Palette, cols: u16, cx: &mut Context<H>) -> Div {
+    let lib = s.lib();
+    let found = format!("{} {}", fmt::num(lib.total), fmt::plural(lib.total, ["файл", "файла", "файлов"]));
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(
+            div()
+                .flex()
+                .gap(px(4.))
+                .text_size(px(13.))
+                .text_color(p.muted)
+                .child("Найдено")
+                .child(div().font_weight(FontWeight::BOLD).text_color(p.text).child(found)),
+        )
+        .when(lib.items.is_empty() && !lib.loading, |d| d.child(ui::sub(p, "Ничего не нашлось. Уберите часть фильтров.")))
+        .child(div().grid().grid_cols(cols).gap(px(10.)).children(lib.items.iter().enumerate().map(|(i, m)| card(s, p, i, m, cx))))
+        .when((lib.items.len() as u64) < lib.total, |d| {
+            d.child(div().flex().justify_center().child(ui::button(
+                "lib-more",
+                p,
+                Kind::Normal,
+                None,
+                format!("Показать ещё ({})", fmt::num(lib.total - lib.items.len() as u64)),
+                on(cx, |s: &mut H, _, cx| search(s, true, cx)),
+            )))
+        })
+}
+
+fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, cx: &mut Context<H>) -> Stateful<Div> {
+    let selected = s.lib().selected == Some(m.id);
+    let id = m.id;
+    let folder = ui::folder_label(s.folders(), m.category.as_deref());
+    let preview = s.preview(m, Thumb::Grid, cx);
+    let chars: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::Character).take(2).collect();
+    let general: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::General).take(if chars.is_empty() { 3 } else { 2 }).collect();
+    div()
+        .id(SharedString::from(format!("card-{id}")))
+        .min_w_0()
+        .p(px(6.))
+        .rounded(px(10.))
+        .bg(p.surf)
+        .border_1()
+        .border_color(if selected { p.accent } else { p.border })
+        .when(selected, |d| d.border_2().p(px(5.)))
+        .cursor_pointer()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .aspect_ratio(0.8)
+                .rounded(px(6.))
+                .overflow_hidden()
+                .bg(p.thumbs[i % p.thumbs.len()])
+                .when_some(preview, |d, path| d.child(img(path).size_full().object_fit(ObjectFit::Cover)))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(6.))
+                        .left(px(6.))
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .px(px(7.))
+                        .py(px(1.))
+                        .rounded_full()
+                        .bg(p.surf)
+                        .text_color(p.text)
+                        .child(folder),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .content_start()
+                .gap(px(4.))
+                .px(px(2.))
+                .overflow_hidden()
+                .h(px(42.))
+                .children(chars.into_iter().map(|t| ui::tag_chip(p, t.kind, t.name.clone())))
+                .children(general.into_iter().map(|t| ui::tag_chip(p, t.kind, t.name.clone()))),
+        )
+        .on_click(on(cx, move |s: &mut H, _, _| s.lib_mut().selected = Some(id)))
+}
+
+fn detail<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
+    let panel = ui::card(p).w(px(270.)).flex_none().p(px(14.)).flex().flex_col().gap(px(10.));
+    let lib = s.lib();
+    let Some(m) = lib.items.iter().find(|m| Some(m.id) == lib.selected).cloned() else {
+        return panel.child(ui::sub(p, "Выберите файл, чтобы увидеть подробности"));
+    };
+    let name = m
+        .path
+        .as_deref()
+        .map(|x| x.rsplit(['/', '\\']).next().unwrap_or(x).to_string())
+        .unwrap_or_default();
+    let place = match (&m.community, m.platform) {
+        (Some(c), _) => format!("r/{c}"),
+        (None, likes_core::model::Platform::X) => format!("@{}", m.author),
+        (None, _) => m.platform.title().to_string(),
+    };
+    let mut meta = format!("{place} · {}", m.source.title());
+    if let Some(t) = m.downloaded_at {
+        meta += &format!(" · {}", fmt::short_date(t.with_timezone(&chrono::Local)));
+    }
+    if let Some(b) = m.size {
+        meta += &format!(", {}", fmt::bytes(b));
+    }
+    let group = |title: &str, kind: TagKind, limit: usize| {
+        let list: Vec<_> = m.tags.iter().filter(|t| t.kind == kind).take(limit).collect();
+        (!list.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
+                .child(div().flex().flex_wrap().gap(px(5.)).children(list.into_iter().map(|t| ui::tag_chip(p, t.kind, t.name.clone()))))
+        })
+    };
+    let preview = s.preview(&m, Thumb::Detail, cx);
+    let actions = s.actions(&m, p);
+    panel
+        .child(
+            div()
+                .h(px(170.))
+                .rounded(px(6.))
+                .overflow_hidden()
+                .bg(p.thumbs[0])
+                .when_some(preview, |d, x| d.child(img(x).size_full().object_fit(ObjectFit::Contain))),
+        )
+        .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(name))
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .child(meta)
+                .child(div().child(format!("Папка: {}", ui::folder_label(s.folders(), m.category.as_deref())))),
+        )
+        .children(group("Персонажи", TagKind::Character, 12))
+        .children(group("Фэндом", TagKind::Fandom, 4))
+        .children(group("Теги", TagKind::General, 16))
+        .child(div().flex().flex_wrap().gap(px(8.)).pt(px(6.)).children(actions))
+}
+
+/// Link to the post a file came from.
+pub fn post_url(m: &MediaRecord) -> Option<String> {
+    m.permalink.clone().map(|l| if l.starts_with('/') { format!("https://www.reddit.com{l}") } else { l })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::std::prelude::v1::test]
+    fn several_tags_in_one_line() {
+        let tag = |kind, name: &str| TagRef { kind, name: name.into() };
+        let mut exact = HashMap::new();
+        for t in [tag(TagKind::Character, "White Rabbit"), tag(TagKind::General, "rain"), tag(TagKind::General, "long hair"), tag(TagKind::General, "hair")] {
+            exact.insert(norm(&t.name), t);
+        }
+        let fallback = |w: &str| (w == "umbre").then(|| tag(TagKind::General, "umbrella"));
+        let (tags, rest) = parse_with("White rabbit rain long_hair", &exact, fallback);
+        let names: Vec<_> = tags.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["White Rabbit", "rain", "long hair"]);
+        assert_eq!(rest, "");
+        let (tags, rest) = parse_with("rain, umbre, qwerty", &exact, fallback);
+        let names: Vec<_> = tags.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["rain", "umbrella"]);
+        assert_eq!(rest, "qwerty");
+    }
+}

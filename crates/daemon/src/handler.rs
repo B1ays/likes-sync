@@ -68,6 +68,10 @@ impl Handler for IpcHandler {
                 Ok(t) => Response::Tags(t),
                 Err(e) => Response::error(e),
             },
+            Request::SetWebPassword { password } => match crate::web::set_password(app, password) {
+                Ok(()) => Response::Ok,
+                Err(e) => Response::error(format!("{e:#}")),
+            },
             Request::Subscribe => Response::error("subscribe is handled by the transport"),
             Request::Shutdown => {
                 (app.quit)();
@@ -125,6 +129,9 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
             || (nc.write_tags && (!oc.write_tags || nc.tag_threshold != oc.tag_threshold)))
     {
         library::spawn(app, library::Pass::Place);
+    }
+    if new.web != old.web {
+        crate::web::apply(app);
     }
     if new.platform(likes_core::model::Platform::Reddit).mode != old.reddit.mode || new.x.mode != old.x.mode {
         app.emit(Event::AccountsChanged);

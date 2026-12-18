@@ -1,4 +1,4 @@
-//! Debug client: cargo run -p likes-ipc --example ctl -- <ping|status|accounts|stats|media|runs|settings|sync|reclassify|retry|login-reddit|login-x|events|shutdown|gpu on|off|tags [character|fandom|general]|search kind:name...>
+//! Debug client: cargo run -p likes-ipc --example ctl -- <ping|status|accounts|stats|media|runs|settings|sync|reclassify|retry|login-reddit|login-x|events|shutdown|gpu on|off|web on|off [lan]|web-password [--clear]|tags [character|fandom|general]|search kind:name...>
 
 use likes_core::model::{MediaQuery, Platform, TagKind, TagRef};
 use likes_ipc::{Client, Request};
@@ -10,6 +10,28 @@ fn main() -> anyhow::Result<()> {
         for e in Client::connect(pipe)?.subscribe()? {
             println!("{}", serde_json::to_string(&e?)?);
         }
+        return Ok(());
+    }
+    if cmd == "web" {
+        // web on|off [lan]: the library in a browser
+        let on = std::env::args().nth(2).as_deref() == Some("on");
+        let lan = std::env::args().nth(3).as_deref() == Some("lan");
+        let likes_ipc::Response::Settings(mut s) = Client::connect(pipe)?.call(&Request::GetSettings)? else { anyhow::bail!("no settings") };
+        s.web.enabled = on;
+        s.web.lan = lan;
+        println!("{:?}", Client::connect(pipe)?.call(&Request::SetSettings { settings: s })?);
+        return Ok(());
+    }
+    if cmd == "web-password" {
+        // the password is read from stdin, never from the command line; --clear removes it
+        let password = if std::env::args().nth(2).as_deref() == Some("--clear") {
+            None
+        } else {
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            Some(line.trim_end_matches(['\r', '\n']).to_string())
+        };
+        println!("{:?}", Client::connect(pipe)?.call(&Request::SetWebPassword { password })?);
         return Ok(());
     }
     if cmd == "gpu" {

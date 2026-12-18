@@ -1,0 +1,2 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #15171C; }
+@media (prefers-color-scheme: light) { html, body { background: #FBFBFC; } }
