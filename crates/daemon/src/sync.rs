@@ -27,7 +27,7 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
     let settings = app.settings();
     let run_id = app.db.lock().unwrap().start_run(trigger).ok();
     let mut c = Counters::default();
-    app.log(LogLevel::Info, format!("Sync started ({trigger})"));
+    app.log(LogLevel::Info, if trigger == "manual" { "Синхронизация запущена вручную".to_string() } else { "Синхронизация запущена по расписанию".to_string() });
 
     for platform in Platform::ALL {
         if only.is_some_and(|o| o != platform) {
@@ -57,12 +57,15 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
                 s.progress_total = 0;
             });
             match fetch_source(app, &settings, provider.as_ref(), source).await {
-                Ok(n) => c.new_posts += n,
+                Ok(n) => {
+                    c.new_posts += n;
+                    app.log(LogLevel::Info, format!("{} · {}: новых постов {n}", platform.title(), source.title()));
+                }
                 Err(e) => {
                     platform_ok = false;
                     c.errors += 1;
                     if matches!(e.downcast_ref::<ProviderError>(), Some(ProviderError::Auth(_))) {
-                        app.set_account_error(platform, Some("Session expired — sign in again".into()));
+                        app.set_account_error(platform, Some("Сессия истекла — войдите снова".into()));
                     }
                     app.log(LogLevel::Error, format!("{} {}: {e:#}", platform.title(), source.title()));
                 }
@@ -80,7 +83,7 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
         }
         Err(e) => {
             c.errors += 1;
-            app.log(LogLevel::Error, format!("Downloads: {e:#}"));
+            app.log(LogLevel::Error, format!("Загрузка файлов: {e:#}"));
         }
     }
 
@@ -103,7 +106,7 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
     });
     app.log(
         LogLevel::Info,
-        format!("Sync finished: {} new posts, {} new files, {} errors", c.new_posts, c.new_files, c.errors),
+        format!("Синхронизация завершена: новых постов {}, файлов {}, ошибок {}", c.new_posts, c.new_files, c.errors),
     );
 }
 
@@ -128,7 +131,7 @@ async fn fetch_source(app: &App, settings: &Settings, provider: &dyn Provider, s
     loop {
         let page = match provider.fetch_page(source, cursor.clone()).await {
             Err(ProviderError::RateLimited(wait)) if wait <= Duration::from_secs(900) => {
-                app.log(LogLevel::Warn, format!("{}: rate limited, waiting {}s", source.title(), wait.as_secs()));
+                app.log(LogLevel::Warn, format!("{} · {}: сервис попросил подождать, повтор через {} с", source.platform().title(), source.title(), wait.as_secs()));
                 tokio::time::sleep(wait).await;
                 continue;
             }
@@ -138,11 +141,8 @@ async fn fetch_source(app: &App, settings: &Settings, provider: &dyn Provider, s
         {
             let mut db = app.db.lock().unwrap();
             for post in &page.posts {
-                let mut post = post.clone();
-                if post.nsfw && !settings.platform(source.platform()).download_nsfw {
-                    post.media.clear();
-                }
-                if db.upsert_post(&post, source)? {
+                // 18+ media is stored too; download_pending skips or requeues it per setting.
+                if db.upsert_post(post, source)? {
                     new_on_page += 1;
                 }
             }
@@ -165,7 +165,13 @@ async fn fetch_source(app: &App, settings: &Settings, provider: &dyn Provider, s
 /// Downloads every pending media item. Returns (stored files, errors).
 pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u64, u64)> {
     ensure_classifier_ready(app, settings).await;
-    let pending = app.db.lock().unwrap().pending_media(100_000)?;
+    let pending = {
+        let db = app.db.lock().unwrap();
+        for p in Platform::ALL {
+            db.set_nsfw_allowed(p, settings.platform(p).download_nsfw)?;
+        }
+        db.pending_media(100_000)?
+    };
     if pending.is_empty() {
         return Ok((0, 0));
     }
@@ -307,7 +313,7 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
             return app.log(LogLevel::Error, format!("Classifier model download failed: {e:#}"));
         }
     };
-    app.update_status(|s| s.classifier_message = Some("Loading model…".into()));
+    app.update_status(|s| s.classifier_message = Some("Подготовка автосортировки…".into()));
     let cats = settings.classifier.clone();
     let loaded = tokio::task::spawn_blocking(move || -> Result<likes_classifier::Classifier> {
         let clip = likes_classifier::Clip::load(&paths)?;
@@ -321,7 +327,7 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
                 s.classifier_ready = true;
                 s.classifier_message = None;
             });
-            app.log(LogLevel::Info, "Classifier ready");
+            app.log(LogLevel::Info, "Автосортировка готова");
         }
         Ok(Err(e)) => {
             app.update_status(|s| s.classifier_message = Some(format!("Model failed to load: {e:#}")));
@@ -366,7 +372,7 @@ pub async fn reclassify(app: &Arc<App>) -> Result<u64> {
         s.progress_done = 0;
         s.progress_total = 0;
     });
-    app.log(LogLevel::Info, format!("Reclassified: {moved} files moved"));
+    app.log(LogLevel::Info, format!("Пересортировка завершена: перемещено файлов {moved}"));
     Ok(moved)
 }
 

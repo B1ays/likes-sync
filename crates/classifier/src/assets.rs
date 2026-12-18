@@ -74,7 +74,7 @@ pub async fn ensure_assets(dir: &Path, progress: impl Fn(String)) -> Result<Asse
     if !paths.onnxruntime.exists() {
         let zip_path = dir.join("onnxruntime.zip");
         download(&http, ORT_ZIP, &zip_path, ORT_ZIP_SHA256, &progress).await?;
-        progress("Extracting onnxruntime.dll".into());
+        progress("Подготовка модели автосортировки…".into());
         let dll = paths.onnxruntime.clone();
         let zp = zip_path.clone();
         tokio::task::spawn_blocking(move || extract(&zp, ORT_DLL_IN_ZIP, &dll)).await??;
@@ -100,7 +100,7 @@ async fn download(http: &reqwest::Client, url: &str, dest: &Path, sha256: &str, 
         done += chunk.len() as u64;
         if done - last_report > 8 << 20 || done == total {
             last_report = done;
-            progress(format!("Downloading {name}: {} / {} MB", done >> 20, total >> 20));
+            progress(format!("Загрузка модели автосортировки: {} из {} МБ", done >> 20, total >> 20));
         }
     }
     file.flush().await?;

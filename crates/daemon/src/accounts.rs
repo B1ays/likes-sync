@@ -17,7 +17,7 @@ pub fn start_login(app: &Arc<App>, platform: Platform) -> Result<()> {
     {
         let mut running = app.login_running.lock().unwrap();
         if running.is_some() {
-            bail!("another sign-in window is already open");
+            bail!("окно входа уже открыто");
         }
         *running = Some(platform);
     }
@@ -33,17 +33,17 @@ pub fn start_login(app: &Arc<App>, platform: Platform) -> Result<()> {
             Ok(Some(cred)) => match finish(&app, platform, mode, cred).await {
                 Ok(name) => {
                     app.set_account_error(platform, None);
-                    app.log(LogLevel::Info, format!("{}: signed in as {name}", platform.title()));
+                    app.log(LogLevel::Info, format!("{}: вход выполнен ({name})", platform.title()));
                 }
                 Err(e) => {
                     app.set_account_error(platform, Some(format!("{e:#}")));
-                    app.log(LogLevel::Error, format!("{}: sign-in check failed: {e:#}", platform.title()));
+                    app.log(LogLevel::Error, format!("{}: не удалось проверить вход: {e:#}", platform.title()));
                 }
             },
-            Ok(None) => app.log(LogLevel::Info, format!("{}: sign-in cancelled", platform.title())),
+            Ok(None) => app.log(LogLevel::Info, format!("{}: вход отменён", platform.title())),
             Err(e) => {
                 app.set_account_error(platform, Some(format!("{e:#}")));
-                app.log(LogLevel::Error, format!("{}: sign-in failed: {e:#}", platform.title()));
+                app.log(LogLevel::Error, format!("{}: вход не удался: {e:#}", platform.title()));
             }
         }
     });
@@ -106,6 +106,6 @@ pub fn logout(app: &App, platform: Platform) -> Result<()> {
     let profile = likes_core::paths::data_dir()?.join("webview").join(platform.as_str());
     let _ = std::fs::remove_dir_all(profile);
     app.set_account_error(platform, None);
-    app.log(LogLevel::Info, format!("{}: signed out", platform.title()));
+    app.log(LogLevel::Info, format!("{}: выход выполнен", platform.title()));
     Ok(())
 }

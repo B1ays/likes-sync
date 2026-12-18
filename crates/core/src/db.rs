@@ -66,6 +66,7 @@ const SCHEMA: &[&str] = &[
     "#,
 ];
 
+pub const NSFW_SKIP: &str = "nsfw";
 pub const MAX_ATTEMPTS: i64 = 3;
 
 pub struct Db {
@@ -273,6 +274,22 @@ impl Db {
             params![id, reason],
         )?;
         Ok(())
+    }
+
+    /// Parks pending 18+ media as skipped, or puts it back in the queue when allowed.
+    pub fn set_nsfw_allowed(&self, platform: Platform, allowed: bool) -> Result<u64> {
+        let (from, to, err) = if allowed {
+            ("skipped", "pending", None)
+        } else {
+            ("pending", "skipped", Some(NSFW_SKIP))
+        };
+        Ok(self.conn.execute(
+            "UPDATE media SET status = ?1, error = ?2
+             WHERE status = ?3 AND platform = ?4
+               AND (?3 = 'pending' OR error = ?5)
+               AND post_id IN (SELECT post_id FROM posts WHERE platform = ?4 AND nsfw = 1)",
+            params![to, err, from, platform.as_str(), NSFW_SKIP],
+        )? as u64)
     }
 
     /// Records a failed attempt; after MAX_ATTEMPTS the row becomes 'failed'.
@@ -491,6 +508,24 @@ mod tests {
         assert_eq!(s.duplicates, 1);
         assert_eq!(s.by_category[0].key, "photo");
         assert_eq!(db.recent_media(10).unwrap().len(), 1);
+        let reddit = s.by_platform.iter().find(|p| p.platform == Platform::Reddit).unwrap();
+        assert_eq!((reddit.files, reddit.bytes), (1, 100));
+        assert!(reddit.last_download.is_some());
+        let x = s.by_platform.iter().find(|p| p.platform == Platform::X).unwrap();
+        assert_eq!(x.files, 0);
+    }
+
+    #[test]
+    fn nsfw_parked_and_requeued() {
+        let mut db = Db::open_in_memory().unwrap();
+        let mut p = post("n", &["u9"]);
+        p.nsfw = true;
+        db.upsert_post(&p, Source::RedditSaved).unwrap();
+        db.upsert_post(&post("s", &["u10"]), Source::RedditSaved).unwrap();
+        assert_eq!(db.set_nsfw_allowed(Platform::Reddit, false).unwrap(), 1);
+        assert_eq!(db.pending_count().unwrap(), 1);
+        assert_eq!(db.set_nsfw_allowed(Platform::Reddit, true).unwrap(), 1);
+        assert_eq!(db.pending_count().unwrap(), 2);
     }
 
     #[test]

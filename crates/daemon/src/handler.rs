@@ -50,7 +50,7 @@ impl Handler for IpcHandler {
             Request::SetSettings { settings } => set_settings(app, settings).await,
             Request::RetryFailed => match app.db.lock().unwrap().reset_failed() {
                 Ok(n) => {
-                    app.log(LogLevel::Info, format!("{n} failed downloads queued again"));
+                    app.log(LogLevel::Info, format!("Повторная загрузка: {n} файлов"));
                     app.request_sync();
                     Response::Ok
                 }
