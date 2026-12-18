@@ -6,6 +6,8 @@ use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectStat
 use gpui_kit::component::IndexPath;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::collections::HashMap;
+
 use likes_core::model::{FolderKind, MediaQuery, MediaRecord, TagCount, TagKind, TagRef};
 use likes_ipc::{Request, Response};
 
@@ -34,6 +36,9 @@ pub struct Library {
     pub expanded: [bool; 3],
     /// Search results and facets need reloading.
     pub stale: bool,
+    /// Tags recognised in the search field after Enter, and the text left over;
+    /// applied in render, which has the window.
+    pending: Option<(Vec<TagRef>, String)>,
     loading: bool,
     input: Entity<InputState>,
     sort: Entity<SelectState<SearchableVec<SharedString>>>,
@@ -49,8 +54,10 @@ impl Library {
         let subs = vec![
             cx.subscribe(&input, |s: &mut Shell, _, ev: &InputEvent, cx| match ev {
                 InputEvent::PressEnter { .. } => {
-                    if let Some(t) = suggestions(s, cx).into_iter().next() {
-                        s.pending_library_pick = Some(t);
+                    let text = s.lib.input.read(cx).value().to_string();
+                    let (tags, rest) = parse_query(s, &text);
+                    if !tags.is_empty() {
+                        s.lib.pending = Some((tags, rest));
                     }
                     cx.notify();
                 }
@@ -73,6 +80,7 @@ impl Library {
             facets: Default::default(),
             expanded: [false; 3],
             stale: true,
+            pending: None,
             loading: false,
             input,
             sort,
@@ -142,8 +150,19 @@ pub fn refresh_facets(s: &mut Shell, cx: &mut Context<Shell>) {
 }
 
 /// Known tags matching what is typed in the search field, best first.
+/// Suggestions for the last comma-separated part of the search field.
 fn suggestions(s: &Shell, cx: &App) -> Vec<TagRef> {
-    let q = s.lib.input.read(cx).value().trim().to_lowercase();
+    let text = s.lib.input.read(cx).value().to_string();
+    matches(s, text.rsplit(',').next().unwrap_or(""), 6)
+}
+
+fn norm(x: &str) -> String {
+    x.trim().to_lowercase().replace('_', " ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Known tags matching `q`, best first.
+fn matches(s: &Shell, q: &str, limit: usize) -> Vec<TagRef> {
+    let q = norm(q);
     if q.is_empty() {
         return Vec::new();
     }
@@ -169,18 +188,86 @@ fn suggestions(s: &Shell, cx: &App) -> Vec<TagRef> {
         }
     }
     out.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
-    out.into_iter().take(6).map(|(_, _, r)| r).collect()
+    out.into_iter().take(limit).map(|(_, _, r)| r).collect()
+}
+
+/// Turns typed text into tags: parts split by commas, and inside a part the
+/// longest runs of words that name a known tag ("white rabbit rain" gives
+/// White Rabbit and rain). A word that names nothing exactly takes the best
+/// match that starts with it; words matching nothing are returned as text.
+fn parse_query(s: &Shell, text: &str) -> (Vec<TagRef>, String) {
+    let mut exact: HashMap<String, TagRef> = HashMap::new();
+    for (i, list) in s.lib.facets.iter().enumerate() {
+        for t in list {
+            exact.entry(norm(&t.name)).or_insert_with(|| TagRef { kind: KINDS[i], name: t.name.clone() });
+        }
+    }
+    let (mut tags, rest) = parse_with(text, &exact, |w| matches(s, w, 1).into_iter().next());
+    tags.retain(|t| !s.lib.has(t));
+    (tags, rest)
+}
+
+fn parse_with(text: &str, exact: &HashMap<String, TagRef>, fallback: impl Fn(&str) -> Option<TagRef>) -> (Vec<TagRef>, String) {
+    let mut tags: Vec<TagRef> = Vec::new();
+    let mut rest: Vec<String> = Vec::new();
+    let add = |t: TagRef, tags: &mut Vec<TagRef>| {
+        if !tags.iter().any(|x| x.kind == t.kind && x.name == t.name) {
+            tags.push(t);
+        }
+    };
+    for part in text.split(',') {
+        let part = norm(part);
+        if part.is_empty() {
+            continue;
+        }
+        let words: Vec<&str> = part.split(' ').collect();
+        let mut i = 0;
+        while i < words.len() {
+            let found = (i + 1..=words.len().min(i + 6)).rev().find_map(|j| exact.get(&words[i..j].join(" ")).map(|t| (j, t.clone())));
+            match found {
+                Some((j, t)) => {
+                    add(t, &mut tags);
+                    i = j;
+                }
+                None => {
+                    match fallback(words[i]).filter(|_| words[i].chars().count() >= 3) {
+                        Some(t) => add(t, &mut tags),
+                        None => rest.push(words[i].to_string()),
+                    }
+                    i += 1;
+                }
+            }
+        }
+    }
+    (tags, rest.join(" "))
 }
 
 /// Called from render, which has the window: adds the tag chosen in the search field.
 pub fn pick(s: &mut Shell, t: TagRef, window: &mut Window, cx: &mut Context<Shell>) {
-    s.lib.input.update(cx, |i, cx| i.set_value("", window, cx));
-    toggle(s, t, cx);
+    // a suggestion replaces the part being typed; earlier comma-separated parts stay
+    let text = s.lib.input.read(cx).value().to_string();
+    let keep = text.rsplit_once(',').map(|(a, _)| format!("{}, ", a.trim_end())).unwrap_or_default();
+    let (mut tags, rest) = parse_query(s, keep.trim_end_matches([',', ' ']));
+    tags.push(t);
+    add_tags(s, tags, rest, window, cx);
+}
+
+fn add_tags(s: &mut Shell, tags: Vec<TagRef>, rest: String, window: &mut Window, cx: &mut Context<Shell>) {
+    s.lib.input.update(cx, |i, cx| i.set_value(rest, window, cx));
+    for t in tags {
+        if !s.lib.has(&t) {
+            s.lib.filters.push(t);
+        }
+    }
+    search(s, false, cx);
 }
 
 pub fn render(s: &mut Shell, p: &Palette, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     if let Some(t) = s.pending_library_pick.take() {
         pick(s, t, window, cx);
+    }
+    if let Some((tags, rest)) = s.lib.pending.take() {
+        add_tags(s, tags, rest, window, cx);
     }
     if s.lib.stale && !s.lib.loading {
         search(s, false, cx);
@@ -191,9 +278,11 @@ pub fn render(s: &mut Shell, p: &Palette, window: &mut Window, cx: &mut Context<
     let chips = s.lib.filters.iter().map(|f| {
         let t = f.clone();
         ui::tag_chip(p, f.kind, f.name.clone())
+            .self_center()
             .flex()
             .items_center()
             .gap(px(4.))
+            .py(px(2.))
             .child(
                 div()
                     .id(SharedString::from(format!("rm-{}-{}", f.kind.as_str(), f.name)))
@@ -499,4 +588,27 @@ fn detail(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                     d.child(ui::button("lib-post", p, Kind::Normal, Some(IconName::ExternalLink), "Пост", Box::new(move |_, _, _| ui::open_file(&link))))
                 }),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::std::prelude::v1::test]
+    fn several_tags_in_one_line() {
+        let tag = |kind, name: &str| TagRef { kind, name: name.into() };
+        let mut exact = HashMap::new();
+        for t in [tag(TagKind::Character, "White Rabbit"), tag(TagKind::General, "rain"), tag(TagKind::General, "long hair"), tag(TagKind::General, "hair")] {
+            exact.insert(norm(&t.name), t);
+        }
+        let fallback = |w: &str| (w == "umbre").then(|| tag(TagKind::General, "umbrella"));
+        let (tags, rest) = parse_with("White rabbit rain long_hair", &exact, fallback);
+        let names: Vec<_> = tags.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["White Rabbit", "rain", "long hair"]);
+        assert_eq!(rest, "");
+        let (tags, rest) = parse_with("rain, umbre, qwerty", &exact, fallback);
+        let names: Vec<_> = tags.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["rain", "umbrella"]);
+        assert_eq!(rest, "qwerty");
+    }
 }
