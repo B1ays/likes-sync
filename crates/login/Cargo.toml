@@ -1,0 +1,15 @@
+[package]
+name = "likes-login"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "likes-login"
+path = "src/main.rs"
+
+[dependencies]
+likes-core.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+wry = "0.58"
+tao = "0.38"

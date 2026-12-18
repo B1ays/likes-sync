@@ -1,0 +1,84 @@
+//! Login helper: shows the platform's login page in a WebView2 window, waits until
+//! the session cookies appear, prints them as one JSON line to stdout and exits.
+//! Started by the daemon: `likes-login.exe <reddit|x>`. Exit code 2 = window closed.
+
+#![windows_subsystem = "windows"]
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::time::{Duration, Instant};
+
+use likes_core::model::Platform;
+use tao::dpi::LogicalSize;
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoop};
+use tao::window::WindowBuilder;
+use wry::{WebContext, WebViewBuilder};
+
+struct Target {
+    login_url: &'static str,
+    cookie_urls: &'static [&'static str],
+    required: &'static [&'static str],
+}
+
+fn target(p: Platform) -> Target {
+    match p {
+        Platform::Reddit => Target {
+            login_url: "https://www.reddit.com/login/",
+            cookie_urls: &["https://www.reddit.com/"],
+            required: &["reddit_session"],
+        },
+        Platform::X => Target {
+            login_url: "https://x.com/i/flow/login",
+            cookie_urls: &["https://x.com/"],
+            required: &["auth_token", "ct0", "twid"],
+        },
+    }
+}
+
+fn main() -> anyhow::Result<()> {
+    let arg = std::env::args().nth(1).unwrap_or_default();
+    let platform = Platform::parse(&arg).ok_or_else(|| anyhow::anyhow!("usage: likes-login <reddit|x>"))?;
+    let t = target(platform);
+
+    let profile = likes_core::paths::data_dir()?.join("webview").join(platform.as_str());
+    std::fs::create_dir_all(&profile)?;
+    let mut ctx = WebContext::new(Some(profile));
+
+    let event_loop = EventLoop::new();
+    let window = WindowBuilder::new()
+        .with_title(format!("Likes Sync — sign in to {}", platform.title()))
+        .with_inner_size(LogicalSize::new(520.0, 760.0))
+        .build(&event_loop)?;
+    let webview = WebViewBuilder::new_with_web_context(&mut ctx).with_url(t.login_url).build(&window)?;
+
+    let started = Instant::now();
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(1000));
+        match event {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => std::process::exit(2),
+            Event::NewEvents(_) => {
+                // give the page time to set fresh cookies after the login redirect
+                if started.elapsed() < Duration::from_secs(2) {
+                    return;
+                }
+                let mut jar = BTreeMap::new();
+                for url in t.cookie_urls {
+                    if let Ok(cookies) = webview.cookies_for_url(url) {
+                        for c in cookies {
+                            jar.insert(c.name().to_string(), c.value().to_string());
+                        }
+                    }
+                }
+                if t.required.iter().all(|k| jar.get(*k).is_some_and(|v| !v.is_empty())) {
+                    let line = serde_json::json!({ "platform": platform, "cookies": jar });
+                    let mut out = std::io::stdout();
+                    let _ = writeln!(out, "{line}");
+                    let _ = out.flush();
+                    std::process::exit(0);
+                }
+            }
+            _ => {}
+        }
+    });
+}

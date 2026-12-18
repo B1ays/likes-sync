@@ -1,6 +1,5 @@
 use likes_core::config::Settings;
 use likes_core::model::*;
-use likes_core::secrets::Credential;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -13,8 +12,6 @@ pub enum Request {
     /// Start interactive login: the daemon opens a browser window (cookie mode)
     /// or the system browser (OAuth mode).
     StartLogin { platform: Platform },
-    /// Sent by the login helper after a successful login.
-    SaveCredential { platform: Platform, mode: AuthMode, credential: Credential },
     Logout { platform: Platform },
     Stats,
     RecentMedia { limit: usize },
