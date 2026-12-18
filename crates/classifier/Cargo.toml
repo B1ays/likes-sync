@@ -1,0 +1,18 @@
+[package]
+name = "likes-classifier"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+likes-core.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+futures.workspace = true
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "ndarray", "api-31"] }
+ndarray = "0.17"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+tokenizers = { version = "1", default-features = false, features = ["convert", "bpe", "normalizers", "regex"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
