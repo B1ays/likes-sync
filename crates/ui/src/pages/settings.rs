@@ -30,6 +30,12 @@ const INITIAL: [(u32, &str); 5] = [
     (0, "Все посты"),
 ];
 const PARALLEL: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
+const DELAYS: [(u32, &str); 6] = [(0, "Без паузы"), (500, "0,5 с"), (1000, "1 с"), (2000, "2 с"), (5000, "5 с"), (10_000, "10 с")];
+
+/// Closest listed pause, so a value typed into settings.toml still shows something sensible.
+fn delay_index(ms: u32) -> usize {
+    DELAYS.iter().enumerate().min_by_key(|(_, d)| d.0.abs_diff(ms)).map(|(i, _)| i).unwrap_or(0)
+}
 
 type TextSelect = Entity<SelectState<SearchableVec<SharedString>>>;
 
@@ -41,6 +47,7 @@ pub struct SettingsPage {
     interval: TextSelect,
     initial: TextSelect,
     parallel: TextSelect,
+    delay: TextSelect,
     root: Entity<InputState>,
     threshold: Entity<SliderState>,
     folders: Vec<(FolderKind, Entity<InputState>)>,
@@ -99,6 +106,7 @@ impl SettingsPage {
             window,
             cx,
         );
+        let delay = text_select(DELAYS.iter().map(|x| SharedString::from(x.1)).collect(), delay_index(st.download_delay_ms), window, cx);
         let root_value = st.storage_root.to_string_lossy().into_owned();
         let root = cx.new(|cx| InputState::new(window, cx).default_value(root_value));
         let threshold = cx.new(|_| SliderState::new().min(0.2).max(0.95).step(0.05).default_value(st.classifier.tag_threshold));
@@ -129,6 +137,13 @@ impl SettingsPage {
                 let SelectEvent::Confirm(Some(v)) = ev else { return };
                 if let Ok(n) = v.parse::<usize>() {
                     this.draft.max_parallel_downloads = n as _;
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&delay, |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
+                let SelectEvent::Confirm(Some(v)) = ev else { return };
+                if let Some((ms, _)) = DELAYS.iter().find(|x| x.1 == v.as_ref()) {
+                    this.draft.download_delay_ms = *ms;
                     cx.notify();
                 }
             }),
@@ -166,6 +181,7 @@ impl SettingsPage {
             interval,
             initial,
             parallel,
+            delay,
             root,
             threshold,
             folders,
@@ -248,6 +264,8 @@ impl SettingsPage {
         self.initial.update(cx, |s, cx| s.set_selected_index(Some(IndexPath::new(i)), window, cx));
         let i = index_of(&PARALLEL, &{ d.max_parallel_downloads }, 3);
         self.parallel.update(cx, |s, cx| s.set_selected_index(Some(IndexPath::new(i)), window, cx));
+        let i = delay_index(d.download_delay_ms);
+        self.delay.update(cx, |s, cx| s.set_selected_index(Some(IndexPath::new(i)), window, cx));
         let root = d.storage_root.to_string_lossy().into_owned();
         if self.root.read(cx).value().as_ref() != root {
             self.root.update(cx, |s, cx| s.set_value(root, window, cx));
@@ -305,6 +323,7 @@ pub fn with_page_fields(server: &Settings, draft: &Settings) -> Settings {
     Settings {
         sync_interval_minutes: draft.sync_interval_minutes,
         max_parallel_downloads: draft.max_parallel_downloads,
+        download_delay_ms: draft.download_delay_ms,
         initial_limit: draft.initial_limit,
         storage_root: draft.storage_root.clone(),
         autostart: draft.autostart,
@@ -359,6 +378,10 @@ impl Render for SettingsPage {
                     .gap(px(12.))
                     .child(field(&p, "Как часто", Select::new(&self.interval)).flex_1().min_w_0())
                     .child(field(&p, "Одновременных загрузок", Select::new(&self.parallel)).flex_1().min_w_0()),
+            )
+            .child(
+                field(&p, "Пауза между загрузками", Select::new(&self.delay))
+                    .child(div().text_size(px(12.)).text_color(p.muted).child("Ждать перед каждым файлом. Помогает, если сервис ограничивает частоту запросов")),
             )
             .child(field(&p, "При первой синхронизации загрузить", Select::new(&self.initial)));
 
