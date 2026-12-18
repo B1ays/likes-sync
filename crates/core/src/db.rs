@@ -85,6 +85,29 @@ pub struct PendingMedia {
     pub author: String,
 }
 
+const MEDIA_SELECT: &str = "SELECT m.id, m.platform, m.source, m.post_id, p.author, p.title, m.url, m.path,
+    m.category, m.score, m.size, m.status, m.error, m.downloaded_at
+    FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id";
+
+fn media_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaRecord> {
+    Ok(MediaRecord {
+        id: r.get(0)?,
+        platform: Platform::parse(&r.get::<_, String>(1)?).unwrap_or(Platform::Reddit),
+        source: Source::parse(&r.get::<_, String>(2)?).unwrap_or(Source::RedditUpvoted),
+        post_id: r.get(3)?,
+        author: r.get(4)?,
+        title: r.get(5)?,
+        url: r.get(6)?,
+        path: r.get(7)?,
+        category: r.get(8)?,
+        score: r.get::<_, Option<f64>>(9)?.map(|v| v as f32),
+        size: r.get::<_, Option<i64>>(10)?.map(|v| v as u64),
+        status: MediaStatus::parse(&r.get::<_, String>(11)?),
+        error: r.get(12)?,
+        downloaded_at: parse_ts(r.get(13)?),
+    })
+}
+
 fn ts(t: DateTime<Utc>) -> String {
     t.to_rfc3339()
 }
@@ -288,32 +311,16 @@ impl Db {
     }
 
     pub fn recent_media(&self, limit: usize) -> Result<Vec<MediaRecord>> {
-        let mut st = self.conn.prepare(
-            "SELECT m.id, m.platform, m.source, m.post_id, p.author, p.title, m.url, m.path, m.category,
-                    m.score, m.size, m.status, m.error, m.downloaded_at
-             FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id
-             WHERE m.status IN ('done', 'failed')
-             ORDER BY COALESCE(m.downloaded_at, '') DESC, m.id DESC LIMIT ?1",
-        )?;
-        let rows = st.query_map([limit as i64], |r| {
-            Ok(MediaRecord {
-                id: r.get(0)?,
-                platform: Platform::parse(&r.get::<_, String>(1)?).unwrap_or(Platform::Reddit),
-                source: Source::parse(&r.get::<_, String>(2)?).unwrap_or(Source::RedditUpvoted),
-                post_id: r.get(3)?,
-                author: r.get(4)?,
-                title: r.get(5)?,
-                url: r.get(6)?,
-                path: r.get(7)?,
-                category: r.get(8)?,
-                score: r.get::<_, Option<f64>>(9)?.map(|v| v as f32),
-                size: r.get::<_, Option<i64>>(10)?.map(|v| v as u64),
-                status: MediaStatus::parse(&r.get::<_, String>(11)?),
-                error: r.get(12)?,
-                downloaded_at: parse_ts(r.get(13)?),
-            })
-        })?;
+        let mut st = self.conn.prepare(&format!(
+            "{MEDIA_SELECT} WHERE m.status IN ('done', 'failed')
+             ORDER BY COALESCE(m.downloaded_at, '') DESC, m.id DESC LIMIT ?1"
+        ))?;
+        let rows = st.query_map([limit as i64], media_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn media_by_id(&self, id: i64) -> Result<Option<MediaRecord>> {
+        Ok(self.conn.query_row(&format!("{MEDIA_SELECT} WHERE m.id = ?1"), [id], media_row).optional()?)
     }
 
     fn grouped(&self, sql: &str) -> Result<Vec<CountBytes>> {

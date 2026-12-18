@@ -1,0 +1,381 @@
+//! Sync pipeline: fetch feeds -> record posts -> download media -> classify -> store.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use futures::StreamExt;
+use likes_classifier::UNSORTED;
+use likes_core::config::{Settings, sanitize_component};
+use likes_core::db::PendingMedia;
+use likes_core::model::*;
+use likes_ipc::{Event, LogLevel};
+use likes_providers::{Provider, ProviderError, oauth};
+
+use crate::app::App;
+
+#[derive(Default)]
+struct Counters {
+    new_posts: u64,
+    new_files: u64,
+    errors: u64,
+}
+
+/// Runs a full sync. Errors of individual sources/files are logged and counted.
+pub async fn run(app: &Arc<App>, trigger: &str) {
+    let settings = app.settings();
+    let run_id = app.db.lock().unwrap().start_run(trigger).ok();
+    let mut c = Counters::default();
+    app.log(LogLevel::Info, format!("Sync started ({trigger})"));
+
+    for platform in Platform::ALL {
+        let sources: Vec<Source> =
+            platform.sources().iter().copied().filter(|s| settings.sources.enabled(*s)).collect();
+        if sources.is_empty() {
+            continue;
+        }
+        let provider = match provider_for(app, &settings, platform).await {
+            Ok(Some(p)) => p,
+            Ok(None) => continue, // not connected
+            Err(e) => {
+                c.errors += 1;
+                app.set_account_error(platform, Some(format!("{e:#}")));
+                app.log(LogLevel::Error, format!("{}: {e:#}", platform.title()));
+                continue;
+            }
+        };
+        let mut platform_ok = true;
+        for source in sources {
+            app.update_status(|s| {
+                s.phase = SyncPhase::Fetching;
+                s.current_source = Some(source);
+                s.progress_done = 0;
+                s.progress_total = 0;
+            });
+            match fetch_source(app, &settings, provider.as_ref(), source).await {
+                Ok(n) => c.new_posts += n,
+                Err(e) => {
+                    platform_ok = false;
+                    c.errors += 1;
+                    if matches!(e.downcast_ref::<ProviderError>(), Some(ProviderError::Auth(_))) {
+                        app.set_account_error(platform, Some("Session expired — sign in again".into()));
+                    }
+                    app.log(LogLevel::Error, format!("{} {}: {e:#}", platform.title(), source.title()));
+                }
+            }
+        }
+        if platform_ok {
+            app.set_account_error(platform, None);
+        }
+    }
+
+    match download_pending(app, &settings).await {
+        Ok((files, errs)) => {
+            c.new_files += files;
+            c.errors += errs;
+        }
+        Err(e) => {
+            c.errors += 1;
+            app.log(LogLevel::Error, format!("Downloads: {e:#}"));
+        }
+    }
+
+    let now = chrono::Utc::now();
+    if let Some(id) = run_id {
+        let db = app.db.lock().unwrap();
+        let _ = db.finish_run(id, c.new_posts, c.new_files, c.errors, None);
+        if let Ok(runs) = db.recent_runs(1) {
+            if let Some(r) = runs.into_iter().next() {
+                app.emit(Event::SyncFinished(r));
+            }
+        }
+    }
+    app.update_status(|s| {
+        s.phase = SyncPhase::Idle;
+        s.current_source = None;
+        s.progress_done = 0;
+        s.progress_total = 0;
+        s.last_sync = Some(now);
+    });
+    app.log(
+        LogLevel::Info,
+        format!("Sync finished: {} new posts, {} new files, {} errors", c.new_posts, c.new_files, c.errors),
+    );
+}
+
+/// Builds a provider from the stored credential, refreshing OAuth tokens when needed.
+async fn provider_for(app: &App, settings: &Settings, platform: Platform) -> Result<Option<Arc<dyn Provider>>> {
+    let ps = settings.platform(platform);
+    let Some(mut cred) = app.secrets.get(platform, ps.mode)? else { return Ok(None) };
+    if ps.mode == AuthMode::OAuth && oauth::needs_refresh(&cred) {
+        cred = oauth::refresh(platform, &ps.client_id, &cred).await.context("refresh OAuth token")?;
+        app.secrets.set(platform, ps.mode, cred.clone())?;
+    }
+    Ok(Some(likes_providers::build(platform, ps.mode, cred)?))
+}
+
+/// Pages through a feed until it reaches already known posts. Returns the number of new posts.
+async fn fetch_source(app: &App, settings: &Settings, provider: &dyn Provider, source: Source) -> Result<u64> {
+    let initial = !app.db.lock().unwrap().initial_done(source)?;
+    let limit = if initial && settings.initial_limit > 0 { settings.initial_limit as u64 } else { u64::MAX };
+    let mut cursor = None;
+    let mut new_posts = 0u64;
+    let mut seen = 0u64;
+    loop {
+        let page = match provider.fetch_page(source, cursor.clone()).await {
+            Err(ProviderError::RateLimited(wait)) if wait <= Duration::from_secs(900) => {
+                app.log(LogLevel::Warn, format!("{}: rate limited, waiting {}s", source.title(), wait.as_secs()));
+                tokio::time::sleep(wait).await;
+                continue;
+            }
+            other => other?,
+        };
+        let mut new_on_page = 0u64;
+        {
+            let mut db = app.db.lock().unwrap();
+            for post in &page.posts {
+                let mut post = post.clone();
+                if settings.skip_nsfw && post.nsfw {
+                    post.media.clear();
+                }
+                if db.upsert_post(&post, source)? {
+                    new_on_page += 1;
+                }
+            }
+        }
+        new_posts += new_on_page;
+        seen += page.posts.len() as u64;
+        app.update_status(|s| s.progress_done = seen);
+
+        // Feeds are newest-first: a page without anything new means we caught up.
+        let caught_up = !initial && !page.posts.is_empty() && new_on_page == 0;
+        if caught_up || page.next.is_none() || page.posts.is_empty() || seen >= limit {
+            break;
+        }
+        cursor = page.next;
+    }
+    app.db.lock().unwrap().set_source_synced(source)?;
+    Ok(new_posts)
+}
+
+/// Downloads every pending media item. Returns (stored files, errors).
+pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u64, u64)> {
+    ensure_classifier_ready(app, settings).await;
+    let pending = app.db.lock().unwrap().pending_media(100_000)?;
+    if pending.is_empty() {
+        return Ok((0, 0));
+    }
+    let total = pending.len() as u64;
+    app.update_status(|s| {
+        s.phase = SyncPhase::Downloading;
+        s.current_source = None;
+        s.progress_done = 0;
+        s.progress_total = total;
+    });
+    let http = reqwest::Client::builder()
+        .user_agent(likes_providers::BROWSER_UA)
+        .timeout(Duration::from_secs(120))
+        .build()?;
+    let root = settings.storage_root.clone();
+    let classify = settings.classifier.enabled;
+    let parallel = settings.max_parallel_downloads.max(1) as usize;
+
+    let results: Vec<Result<bool>> = futures::stream::iter(pending)
+        .map(|m| {
+            let (app, http, root) = (app.clone(), http.clone(), root.clone());
+            async move {
+                let id = m.id;
+                let r = process_media(&app, &http, &root, classify, m).await;
+                if let Err(e) = &r {
+                    let _ = app.db.lock().unwrap().mark_attempt_failed(id, &format!("{e:#}"));
+                    tracing::warn!("media {id}: {e:#}");
+                }
+                app.update_status(|s| s.progress_done += 1);
+                r
+            }
+        })
+        .buffer_unordered(parallel)
+        .collect()
+        .await;
+
+    let files = results.iter().filter(|r| matches!(r, Ok(true))).count() as u64;
+    let errors = results.iter().filter(|r| r.is_err()).count() as u64;
+    Ok((files, errors))
+}
+
+/// Returns true when a new file was stored.
+async fn process_media(app: &Arc<App>, http: &reqwest::Client, root: &Path, classify: bool, m: PendingMedia) -> Result<bool> {
+    if m.kind == MediaKind::Video || (m.kind == MediaKind::Gif && m.url.contains(".mp4")) {
+        app.db.lock().unwrap().mark_skipped(m.id, "video is not supported yet")?;
+        return Ok(false);
+    }
+    let bytes = http.get(&m.url).send().await?.error_for_status()?.bytes().await?;
+    let hash = blake3::hash(&bytes).to_hex().to_string();
+    let existing = app.db.lock().unwrap().find_by_hash(&hash)?;
+    if let Some(existing) = existing {
+        app.db.lock().unwrap().mark_duplicate(m.id, &hash, &existing)?;
+        return Ok(false);
+    }
+    let ext = sniff_ext(&bytes).context("not an image")?;
+
+    let (category, score) = if classify {
+        app.update_status(|s| s.phase = SyncPhase::Classifying);
+        let clf = app.classifier.clone();
+        let data = bytes.clone();
+        let pred = tokio::task::spawn_blocking(move || {
+            clf.lock().unwrap().as_mut().map(|c| c.classify(&data))
+        })
+        .await?;
+        app.update_status(|s| s.phase = SyncPhase::Downloading);
+        match pred {
+            Some(Ok(p)) => (p.category, Some(p.score)),
+            Some(Err(e)) => {
+                tracing::warn!("classify {}: {e:#}", m.url);
+                (UNSORTED.to_string(), None)
+            }
+            None => (UNSORTED.to_string(), None),
+        }
+    } else {
+        (UNSORTED.to_string(), None)
+    };
+
+    let name = format!(
+        "{}_{}_{}_{}.{ext}",
+        m.platform.as_str(),
+        sanitize_component(&m.author),
+        sanitize_component(&m.post_id),
+        m.idx
+    );
+    let dir = root.join(sanitize_component(&category));
+    tokio::fs::create_dir_all(&dir).await?;
+    let path = unique_path(dir.join(name));
+    let tmp = path.with_extension("part");
+    tokio::fs::write(&tmp, &bytes).await?;
+    tokio::fs::rename(&tmp, &path).await?;
+
+    let path_str = path.to_string_lossy().to_string();
+    let record = {
+        let db = app.db.lock().unwrap();
+        db.mark_done(m.id, &hash, &path_str, bytes.len() as u64, Some(&category), score)?;
+        db.media_by_id(m.id)?
+    };
+    if let Some(r) = record {
+        app.emit(Event::MediaSaved(r));
+    }
+    Ok(true)
+}
+
+pub fn sniff_ext(b: &[u8]) -> Option<&'static str> {
+    match b {
+        [0xFF, 0xD8, 0xFF, ..] => Some("jpg"),
+        [0x89, b'P', b'N', b'G', ..] => Some("png"),
+        [b'G', b'I', b'F', b'8', ..] => Some("gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("webp"),
+        [b'B', b'M', ..] => Some("bmp"),
+        _ => None,
+    }
+}
+
+fn unique_path(p: PathBuf) -> PathBuf {
+    if !p.exists() {
+        return p;
+    }
+    let stem = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let ext = p.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
+    (1..).map(|i| p.with_file_name(format!("{stem} ({i}).{ext}"))).find(|c| !c.exists()).unwrap()
+}
+
+/// Loads the model on first use (downloading it if needed).
+pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
+    if !settings.classifier.enabled || app.classifier.lock().unwrap().is_some() {
+        return;
+    }
+    let dir = match likes_core::paths::models_dir() {
+        Ok(d) => d,
+        Err(e) => return app.log(LogLevel::Error, format!("{e:#}")),
+    };
+    let app2 = app.clone();
+    let progress = move |msg: String| app2.update_status(|s| s.classifier_message = Some(msg));
+    let paths = match likes_classifier::ensure_assets(&dir, progress).await {
+        Ok(p) => p,
+        Err(e) => {
+            app.update_status(|s| s.classifier_message = Some(format!("Model download failed: {e:#}")));
+            return app.log(LogLevel::Error, format!("Classifier model download failed: {e:#}"));
+        }
+    };
+    app.update_status(|s| s.classifier_message = Some("Loading model…".into()));
+    let cats = settings.classifier.clone();
+    let loaded = tokio::task::spawn_blocking(move || -> Result<likes_classifier::Classifier> {
+        let clip = likes_classifier::Clip::load(&paths)?;
+        likes_classifier::Classifier::new(clip, &cats)
+    })
+    .await;
+    match loaded {
+        Ok(Ok(c)) => {
+            *app.classifier.lock().unwrap() = Some(c);
+            app.update_status(|s| {
+                s.classifier_ready = true;
+                s.classifier_message = None;
+            });
+            app.log(LogLevel::Info, "Classifier ready");
+        }
+        Ok(Err(e)) => {
+            app.update_status(|s| s.classifier_message = Some(format!("Model failed to load: {e:#}")));
+            app.log(LogLevel::Error, format!("Classifier failed to load: {e:#}"));
+        }
+        Err(e) => app.log(LogLevel::Error, format!("Classifier task: {e}")),
+    }
+}
+
+/// Re-runs classification on every stored file and moves files between category folders.
+pub async fn reclassify(app: &Arc<App>) -> Result<u64> {
+    let settings = app.settings();
+    ensure_classifier_ready(app, &settings).await;
+    let files = app.db.lock().unwrap().stored_files()?;
+    let total = files.len() as u64;
+    app.update_status(|s| {
+        s.phase = SyncPhase::Classifying;
+        s.progress_done = 0;
+        s.progress_total = total;
+    });
+    let mut moved = 0;
+    for (id, path, old_cat) in files {
+        let src = PathBuf::from(&path);
+        let Ok(bytes) = tokio::fs::read(&src).await else { continue };
+        let clf = app.classifier.clone();
+        let pred = tokio::task::spawn_blocking(move || clf.lock().unwrap().as_mut().map(|c| c.classify(&bytes))).await?;
+        app.update_status(|s| s.progress_done += 1);
+        let Some(Ok(p)) = pred else { continue };
+        if old_cat.as_deref() == Some(p.category.as_str()) {
+            continue;
+        }
+        let dir = settings.storage_root.join(sanitize_component(&p.category));
+        tokio::fs::create_dir_all(&dir).await?;
+        let dest = unique_path(dir.join(src.file_name().unwrap_or_default()));
+        if tokio::fs::rename(&src, &dest).await.is_ok() {
+            app.db.lock().unwrap().update_classification(id, &dest.to_string_lossy(), &p.category, p.score)?;
+            moved += 1;
+        }
+    }
+    app.update_status(|s| {
+        s.phase = SyncPhase::Idle;
+        s.progress_done = 0;
+        s.progress_total = 0;
+    });
+    app.log(LogLevel::Info, format!("Reclassified: {moved} files moved"));
+    Ok(moved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sniffs_formats() {
+        assert_eq!(sniff_ext(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
+        assert_eq!(sniff_ext(b"\x89PNG\r\n"), Some("png"));
+        assert_eq!(sniff_ext(b"RIFF1234WEBPVP8 "), Some("webp"));
+        assert_eq!(sniff_ext(b"<html>"), None);
+    }
+}

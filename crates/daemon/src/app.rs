@@ -1,0 +1,130 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use anyhow::Result;
+use chrono::Utc;
+use likes_classifier::Classifier;
+use likes_core::config::Settings;
+use likes_core::db::Db;
+use likes_core::model::*;
+use likes_core::secrets::SecretStore;
+use likes_ipc::{Event, LogLevel};
+use tokio::sync::{Notify, broadcast};
+
+/// Shared daemon state.
+pub struct App {
+    pub settings: Mutex<Settings>,
+    pub db: Mutex<Db>,
+    pub secrets: SecretStore,
+    pub events: broadcast::Sender<Event>,
+    pub status: Mutex<DaemonStatus>,
+    /// Wakes the scheduler: manual sync or changed interval.
+    pub wake: Notify,
+    pub sync_requested: std::sync::atomic::AtomicBool,
+    pub classifier: Arc<Mutex<Option<Classifier>>>,
+    pub account_errors: Mutex<HashMap<Platform, String>>,
+    pub login_running: Mutex<Option<Platform>>,
+    /// Signals the main thread to quit (tray / IPC shutdown).
+    pub quit: Box<dyn Fn() + Send + Sync>,
+}
+
+impl App {
+    pub fn new(quit: Box<dyn Fn() + Send + Sync>) -> Result<Arc<Self>> {
+        let settings = Settings::load().unwrap_or_else(|e| {
+            tracing::error!("settings unreadable, using defaults: {e:#}");
+            Settings::default()
+        });
+        let db = Db::open(&likes_core::paths::db_file()?)?;
+        let last_sync = db.last_finished_run().ok().flatten();
+        let (events, _) = broadcast::channel(256);
+        Ok(Arc::new(Self {
+            settings: Mutex::new(settings),
+            db: Mutex::new(db),
+            secrets: SecretStore::default_location()?,
+            events,
+            status: Mutex::new(DaemonStatus {
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                phase: SyncPhase::Idle,
+                current_source: None,
+                progress_done: 0,
+                progress_total: 0,
+                last_sync,
+                next_sync: None,
+                classifier_ready: false,
+                classifier_message: None,
+            }),
+            wake: Notify::new(),
+            sync_requested: Default::default(),
+            classifier: Arc::new(Mutex::new(None)),
+            account_errors: Mutex::new(HashMap::new()),
+            login_running: Mutex::new(None),
+            quit,
+        }))
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings.lock().unwrap().clone()
+    }
+
+    pub fn status(&self) -> DaemonStatus {
+        self.status.lock().unwrap().clone()
+    }
+
+    pub fn update_status(&self, f: impl FnOnce(&mut DaemonStatus)) {
+        let s = {
+            let mut st = self.status.lock().unwrap();
+            f(&mut st);
+            st.clone()
+        };
+        let _ = self.events.send(Event::Status(s));
+    }
+
+    pub fn emit(&self, e: Event) {
+        let _ = self.events.send(e);
+    }
+
+    pub fn log(&self, level: LogLevel, message: impl Into<String>) {
+        let message = message.into();
+        match level {
+            LogLevel::Info => tracing::info!("{message}"),
+            LogLevel::Warn => tracing::warn!("{message}"),
+            LogLevel::Error => tracing::error!("{message}"),
+        }
+        self.emit(Event::Log { level, message });
+    }
+
+    pub fn request_sync(&self) {
+        self.sync_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.wake.notify_one();
+    }
+
+    pub fn set_account_error(&self, p: Platform, e: Option<String>) {
+        let mut m = self.account_errors.lock().unwrap();
+        match e {
+            Some(e) => m.insert(p, e),
+            None => m.remove(&p),
+        };
+        drop(m);
+        self.emit(Event::AccountsChanged);
+    }
+
+    pub fn accounts(&self) -> Vec<AccountStatus> {
+        let settings = self.settings();
+        let errors = self.account_errors.lock().unwrap().clone();
+        Platform::ALL
+            .iter()
+            .map(|&p| {
+                let mode = settings.platform(p).mode;
+                let cred = self.secrets.get(p, mode).ok().flatten();
+                AccountStatus {
+                    platform: p,
+                    mode,
+                    connected: cred.is_some(),
+                    username: cred.and_then(|c| c.username),
+                    last_error: errors.get(&p).cloned(),
+                }
+            })
+            .collect()
+    }
+
+}
