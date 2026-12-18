@@ -4,14 +4,13 @@ use gpui_kit::component::IconName;
 use gpui_kit::*;
 use likes_core::config::FolderNames;
 use likes_core::model::{MediaQuery, MediaRecord, SearchResult, TagCount, TagKind, TagRef};
-use likes_gui::library::{Host, Then, Thumb};
+use likes_gui::library::{Action, Host, Then, Thumb};
 pub use likes_gui::library::{Library, render};
 use likes_ipc::{Request, Response};
 
-use crate::palette::Palette;
 use crate::shell::Shell;
 use crate::thumbs;
-use crate::ui::{self, Kind};
+use crate::ui;
 
 impl Host for Shell {
     fn lib(&self) -> &Library {
@@ -46,15 +45,15 @@ impl Host for Shell {
         thumbs::get(self, m.path.as_deref()?, size, cx).map(ImageSource::from)
     }
 
-    fn actions(&self, m: &MediaRecord, p: &Palette) -> Vec<AnyElement> {
+    fn actions(&self, m: &MediaRecord) -> Vec<Action> {
         let path = m.path.clone().unwrap_or_default();
         let (p1, p2) = (path.clone(), path);
         let mut out = vec![
-            ui::button("lib-open", p, Kind::Normal, Some(IconName::File), "Открыть", Box::new(move |_, _, _| ui::open_file(&p1))).into_any_element(),
-            ui::button("lib-folder", p, Kind::Normal, Some(IconName::Folder), "В папке", Box::new(move |_, _, _| ui::show_in_folder(&p2))).into_any_element(),
+            Action { id: "lib-open", icon: IconName::File, label: "Открыть", run: Box::new(move |_, _, _| ui::open_file(&p1)) },
+            Action { id: "lib-folder", icon: IconName::Folder, label: "В папке", run: Box::new(move |_, _, _| ui::show_in_folder(&p2)) },
         ];
         if let Some(link) = likes_gui::library::post_url(m) {
-            out.push(ui::button("lib-post", p, Kind::Normal, Some(IconName::ExternalLink), "Пост", Box::new(move |_, _, _| ui::open_file(&link))).into_any_element());
+            out.push(Action { id: "lib-post", icon: IconName::ExternalLink, label: "Пост", run: Box::new(move |_, _, _| ui::open_file(&link)) });
         }
         out
     }

@@ -7,10 +7,11 @@ use std::borrow::Cow;
 
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, IconName, Theme, ThemeMode};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::config::FolderNames;
 use likes_core::model::{MediaQuery, MediaRecord, SearchResult, TagCount, TagKind};
-use likes_gui::library::{self, Host, Library, Then, Thumb};
+use likes_gui::library::{self, Action, Host, Library, Then, Thumb};
 use likes_gui::palette::Palette;
 use likes_gui::ui::{self, Kind};
 use serde::Deserialize;
@@ -91,11 +92,11 @@ impl Host for Web {
         Some(SharedString::from(format!("{}/api/preview/{}/{size}", origin(), m.id)).into())
     }
 
-    fn actions(&self, m: &MediaRecord, p: &Palette) -> Vec<AnyElement> {
+    fn actions(&self, m: &MediaRecord) -> Vec<Action> {
         let file = format!("/api/file/{}", m.id);
-        let mut out = vec![ui::button("lib-open", p, Kind::Normal, Some(IconName::File), "Открыть", Box::new(move |_, _, _| open_tab(&file))).into_any_element()];
+        let mut out = vec![Action { id: "lib-open", icon: IconName::File, label: "Открыть", run: Box::new(move |_, _, _| open_tab(&file)) }];
         if let Some(link) = library::post_url(m) {
-            out.push(ui::button("lib-post", p, Kind::Normal, Some(IconName::ExternalLink), "Пост", Box::new(move |_, _, _| open_tab(&link))).into_any_element());
+            out.push(Action { id: "lib-post", icon: IconName::ExternalLink, label: "Пост", run: Box::new(move |_, _, _| open_tab(&link)) });
         }
         out
     }
@@ -103,19 +104,43 @@ impl Host for Web {
     fn reserved_width(&self) -> f32 {
         0.
     }
+
+    fn compact_ok(&self) -> bool {
+        true
+    }
 }
 
 impl Render for Web {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_dark(cx.theme().is_dark());
+        let compact = library::is_compact(self, window);
         let page = library::render(self, &p, window, cx);
+        let overlay = library::overlay(self, &p, window, cx);
+        let sign_out_click: ui::Handler = Box::new(|_, _, cx| cx.spawn(async |_| sign_out().await).detach());
+        let sign_out_btn = if compact {
+            div()
+                .id("sign-out")
+                .size(px(40.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(p.border)
+                .bg(p.surf)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(ui::icon(IconName::ArrowLeft, 18., p.text))
+                .on_click(sign_out_click)
+        } else {
+            ui::button("sign-out", &p, Kind::Normal, Some(IconName::ArrowLeft), "Выйти", sign_out_click)
+        };
         let bar = div()
             .h(px(56.))
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(12.))
-            .px(px(32.))
+            .gap(px(if compact { 10. } else { 12. }))
+            .px(px(if compact { 16. } else { 32. }))
             .bg(p.side)
             .border_b_1()
             .border_color(p.border)
@@ -130,21 +155,15 @@ impl Render for Web {
                     .child(ui::icon(IconName::Heart, 16., white())),
             )
             .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).child("Likes Sync"))
-            .child(ui::tag("в браузере", p.accent_text, p.accent_soft))
+            .when(!compact, |d| d.child(ui::tag("в браузере", p.accent_text, p.accent_soft)))
             .child(div().flex_1())
-            .child(ui::button(
-                "sign-out",
-                &p,
-                Kind::Normal,
-                Some(IconName::ArrowLeft),
-                "Выйти",
-                Box::new(|_, _, cx| cx.spawn(async |_| sign_out().await).detach()),
-            ));
+            .child(sign_out_btn);
         div()
             .size_full()
             .font_family("Inter")
             .bg(p.bg)
             .text_color(p.text)
+            .relative()
             .flex()
             .flex_col()
             .child(bar)
@@ -155,6 +174,23 @@ impl Render for Web {
                     .relative()
                     .child(div().id("main").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(page))
                     .child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(&self.scroll))),
+            )
+            .children(overlay)
+            // icons the phone panels use: the browser fetches each one the first
+            // time it is drawn and does not redraw when it arrives, so draw them early
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size(px(1.))
+                    .overflow_hidden()
+                    .opacity(0.01)
+                    .children(
+                        [IconName::Close, IconName::ChevronLeft, IconName::File, IconName::ExternalLink, IconName::Settings2, IconName::Check, IconName::ChevronDown]
+                            .into_iter()
+                            .map(|i| ui::icon(i, 1., p.text)),
+                    ),
             )
     }
 }

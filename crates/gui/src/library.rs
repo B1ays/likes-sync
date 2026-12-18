@@ -35,9 +35,28 @@ pub trait Host: Sized + 'static {
     /// The picture to draw for a file, or None while it is not ready.
     fn preview(&self, m: &MediaRecord, size: Thumb, cx: &mut Context<Self>) -> Option<ImageSource>;
     /// Buttons under the file details (open, show in folder, post).
-    fn actions(&self, m: &MediaRecord, p: &Palette) -> Vec<AnyElement>;
+    fn actions(&self, m: &MediaRecord) -> Vec<Action>;
     /// Width taken by everything beside the grid: sidebar, padding, panels.
     fn reserved_width(&self) -> f32;
+    /// Whether a narrow window gets the phone layout (only the browser has one).
+    fn compact_ok(&self) -> bool {
+        false
+    }
+}
+
+/// A button under a file (open it, show the post…), laid out by the view.
+pub struct Action {
+    pub id: &'static str,
+    pub icon: IconName,
+    pub label: &'static str,
+    pub run: ui::Handler,
+}
+
+/// Below this width (in CSS px) the browser shows the phone layout.
+const COMPACT_BELOW: f32 = 700.;
+
+pub fn is_compact<H: Host>(s: &H, window: &Window) -> bool {
+    s.compact_ok() && f32::from(window.viewport_size().width) < COMPACT_BELOW
 }
 
 const KINDS: [TagKind; 3] = [TagKind::Character, TagKind::Fandom, TagKind::General];
@@ -59,6 +78,10 @@ pub struct Library {
     pub expanded: [bool; 3],
     /// Search results and facets need reloading.
     pub stale: bool,
+    /// Phone layout: the filters sheet is open on this tab.
+    pub sheet: Option<usize>,
+    /// Phone layout: the selected file is shown full screen.
+    pub open: bool,
     /// Tags recognised in the search field after Enter, and the text left over;
     /// applied in render, which has the window.
     pending: Option<(Vec<TagRef>, String)>,
@@ -105,6 +128,8 @@ impl Library {
             facets: Default::default(),
             expanded: [false; 3],
             stale: true,
+            sheet: None,
+            open: false,
             pending: None,
             pick: None,
             loading: false,
@@ -296,7 +321,7 @@ fn add_tags<H: Host>(s: &mut H, tags: Vec<TagRef>, rest: String, window: &mut Wi
     search(s, false, cx);
 }
 
-pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Context<H>) -> impl IntoElement + use<H> {
+pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
     if let Some(t) = s.lib_mut().pick.take() {
         pick(s, t, window, cx);
     }
@@ -308,6 +333,7 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         refresh_facets(s, cx);
     }
     let sugg = suggestions(s, cx);
+    let compact = is_compact(s, window);
 
     let chips: Vec<_> = s.lib().filters.iter().map(|f| {
         let t = f.clone();
@@ -340,7 +366,7 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                 .gap(px(6.))
                 .child(ui::icon(IconName::Search, 15., p.muted))
                 .children(chips)
-                .child(div().flex_1().min_w(px(120.)).child(Input::new(&s.lib().input).appearance(false))),
+                .child(div().flex_1().min_w(px(if compact { 80. } else { 120. })).child(Input::new(&s.lib().input).appearance(false))),
         )
         .when(!sugg.is_empty(), |d| {
             d.child(deferred(
@@ -348,7 +374,8 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                     .absolute()
                     .top(px(42.))
                     .left_0()
-                    .w(px(320.))
+                    .when(compact, |d| d.right_0())
+                    .when(!compact, |d| d.w(px(320.)))
                     .py(px(4.))
                     .shadow_md()
                     .children(sugg.into_iter().enumerate().map(|(i, t)| {
@@ -389,6 +416,10 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         })
         .collect();
 
+    if compact {
+        return compact_page(s, p, search_box, window, cx).into_any_element();
+    }
+
     let toolbar = div()
         .flex()
         .gap(px(12.))
@@ -402,13 +433,344 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         .gap(px(14.))
         .items_start()
         .child(facets(s, p, cx))
-        .child(grid(s, p, columns(window, s.reserved_width()), cx))
+        .child(grid(s, p, columns(window, s.reserved_width()), false, cx))
         .child(detail(s, p, cx));
 
     crate::page::frame()
         .child(crate::page::header(p, "Библиотека", "Поиск по персонажам, фэндомам и тегам", Vec::new()))
         .child(toolbar)
         .child(body)
+        .into_any_element()
+}
+
+/// The phone layout: search, folders, a filters button, two columns of cards.
+fn compact_page<H: Host>(s: &mut H, p: &Palette, search_box: Div, window: &Window, cx: &mut Context<H>) -> Div {
+    let folders = std::iter::once(None).chain(FolderKind::ALL.iter().map(|k| Some(*k))).enumerate().map(|(i, f)| {
+        let label: SharedString = match f {
+            None => "Все".into(),
+            Some(k) => s.folders().get(k).to_string().into(),
+        };
+        let on_now = s.lib().folder == f;
+        div()
+            .id(SharedString::from(format!("m-folder-{i}")))
+            .flex_none()
+            .h(px(32.))
+            .px(px(14.))
+            .flex()
+            .items_center()
+            .rounded(px(6.))
+            .text_size(px(13.))
+            .font_weight(if on_now { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+            .cursor_pointer()
+            .when(on_now, |d| d.bg(p.surf).text_color(p.text).border_1().border_color(p.border))
+            .when(!on_now, |d| d.text_color(p.muted))
+            .child(label)
+            .on_click(on(cx, move |s: &mut H, _, cx| {
+                s.lib_mut().folder = f;
+                search(s, false, cx);
+            }))
+    });
+    let strip = div()
+        .id("m-folders")
+        .flex_none()
+        .overflow_x_scroll()
+        .rounded(px(8.))
+        .bg(p.seg)
+        .child(div().flex().p(px(3.)).gap(px(2.)).children(folders));
+
+    let n = s.lib().filters.len();
+    let filters = ui::button("m-filters", p, Kind::Normal, Some(IconName::Settings2), "Фильтры", on(cx, |s: &mut H, _, _| s.lib_mut().sheet = Some(0)))
+        .flex_1()
+        .h(px(40.))
+        .justify_center()
+        .when(n > 0, |d| {
+            d.child(
+                div()
+                    .min_w(px(18.))
+                    .h(px(18.))
+                    .px(px(5.))
+                    .rounded_full()
+                    .bg(p.accent)
+                    .text_color(p.on_accent)
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::BOLD)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(n.to_string()),
+            )
+        });
+    let w = f32::from(window.viewport_size().width) - 32.;
+    let cols = ((w + 10.) / 180.).floor().clamp(2., 4.) as u16;
+    div()
+        .px(px(16.))
+        .py(px(14.))
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .min_h_full()
+        .child(search_box)
+        .child(strip)
+        .child(div().flex().gap(px(8.)).child(filters).child(div().flex_1().min_w_0().child(Select::new(&s.lib().sort))))
+        .child(grid(s, p, cols, true, cx))
+}
+
+/// Phone layout: the filters sheet or the open file, drawn over the page by the host.
+pub fn overlay<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Context<H>) -> Option<AnyElement> {
+    if !is_compact(s, window) {
+        return None;
+    }
+    let lib = s.lib();
+    if lib.open {
+        if let Some(m) = lib.items.iter().find(|m| Some(m.id) == lib.selected).cloned() {
+            return Some(file_page(s, p, &m, window, cx).into_any_element());
+        }
+        s.lib_mut().open = false;
+    }
+    let tab = s.lib().sheet?;
+    Some(sheet(s, p, tab, cx).into_any_element())
+}
+
+fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, cx: &mut Context<H>) -> Div {
+    let lib = s.lib();
+    let kind = KINDS[tab.min(2)];
+    let tabs = ["Персонажи", "Фэндомы", "Теги"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, t)| (SharedString::from(t), i == tab, on(cx, move |s: &mut H, _, _| s.lib_mut().sheet = Some(i))))
+        .collect();
+    let rows = lib.facets[tab.min(2)].iter().take(150).map(|t| {
+        let r = TagRef { kind, name: t.name.clone() };
+        let checked = lib.has(&r);
+        div()
+            .id(SharedString::from(format!("m-facet-{}-{}", kind.as_str(), t.name)))
+            .h(px(44.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .cursor_pointer()
+            .child(ui::check_box(p, checked).size(px(20.)).rounded(px(5.)))
+            .child(div().flex_1().min_w_0().truncate().text_size(px(15.)).when(checked, |d| d.font_weight(FontWeight::SEMIBOLD)).child(t.name.clone()))
+            .child(div().text_size(px(13.)).text_color(p.muted).child(fmt::num(t.files)))
+            .on_click(on(cx, move |s: &mut H, _, cx| toggle(s, r.clone(), cx)))
+    });
+    let rows: Vec<_> = rows.collect();
+    let found = format!("Показать {} {}", fmt::num(lib.total), fmt::plural(lib.total, ["файл", "файла", "файлов"]));
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .occlude()
+        .child(
+            div()
+                .id("m-scrim")
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .bg(hsla(0., 0., 0., 0.5))
+                .on_click(on(cx, |s: &mut H, _, _| s.lib_mut().sheet = None)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(relative(0.78))
+                .bg(p.surf)
+                .rounded_t(px(16.))
+                .flex()
+                .flex_col()
+                .child(div().flex().justify_center().pt(px(8.)).pb(px(2.)).child(div().w(px(36.)).h(px(4.)).rounded_full().bg(p.border)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .px(px(16.))
+                        .pt(px(6.))
+                        .pb(px(10.))
+                        .child(div().flex_1().min_w_0().text_size(px(17.)).font_weight(FontWeight::BOLD).child("Фильтры"))
+                        .child(
+                            div()
+                                .id("m-sheet-close")
+                                .flex_none()
+                                .size(px(40.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .child(ui::icon(IconName::Close, 18., p.text))
+                                .on_click(on(cx, |s: &mut H, _, _| s.lib_mut().sheet = None)),
+                        ),
+                )
+                .child(div().px(px(16.)).child(ui::segmented(p, "m-tab", tabs)))
+                .child(
+                    div()
+                        .id("m-sheet-list")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px(px(16.))
+                        .py(px(6.))
+                        .flex()
+                        .flex_col()
+                        .when(lib.facets[tab.min(2)].is_empty(), |d| d.child(ui::sub(p, "Пока нет").pt(px(12.))))
+                        .children(rows),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .px(px(16.))
+                        .pt(px(12.))
+                        .pb(px(20.))
+                        .border_t_1()
+                        .border_color(p.border)
+                        .child(
+                            ui::button("m-reset", p, Kind::Normal, None, "Сбросить", on(cx, |s: &mut H, _, cx| {
+                                s.lib_mut().filters.clear();
+                                search(s, false, cx);
+                            }))
+                            .flex_1()
+                            .h(px(40.))
+                            .justify_center(),
+                        )
+                        .child(
+                            ui::button("m-apply", p, Kind::Primary, None, found, on(cx, |s: &mut H, _, _| s.lib_mut().sheet = None))
+                                .flex_grow(2.)
+                                .flex_shrink(1.)
+                                .flex_basis(relative(0.))
+                                .h(px(40.))
+                                .justify_center(),
+                        ),
+                ),
+        )
+}
+
+fn file_page<H: Host>(s: &H, p: &Palette, m: &MediaRecord, window: &Window, cx: &mut Context<H>) -> Div {
+    let lib = s.lib();
+    let pos = lib.items.iter().position(|x| x.id == m.id).map(|i| i + 1).unwrap_or(0);
+    let vw = f32::from(window.viewport_size().width);
+    let vh = f32::from(window.viewport_size().height);
+    let img_h = (vw * 1.25).min(vh * 0.55);
+    let preview = s.preview(m, Thumb::Detail, cx);
+    let actions = s.actions(m);
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .occlude()
+        .bg(p.bg)
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .h(px(56.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .px(px(8.))
+                .bg(p.side)
+                .border_b_1()
+                .border_color(p.border)
+                .child(
+                    div()
+                        .id("m-back")
+                        .h(px(40.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .cursor_pointer()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(ui::icon(IconName::ChevronLeft, 20., p.text))
+                        .child("Назад")
+                        .on_click(on(cx, |s: &mut H, _, _| s.lib_mut().open = false)),
+                )
+                .child(div().flex_1())
+                .child(div().pr(px(8.)).text_size(px(13.)).text_color(p.muted).child(format!("{pos} из {}", fmt::num(lib.total)))),
+        )
+        .child(
+            div()
+                .id("m-file")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(img_h))
+                        .flex_none()
+                        .overflow_hidden()
+                        .bg(p.side)
+                        .when_some(preview, |d, x| d.child(img(x).w_full().h(px(img_h)).object_fit(ObjectFit::Contain))),
+                )
+                .child(div().px(px(16.)).py(px(14.)).flex().flex_col().gap(px(12.)).children(file_info(s, p, m, 15.))),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .px(px(16.))
+                .pt(px(12.))
+                .pb(px(20.))
+                .border_t_1()
+                .border_color(p.border)
+                .bg(p.bg)
+                .children(actions.into_iter().map(|a| ui::button(a.id, p, Kind::Normal, Some(a.icon), a.label, a.run).flex_1().h(px(40.)).justify_center())),
+        )
+}
+
+/// Name, where the file came from, and its tags (the detail panel and the phone file page).
+fn file_info<H: Host>(s: &H, p: &Palette, m: &MediaRecord, title_size: f32) -> Vec<Div> {
+    let name = m
+        .path
+        .as_deref()
+        .map(|x| x.rsplit(['/', '\\']).next().unwrap_or(x).to_string())
+        .unwrap_or_default();
+    let place = match (&m.community, m.platform) {
+        (Some(c), _) => format!("r/{c}"),
+        (None, likes_core::model::Platform::X) => format!("@{}", m.author),
+        (None, _) => m.platform.title().to_string(),
+    };
+    let mut meta = format!("{place} · {}", m.source.title());
+    if let Some(t) = m.downloaded_at {
+        meta += &format!(" · {}", fmt::short_date(t.with_timezone(&chrono::Local)));
+    }
+    if let Some(b) = m.size {
+        meta += &format!(", {}", fmt::bytes(b));
+    }
+    let group = |title: &str, kind: TagKind, limit: usize| {
+        let list: Vec<_> = m.tags.iter().filter(|t| t.kind == kind).take(limit).collect();
+        (!list.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
+                .child(div().flex().flex_wrap().gap(px(5.)).children(list.into_iter().map(|t| ui::tag_chip(p, t.kind, t.name.clone()))))
+        })
+    };
+    let mut out = vec![
+        div().text_size(px(title_size)).font_weight(FontWeight::SEMIBOLD).overflow_hidden().child(name),
+        div()
+            .text_size(px(12.))
+            .text_color(p.muted)
+            .child(meta)
+            .child(div().child(format!("Папка: {}", ui::folder_label(s.folders(), m.category.as_deref())))),
+    ];
+    out.extend(group("Персонажи", TagKind::Character, 12));
+    out.extend(group("Фэндом", TagKind::Fandom, 4));
+    out.extend(group("Теги", TagKind::General, 16));
+    out
 }
 
 fn facets<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
@@ -461,7 +823,7 @@ fn columns(window: &Window, reserved: f32) -> u16 {
     ((w + 10.) / 210.).floor().clamp(2., 8.) as u16
 }
 
-fn grid<H: Host>(s: &H, p: &Palette, cols: u16, cx: &mut Context<H>) -> Div {
+fn grid<H: Host>(s: &H, p: &Palette, cols: u16, compact: bool, cx: &mut Context<H>) -> Div {
     let lib = s.lib();
     let found = format!("{} {}", fmt::num(lib.total), fmt::plural(lib.total, ["файл", "файла", "файлов"]));
     div()
@@ -480,7 +842,7 @@ fn grid<H: Host>(s: &H, p: &Palette, cols: u16, cx: &mut Context<H>) -> Div {
                 .child(div().font_weight(FontWeight::BOLD).text_color(p.text).child(found)),
         )
         .when(lib.items.is_empty() && !lib.loading, |d| d.child(ui::sub(p, "Ничего не нашлось. Уберите часть фильтров.")))
-        .child(div().grid().grid_cols(cols).gap(px(10.)).children(lib.items.iter().enumerate().map(|(i, m)| card(s, p, i, m, cx))))
+        .child(div().grid().grid_cols(cols).gap(px(10.)).children(lib.items.iter().enumerate().map(|(i, m)| card(s, p, i, m, compact, cx))))
         .when((lib.items.len() as u64) < lib.total, |d| {
             d.child(div().flex().justify_center().child(ui::button(
                 "lib-more",
@@ -493,8 +855,8 @@ fn grid<H: Host>(s: &H, p: &Palette, cols: u16, cx: &mut Context<H>) -> Div {
         })
 }
 
-fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, cx: &mut Context<H>) -> Stateful<Div> {
-    let selected = s.lib().selected == Some(m.id);
+fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, cx: &mut Context<H>) -> Stateful<Div> {
+    let selected = !compact && s.lib().selected == Some(m.id);
     let id = m.id;
     let folder = ui::folder_label(s.folders(), m.category.as_deref());
     let preview = s.preview(m, Thumb::Grid, cx);
@@ -550,7 +912,10 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, cx: &mut Context
                 .children(chars.into_iter().map(|t| ui::tag_chip(p, t.kind, t.name.clone())))
                 .children(general.into_iter().map(|t| ui::tag_chip(p, t.kind, t.name.clone()))),
         )
-        .on_click(on(cx, move |s: &mut H, _, _| s.lib_mut().selected = Some(id)))
+        .on_click(on(cx, move |s: &mut H, _, _| {
+            s.lib_mut().selected = Some(id);
+            s.lib_mut().open = compact;
+        }))
 }
 
 fn detail<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
@@ -559,36 +924,8 @@ fn detail<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
     let Some(m) = lib.items.iter().find(|m| Some(m.id) == lib.selected).cloned() else {
         return panel.child(ui::sub(p, "Выберите файл, чтобы увидеть подробности"));
     };
-    let name = m
-        .path
-        .as_deref()
-        .map(|x| x.rsplit(['/', '\\']).next().unwrap_or(x).to_string())
-        .unwrap_or_default();
-    let place = match (&m.community, m.platform) {
-        (Some(c), _) => format!("r/{c}"),
-        (None, likes_core::model::Platform::X) => format!("@{}", m.author),
-        (None, _) => m.platform.title().to_string(),
-    };
-    let mut meta = format!("{place} · {}", m.source.title());
-    if let Some(t) = m.downloaded_at {
-        meta += &format!(" · {}", fmt::short_date(t.with_timezone(&chrono::Local)));
-    }
-    if let Some(b) = m.size {
-        meta += &format!(", {}", fmt::bytes(b));
-    }
-    let group = |title: &str, kind: TagKind, limit: usize| {
-        let list: Vec<_> = m.tags.iter().filter(|t| t.kind == kind).take(limit).collect();
-        (!list.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
-                .child(div().flex().flex_wrap().gap(px(5.)).children(list.into_iter().map(|t| ui::tag_chip(p, t.kind, t.name.clone()))))
-        })
-    };
     let preview = s.preview(&m, Thumb::Detail, cx);
-    let actions = s.actions(&m, p);
+    let actions = s.actions(&m);
     panel
         .child(
             div()
@@ -598,18 +935,8 @@ fn detail<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
                 .bg(p.thumbs[0])
                 .when_some(preview, |d, x| d.child(img(x).size_full().object_fit(ObjectFit::Contain))),
         )
-        .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(name))
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(p.muted)
-                .child(meta)
-                .child(div().child(format!("Папка: {}", ui::folder_label(s.folders(), m.category.as_deref())))),
-        )
-        .children(group("Персонажи", TagKind::Character, 12))
-        .children(group("Фэндом", TagKind::Fandom, 4))
-        .children(group("Теги", TagKind::General, 16))
-        .child(div().flex().flex_wrap().gap(px(8.)).pt(px(6.)).children(actions))
+        .children(file_info(s, p, &m, 14.))
+        .child(div().flex().flex_wrap().gap(px(8.)).pt(px(6.)).children(actions.into_iter().map(|a| ui::button(a.id, p, Kind::Normal, Some(a.icon), a.label, a.run))))
 }
 
 /// Link to the post a file came from.
