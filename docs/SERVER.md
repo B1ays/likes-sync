@@ -98,8 +98,8 @@ docker compose -f packaging/server/docker-compose.yml up -d
 
 ## Прокси
 
-Примеры: [nginx.conf](../packaging/server/nginx.conf) и [Caddyfile](../packaging/server/Caddyfile).
-Прокси должен:
+Примеры: `nginx.conf` и `Caddyfile` (в архиве сервера лежат рядом с программой,
+в репозитории — в `packaging/server`). Прокси должен:
 
 - передавать имя сервера (`Host`);
 - передавать `X-Forwarded-For` и `X-Forwarded-Proto`;
