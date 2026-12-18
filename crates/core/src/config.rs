@@ -13,6 +13,8 @@ pub struct Settings {
     pub sync_interval_minutes: u32,
     pub storage_root: PathBuf,
     pub max_parallel_downloads: u32,
+    /// Pause in milliseconds between the starts of two file downloads (0 = none).
+    pub download_delay_ms: u32,
     /// Max posts fetched per source on the very first sync (0 = everything).
     pub initial_limit: u32,
     pub sources: SourceToggles,
@@ -38,6 +40,7 @@ impl Default for Settings {
             sync_interval_minutes: 60,
             storage_root: paths::default_storage_root(),
             max_parallel_downloads: 4,
+            download_delay_ms: 0,
             initial_limit: 500,
             sources: SourceToggles::default(),
             reddit: PlatformSettings::default(),
@@ -229,6 +232,7 @@ impl Settings {
     /// Sanitize values coming from the UI.
     pub fn normalized(mut self) -> Self {
         self.max_parallel_downloads = self.max_parallel_downloads.clamp(1, 16);
+        self.download_delay_ms = self.download_delay_ms.min(60_000);
         let c = &mut self.classifier;
         c.tag_threshold = if c.tag_threshold.is_finite() { c.tag_threshold.clamp(0.2, 0.95) } else { 0.5 };
         let defaults = FolderNames::default();

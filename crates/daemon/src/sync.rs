@@ -166,6 +166,28 @@ async fn fetch_source(app: &App, settings: &Settings, provider: &dyn Provider, s
     Ok(new_posts)
 }
 
+#[cfg(test)]
+mod pacer_tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn pacer_spaces_out_starts() {
+        let p = Arc::new(Pacer::new(Duration::from_millis(500)));
+        let t0 = tokio::time::Instant::now();
+        let starts: Vec<Duration> = futures::future::join_all((0..3).map(|_| {
+            let p = p.clone();
+            async move {
+                p.wait().await;
+                t0.elapsed()
+            }
+        }))
+        .await;
+        let mut ms: Vec<u128> = starts.iter().map(|d| d.as_millis()).collect();
+        ms.sort();
+        assert_eq!(ms, vec![0, 500, 1000]);
+    }
+}
+
 /// Only a rejected session means the user has to sign in again; network,
 /// rate-limit and parse errors are logged but leave the account status alone.
 fn is_auth_error(e: &anyhow::Error) -> bool {
@@ -197,13 +219,14 @@ pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u6
         .timeout(Duration::from_secs(120))
         .build()?;
     let parallel = settings.max_parallel_downloads.max(1) as usize;
+    let pacer = Arc::new(Pacer::new(Duration::from_millis(settings.download_delay_ms as u64)));
 
     let results: Vec<Result<bool>> = futures::stream::iter(pending)
         .map(|m| {
-            let (app, http, settings) = (app.clone(), http.clone(), settings.clone());
+            let (app, http, settings, pacer) = (app.clone(), http.clone(), settings.clone(), pacer.clone());
             async move {
                 let id = m.id;
-                let r = process_media(&app, &http, &settings, m).await;
+                let r = process_media(&app, &http, &settings, &pacer, m).await;
                 if let Err(e) = &r {
                     let _ = app.db.lock().unwrap().mark_attempt_failed(id, &format!("{e:#}"));
                     tracing::warn!("media {id}: {e:#}");
@@ -222,11 +245,34 @@ pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u6
 }
 
 /// Returns true when a new file was stored.
-async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settings, m: PendingMedia) -> Result<bool> {
+/// Spaces out the starts of downloads, shared by all parallel workers.
+pub struct Pacer {
+    gap: Duration,
+    next: tokio::sync::Mutex<tokio::time::Instant>,
+}
+
+impl Pacer {
+    pub fn new(gap: Duration) -> Self {
+        Self { gap, next: tokio::sync::Mutex::new(tokio::time::Instant::now()) }
+    }
+
+    /// Waits for this download's turn.
+    pub async fn wait(&self) {
+        if self.gap.is_zero() {
+            return;
+        }
+        let mut next = self.next.lock().await;
+        tokio::time::sleep_until(*next).await;
+        *next = tokio::time::Instant::now() + self.gap;
+    }
+}
+
+async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settings, pacer: &Pacer, m: PendingMedia) -> Result<bool> {
     if m.kind == MediaKind::Video || (m.kind == MediaKind::Gif && m.url.contains(".mp4")) {
         app.db.lock().unwrap().mark_skipped(m.id, "video is not supported yet")?;
         return Ok(false);
     }
+    pacer.wait().await;
     let bytes = http.get(&m.url).send().await?.error_for_status()?.bytes().await?;
     let hash = blake3::hash(&bytes).to_hex().to_string();
     let existing = app.db.lock().unwrap().find_by_hash(&hash)?;
