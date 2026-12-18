@@ -199,10 +199,14 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .unwrap_or_else(|| format!("{}_{}_{}", m.platform.as_str(), m.author, m.post_id));
             let when = m.downloaded_at.map(fmt::ago).unwrap_or_default();
             let thumb_bg = p.thumbs[i % p.thumbs.len()];
-            let thumb = div().size(px(40.)).flex_none().rounded(px(6.)).bg(thumb_bg).overflow_hidden().when_some(
-                m.path.clone().filter(|_| m.status == MediaStatus::Done),
-                |d, path| d.child(img(std::path::PathBuf::from(path)).size_full().object_fit(ObjectFit::Cover)),
-            );
+            let preview = m.path.as_deref().filter(|_| m.status == MediaStatus::Done).and_then(|x| crate::thumbs::get(s, x, crate::thumbs::Size::Small, cx));
+            let thumb = div()
+                .size(px(40.))
+                .flex_none()
+                .rounded(px(6.))
+                .bg(thumb_bg)
+                .overflow_hidden()
+                .when_some(preview, |d, path| d.child(img(path).size_full().object_fit(ObjectFit::Cover)));
             let badge = if m.status == MediaStatus::Failed {
                 ui::tag("ошибка", p.danger, p.warn_bg)
             } else {

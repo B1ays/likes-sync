@@ -12,6 +12,7 @@ use likes_ipc::{Request, Response};
 use crate::fmt;
 use crate::palette::Palette;
 use crate::shell::Shell;
+use crate::thumbs;
 use crate::ui::{self, Kind};
 
 const KINDS: [TagKind; 3] = [TagKind::Character, TagKind::Fandom, TagKind::General];
@@ -279,7 +280,7 @@ pub fn render(s: &mut Shell, p: &Palette, window: &mut Window, cx: &mut Context<
         .items_start()
         .child(facets(s, p, cx))
         .child(grid(s, p, cx))
-        .child(detail(s, p));
+        .child(detail(s, p, cx));
 
     super::frame()
         .child(super::header(p, "Библиотека", "Поиск по персонажам, фэндомам и тегам", Vec::new()))
@@ -364,6 +365,7 @@ fn card(s: &Shell, p: &Palette, i: usize, m: &MediaRecord, cx: &mut Context<Shel
     let selected = s.lib.selected == Some(m.id);
     let id = m.id;
     let folder = ui::folder_label(&s.settings, m.category.as_deref());
+    let preview = m.path.as_deref().and_then(|x| thumbs::get(s, x, thumbs::Size::Grid, cx));
     let chars: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::Character).take(2).collect();
     let general: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::General).take(if chars.is_empty() { 3 } else { 2 }).collect();
     div()
@@ -386,7 +388,7 @@ fn card(s: &Shell, p: &Palette, i: usize, m: &MediaRecord, cx: &mut Context<Shel
                 .rounded(px(6.))
                 .overflow_hidden()
                 .bg(p.thumbs[i % p.thumbs.len()])
-                .when_some(m.path.clone(), |d, path| d.child(img(std::path::PathBuf::from(path)).size_full().object_fit(ObjectFit::Cover)))
+                .when_some(preview, |d, path| d.child(img(path).size_full().object_fit(ObjectFit::Cover)))
                 .child(
                     div()
                         .absolute()
@@ -416,7 +418,7 @@ fn card(s: &Shell, p: &Palette, i: usize, m: &MediaRecord, cx: &mut Context<Shel
         .on_click(Shell::on(cx, move |s, _, _| s.lib.selected = Some(id)))
 }
 
-fn detail(s: &Shell, p: &Palette) -> Div {
+fn detail(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     let panel = ui::card(p).w(px(270.)).flex_none().p(px(14.)).flex().flex_col().gap(px(10.));
     let Some(m) = s.lib.items.iter().find(|m| Some(m.id) == s.lib.selected).cloned() else {
         return panel.child(ui::sub(p, "Выберите файл, чтобы увидеть подробности"));
@@ -451,6 +453,7 @@ fn detail(s: &Shell, p: &Palette) -> Div {
         })
     };
     let path = m.path.clone().unwrap_or_default();
+    let preview = (!path.is_empty()).then(|| thumbs::get(s, &path, thumbs::Size::Detail, cx)).flatten();
     let (p1, p2) = (path.clone(), path.clone());
     let post = m.permalink.clone().map(|l| if l.starts_with('/') { format!("https://www.reddit.com{l}") } else { l });
     panel
@@ -460,7 +463,7 @@ fn detail(s: &Shell, p: &Palette) -> Div {
                 .rounded(px(6.))
                 .overflow_hidden()
                 .bg(p.thumbs[0])
-                .when(!path.is_empty(), |d| d.child(img(std::path::PathBuf::from(path.clone())).size_full().object_fit(ObjectFit::Contain))),
+                .when_some(preview, |d, x| d.child(img(x).size_full().object_fit(ObjectFit::Contain))),
         )
         .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(name))
         .child(

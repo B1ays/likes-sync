@@ -51,6 +51,7 @@ pub struct Shell {
     pub(crate) pending_library_pick: Option<TagRef>,
     pub top_characters: Vec<TagCount>,
     pub top_tags: Vec<TagCount>,
+    pub thumbs: crate::thumbs::Thumbs,
     _subs: Vec<Subscription>,
 }
 
@@ -94,6 +95,7 @@ impl Shell {
             pending_library_pick: None,
             top_characters: Vec::new(),
             top_tags: Vec::new(),
+            thumbs: Default::default(),
             _subs: subs,
         }
     }

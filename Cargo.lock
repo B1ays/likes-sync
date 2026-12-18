@@ -4897,6 +4897,7 @@ dependencies = [
  "chrono",
  "futures",
  "gpui-kit",
+ "image",
  "likes-core",
  "likes-ipc",
  "open",

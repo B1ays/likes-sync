@@ -5,6 +5,7 @@ mod fmt;
 mod pages;
 mod palette;
 mod shell;
+mod thumbs;
 mod ui;
 
 use gpui_kit::*;
