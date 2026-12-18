@@ -52,7 +52,7 @@ pub struct Shell {
     pub top_characters: Vec<TagCount>,
     pub top_tags: Vec<TagCount>,
     pub thumbs: crate::thumbs::Thumbs,
-    main_scroll: ScrollHandle,
+    pub(crate) main_scroll: ScrollHandle,
     /// Page shown in the last frame: a new page starts at the top.
     shown_page: Option<Page>,
     _subs: Vec<Subscription>,

@@ -39,6 +39,10 @@ pub trait Host: Sized + 'static {
     /// Width taken by everything beside the grid: sidebar, padding, panels.
     fn reserved_width(&self) -> f32;
     /// Whether a narrow window gets the phone layout (only the browser has one).
+    /// The page's scroll area; with it the details panel stays in view while scrolling.
+    fn scroll(&self) -> Option<ScrollHandle> {
+        None
+    }
     fn compact_ok(&self) -> bool {
         false
     }
@@ -54,6 +58,8 @@ pub struct Action {
 
 /// Below this width (in CSS px) the browser shows the phone layout.
 const COMPACT_BELOW: f32 = 700.;
+/// Space between the top of the window and the details panel kept in view.
+const STICKY_GAP: f32 = 16.;
 
 pub fn is_compact<H: Host>(s: &H, window: &Window) -> bool {
     s.compact_ok() && f32::from(window.viewport_size().width) < COMPACT_BELOW
@@ -91,6 +97,9 @@ pub struct Library {
     /// Bumped by every new search; answers to older ones are dropped, so a
     /// slow reply for one tag cannot overwrite the results for two.
     generation: u64,
+    /// Measured on the last frame, for keeping the details panel in view:
+    /// top of the results row in the scrolled content, its height, the panel's height.
+    sticky: std::rc::Rc<std::cell::Cell<[f32; 3]>>,
     input: Entity<InputState>,
     sort: Entity<SelectState<SearchableVec<SharedString>>>,
     _subs: Vec<Subscription>,
@@ -137,6 +146,7 @@ impl Library {
             pick: None,
             loading: false,
             generation: 0,
+            sticky: Default::default(),
             input,
             sort,
             _subs: subs,
@@ -437,13 +447,60 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         .child(div().w(px(340.)).flex_none().child(ui::segmented(p, "lib-folder", folder_items)))
         .child(div().w(px(160.)).flex_none().child(Select::new(&s.lib().sort)));
 
+    // GPUI has no position: sticky, so the details panel is shifted down by
+    // as much as the results row has scrolled out of view, within the row.
+    let sticky = s.lib().sticky.clone();
+    let scroll = s.scroll();
+    let shift = scroll.as_ref().map_or(0., |h| {
+        let [top, row_h, panel_h] = sticky.get();
+        let scrolled = -f32::from(h.offset().y);
+        (scrolled + STICKY_GAP - top).clamp(0., (row_h - panel_h).max(0.))
+    });
+    let measure_row = {
+        let sticky = sticky.clone();
+        canvas(
+            move |b, window, _| {
+                let Some(h) = scroll else { return };
+                let top = f32::from(b.origin.y) - f32::from(h.bounds().origin.y) - f32::from(h.offset().y);
+                let [old_top, old_h, panel_h] = sticky.get();
+                let row_h = f32::from(b.size.height);
+                if (old_top - top).abs() > 0.5 || (old_h - row_h).abs() > 0.5 {
+                    sticky.set([top, row_h, panel_h]);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    };
     let body = div()
+        .relative()
         .flex()
         .gap(px(14.))
         .items_start()
+        .child(measure_row)
         .child(facets(s, p, cx))
         .child(grid(s, p, columns(window, s.reserved_width()), false, cx))
-        .child(detail(s, p, cx));
+        .child(detail(s, p, cx).relative().top(px(shift)).child(
+            canvas(
+                move |b, window, _| {
+                    let [top, row_h, old] = sticky.get();
+                    let panel_h = f32::from(b.size.height);
+                    if (old - panel_h).abs() > 0.5 {
+                        sticky.set([top, row_h, panel_h]);
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        ));
 
     crate::page::frame()
         .child(crate::page::header(p, "Библиотека", "Поиск по персонажам, фэндомам и тегам", Vec::new()))

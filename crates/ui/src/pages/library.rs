@@ -58,6 +58,9 @@ impl Host for Shell {
         out
     }
 
+    fn scroll(&self) -> Option<ScrollHandle> {
+        Some(self.main_scroll.clone())
+    }
     fn reserved_width(&self) -> f32 {
         // the sidebar
         220.

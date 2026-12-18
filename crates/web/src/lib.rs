@@ -101,6 +101,9 @@ impl Host for Web {
         out
     }
 
+    fn scroll(&self) -> Option<ScrollHandle> {
+        Some(self.scroll.clone())
+    }
     fn reserved_width(&self) -> f32 {
         0.
     }
