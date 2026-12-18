@@ -1,0 +1,13 @@
+[package]
+name = "likes-ipc"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+likes-core.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+async-trait.workspace = true
