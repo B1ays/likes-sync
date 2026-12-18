@@ -218,11 +218,10 @@ pub fn extract_media(d: &Value) -> Vec<MediaRef> {
         let kind = if url.to_ascii_lowercase().contains(".gif") { MediaKind::Gif } else { MediaKind::Image };
         return vec![MediaRef { url: url.to_string(), kind }];
     }
-    if hint == Some("image") {
-        if let Some(src) = d.pointer("/preview/images/0/source/url").and_then(Value::as_str) {
+    if hint == Some("image")
+        && let Some(src) = d.pointer("/preview/images/0/source/url").and_then(Value::as_str) {
             return vec![MediaRef { url: src.to_string(), kind: MediaKind::Image }];
         }
-    }
     Vec::new()
 }
 

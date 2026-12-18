@@ -49,7 +49,7 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
     let (tag, line, frac) = match &st {
         None => ("Нет связи", "Подключаемся к фоновой службе…".to_string(), None),
         Some(st) => match st.phase {
-            SyncPhase::Idle => ("Ожидание", "Новые файлы загружены".to_string(), None),
+            SyncPhase::Idle => ("Ожидание", "Всё загружено".to_string(), None),
             SyncPhase::Fetching => (
                 "Получение постов",
                 match st.current_source {

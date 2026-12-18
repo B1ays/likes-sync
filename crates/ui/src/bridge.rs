@@ -15,7 +15,7 @@ use likes_ipc::{Event, Request, Response};
 pub enum Msg {
     Connected,
     Disconnected,
-    Event(Event),
+    Event(Box<Event>),
 }
 
 pub fn call(req: Request) -> Result<Response> {
@@ -23,14 +23,6 @@ pub fn call(req: Request) -> Result<Response> {
     match client.call(&req)? {
         Response::Error { message } => bail!(message),
         r => Ok(r),
-    }
-}
-
-/// Runs `req` and expects `Response::Ok`.
-pub fn call_ok(req: Request) -> Result<()> {
-    match call(req)? {
-        Response::Ok => Ok(()),
-        other => bail!("unexpected response: {other:?}"),
     }
 }
 
@@ -42,16 +34,23 @@ fn daemon_running() -> bool {
 fn start_daemon() -> Result<()> {
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
     let exe = std::env::current_exe()?.with_file_name("likes-syncd.exe");
     if !exe.exists() {
         bail!("{} not found", exe.display());
     }
-    Command::new(exe)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
-        .spawn()?;
+    let spawn = |flags: u32| {
+        Command::new(&exe)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(flags)
+            .spawn()
+    };
+    // Leave the UI's job object if there is one, so closing the UI keeps the daemon alive;
+    // a job that forbids breakaway makes that call fail, then start it normally.
+    spawn(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB)
+        .or_else(|_| spawn(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP))?;
     Ok(())
 }
 
@@ -74,7 +73,7 @@ pub fn spawn_event_thread(tx: UnboundedSender<Msg>) {
                     }
                     for ev in stream {
                         let Ok(ev) = ev else { break };
-                        if tx.unbounded_send(Msg::Event(ev)).is_err() {
+                        if tx.unbounded_send(Msg::Event(Box::new(ev))).is_err() {
                             return;
                         }
                     }

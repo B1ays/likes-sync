@@ -1,8 +1,178 @@
+use chrono::{Duration, Local, NaiveDate};
+use gpui_kit::component::IconName;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use likes_core::model::Source;
+use likes_ipc::Request;
 
+use crate::fmt;
 use crate::palette::Palette;
 use crate::shell::Shell;
+use crate::ui::{self, Kind};
 
-pub fn render(_s: &mut Shell, p: &Palette, _cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    super::frame().child(super::header(p, "Хранилище", "", vec![]))
+pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let st = s.stats.clone().unwrap_or_default();
+    let root = if st.storage_root.is_empty() { s.settings.storage_root.to_string_lossy().into_owned() } else { st.storage_root.clone() };
+    let actions = vec![
+        ui::button("reclassify", p, Kind::Normal, Some(IconName::RefreshCw), "Пересортировать", Shell::on(cx, |s, _, cx| s.send(Request::Reclassify, cx)))
+            .into_any_element(),
+        ui::button("open-folder-2", p, Kind::Normal, Some(IconName::FolderOpen), "Открыть папку", Shell::on(cx, |s, _, _| s.open_storage()))
+            .into_any_element(),
+    ];
+    let note = |t: String| div().text_size(px(12.)).text_color(p.muted).child(t);
+    let cats = st.by_category.len() as u64;
+
+    super::frame()
+        .child(super::header(p, "Хранилище", root, actions))
+        .child(
+            div()
+                .flex()
+                .gap(px(14.))
+                .child(ui::kpi(p, "Файлов", fmt::num(st.total_files), note(format!("в {} {}", cats, fmt::plural(cats, ["категории", "категориях", "категориях"])))))
+                .child(ui::kpi(p, "Объём", fmt::bytes(st.total_bytes), note("за всё время".into())))
+                .child(ui::kpi(p, "В очереди", fmt::num(st.pending), note("ждут загрузки".into())))
+                .child(ui::kpi(
+                    p,
+                    "Не загрузились",
+                    fmt::num(st.failed),
+                    if st.failed > 0 {
+                        ui::link("retry-2", p, "Повторить", Shell::on(cx, |s, _, cx| s.send(Request::RetryFailed, cx)))
+                            .text_size(px(12.))
+                            .into_any_element()
+                    } else {
+                        note("всё загружено".into()).into_any_element()
+                    },
+                )),
+        )
+        .child(chart(&st.by_day, p))
+        .child(
+            div()
+                .flex()
+                .gap(px(14.))
+                .items_start()
+                .child(categories(&st.by_category, p).flex_grow(1.2).flex_shrink(1.).flex_basis(relative(0.)).min_w_0())
+                .child(sources(&st.by_source, p).flex_1().min_w_0()),
+        )
+}
+
+fn chart(by_day: &[likes_core::model::CountBytes], p: &Palette) -> Div {
+    let today = Local::now().date_naive();
+    let days: Vec<NaiveDate> = (0..30).rev().map(|i| today - Duration::days(i)).collect();
+    let counts: Vec<u64> = days
+        .iter()
+        .map(|d| {
+            let key = d.format("%Y-%m-%d").to_string();
+            by_day.iter().find(|x| x.key == key).map(|x| x.files).unwrap_or(0)
+        })
+        .collect();
+    let total: u64 = counts.iter().sum();
+    let max = counts.iter().copied().max().unwrap_or(0).max(1) as f32;
+    let label = |d: NaiveDate| fmt::short_date(d.and_hms_opt(12, 0, 0).unwrap().and_local_timezone(Local).unwrap());
+    ui::card(p)
+        .px(px(18.))
+        .py(px(16.))
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .items_end()
+                .child(ui::h2("Загрузки за 30 дней"))
+                .child(div().text_size(px(12.)).text_color(p.muted).child(format!("файлов в день · всего {}", fmt::num(total)))),
+        )
+        .child(
+            div()
+                .h(px(110.))
+                .flex()
+                .items_end()
+                .gap(px(5.))
+                .border_b_1()
+                .border_color(p.border)
+                .children(counts.iter().map(|&c| {
+                    let (h, color) = if c == 0 { (px(2.), p.switch_off) } else { (px(4. + 100. * c as f32 / max), p.accent) };
+                    div().flex_1().h(h).bg(color).rounded_t(px(3.))
+                })),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .text_size(px(11.))
+                .text_color(p.muted)
+                .child(label(days[0]))
+                .child(label(days[14]))
+                .child(label(days[29])),
+        )
+}
+
+fn table_head(p: &Palette, first: &str, bar: bool) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .py(px(4.))
+        .text_size(px(12.))
+        .text_color(p.muted)
+        .font_weight(FontWeight::MEDIUM)
+        .child(div().flex_1().min_w_0().child(first.to_string()))
+        .when(bar, |d| d.child(div().w(relative(0.4))))
+        .child(div().w(px(64.)).flex().justify_end().child("Файлов"))
+        .child(div().w(px(72.)).flex().justify_end().child("Объём"))
+}
+
+fn table_row(p: &Palette, name: String, share: Option<f32>, files: u64, bytes: u64) -> Div {
+    ui::row_divider(p)
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .py(px(6.))
+        .text_size(px(13.))
+        .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name))
+        .when_some(share, |d, f| {
+            d.child(
+                div()
+                    .w(relative(0.4))
+                    .h(px(6.))
+                    .rounded_full()
+                    .bg(p.track)
+                    .child(div().h_full().w(relative(f.clamp(0.02, 1.))).rounded_full().bg(p.accent)),
+            )
+        })
+        .child(div().w(px(64.)).flex().justify_end().child(fmt::num(files)))
+        .child(div().w(px(72.)).flex().justify_end().text_color(p.muted).child(fmt::bytes(bytes)))
+}
+
+fn categories(rows: &[likes_core::model::CountBytes], p: &Palette) -> Div {
+    let max = rows.iter().map(|r| r.files).max().unwrap_or(1).max(1) as f32;
+    ui::card(p)
+        .px(px(18.))
+        .py(px(14.))
+        .flex()
+        .flex_col()
+        .child(ui::h2("По категориям").mb(px(6.)))
+        .child(table_head(p, "Категория", true))
+        .when(rows.is_empty(), |d| d.child(ui::sub(p, "Пока пусто").py(px(6.))))
+        .children(rows.iter().map(|r| table_row(p, r.key.clone(), Some(r.files as f32 / max), r.files, r.bytes)))
+}
+
+fn sources(rows: &[likes_core::model::CountBytes], p: &Palette) -> Div {
+    ui::card(p)
+        .px(px(18.))
+        .py(px(14.))
+        .flex()
+        .flex_col()
+        .child(ui::h2("По источникам").mb(px(6.)))
+        .child(table_head(p, "Источник", false))
+        .children(Source::ALL.iter().map(|src| {
+            let r = rows.iter().find(|r| r.key == src.as_str());
+            table_row(
+                p,
+                format!("{} · {}", src.platform().title(), src.title()),
+                None,
+                r.map(|r| r.files).unwrap_or(0),
+                r.map(|r| r.bytes).unwrap_or(0),
+            )
+        }))
 }

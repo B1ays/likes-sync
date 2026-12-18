@@ -280,11 +280,10 @@ pub fn parse_timeline(v: &Value) -> Result<Page> {
         for e in entries {
             let id = e.get("entryId").and_then(Value::as_str).unwrap_or("");
             if id.starts_with("tweet-") {
-                if let Some(t) = e.pointer("/content/itemContent/tweet_results/result") {
-                    if let Some(post) = parse_tweet(t) {
+                if let Some(t) = e.pointer("/content/itemContent/tweet_results/result")
+                    && let Some(post) = parse_tweet(t) {
                         page.posts.push(post);
                     }
-                }
             } else if id.starts_with("cursor-bottom-") {
                 page.next = e
                     .pointer("/content/value")

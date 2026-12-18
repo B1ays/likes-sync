@@ -82,11 +82,10 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
     }
     *app.settings.lock().unwrap() = new.clone();
 
-    if new.autostart != old.autostart {
-        if let Err(e) = autostart::set(new.autostart) {
+    if new.autostart != old.autostart
+        && let Err(e) = autostart::set(new.autostart) {
             app.log(LogLevel::Error, format!("Autostart: {e:#}"));
         }
-    }
     if new.sync_interval_minutes != old.sync_interval_minutes {
         app.update_status(|s| s.next_sync = None);
         app.wake.notify_one();

@@ -222,9 +222,10 @@ mod tests {
     fn roundtrip() {
         let dir = std::env::temp_dir().join(format!("likes-sync-test-{}", std::process::id()));
         let path = dir.join("settings.toml");
-        let mut s = Settings::default();
-        s.sync_interval_minutes = 15;
+        let mut s = Settings { sync_interval_minutes: 15, ..Default::default() };
         s.x.mode = AuthMode::OAuth;
+        s.reddit.download_nsfw = true;
+        s.theme = ThemeChoice::Dark;
         s.save_to(&path).unwrap();
         assert_eq!(Settings::load_from(&path).unwrap(), s);
         std::fs::remove_dir_all(dir).ok();

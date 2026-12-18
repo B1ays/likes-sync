@@ -91,11 +91,10 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
     if let Some(id) = run_id {
         let db = app.db.lock().unwrap();
         let _ = db.finish_run(id, c.new_posts, c.new_files, c.errors, None);
-        if let Ok(runs) = db.recent_runs(1) {
-            if let Some(r) = runs.into_iter().next() {
+        if let Ok(runs) = db.recent_runs(1)
+            && let Some(r) = runs.into_iter().next() {
                 app.emit(Event::SyncFinished(r));
             }
-        }
     }
     app.update_status(|s| {
         s.phase = SyncPhase::Idle;

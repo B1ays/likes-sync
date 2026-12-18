@@ -40,7 +40,6 @@ pub struct Shell {
     pub recent: Vec<MediaRecord>,
     pub journal: VecDeque<LogLine>,
     pub settings: Settings,
-    pub error: Option<String>,
     stats_refresh_queued: bool,
     pub(crate) settings_page: Option<Entity<crate::pages::settings::SettingsPage>>,
     pub(crate) service_inputs: crate::pages::service::ServiceInputs,
@@ -78,7 +77,6 @@ impl Shell {
             recent: Vec::new(),
             journal: VecDeque::new(),
             settings,
-            error: None,
             stats_refresh_queued: false,
             settings_page: None,
             service_inputs,
@@ -127,7 +125,7 @@ impl Shell {
             Msg::Disconnected => {
                 self.connected = false;
             }
-            Msg::Event(ev) => self.on_event(ev, cx),
+            Msg::Event(ev) => self.on_event(*ev, cx),
         }
         cx.notify();
     }
@@ -468,6 +466,7 @@ pub fn apply_theme(choice: ThemeChoice, window: &mut Window, cx: &mut App) {
         t.primary_foreground = p.on_accent;
         t.ring = p.accent;
         t.switch = p.switch_off;
+        t.switch_thumb = p.on_accent;
         t.slider_bar = p.accent;
         t.slider_thumb = p.surf;
         t.popover = p.surf;
