@@ -453,7 +453,9 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     let scroll = s.scroll();
     let shift = scroll.as_ref().map_or(0., |h| {
         let [top, row_h, panel_h] = sticky.get();
-        let scrolled = -f32::from(h.offset().y);
+        // a wheel turn past the end is clamped only when the frame is laid out,
+        // after render; clamp here too, or the panel overshoots for one frame
+        let scrolled = (-f32::from(h.offset().y)).clamp(0., f32::from(h.max_offset().y).max(0.));
         (scrolled + STICKY_GAP - top).clamp(0., (row_h - panel_h).max(0.))
     });
     let measure_row = {
