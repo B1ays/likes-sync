@@ -12,8 +12,21 @@ use tokio::io::AsyncBufReadExt;
 
 use crate::app::App;
 
-/// Starts an interactive login in the background.
-pub fn start_login(app: &Arc<App>, platform: Platform) -> Result<()> {
+/// Starts an interactive login in the background. `link` is a Reddit one-time
+/// sign-in link; it is a credential, so it is never logged.
+pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>) -> Result<()> {
+    let link = match link {
+        None => None,
+        Some(l) => {
+            if platform != Platform::Reddit {
+                bail!("вход по ссылке есть только у Reddit");
+            }
+            if app.settings().platform(platform).mode != AuthMode::Cookie {
+                bail!("вход по ссылке работает в режиме «Вход через сайт»");
+            }
+            Some(likes_core::links::reddit_magic_link(&l).context("это не ссылка для входа в Reddit")?)
+        }
+    };
     {
         let mut running = app.login_running.lock().unwrap();
         if running.is_some() {
@@ -25,7 +38,7 @@ pub fn start_login(app: &Arc<App>, platform: Platform) -> Result<()> {
     tokio::spawn(async move {
         let mode = app.settings().platform(platform).mode;
         let result = match mode {
-            AuthMode::Cookie => cookie_login(platform).await,
+            AuthMode::Cookie => cookie_login(platform, link).await,
             AuthMode::OAuth => oauth_login(&app, platform).await,
         };
         *app.login_running.lock().unwrap() = None;
@@ -68,14 +81,22 @@ fn helper_exe() -> Result<std::path::PathBuf> {
 
 /// Runs the WebView2 login helper and reads the captured cookies from its stdout.
 /// Ok(None) = the user closed the window.
-async fn cookie_login(platform: Platform) -> Result<Option<Credential>> {
-    let mut child = tokio::process::Command::new(helper_exe()?)
-        .arg(platform.as_str())
-        .stdout(Stdio::piped())
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .context("start login window")?;
+async fn cookie_login(platform: Platform, link: Option<String>) -> Result<Option<Credential>> {
+    let mut cmd = tokio::process::Command::new(helper_exe()?);
+    cmd.arg(platform.as_str()).stdout(Stdio::piped()).kill_on_drop(true);
+    // the link goes through stdin, not the command line, which other processes can read
+    if link.is_some() {
+        cmd.arg("--link-stdin").stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+    let mut child = cmd.spawn().context("start login window")?;
+    if let Some(link) = link {
+        use tokio::io::AsyncWriteExt;
+        let mut stdin = child.stdin.take().context("login window stdin")?;
+        stdin.write_all(format!("{link}\n").as_bytes()).await?;
+        drop(stdin);
+    }
     let stdout = child.stdout.take().unwrap();
     let mut lines = tokio::io::BufReader::new(stdout).lines();
     let line = tokio::time::timeout(Duration::from_secs(30 * 60), lines.next_line())

@@ -13,7 +13,12 @@ pub enum Request {
     Accounts,
     /// Start interactive login: the daemon opens a browser window (cookie mode)
     /// or the system browser (OAuth mode).
-    StartLogin { platform: Platform },
+    /// `link`: a Reddit one-time sign-in link to open instead of the login page.
+    StartLogin {
+        platform: Platform,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<String>,
+    },
     Logout { platform: Platform },
     Stats,
     RecentMedia { limit: usize },

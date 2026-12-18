@@ -23,8 +23,8 @@ fn main() -> anyhow::Result<()> {
         "sync" => Request::SyncNow,
         "reclassify" => Request::Reclassify,
         "retry" => Request::RetryFailed,
-        "login-reddit" => Request::StartLogin { platform: Platform::Reddit },
-        "login-x" => Request::StartLogin { platform: Platform::X },
+        "login-reddit" => Request::StartLogin { platform: Platform::Reddit, link: None },
+        "login-x" => Request::StartLogin { platform: Platform::X, link: None },
         "shutdown" => Request::Shutdown,
         other => anyhow::bail!("unknown command {other}"),
     };

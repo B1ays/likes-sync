@@ -1,6 +1,8 @@
 //! Login helper: shows the platform's login page in a WebView2 window, waits until
 //! the session cookies appear, prints them as one JSON line to stdout and exits.
-//! Started by the daemon: `likes-login.exe <reddit|x>`. Exit code 2 = window closed.
+//! Started by the daemon: `likes-login.exe <reddit|x> [--link-stdin]`. Exit code 2 = window closed.
+//! With `--link-stdin` the first stdin line is a Reddit one-time sign-in link that is
+//! opened instead of the login page.
 
 #![windows_subsystem = "windows"]
 
@@ -40,6 +42,16 @@ fn main() -> anyhow::Result<()> {
     let arg = std::env::args().nth(1).unwrap_or_default();
     let platform = Platform::parse(&arg).ok_or_else(|| anyhow::anyhow!("usage: likes-login <reddit|x>"))?;
     let t = target(platform);
+    let start_url = if std::env::args().nth(2).as_deref() == Some("--link-stdin") {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        match platform {
+            Platform::Reddit => likes_core::links::reddit_magic_link(&line).ok_or_else(|| anyhow::anyhow!("not a Reddit sign-in link"))?,
+            Platform::X => anyhow::bail!("sign-in links are Reddit only"),
+        }
+    } else {
+        t.login_url.to_string()
+    };
 
     let profile = likes_core::paths::data_dir()?.join("webview").join(platform.as_str());
     std::fs::create_dir_all(&profile)?;
@@ -50,7 +62,7 @@ fn main() -> anyhow::Result<()> {
         .with_title(format!("Likes Sync — sign in to {}", platform.title()))
         .with_inner_size(LogicalSize::new(520.0, 760.0))
         .build(&event_loop)?;
-    let webview = WebViewBuilder::new_with_web_context(&mut ctx).with_url(t.login_url).build(&window)?;
+    let webview = WebViewBuilder::new_with_web_context(&mut ctx).with_url(&start_url).build(&window)?;
 
     let started = Instant::now();
     event_loop.run(move |event, _, control_flow| {

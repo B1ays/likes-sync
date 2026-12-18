@@ -43,6 +43,8 @@ pub struct Shell {
     stats_refresh_queued: bool,
     pub(crate) settings_page: Option<Entity<crate::pages::settings::SettingsPage>>,
     pub(crate) service_inputs: crate::pages::service::ServiceInputs,
+    /// Enter pressed in the sign-in link field; handled in render, which has the window.
+    pub(crate) pending_link_login: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -80,6 +82,7 @@ impl Shell {
             stats_refresh_queued: false,
             settings_page: None,
             service_inputs,
+            pending_link_login: false,
             _subs: subs,
         }
     }
@@ -411,6 +414,9 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.pending_link_login) {
+            crate::pages::service::login_with_link(self, window, cx);
+        }
         let p = Self::palette(cx);
         let page: AnyElement = match self.page {
             Page::Overview => crate::pages::overview::render(self, &p, cx).into_any_element(),

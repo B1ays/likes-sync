@@ -19,6 +19,9 @@ const REDIRECT_URI: &str = "http://127.0.0.1:65010/callback";
 /// Client ID inputs, one per platform; saved on Enter or when focus leaves.
 pub struct ServiceInputs {
     client_id: Vec<(Platform, Entity<InputState>)>,
+    /// Reddit one-time sign-in link from an email.
+    magic_link: Entity<InputState>,
+    link_error: Option<&'static str>,
     _subs: Vec<Subscription>,
 }
 
@@ -41,7 +44,19 @@ impl ServiceInputs {
             }));
             client_id.push((pl, input));
         }
-        Self { client_id, _subs: subs }
+        let magic_link = cx.new(|cx| InputState::new(window, cx).placeholder("https://www.reddit.com/magic_link/…"));
+        subs.push(cx.subscribe(&magic_link, |shell: &mut Shell, _, ev: &InputEvent, cx| match ev {
+            InputEvent::PressEnter { .. } => {
+                shell.pending_link_login = true;
+                cx.notify();
+            }
+            InputEvent::Change => {
+                shell.service_inputs.link_error = None;
+                cx.notify();
+            }
+            _ => {}
+        }));
+        Self { client_id, magic_link, link_error: None, _subs: subs }
     }
 
     pub fn sync(&mut self, _st: &Settings, _cx: &mut Context<Shell>) {}
@@ -49,6 +64,21 @@ impl ServiceInputs {
     fn input(&self, pl: Platform) -> Entity<InputState> {
         self.client_id.iter().find(|(p, _)| *p == pl).map(|(_, i)| i.clone()).expect("input for every platform")
     }
+}
+
+/// Sends the pasted Reddit sign-in link to the daemon, which opens it in the login window.
+pub fn login_with_link(s: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
+    let input = s.service_inputs.magic_link.clone();
+    let raw = input.read(cx).value().to_string();
+    match likes_core::links::reddit_magic_link(&raw) {
+        Some(link) => {
+            s.service_inputs.link_error = None;
+            input.update(cx, |i, cx| i.set_value("", window, cx));
+            s.send(Request::StartLogin { platform: Platform::Reddit, link: Some(link) }, cx);
+        }
+        None => s.service_inputs.link_error = Some("Нужна ссылка из письма Reddit вида https://www.reddit.com/magic_link/…"),
+    }
+    cx.notify();
 }
 
 fn feeds_phrase(pl: Platform) -> &'static str {
@@ -95,7 +125,7 @@ fn switch_row(id: SharedString, checked: bool, title: String, note: String, p: &
 pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let conn = connection(s, pl);
     let ps = s.settings.platform(pl).clone();
-    let login = move |cx: &mut Context<Shell>| Shell::on(cx, move |s, _, cx| s.send(Request::StartLogin { platform: pl }, cx));
+    let login = move |cx: &mut Context<Shell>| Shell::on(cx, move |s, _, cx| s.send(Request::StartLogin { platform: pl, link: None }, cx));
 
     let actions: Vec<AnyElement> = match conn {
         Conn::Disconnected => vec![ui::button("login", p, Kind::Primary, None, "Войти", login(cx)).into_any_element()],
@@ -164,6 +194,28 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
             )),
         )
         .child(div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(mode_note(pl, ps.mode)));
+    if pl == Platform::Reddit && ps.mode == AuthMode::Cookie {
+        let input = s.service_inputs.magic_link.clone();
+        let err = s.service_inputs.link_error;
+        conn_card = conn_card.child(
+            ui::row_divider(p)
+                .pt(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(ui::lbl(p, "Вход по ссылке из письма"))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(div().flex_1().min_w_0().child(Input::new(&input)))
+                        .child(ui::button("link-login", p, Kind::Normal, None, "Войти по ссылке", Shell::on(cx, login_with_link))),
+                )
+                .child(div().text_size(px(12.)).text_color(if err.is_some() { p.danger } else { p.muted }).child(
+                    err.unwrap_or("Если Reddit прислал на почту ссылку для входа, вставьте её сюда. Ссылка одноразовая."),
+                )),
+        );
+    }
     if ps.mode == AuthMode::OAuth {
         let input = s.service_inputs.input(pl);
         conn_card = conn_card

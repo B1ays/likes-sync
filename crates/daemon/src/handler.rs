@@ -23,7 +23,7 @@ impl Handler for IpcHandler {
                 Response::Ok
             }
             Request::Accounts => Response::Accounts(app.accounts()),
-            Request::StartLogin { platform } => match accounts::start_login(app, platform) {
+            Request::StartLogin { platform, link } => match accounts::start_login(app, platform, link) {
                 Ok(()) => Response::Ok,
                 Err(e) => Response::error(e),
             },
