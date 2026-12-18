@@ -1,7 +1,10 @@
-//! Parts of the interface shared by the desktop window and the browser client.
+//! The interface shared by the desktop window and the browser client.
 
+pub mod backend;
 pub mod fmt;
 pub mod library;
 pub mod page;
+pub mod pages;
 pub mod palette;
+pub mod shell;
 pub mod ui;

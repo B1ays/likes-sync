@@ -5,7 +5,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::config::Settings;
 use likes_core::model::{AuthMode, Platform, Source};
-use likes_ipc::Request;
+use likes_core::protocol::Request;
 
 use super::accounts::{Conn, badge, connection, last_download_text, status_line};
 use crate::fmt;
@@ -22,7 +22,28 @@ pub struct ServiceInputs {
     /// Reddit one-time sign-in link from an email.
     magic_link: Entity<InputState>,
     link_error: Option<&'static str>,
+    /// Cookie values copied from a browser, per platform and cookie name.
+    cookies: Vec<(Platform, &'static str, Entity<InputState>)>,
+    /// The cookie form is open (always on a server).
+    cookies_open: bool,
+    /// Result of the last cookie sign-in: Ok or the message to show.
+    cookie_result: Option<(Platform, Result<(), String>)>,
     _subs: Vec<Subscription>,
+}
+
+/// Cookies a service needs to recognize the signed-in account.
+fn required_cookies(pl: Platform) -> &'static [&'static str] {
+    match pl {
+        Platform::Reddit => &["reddit_session"],
+        Platform::X => &["auth_token", "ct0"],
+    }
+}
+
+fn site(pl: Platform) -> &'static str {
+    match pl {
+        Platform::Reddit => "reddit.com",
+        Platform::X => "x.com",
+    }
 }
 
 impl ServiceInputs {
@@ -56,7 +77,20 @@ impl ServiceInputs {
             }
             _ => {}
         }));
-        Self { client_id, magic_link, link_error: None, _subs: subs }
+        let mut cookies = Vec::new();
+        for &pl in Platform::ALL.iter() {
+            for &name in required_cookies(pl) {
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder("Значение cookie").masked(true));
+                subs.push(cx.subscribe(&input, move |shell: &mut Shell, _, ev: &InputEvent, cx| {
+                    if matches!(ev, InputEvent::Change) && shell.service_inputs.cookie_result.as_ref().is_some_and(|r| r.0 == pl && r.1.is_err()) {
+                        shell.service_inputs.cookie_result = None;
+                        cx.notify();
+                    }
+                }));
+                cookies.push((pl, name, input));
+            }
+        }
+        Self { client_id, magic_link, link_error: None, cookies, cookies_open: false, cookie_result: None, _subs: subs }
     }
 
     pub fn sync(&mut self, _st: &Settings, _cx: &mut Context<Shell>) {}
@@ -64,6 +98,31 @@ impl ServiceInputs {
     fn input(&self, pl: Platform) -> Entity<InputState> {
         self.client_id.iter().find(|(p, _)| *p == pl).map(|(_, i)| i.clone()).expect("input for every platform")
     }
+}
+
+/// Signs in with the cookies pasted for `pl`; the daemon checks them with the service first.
+fn sign_in_with_cookies(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Context<Shell>) {
+    let inputs: Vec<(&'static str, Entity<InputState>)> =
+        s.service_inputs.cookies.iter().filter(|c| c.0 == pl).map(|c| (c.1, c.2.clone())).collect();
+    let mut cookies = std::collections::BTreeMap::new();
+    for (name, input) in &inputs {
+        let v = input.read(cx).value().trim().to_string();
+        if v.is_empty() {
+            s.service_inputs.cookie_result = Some((pl, Err(format!("Вставьте значение {name}"))));
+            return;
+        }
+        cookies.insert(name.to_string(), v);
+    }
+    for (_, input) in &inputs {
+        input.update(cx, |i, cx| i.set_value("", window, cx));
+    }
+    s.service_inputs.cookie_result = None;
+    s.try_request(Request::SignInWithCookies { platform: pl, cookies }, cx, move |s, r, _| {
+        s.service_inputs.cookie_result = Some((pl, r.map(|_| ())));
+        if s.service_inputs.cookie_result.as_ref().is_some_and(|r| r.1.is_ok()) {
+            s.service_inputs.cookies_open = false;
+        }
+    });
 }
 
 /// Sends the pasted Reddit sign-in link to the daemon, which opens it in the login window.
@@ -126,8 +185,11 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
     let conn = connection(s, pl);
     let ps = s.settings.platform(pl).clone();
     let login = move |cx: &mut Context<Shell>| Shell::on(cx, move |s, _, cx| s.send(Request::StartLogin { platform: pl, link: None }, cx));
+    // a server has no screen for the sign-in window: cookies are pasted below
+    let window_login = !s.caps.server;
 
     let actions: Vec<AnyElement> = match conn {
+        Conn::Disconnected if !window_login => vec![],
         Conn::Disconnected => vec![ui::button("login", p, Kind::Primary, None, "Войти", login(cx)).into_any_element()],
         _ => vec![
             ui::button(
@@ -146,12 +208,13 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
 
     let header = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(16.))
         .mt(px(-8.))
         .child(badge(pl, 52.))
-        .child(div().flex_1().child(ui::h1(pl.title())).child(status_line(s, pl, p)))
-        .child(div().flex().gap(px(8.)).children(actions));
+        .child(div().flex_1().min_w(px(160.)).child(ui::h1(pl.title())).child(status_line(s, pl, p)))
+        .child(div().flex().flex_wrap().gap(px(8.)).children(actions));
 
     let banner = matches!(conn, Conn::NeedsLogin).then(|| {
         ui::card(p)
@@ -163,12 +226,12 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
             .items_center()
             .gap(px(12.))
             .child(ui::icon(IconName::TriangleAlert, 18., p.warn))
-            .child(div().flex_1().text_size(px(13.)).child(format!(
-                "Срок доступа к {} истёк. Войдите снова, чтобы продолжить загрузку {}.",
-                pl.title(),
-                feeds_phrase(pl)
-            )))
-            .child(ui::button("relogin", p, Kind::Primary, None, "Войти снова", login(cx)))
+            .child(div().flex_1().min_w_0().text_size(px(13.)).child(if window_login {
+                format!("Срок доступа к {} истёк. Войдите снова, чтобы продолжить загрузку {}.", pl.title(), feeds_phrase(pl))
+            } else {
+                format!("Срок доступа к {} истёк. Вставьте новые cookie, чтобы продолжить загрузку {}.", pl.title(), feeds_phrase(pl))
+            }))
+            .when(window_login, |d| d.child(ui::button("relogin", p, Kind::Primary, None, "Войти снова", login(cx))))
     });
 
     let set_mode = move |mode: AuthMode, cx: &mut Context<Shell>| {
@@ -184,7 +247,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
     let mut conn_card = section(p, "Подключение")
         .gap(px(12.))
         .child(
-            div().w(px(320.)).child(ui::segmented(
+            div().w_full().max_w(px(320.)).child(ui::segmented(
                 p,
                 &format!("mode-{}", pl.as_str()),
                 vec![
@@ -193,8 +256,18 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
                 ],
             )),
         )
-        .child(div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(mode_note(pl, ps.mode)));
-    if pl == Platform::Reddit && ps.mode == AuthMode::Cookie {
+        .child(div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(if s.caps.server {
+            match ps.mode {
+                AuthMode::Cookie => "На сервере нет окна для входа: вставьте cookie из браузера, в котором вы вошли в аккаунт.",
+                AuthMode::OAuth => "На сервере вход через официальный API недоступен: войти можно только в программе на компьютере. Выберите вход через сайт и вставьте cookie.",
+            }
+        } else {
+            mode_note(pl, ps.mode)
+        }));
+    if ps.mode == AuthMode::Cookie {
+        conn_card = conn_card.child(cookie_form(s, pl, p, cx));
+    }
+    if pl == Platform::Reddit && ps.mode == AuthMode::Cookie && window_login {
         let input = s.service_inputs.magic_link.clone();
         let err = s.service_inputs.link_error;
         conn_card = conn_card.child(
@@ -317,7 +390,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
         )
         .child(ui::row_divider(p).pt(px(10.)).text_size(px(13.)).text_color(p.muted).child(last_download_text(s, pl)));
 
-    super::frame()
+    super::frame_for(s.compact)
         .child(
             div()
                 .id("back")
@@ -335,11 +408,62 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
         .child(header)
         .when_some(banner, |d, b| d.child(b))
         .child(
-            div()
-                .flex()
+            super::columns(s.compact)
                 .gap(px(16.))
-                .items_start()
                 .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(conn_card).child(feeds))
                 .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(params).child(stats)),
+        )
+}
+
+/// Sign-in with cookies copied from a browser: the only way on a server, a
+/// fallback behind a link in the window.
+fn cookie_form(s: &Shell, pl: Platform, p: &Palette, cx: &mut Context<Shell>) -> Div {
+    let open = s.caps.server || s.service_inputs.cookies_open;
+    let result = s.service_inputs.cookie_result.as_ref().filter(|r| r.0 == pl).map(|r| r.1.clone());
+    let block = ui::row_divider(p).pt(px(12.)).flex().flex_col().gap(px(8.));
+    if !open {
+        return block
+            .child(ui::link(
+                SharedString::from(format!("cookies-open-{}", pl.as_str())),
+                p,
+                "Вставить cookie из браузера вручную",
+                Shell::on(cx, |s, _, _| s.service_inputs.cookies_open = true),
+            ))
+            .when_some(result.filter(|r| r.is_ok()), |d, _| d.child(div().text_size(px(12.)).text_color(p.ok).child("Вход выполнен")));
+    }
+    let names = required_cookies(pl).join(" и ");
+    let inputs = s.service_inputs.cookies.iter().filter(|c| c.0 == pl).map(|(_, name, input)| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(ui::lbl(p, name.to_string()))
+            .child(Input::new(input).mask_toggle())
+    });
+    let (note, color) = match &result {
+        Some(Err(e)) => (e.clone(), p.danger),
+        Some(Ok(())) => ("Вход выполнен".to_string(), p.ok),
+        None => (
+            format!(
+                "Откройте {} в браузере, где вы уже вошли в аккаунт. В инструментах разработчика (F12) на вкладке Application → Cookies скопируйте {}. Cookie дают полный доступ к аккаунту: не показывайте их никому.",
+                site(pl),
+                names
+            ),
+            p.muted,
+        ),
+    };
+    block
+        .child(ui::lbl(p, "Вход с cookie из браузера"))
+        .children(inputs)
+        .child(div().text_size(px(12.)).line_height(relative(1.5)).text_color(color).child(note))
+        .child(
+            div().flex().gap(px(8.)).child(ui::button(
+                SharedString::from(format!("cookies-save-{}", pl.as_str())),
+                p,
+                Kind::Primary,
+                None,
+                "Войти с cookie",
+                Shell::on(cx, move |s, window, cx| sign_in_with_cookies(s, pl, window, cx)),
+            )),
         )
 }

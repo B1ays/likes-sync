@@ -8,13 +8,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use futures::channel::mpsc::UnboundedSender;
 use likes_ipc::Client;
-use likes_ipc::{Event, Request, Response};
-
-pub enum Msg {
-    Connected,
-    Disconnected,
-    Event(Box<Event>),
-}
+use likes_gui::backend::Msg;
+use likes_ipc::{Request, Response};
 
 pub fn call(req: Request) -> Result<Response> {
     let mut client = Client::connect(&likes_core::paths::ipc_endpoint())?;

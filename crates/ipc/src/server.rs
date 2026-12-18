@@ -4,7 +4,7 @@ use anyhow::Result;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::broadcast;
 
-use crate::protocol::{Event, Request, Response};
+use likes_core::protocol::{Event, Request, Response};
 
 #[async_trait::async_trait]
 pub trait Handler: Send + Sync + 'static {

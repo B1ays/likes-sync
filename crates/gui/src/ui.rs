@@ -142,7 +142,7 @@ pub fn row_divider(p: &Palette) -> Div {
 pub fn kpi(p: &Palette, label: &str, value: String, note: impl IntoElement) -> Div {
     card(p)
         .flex_1()
-        .min_w_0()
+        .min_w(px(140.))
         .px(px(16.))
         .py(px(14.))
         .flex()

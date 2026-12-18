@@ -149,18 +149,19 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
         ))
         .collect();
 
-    // 3 columns grid
+    // 3 columns grid, one on a phone
+    let per_row = if s.compact { 1 } else { 3 };
     let mut rows = Vec::new();
     let mut it = cards.into_iter().peekable();
     while it.peek().is_some() {
-        let mut row: Vec<AnyElement> = it.by_ref().take(3).collect();
-        while row.len() < 3 {
+        let mut row: Vec<AnyElement> = it.by_ref().take(per_row).collect();
+        while row.len() < per_row {
             row.push(div().flex_1().into_any_element());
         }
         rows.push(div().flex().gap(px(16.)).children(row));
     }
 
-    super::frame()
+    super::frame_for(s.compact)
         .child(super::header(p, "Аккаунты", "Подключённые сервисы. Нажмите на карточку, чтобы открыть настройки сервиса", vec![]))
         .child(div().flex().flex_col().gap(px(16.)).children(rows))
         .when(false, |d| d)

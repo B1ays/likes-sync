@@ -8,4 +8,5 @@ edition.workspace = true
 [dependencies]
 likes-core = { workspace = true, default-features = false }
 chrono.workspace = true
+futures.workspace = true
 gpui-kit = { version = "1", default-features = false, features = ["gpui-pre", "component", "assets"] }

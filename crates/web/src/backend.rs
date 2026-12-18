@@ -1,0 +1,77 @@
+//! The shared interface's link to the daemon in a browser: the web API.
+
+use futures::channel::mpsc::UnboundedSender;
+use gpui_kit::component::IconName;
+use gpui_kit::*;
+use likes_core::model::MediaRecord;
+use likes_core::protocol::Request;
+use likes_gui::backend::{Backend, Caps, Msg, Reply};
+use likes_gui::library::{self, Action, Thumb};
+use likes_gui::shell::Shell;
+
+use crate::{events, http};
+
+pub struct WebBackend {
+    pub caps: Caps,
+}
+
+pub fn preview_url(m: &MediaRecord, size: Thumb) -> Option<ImageSource> {
+    m.path.as_ref()?;
+    let size = match size {
+        Thumb::Small => "small",
+        Thumb::Grid => "grid",
+        Thumb::Detail => "detail",
+    };
+    Some(SharedString::from(format!("{}/api/v1/media/{}/preview/{size}", http::origin(), m.id)).into())
+}
+
+pub fn file_actions(m: &MediaRecord) -> Vec<Action> {
+    let file = format!("/api/v1/media/{}/file", m.id);
+    let mut out = vec![Action { id: "lib-open", icon: IconName::File, label: "Открыть", run: Box::new(move |_, _, _| http::open_tab(&file)) }];
+    if let Some(link) = library::post_url(m) {
+        out.push(Action { id: "lib-post", icon: IconName::ExternalLink, label: "Пост", run: Box::new(move |_, _, _| http::open_tab(&link)) });
+    }
+    out
+}
+
+impl Backend for WebBackend {
+    fn caps(&self) -> Caps {
+        self.caps
+    }
+
+    fn call(&self, req: Request, cx: &mut App) -> Reply {
+        cx.spawn(async move |_| http::call(req).await)
+    }
+
+    fn listen(&self, tx: UnboundedSender<Msg>, _: &mut App) {
+        events::listen(tx);
+    }
+
+    fn preview(&self, m: &MediaRecord, size: Thumb, _: &mut Context<Shell>) -> Option<ImageSource> {
+        preview_url(m, size)
+    }
+
+    fn actions(&self, m: &MediaRecord) -> Vec<Action> {
+        file_actions(m)
+    }
+
+    fn open_url(&self, url: &str) {
+        http::open_tab(url);
+    }
+
+    fn change_password(&self, current: String, new: String, cx: &mut App) -> Task<Result<(), String>> {
+        cx.spawn(async move |_| {
+            http::change_password(current, new).await?;
+            // the server ended every session; give the page a moment to say so
+            wasm_bindgen_futures::spawn_local(async {
+                http::sleep(1500).await;
+                http::to_login();
+            });
+            Ok(())
+        })
+    }
+
+    fn sign_out(&self, cx: &mut App) {
+        cx.spawn(async |_| http::sign_out().await).detach();
+    }
+}

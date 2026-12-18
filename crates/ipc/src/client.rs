@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use crate::protocol::{Event, Request, Response};
+use likes_core::protocol::{Event, Request, Response};
 
 /// Blocking client. Usable from any thread, without an async runtime
 /// (the GPUI app and the login helper use it from background threads).

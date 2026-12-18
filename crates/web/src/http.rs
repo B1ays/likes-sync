@@ -1,0 +1,182 @@
+//! The daemon's web API, and the browser pieces the client needs.
+
+use std::collections::BTreeMap;
+
+use likes_core::config::FolderNames;
+use likes_core::model::Platform;
+use likes_core::protocol::{Request, Response};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::json;
+use wasm_bindgen::JsCast as _;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
+
+pub fn browser() -> web_sys::Window {
+    web_sys::window().expect("window")
+}
+
+pub fn origin() -> String {
+    browser().location().origin().unwrap_or_default()
+}
+
+pub fn prefers_dark() -> bool {
+    browser().match_media("(prefers-color-scheme: dark)").ok().flatten().is_some_and(|m| m.matches())
+}
+
+pub fn open_tab(url: &str) {
+    let _ = browser().open_with_url_and_target_and_features(url, "_blank", "noopener,noreferrer");
+}
+
+/// The session ended (signed out elsewhere, password changed): back to the sign-in page.
+pub fn to_login() {
+    let _ = browser().location().replace("/login/");
+}
+
+/// Waits in the browser's event loop.
+pub async fn sleep(ms: i32) {
+    let p = js_sys::Promise::new(&mut |resolve, _| {
+        let _ = browser().set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+    });
+    let _ = JsFuture::from(p).await;
+}
+
+/// Ends the session on the server, then goes to the sign-in page either way.
+pub async fn sign_out() {
+    let _ = fetch("POST", "/api/v1/auth/logout", None).await;
+    to_login();
+}
+
+#[derive(Deserialize)]
+pub struct Info {
+    pub mode: String,
+    #[serde(default)]
+    pub os: String,
+    pub folders: FolderNames,
+}
+
+#[derive(Deserialize)]
+struct ErrorBody {
+    error: String,
+}
+
+/// One request: the status and the body text; Err only when nothing came back.
+pub async fn fetch(method: &str, path: &str, body: Option<String>) -> Result<(u16, String), String> {
+    let inner = async {
+        let init = web_sys::RequestInit::new();
+        init.set_method(method);
+        init.set_credentials(web_sys::RequestCredentials::SameOrigin);
+        if let Some(b) = body {
+            let headers = web_sys::Headers::new()?;
+            headers.set("content-type", "application/json")?;
+            init.set_headers(&headers);
+            init.set_body(&JsValue::from_str(&b));
+        }
+        let req = web_sys::Request::new_with_str_and_init(path, &init)?;
+        let res: web_sys::Response = JsFuture::from(browser().fetch_with_request(&req)).await?.dyn_into()?;
+        let text = JsFuture::from(res.text()?).await?.as_string().unwrap_or_default();
+        Ok::<_, JsValue>((res.status(), text))
+    };
+    inner.await.map_err(|_| "Нет связи с программой".to_string())
+}
+
+/// A request whose answer must be a success; a lost session goes to sign-in.
+pub async fn send(method: &str, path: &str, body: Option<String>) -> Result<String, String> {
+    let (status, text) = fetch(method, path, body).await?;
+    if status == 401 {
+        to_login();
+        return Err("Нужно войти снова".into());
+    }
+    if !(200..300).contains(&status) {
+        return Err(serde_json::from_str::<ErrorBody>(&text).map(|e| e.error).unwrap_or_else(|_| format!("Ошибка программы ({status})")));
+    }
+    Ok(text)
+}
+
+fn parse<T: DeserializeOwned>(text: &str) -> Result<T, String> {
+    serde_json::from_str(text).map_err(|e| format!("Непонятный ответ программы: {e}"))
+}
+
+pub async fn get<T: DeserializeOwned>(path: &str) -> Result<T, String> {
+    parse(&send("GET", path, None).await?)
+}
+
+async fn post_ok(path: &str, body: Option<serde_json::Value>) -> Result<Response, String> {
+    send("POST", path, body.map(|b| b.to_string())).await.map(|_| Response::Ok)
+}
+
+fn account(p: Platform, rest: &str) -> String {
+    format!("/api/v1/accounts/{}{rest}", p.as_str())
+}
+
+#[derive(Deserialize)]
+struct Created {
+    token: String,
+    info: likes_core::model::ApiTokenInfo,
+}
+
+/// The window's requests, sent to the matching web API routes.
+pub async fn call(req: Request) -> Result<Response, String> {
+    Ok(match req {
+        Request::Ping => {
+            #[derive(Deserialize)]
+            struct V {
+                version: String,
+            }
+            Response::Pong { version: get::<V>("/api/v1/info").await?.version }
+        }
+        Request::Status => Response::Status(get("/api/v1/status").await?),
+        Request::SyncNow => post_ok("/api/v1/sync", None).await?,
+        Request::SyncPlatform { platform } => post_ok("/api/v1/sync", Some(json!({ "platform": platform }))).await?,
+        Request::Accounts => Response::Accounts(get("/api/v1/accounts").await?),
+        Request::StartLogin { platform, link } => {
+            post_ok(&account(platform, "/login"), link.map(|l| json!({ "link": l }))).await?
+        }
+        Request::Logout { platform } => {
+            send("DELETE", &account(platform, ""), None).await?;
+            Response::Ok
+        }
+        Request::SignInWithCookies { platform, cookies } => {
+            let cookies: BTreeMap<String, String> = cookies;
+            send("PUT", &account(platform, "/cookies"), Some(json!({ "cookies": cookies }).to_string())).await?;
+            Response::Ok
+        }
+        Request::Stats => Response::Stats(get("/api/v1/stats").await?),
+        Request::RecentMedia { limit } => Response::Media(get(&format!("/api/v1/media/recent?limit={limit}")).await?),
+        Request::RecentRuns { limit } => Response::Runs(get(&format!("/api/v1/runs?limit={limit}")).await?),
+        Request::GetSettings => Response::Settings(get("/api/v1/settings").await?),
+        Request::SetSettings { settings } => {
+            let body = serde_json::to_string(&settings).map_err(|e| e.to_string())?;
+            send("PUT", "/api/v1/settings", Some(body)).await?;
+            Response::Ok
+        }
+        Request::RetryFailed => post_ok("/api/v1/media/retry-failed", None).await?,
+        Request::Reclassify => post_ok("/api/v1/library/reclassify", None).await?,
+        Request::Search { query } => {
+            let body = serde_json::to_string(&query).map_err(|e| e.to_string())?;
+            Response::Search(parse(&send("POST", "/api/v1/search", Some(body)).await?)?)
+        }
+        Request::TopTags { kind, limit } => {
+            let kind = kind.map(|k| format!("&kind={}", k.as_str())).unwrap_or_default();
+            Response::Tags(get(&format!("/api/v1/tags?limit={limit}{kind}")).await?)
+        }
+        Request::ApiTokens => Response::ApiTokens(get("/api/v1/tokens").await?),
+        Request::CreateApiToken { name, read_only } => {
+            let c: Created = parse(&send("POST", "/api/v1/tokens", Some(json!({ "name": name, "read_only": read_only }).to_string())).await?)?;
+            Response::ApiTokenCreated { token: c.token, info: c.info }
+        }
+        Request::RevokeApiToken { id } => {
+            let id: String = id.chars().filter(char::is_ascii_alphanumeric).collect();
+            send("DELETE", &format!("/api/v1/tokens/{id}"), None).await?;
+            Response::Ok
+        }
+        Request::SetWebPassword { .. } | Request::Subscribe | Request::Shutdown => {
+            return Err("Недоступно в браузере".into());
+        }
+    })
+}
+
+/// Sets a new password; every session ends, this one too.
+pub async fn change_password(current: String, new: String) -> Result<(), String> {
+    send("POST", "/api/v1/auth/password", Some(json!({ "current": current, "new": new }).to_string())).await.map(|_| ())
+}

@@ -16,7 +16,8 @@ gpui-kit = { version = "1", default-features = false, features = ["gpui-pre", "c
 gpui_platform_web = { version = "=0.3.0", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
+futures.workspace = true
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Window", "Location", "Request", "RequestInit", "RequestCredentials", "Response", "Headers", "MediaQueryList"] }
+web-sys = { version = "0.3", features = ["Window", "Location", "Request", "RequestInit", "RequestCredentials", "Response", "Headers", "MediaQueryList", "EventSource", "MessageEvent", "Event"] }

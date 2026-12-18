@@ -3,7 +3,7 @@ use gpui_kit::component::IconName;
 use gpui_kit::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use likes_core::model::{MediaStatus, SyncPhase};
-use likes_ipc::{LogLevel, Request};
+use likes_core::protocol::{LogLevel, Request};
 
 use crate::fmt;
 use crate::palette::Palette;
@@ -12,9 +12,14 @@ use crate::ui::{self, Kind};
 
 pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let busy = s.is_busy();
-    let actions = vec![
-        ui::button("open-folder", p, Kind::Normal, Some(IconName::FolderOpen), "Открыть папку", Shell::on(cx, |s, _, _| s.open_storage()))
-            .into_any_element(),
+    let mut actions = Vec::new();
+    if s.caps.local {
+        actions.push(
+            ui::button("open-folder", p, Kind::Normal, Some(IconName::FolderOpen), "Открыть папку", Shell::on(cx, |s, _, _| s.open_storage()))
+                .into_any_element(),
+        );
+    }
+    actions.push(
         ui::button(
             "sync-now",
             p,
@@ -28,16 +33,15 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
             }),
         )
         .into_any_element(),
-    ];
+    );
 
-    super::frame()
+    super::frame_for(s.compact)
         .child(super::header(p, "Обзор", "Состояние синхронизации и последние загрузки", actions))
         .child(status_card(s, p))
         .child(kpis(s, p, cx))
         .child(
-            div()
-                .flex()
-                .gap(px(14.))
+            super::columns(s.compact)
+                .items_stretch()
                 .flex_1()
                 .child(recent(s, p, cx).flex_grow(1.25).flex_shrink(1.).flex_basis(relative(0.)).min_w_0())
                 .child(journal(s, p).flex_1().min_w_0()),
@@ -117,7 +121,9 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
         .child(
             div()
                 .flex()
-                .gap(px(32.))
+                .flex_wrap()
+                .gap_x(px(32.))
+                .gap_y(px(12.))
                 .text_size(px(13.))
                 .child(fact(p, "Последняя синхронизация", div().child(last)))
                 .child(fact(p, "Следующая", div().child(next)))
@@ -147,13 +153,19 @@ fn kpis(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     let st = s.stats.clone().unwrap_or_default();
     let week_start = (Local::now() - Duration::days(6)).format("%Y-%m-%d").to_string();
     let week: u64 = st.by_day.iter().filter(|d| d.key >= week_start).map(|d| d.files).sum();
-    let folder = std::path::Path::new(&st.storage_root)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "загрузок".into());
+    // the daemon's path may be Windows-style while the browser is not
+    let folder = st
+        .storage_root
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|n| !n.is_empty())
+        .unwrap_or("загрузок")
+        .to_string();
     let note = |t: String| div().text_size(px(12.)).text_color(p.muted).child(t);
     div()
         .flex()
+        .flex_wrap()
         .gap(px(14.))
         .child(ui::kpi(p, "Всего файлов", fmt::num(st.total_files), note(format!("+{} за 7 дней", fmt::num(week)))))
         .child(ui::kpi(p, "Объём", fmt::bytes(st.total_bytes), note(format!("в папке {folder}"))))
@@ -199,7 +211,7 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .unwrap_or_else(|| format!("{}_{}_{}", m.platform.as_str(), m.author, m.post_id));
             let when = m.downloaded_at.map(fmt::ago).unwrap_or_default();
             let thumb_bg = p.thumbs[i % p.thumbs.len()];
-            let preview = m.path.as_deref().filter(|_| m.status == MediaStatus::Done).and_then(|x| crate::thumbs::get(s, x, crate::thumbs::Size::Small, cx));
+            let preview = m.path.as_deref().filter(|_| m.status == MediaStatus::Done).and_then(|_| s.backend.clone().preview(&m, crate::library::Thumb::Small, cx));
             let thumb = div()
                 .size(px(40.))
                 .flex_none()
@@ -210,7 +222,7 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
             let badge = if m.status == MediaStatus::Failed {
                 ui::tag("ошибка", p.danger, p.warn_bg)
             } else {
-                ui::folder_pill(p, ui::folder_label(&s.settings, m.category.as_deref()))
+                ui::folder_pill(p, ui::folder_label(&s.settings.classifier.folders, m.category.as_deref()))
             };
             let place = match &m.community {
                 Some(c) => format!("r/{c}"),

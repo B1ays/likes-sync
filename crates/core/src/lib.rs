@@ -12,6 +12,7 @@ pub mod model;
 pub mod paths;
 #[cfg(feature = "native")]
 pub mod preview;
+pub mod protocol;
 #[cfg(feature = "native")]
 pub mod secrets;
 #[cfg(feature = "native")]

@@ -1,12 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bridge;
-mod fmt;
-mod pages;
-mod palette;
-mod shell;
+mod desktop;
 mod thumbs;
 mod ui;
+
+use std::rc::Rc;
 
 use gpui_kit::*;
 
@@ -34,7 +33,10 @@ fn main() {
             titlebar: Some(TitlebarOptions { title: Some(TITLE.into()), ..Default::default() }),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| shell::Shell::new(window, cx))).detach_and_log_err(cx);
+        gpui_kit::open_window(options, cx, |window, cx| {
+            let settings = likes_core::config::Settings::load().unwrap_or_default();
+            cx.new(|cx| likes_gui::shell::Shell::new(Rc::new(desktop::Desktop::default()), settings, window, cx))
+        }).detach_and_log_err(cx);
     });
 }
 

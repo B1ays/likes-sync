@@ -18,6 +18,8 @@ use crate::ui::{self, Kind, on};
 /// Preview sizes a host is asked for.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Thumb {
+    /// Overview rows.
+    Small,
     Grid,
     Detail,
 }
@@ -577,7 +579,8 @@ fn compact_page<H: Host>(s: &mut H, p: &Palette, search_box: Div, window: &Windo
         .flex_col()
         .gap(px(12.))
         .min_h_full()
-        .child(search_box)
+        // flex_1 widens it in the desktop toolbar; in this column it would grow tall
+        .child(search_box.flex_none())
         .child(strip)
         .child(div().flex().gap(px(8.)).child(filters).child(div().flex_1().min_w_0().child(Select::new(&s.lib().sort))))
         .child(grid(s, p, cols, true, cx))

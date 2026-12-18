@@ -1,6 +1,7 @@
 //! Root view: sidebar, page routing, daemon data and actions.
 
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
@@ -10,9 +11,9 @@ use gpui_kit::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use likes_core::config::{Settings, ThemeChoice};
 use likes_core::model::{AccountStatus, DaemonStatus, MediaRecord, Platform, StorageStats, SyncPhase, TagCount, TagKind};
-use likes_ipc::{Event, LogLevel, Request, Response};
+use likes_core::protocol::{Event, LogLevel, Request, Response};
 
-use crate::bridge::{self, Msg};
+use crate::backend::{Backend, Caps, Msg};
 use crate::fmt;
 use crate::palette::Palette;
 use crate::ui::{self, Handler};
@@ -51,7 +52,11 @@ pub struct Shell {
     /// A tag picked in the library search field; added in render, which has the window.
     pub top_characters: Vec<TagCount>,
     pub top_tags: Vec<TagCount>,
-    pub thumbs: crate::thumbs::Thumbs,
+    /// Talks to the daemon: IPC in the window, HTTP in the browser.
+    pub backend: Rc<dyn Backend>,
+    pub caps: Caps,
+    /// Phone layout this frame (browser only).
+    pub compact: bool,
     pub(crate) main_scroll: ScrollHandle,
     /// Page shown in the last frame: a new page starts at the top.
     shown_page: Option<Page>,
@@ -59,10 +64,10 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let settings = Settings::load().unwrap_or_default();
+    pub fn new(backend: Rc<dyn Backend>, settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let caps = backend.caps();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Msg>();
-        bridge::spawn_event_thread(tx);
+        backend.listen(tx, cx);
         cx.spawn(async move |this, cx| {
             while let Some(msg) = rx.next().await {
                 if this.update(cx, |s, cx| s.on_msg(msg, cx)).is_err() {
@@ -72,14 +77,27 @@ impl Shell {
         })
         .detach();
 
-        let subs = vec![cx.observe_window_appearance(window, |this, window, cx| {
+        let font = caps.font;
+        let subs = vec![cx.observe_window_appearance(window, move |this, window, cx| {
             if this.settings.theme == ThemeChoice::System {
-                apply_theme(ThemeChoice::System, window, cx);
+                apply_theme(ThemeChoice::System, font, window, cx);
             }
         })];
-        apply_theme(settings.theme, window, cx);
+        apply_theme(settings.theme, font, window, cx);
         let service_inputs = crate::pages::service::ServiceInputs::new(&settings, window, cx);
         let lib = crate::pages::library::Library::new(window, cx);
+        if !caps.local {
+            // the browser fetches icons on first use and does not redraw when they arrive
+            cx.spawn(async move |this, cx| {
+                for ms in [700, 1500, 3000, 6000] {
+                    cx.background_executor().timer(std::time::Duration::from_millis(ms)).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
 
         Self {
             page: Page::Overview,
@@ -97,7 +115,9 @@ impl Shell {
             lib,
             top_characters: Vec::new(),
             top_tags: Vec::new(),
-            thumbs: Default::default(),
+            backend,
+            caps,
+            compact: false,
             main_scroll: ScrollHandle::new(),
             shown_page: None,
             _subs: subs,
@@ -117,14 +137,28 @@ impl Shell {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, Response, &mut Context<Self>) + 'static,
     ) {
-        let task = cx.background_executor().spawn(async move { bridge::call(req) });
+        self.try_request(req, cx, move |s, r, cx| match r {
+            Ok(resp) => then(s, resp, cx),
+            Err(e) => s.push_log(LogLevel::Error, e),
+        });
+    }
+
+    /// Like `request`, but the caller gets the daemon's error message too.
+    pub fn try_request(
+        &mut self,
+        req: Request,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Result<Response, String>, &mut Context<Self>) + 'static,
+    ) {
+        let task = self.backend.call(req, cx);
         cx.spawn(async move |this, cx| {
             let r = task.await;
             let _ = this.update(cx, |s, cx| {
-                match r {
-                    Ok(resp) => then(s, resp, cx),
-                    Err(e) => s.push_log(LogLevel::Error, format!("{e:#}")),
-                }
+                let r = match r {
+                    Ok(Response::Error { message }) => Err(message),
+                    r => r,
+                };
+                then(s, r, cx);
                 cx.notify();
             });
         })
@@ -276,10 +310,11 @@ impl Shell {
         self.settings = st;
         if theme_changed {
             let theme = self.settings.theme;
+            let font = self.caps.font;
             // window-free path; appearance observer keeps System in sync afterwards
             cx.defer(move |cx| {
                 if let Some(w) = cx.active_window() {
-                    let _ = w.update(cx, |_, window, cx| apply_theme(theme, window, cx));
+                    let _ = w.update(cx, |_, window, cx| apply_theme(theme, font, window, cx));
                 }
             });
         }
@@ -301,7 +336,7 @@ impl Shell {
     }
 
     pub fn set_theme(&mut self, theme: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {
-        apply_theme(theme, window, cx);
+        apply_theme(theme, self.caps.font, window, cx);
         let mut st = self.settings.clone();
         st.theme = theme;
         self.settings.theme = theme;
@@ -337,26 +372,17 @@ impl Shell {
             .as_ref()
             .map(|s| s.storage_root.clone())
             .unwrap_or_else(|| self.settings.storage_root.to_string_lossy().into_owned());
-        let _ = std::fs::create_dir_all(&root);
-        let _ = open::that_detached(root);
+        self.backend.open_folder(&root);
     }
 
     // ---- sidebar ------------------------------------------------------------
 
     fn sidebar(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let nav = [
-            (Page::Overview, IconName::LayoutDashboard, "Обзор"),
-            (Page::Library, IconName::Search, "Библиотека"),
-            (Page::Accounts, IconName::User, "Аккаунты"),
-            (Page::Storage, IconName::HardDrive, "Хранилище"),
-            (Page::Settings, IconName::Settings, "Настройки"),
-        ];
-        let current = match self.page {
-            Page::Service(_) => Page::Accounts,
-            other => other,
-        };
+        let nav = NAV;
+        let current = self.nav_page();
         let (dot, title, note) = if !self.connected {
-            (p.warn, "Подключение…".to_string(), "Запускаем фоновую службу".to_string())
+            let note = if self.caps.local { "Запускаем фоновую службу" } else { "Ждём ответа программы" };
+            (p.warn, "Подключение…".to_string(), note.to_string())
         } else if self.is_busy() {
             (p.accent, "Идёт синхронизация".to_string(), "Работает в фоне".to_string())
         } else {
@@ -442,8 +468,149 @@ impl Shell {
                     )
                     .child(div().text_size(px(12.)).text_color(p.muted).child(note)),
             )
+            .when(!self.caps.local, |d| {
+                d.child(
+                    div()
+                        .id("sign-out")
+                        .h(px(34.))
+                        .px(px(10.))
+                        .mt(px(4.))
+                        .rounded(px(7.))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .text_size(px(13.))
+                        .text_color(p.muted)
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(p.text))
+                        .child(ui::icon(IconName::ArrowLeft, 16., p.muted))
+                        .child("Выйти")
+                        .on_click(Self::on(cx, |s, _, cx| s.backend.clone().sign_out(cx))),
+                )
+            })
+    }
+
+    /// The section highlighted in the navigation.
+    fn nav_page(&self) -> Page {
+        match self.page {
+            Page::Service(_) => Page::Accounts,
+            other => other,
+        }
+    }
+
+    /// Phone layout: the page title on top (with sign-out in the browser).
+    fn top_bar(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let title = NAV.iter().find(|n| n.0 == self.nav_page()).map(|n| n.2).unwrap_or("Likes Sync");
+        div()
+            .h(px(52.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(16.))
+            .bg(p.side)
+            .border_b_1()
+            .border_color(p.border)
+            .child(
+                div()
+                    .size(px(28.))
+                    .rounded(px(8.))
+                    .bg(rgb(0xD64045))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(ui::icon(IconName::Heart, 16., white())),
+            )
+            .child(div().flex_1().min_w_0().text_size(px(16.)).font_weight(FontWeight::BOLD).child(title))
+            .when(!self.caps.local, |d| {
+                d.child(
+                    div()
+                        .id("sign-out-c")
+                        .h(px(36.))
+                        .px(px(12.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(p.surf)
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(13.))
+                        .cursor_pointer()
+                        .child(ui::icon(IconName::ArrowLeft, 15., p.text))
+                        .child("Выйти")
+                        .on_click(Self::on(cx, |s, _, cx| s.backend.clone().sign_out(cx))),
+                )
+            })
+    }
+
+    /// Phone layout: the sections as tabs at the bottom.
+    fn tab_bar(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let current = self.nav_page();
+        div()
+            .h(px(60.))
+            .flex_none()
+            .flex()
+            .bg(p.side)
+            .border_t_1()
+            .border_color(p.border)
+            .children(NAV.into_iter().map(|(page, ic, label)| {
+                let fg = if page == current { p.accent_text } else { p.muted };
+                div()
+                    .id(SharedString::from(format!("tab-{label}")))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(3.))
+                    .cursor_pointer()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(fg)
+                    .child(ui::icon(ic, 20., fg))
+                    .child(label)
+                    .on_click(Self::go(cx, page))
+            }))
     }
 }
+
+const NAV: [(Page, IconName, &str); 5] = [
+    (Page::Overview, IconName::LayoutDashboard, "Обзор"),
+    (Page::Library, IconName::Search, "Библиотека"),
+    (Page::Accounts, IconName::User, "Аккаунты"),
+    (Page::Storage, IconName::HardDrive, "Хранилище"),
+    (Page::Settings, IconName::Settings, "Настройки"),
+];
+
+/// Icons the browser should fetch before they are needed: it does not redraw
+/// an icon that arrives after the frame that first asked for it.
+pub const PRELOAD_ICONS: [IconName; 23] = [
+    IconName::LayoutDashboard,
+    IconName::Search,
+    IconName::User,
+    IconName::HardDrive,
+    IconName::Settings,
+    IconName::Heart,
+    IconName::ArrowLeft,
+    IconName::ChevronRight,
+    IconName::ChevronLeft,
+    IconName::ChevronDown,
+    IconName::RefreshCw,
+    IconName::TriangleAlert,
+    IconName::Copy,
+    IconName::Plus,
+    IconName::Close,
+    IconName::Check,
+    IconName::File,
+    IconName::Folder,
+    IconName::FolderOpen,
+    IconName::ExternalLink,
+    IconName::Settings2,
+    IconName::Eye,
+    IconName::EyeOff,
+];
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -454,6 +621,7 @@ impl Render for Shell {
             self.shown_page = Some(self.page);
             self.main_scroll.set_offset(point(px(0.), px(0.)));
         }
+        self.compact = crate::library::is_compact(self, window);
         let p = Self::palette(cx);
         let page: AnyElement = match self.page {
             Page::Overview => crate::pages::overview::render(self, &p, cx).into_any_element(),
@@ -465,39 +633,57 @@ impl Render for Shell {
                 let page = self.settings_page.get_or_insert_with(|| {
                     let st = self.settings.clone();
                     let shell = cx.entity().downgrade();
-                    cx.new(|cx| crate::pages::settings::SettingsPage::new(st, shell, window, cx))
+                    let backend = self.backend.clone();
+                    cx.new(|cx| crate::pages::settings::SettingsPage::new(st, shell, backend, window, cx))
                 });
                 page.clone().into_any_element()
             }
         };
-        div()
+        let overlay = if self.page == Page::Library { crate::library::overlay(self, &p, window, cx) } else { None };
+        // the scrollbar is a sibling of the scrolled area, so it stays in place
+        let main = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .child(div().id("main").size_full().overflow_y_scroll().track_scroll(&self.main_scroll).child(page))
+            .child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(&self.main_scroll)));
+        let root = div()
             .size_full()
+            .relative()
             .flex()
             .bg(p.bg)
             .text_color(p.text)
             .text_size(px(14.))
-            .font_family(crate::FONT)
-            .child(self.sidebar(&p, cx))
-            .child(
-                // the scrollbar is a sibling of the scrolled area, so it stays in place
+            .font_family(self.caps.font);
+        let root = if self.compact {
+            root.flex_col().child(self.top_bar(&p, cx)).child(main).child(self.tab_bar(&p, cx))
+        } else {
+            root.child(self.sidebar(&p, cx)).child(main)
+        };
+        root.children(overlay).when(!self.caps.local, |d| {
+            d.child(
                 div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(div().id("main").size_full().overflow_y_scroll().track_scroll(&self.main_scroll).child(page))
-                    .child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(&self.main_scroll))),
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size(px(1.))
+                    .overflow_hidden()
+                    .opacity(0.01)
+                    .children(PRELOAD_ICONS.into_iter().map(|i| ui::icon(i, 1., p.text))),
             )
+        })
     }
 }
 
 /// Switches the component theme and paints it with the mockup palette.
-pub fn apply_theme(choice: ThemeChoice, window: &mut Window, cx: &mut App) {
+pub fn apply_theme(choice: ThemeChoice, font: &str, window: &mut Window, cx: &mut App) {
     match choice {
         ThemeChoice::System => Theme::sync_system_appearance(Some(window), cx),
         ThemeChoice::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
         ThemeChoice::Light => Theme::change(ThemeMode::Light, Some(window), cx),
     }
-    Theme::update(cx, |t| likes_gui::palette::paint_theme(t, crate::FONT));
+    Theme::update(cx, |t| crate::palette::paint_theme(t, font));
     window.refresh();
 }

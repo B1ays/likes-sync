@@ -5143,6 +5143,7 @@ name = "likes-gui"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "futures",
  "gpui-kit",
  "likes-core",
 ]
@@ -5224,6 +5225,7 @@ dependencies = [
 name = "likes-web"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui-kit",
  "gpui_platform_web",
  "js-sys",

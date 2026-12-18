@@ -5,9 +5,8 @@
 //! when the daemon streams `Response::Event` lines until the client disconnects.
 
 mod client;
-mod protocol;
 mod server;
 
 pub use client::Client;
-pub use protocol::*;
+pub use likes_core::protocol::*;
 pub use server::{Handler, serve};

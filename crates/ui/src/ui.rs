@@ -1,12 +1,4 @@
-//! Small building blocks styled after the mockups (shared with the browser client),
-//! plus the ones that need this computer.
-
-pub use likes_gui::ui::*;
-
-/// Folder name shown to the user for a stored category key.
-pub fn folder_label(settings: &likes_core::config::Settings, key: Option<&str>) -> String {
-    likes_gui::ui::folder_label(&settings.classifier.folders, key)
-}
+//! Things only the window can do: open files and folders on this computer.
 
 /// Opens a file, its folder (selected in Explorer) or a web page.
 pub fn open_file(path: &str) {

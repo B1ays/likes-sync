@@ -3,7 +3,7 @@ use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::model::{Source, TagCount, TagKind};
-use likes_ipc::Request;
+use likes_core::protocol::Request;
 
 use crate::fmt;
 use crate::palette::Palette;
@@ -14,20 +14,25 @@ use crate::ui::{self, Kind};
 pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let st = s.stats.clone().unwrap_or_default();
     let root = if st.storage_root.is_empty() { s.settings.storage_root.to_string_lossy().into_owned() } else { st.storage_root.clone() };
-    let actions = vec![
+    let mut actions = vec![
         ui::button("reclassify", p, Kind::Normal, Some(IconName::RefreshCw), "Пересортировать", Shell::on(cx, |s, _, cx| s.send(Request::Reclassify, cx)))
             .into_any_element(),
-        ui::button("open-folder-2", p, Kind::Normal, Some(IconName::FolderOpen), "Открыть папку", Shell::on(cx, |s, _, _| s.open_storage()))
-            .into_any_element(),
     ];
+    if s.caps.local {
+        actions.push(
+            ui::button("open-folder-2", p, Kind::Normal, Some(IconName::FolderOpen), "Открыть папку", Shell::on(cx, |s, _, _| s.open_storage()))
+                .into_any_element(),
+        );
+    }
     let note = |t: String| div().text_size(px(12.)).text_color(p.muted).child(t);
     let cats = st.by_category.len() as u64;
 
-    super::frame()
+    super::frame_for(s.compact)
         .child(super::header(p, "Хранилище", root, actions))
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .gap(px(14.))
                 .child(ui::kpi(p, "Файлов", fmt::num(st.total_files), note(format!("в {} {}", cats, fmt::plural(cats, ["папке", "папках", "папках"])))))
                 .child(ui::kpi(p, "Объём", fmt::bytes(st.total_bytes), note("за всё время".into())))
@@ -52,18 +57,12 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
         )
         .child(chart(&st.by_day, p))
         .child(
-            div()
-                .flex()
-                .gap(px(14.))
-                .items_start()
+            super::columns(s.compact)
                 .child(categories(&st.by_category, &s.settings.classifier.folders, p).flex_grow(1.2).flex_shrink(1.).flex_basis(relative(0.)).min_w_0())
                 .child(sources(&st.by_source, p).flex_1().min_w_0()),
         )
         .child(
-            div()
-                .flex()
-                .gap(px(14.))
-                .items_start()
+            super::columns(s.compact)
                 .child(characters(&s.top_characters, p, cx).flex_grow(1.2).flex_shrink(1.).flex_basis(relative(0.)).min_w_0())
                 .child(cloud(&s.top_tags, p, cx).flex_1().min_w_0()),
         )

@@ -6,9 +6,12 @@ use gpui_kit::component::{IconName, IndexPath};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::config::{CustomCharacter, Settings, ThemeChoice};
-use likes_core::model::{FolderKind, WebStatus};
-use likes_ipc::{Request, Response};
+use std::rc::Rc;
 
+use likes_core::model::{ApiTokenInfo, FolderKind, WebStatus};
+use likes_core::protocol::{Request, Response};
+
+use crate::backend::{Backend, Caps};
 use crate::palette::Palette;
 use crate::shell::Shell;
 use crate::ui::{self, Kind};
@@ -41,6 +44,8 @@ type TextSelect = Entity<SelectState<SearchableVec<SharedString>>>;
 
 pub struct SettingsPage {
     shell: WeakEntity<Shell>,
+    backend: Rc<dyn Backend>,
+    caps: Caps,
     server: Settings,
     draft: Settings,
     needs_reset: bool,
@@ -54,6 +59,14 @@ pub struct SettingsPage {
     web_password: Entity<InputState>,
     /// Result of the last "Задать пароль": Ok(()) or the daemon's error.
     web_password_result: Option<Result<(), String>>,
+    /// Browser: the current password, needed to set a new one.
+    current_password: Entity<InputState>,
+    tokens: Vec<ApiTokenInfo>,
+    token_name: Entity<InputState>,
+    token_read_only: bool,
+    /// A token just created: shown once.
+    new_token: Option<String>,
+    token_error: Option<String>,
     chars: Vec<CharRow>,
     char_subs: Vec<Subscription>,
     _subs: Vec<Subscription>,
@@ -88,7 +101,7 @@ fn text_select(labels: Vec<SharedString>, selected: usize, window: &mut Window, 
 }
 
 impl SettingsPage {
-    pub fn new(st: Settings, shell: WeakEntity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(st: Settings, shell: WeakEntity<Shell>, backend: Rc<dyn Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ivals: Vec<u32> = INTERVALS.iter().map(|x| x.0).collect();
         let inits: Vec<u32> = INITIAL.iter().map(|x| x.0).collect();
         let interval = text_select(
@@ -184,8 +197,26 @@ impl SettingsPage {
             }
         }));
 
+        let current_password = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Текущий пароль"));
+        subs.push(cx.subscribe(&current_password, |this, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) && this.web_password_result.is_some() {
+                this.web_password_result = None;
+                cx.notify();
+            }
+        }));
+        let token_name = cx.new(|cx| InputState::new(window, cx).placeholder("Название, например «бэкап»"));
+        let caps = backend.caps();
+
         let mut page = Self {
             shell,
+            backend,
+            caps,
+            current_password,
+            tokens: Vec::new(),
+            token_name,
+            token_read_only: true,
+            new_token: None,
+            token_error: None,
             server: st.clone(),
             draft: st,
             needs_reset: false,
@@ -203,7 +234,88 @@ impl SettingsPage {
             _subs: subs,
         };
         page.rebuild_chars(window, cx);
+        page.load_tokens(cx);
         page
+    }
+
+    /// Sends a request straight to the daemon; `then` gets its answer or error message.
+    fn call(&self, req: Request, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, Result<Response, String>, &mut Context<Self>) + 'static) {
+        let task = self.backend.call(req, cx);
+        cx.spawn(async move |this, cx| {
+            let r = match task.await {
+                Ok(Response::Error { message }) => Err(message),
+                r => r,
+            };
+            let _ = this.update(cx, |p, cx| {
+                then(p, r, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_tokens(&mut self, cx: &mut Context<Self>) {
+        self.call(Request::ApiTokens, cx, |p, r, _| {
+            if let Ok(Response::ApiTokens(t)) = r {
+                p.tokens = t;
+            }
+        });
+    }
+
+    fn create_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.token_name.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            self.token_error = Some("Введите название токена".into());
+            cx.notify();
+            return;
+        }
+        self.token_name.update(cx, |s, cx| s.set_value("", window, cx));
+        self.token_error = None;
+        self.call(Request::CreateApiToken { name, read_only: self.token_read_only }, cx, |p, r, cx| match r {
+            Ok(Response::ApiTokenCreated { token, .. }) => {
+                p.new_token = Some(token);
+                p.load_tokens(cx);
+            }
+            Ok(_) => p.load_tokens(cx),
+            Err(e) => p.token_error = Some(e),
+        });
+    }
+
+    fn revoke_token(&mut self, id: String, cx: &mut Context<Self>) {
+        self.call(Request::RevokeApiToken { id }, cx, |p, r, cx| {
+            if let Err(e) = r {
+                p.token_error = Some(e);
+            }
+            p.load_tokens(cx);
+        });
+    }
+
+    /// Browser: checks the current password and sets a new one; the server then
+    /// ends every session, so the page goes back to sign-in.
+    fn change_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.current_password.read(cx).value().to_string();
+        let new = self.web_password.read(cx).value().to_string();
+        if current.is_empty() {
+            self.web_password_result = Some(Err("Введите текущий пароль".into()));
+            cx.notify();
+            return;
+        }
+        if new.chars().count() < 8 {
+            self.web_password_result = Some(Err("Новый пароль должен быть не короче 8 символов".into()));
+            cx.notify();
+            return;
+        }
+        self.current_password.update(cx, |s, cx| s.set_value("", window, cx));
+        self.web_password.update(cx, |s, cx| s.set_value("", window, cx));
+        let task = self.backend.change_password(current, new, cx);
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |p, cx| {
+                p.web_password_result = Some(r);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn char_row(&mut self, c: &CustomCharacter, window: &mut Window, cx: &mut Context<Self>) {
@@ -334,18 +446,8 @@ impl SettingsPage {
             return;
         }
         self.web_password.update(cx, |s, cx| s.set_value("", window, cx));
-        let page = cx.entity().downgrade();
-        let _ = self.shell.update(cx, |s, cx| {
-            s.request(Request::SetWebPassword { password: Some(password) }, cx, move |_, r, cx| {
-                let result = match r {
-                    Response::Error { message } => Err(message),
-                    _ => Ok(()),
-                };
-                let _ = page.update(cx, |p, cx| {
-                    p.web_password_result = Some(result);
-                    cx.notify();
-                });
-            });
+        self.call(Request::SetWebPassword { password: Some(password) }, cx, |p, r, _| {
+            p.web_password_result = Some(r.map(|_| ()));
         });
     }
 
@@ -380,6 +482,121 @@ fn field(p: &Palette, label: &str, control: impl IntoElement) -> Div {
 }
 
 impl SettingsPage {
+    /// Browser: the password this page was opened with.
+    fn password_section(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let (note, color) = match &self.web_password_result {
+            Some(Err(e)) => (e.clone(), p.danger),
+            Some(Ok(())) => ("Пароль изменён. Войдите снова".to_string(), p.ok),
+            None => ("После смены пароля нужно будет войти снова на всех устройствах".to_string(), p.muted),
+        };
+        section(p, "Пароль для входа")
+            .gap(px(10.))
+            .child(Input::new(&self.current_password).mask_toggle())
+            .child(Input::new(&self.web_password).mask_toggle())
+            .child(div().text_size(px(12.)).text_color(color).child(note))
+            .child(div().flex().child(ui::button("change-password", p, Kind::Normal, None, "Сменить пароль", Self::on(cx, |this, window, cx| this.change_password(window, cx)))))
+    }
+
+    /// Tokens for scripts and other programs that use the web API.
+    fn tokens_section(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let mut card = section(p, "Токены для скриптов").gap(px(10.)).child(
+            div()
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .line_height(relative(1.5))
+                .child("Для программ, которые работают с API программы: заголовок Authorization: Bearer и токен. Токен с правом только на чтение не может запускать синхронизацию и менять настройки"),
+        );
+        if let Some(token) = &self.new_token {
+            let t = token.clone();
+            card = card.child(
+                div()
+                    .p(px(12.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.read_only)
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(div().text_size(px(12.)).text_color(p.ok).child("Токен создан. Скопируйте его сейчас: потом его не показать"))
+                    .child(div().text_size(px(13.)).font_family("monospace").overflow_hidden().child(token.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(ui::button("token-copy", p, Kind::Normal, Some(IconName::Copy), "Копировать", Box::new(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(t.clone()))
+                            })))
+                            .child(ui::button("token-done", p, Kind::Normal, None, "Готово", Self::on(cx, |this, _, cx| {
+                                this.new_token = None;
+                                cx.notify();
+                            }))),
+                    ),
+            );
+        }
+        card = card.children(self.tokens.iter().map(|t| {
+            let id = t.id.clone();
+            let used = match t.last_used {
+                Some(at) => format!("использован {}", crate::fmt::ago(at)),
+                None => "ещё не использовался".to_string(),
+            };
+            ui::row_divider(p)
+                .pt(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(t.name.clone()))
+                                .when(t.read_only, |d| d.child(ui::tag("только чтение", p.muted, p.read_only))),
+                        )
+                        .child(div().text_size(px(12.)).text_color(p.muted).child(format!("создан {} · {used}", crate::fmt::when(t.created)))),
+                )
+                .child(ui::button(
+                    SharedString::from(format!("token-revoke-{}", t.id)),
+                    p,
+                    Kind::Danger,
+                    None,
+                    "Отозвать",
+                    Self::on(cx, move |this, _, cx| this.revoke_token(id.clone(), cx)),
+                ))
+        }));
+        card.child(
+            ui::row_divider(p)
+                .pt(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(div().flex().gap(px(8.)).child(div().flex_1().min_w_0().child(Input::new(&self.token_name))).child(ui::button(
+                    "token-create",
+                    p,
+                    Kind::Normal,
+                    Some(IconName::Plus),
+                    "Создать",
+                    Self::on(cx, |this, window, cx| this.create_token(window, cx)),
+                )))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(Switch::new("token-ro").checked(self.token_read_only).on_click(cx.listener(|this, v: &bool, _, cx| {
+                            this.token_read_only = *v;
+                            cx.notify();
+                        })))
+                        .child(div().text_size(px(13.)).child("Только чтение")),
+                )
+                .when_some(self.token_error.clone(), |d, e| d.child(div().text_size(px(12.)).text_color(p.danger).child(e))),
+        )
+    }
+
     fn web_section(&self, p: &Palette, d: &Settings, st: &WebStatus, cx: &mut Context<Self>) -> Div {
         let (pw_note, pw_color) = match &self.web_password_result {
             Some(Err(e)) => (e.clone(), p.danger),
@@ -396,13 +613,13 @@ impl SettingsPage {
                 .child(div().flex_none().child(ui::lbl(p, "Адрес")))
                 .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).children(st.urls.iter().enumerate().map(|(i, u)| {
                     let u2 = u.clone();
-                    ui::link(SharedString::from(format!("web-url-{i}")), p, u.clone(), Box::new(move |_, _, _| {
-                        let _ = open::that_detached(&u2);
-                    }))
+                    let b = self.backend.clone();
+                    ui::link(SharedString::from(format!("web-url-{i}")), p, u.clone(), Box::new(move |_, _, _| b.open_url(&u2)))
                 })))
-                .child(ui::button("web-open", p, Kind::Normal, Some(IconName::ExternalLink), "Открыть", Box::new(move |_, _, _| {
-                    let _ = open::that_detached(&first);
-                })))
+                .child({
+                    let b = self.backend.clone();
+                    ui::button("web-open", p, Kind::Normal, Some(IconName::ExternalLink), "Открыть", Box::new(move |_, _, _| b.open_url(&first)))
+                })
                 .into_any_element()
         } else {
             let text = match (&st.error, d.web.enabled) {
@@ -438,7 +655,7 @@ impl SettingsPage {
                         cx.notify();
                     }))),
             )
-            .child(div().text_size(px(12.)).text_color(p.muted).child("Поиск и просмотр файлов в браузере, по паролю. Работает, пока запущена программа"))
+            .child(div().text_size(px(12.)).text_color(p.muted).child("Программа в браузере, по паролю. С других устройств в сети открывается только библиотека. Работает, пока запущена программа"))
             .child(
                 div()
                     .flex()
@@ -470,7 +687,7 @@ impl SettingsPage {
                             .min_w_0()
                             .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("Доступ из домашней сети"))
                             .child(div().text_size(px(12.)).text_color(p.muted).child(
-                                if cfg!(windows) {
+                                if self.caps.windows {
                                     "Можно открыть с телефона. Соединение не шифруется, включайте только в своей сети. Windows спросит разрешение для брандмауэра"
                                 } else {
                                     "Можно открыть с телефона. Соединение не шифруется, включайте только в своей сети. Если включён брандмауэр, откройте в нём порт 8790"
@@ -511,12 +728,14 @@ impl Render for SettingsPage {
             theme_item("Светлая", ThemeChoice::Light, cx),
         ];
 
-        let appearance = section(&p, "Оформление").gap(px(12.)).child(field(&p, "Тема", div().w(px(330.)).child(ui::segmented(&p, "theme", theme_items))));
+        let compact = self.shell.upgrade().is_some_and(|s| s.read(cx).compact);
+        let appearance = section(&p, "Оформление").gap(px(12.)).child(field(&p, "Тема", div().w_full().max_w(px(330.)).child(ui::segmented(&p, "theme", theme_items))));
 
         let sync = section(&p, "Синхронизация")
             .child(
                 div()
                     .flex()
+                    .when(compact, |d| d.flex_col())
                     .gap(px(12.))
                     .child(field(&p, "Как часто", Select::new(&self.interval)).flex_1().min_w_0())
                     .child(field(&p, "Одновременных загрузок", Select::new(&self.parallel)).flex_1().min_w_0()),
@@ -535,9 +754,11 @@ impl Render for SettingsPage {
                     .flex()
                     .gap(px(8.))
                     .child(div().flex_1().min_w_0().child(Input::new(&self.root)))
-                    .child(ui::button("browse", &p, Kind::Normal, None, "Обзор…", Self::on(cx, |this, window, cx| this.browse(window, cx)))),
+                    .when(self.caps.local, |d| {
+                        d.child(ui::button("browse", &p, Kind::Normal, None, "Обзор…", Self::on(cx, |this, window, cx| this.browse(window, cx))))
+                    }),
             ))
-            .child(
+            .when(self.caps.local, |g| g.child(
                 div()
                     .flex()
                     .items_center()
@@ -547,7 +768,7 @@ impl Render for SettingsPage {
                         cx.notify();
                     })))
                     .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(if cfg!(windows) { "Запускать вместе с Windows" } else { "Запускать при входе в систему" })),
-            );
+            ));
 
         let cls = &d.classifier;
         let device = self.shell.upgrade().and_then(|s| s.read(cx).status.as_ref().and_then(|st| st.classifier_device.clone()));
@@ -594,7 +815,7 @@ impl Render for SettingsPage {
                 "write-tags",
                 cls.write_tags,
                 "Записывать теги в файлы",
-                if cfg!(windows) {
+                if self.caps.windows {
                     "Персонажи, фэндом и теги видны в Проводнике в поле «Теги» и находятся поиском".into()
                 } else {
                     "Персонажи, фэндом и теги записываются в метаданные XMP: их видят digiKam, Shotwell и другие программы для фото".into()
@@ -611,7 +832,7 @@ impl Render for SettingsPage {
                 cx,
             ))
             // DirectML is Windows only; on Linux the models run on the processor
-            .when(cfg!(windows), |d| d.child(toggle("gpu", cls.gpu, "Ускорять на видеокарте", gpu_note, |s, v| s.classifier.gpu = v, cx)));
+            .when(self.caps.windows, |d| d.child(toggle("gpu", cls.gpu, "Ускорять на видеокарте", gpu_note, |s, v| s.classifier.gpu = v, cx)));
 
         let sorting = ui::card(&p)
             .px(px(18.))
@@ -714,8 +935,13 @@ impl Render for SettingsPage {
                 "Персонажей, которых программа уже знает (около 2 750), можно не добавлять: их имена тоже ищутся в тексте поста",
             ));
 
-        let web_status = self.shell.upgrade().and_then(|s| s.read(cx).status.as_ref().map(|st| st.web.clone())).unwrap_or_default();
-        let web = self.web_section(&p, &d, &web_status, cx);
+        let web = if self.caps.local {
+            let web_status = self.shell.upgrade().and_then(|s| s.read(cx).status.as_ref().map(|st| st.web.clone())).unwrap_or_default();
+            self.web_section(&p, &d, &web_status, cx)
+        } else {
+            self.password_section(&p, cx)
+        };
+        let tokens = self.tokens_section(&p, cx);
 
         let header_actions = vec![
             ui::button("cancel", &p, Kind::Normal, None, "Отменить", Self::on(cx, |this, _, cx| this.cancel(cx)))
@@ -727,13 +953,11 @@ impl Render for SettingsPage {
         ];
         let subtitle = if dirty { "Есть несохранённые изменения" } else { "Изменения применяются сразу после сохранения" };
 
-        super::frame()
+        super::frame_for(compact)
             .child(super::header(&p, "Настройки", subtitle, header_actions))
             .child(
-                div()
-                    .flex()
+                super::columns(compact)
                     .gap(px(16.))
-                    .items_start()
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(appearance).child(sync).child(general).child(tags))
                     .child(
                         div()
@@ -746,7 +970,8 @@ impl Render for SettingsPage {
                             .gap(px(16.))
                             .child(sorting)
                             .child(characters)
-                            .child(web),
+                            .child(web)
+                            .child(tokens),
                     ),
             )
     }

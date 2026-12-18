@@ -818,6 +818,8 @@ struct Info {
     version: &'static str,
     /// "desktop" or "server"
     mode: &'static str,
+    /// "windows", "linux"…: what the daemon's computer can do (video card, Explorer tags).
+    os: &'static str,
     folders: FolderNames,
 }
 
@@ -825,6 +827,7 @@ async fn info(State(ctx): State<Ctx>) -> Json<Info> {
     Json(Info {
         version: env!("CARGO_PKG_VERSION"),
         mode: if ctx.app.is_server() { "server" } else { "desktop" },
+        os: std::env::consts::OS,
         folders: ctx.app.settings().classifier.folders,
     })
 }

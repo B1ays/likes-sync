@@ -1,16 +1,13 @@
-//! Library page: the shared view (likes_gui::library) on top of the daemon connection.
+//! Library page: the shared view (crate::library) on top of the daemon connection.
 
-use gpui_kit::component::IconName;
 use gpui_kit::*;
 use likes_core::config::FolderNames;
 use likes_core::model::{MediaQuery, MediaRecord, SearchResult, TagCount, TagKind, TagRef};
-use likes_gui::library::{Action, Host, Then, Thumb};
-pub use likes_gui::library::{Library, render};
-use likes_ipc::{Request, Response};
+use likes_core::protocol::{Request, Response};
 
+use crate::library::{Action, Host, Then, Thumb};
+pub use crate::library::{Library, render};
 use crate::shell::Shell;
-use crate::thumbs;
-use crate::ui;
 
 impl Host for Shell {
     fn lib(&self) -> &Library {
@@ -38,32 +35,24 @@ impl Host for Shell {
     }
 
     fn preview(&self, m: &MediaRecord, size: Thumb, cx: &mut Context<Self>) -> Option<ImageSource> {
-        let size = match size {
-            Thumb::Grid => thumbs::Size::Grid,
-            Thumb::Detail => thumbs::Size::Detail,
-        };
-        thumbs::get(self, m.path.as_deref()?, size, cx).map(ImageSource::from)
+        self.backend.clone().preview(m, size, cx)
     }
 
     fn actions(&self, m: &MediaRecord) -> Vec<Action> {
-        let path = m.path.clone().unwrap_or_default();
-        let (p1, p2) = (path.clone(), path);
-        let mut out = vec![
-            Action { id: "lib-open", icon: IconName::File, label: "Открыть", run: Box::new(move |_, _, _| ui::open_file(&p1)) },
-            Action { id: "lib-folder", icon: IconName::Folder, label: "В папке", run: Box::new(move |_, _, _| ui::show_in_folder(&p2)) },
-        ];
-        if let Some(link) = likes_gui::library::post_url(m) {
-            out.push(Action { id: "lib-post", icon: IconName::ExternalLink, label: "Пост", run: Box::new(move |_, _, _| ui::open_file(&link)) });
-        }
-        out
+        self.backend.actions(m)
     }
 
     fn scroll(&self) -> Option<ScrollHandle> {
         Some(self.main_scroll.clone())
     }
+
     fn reserved_width(&self) -> f32 {
         // the sidebar
-        220.
+        if self.compact { 0. } else { 220. }
+    }
+
+    fn compact_ok(&self) -> bool {
+        self.caps.compact_ok
     }
 }
 
@@ -72,5 +61,5 @@ pub fn show_tag(s: &mut Shell, kind: TagKind, name: String, cx: &mut Context<She
     s.lib.filters = vec![TagRef { kind, name }];
     s.lib.folder = None;
     s.page = crate::shell::Page::Library;
-    likes_gui::library::search(s, false, cx);
+    crate::library::search(s, false, cx);
 }

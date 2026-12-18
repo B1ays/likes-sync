@@ -1,5 +1,8 @@
-use likes_core::config::Settings;
-use likes_core::model::*;
+//! Messages between the daemon and its clients (the window over IPC, the browser
+//! over the web API, which maps its routes onto them).
+
+use crate::config::Settings;
+use crate::model::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -75,7 +75,7 @@
 | Метод и адрес | Ответ |
 |---|---|
 | `GET /healthz` (без входа) | `ok` |
-| `GET /api/v1/info` | `{"version", "mode": "server"\|"desktop", "folders"}` |
+| `GET /api/v1/info` | `{"version", "mode": "server"\|"desktop", "os": "windows"\|"linux"\|…, "folders"}` |
 | `GET /api/v1/status` | `DaemonStatus`: фаза синхронизации, прогресс, последняя и следующая синхронизация, классификатор, веб |
 | `GET /api/v1/events` | поток Server-Sent Events, см. ниже |
 | `GET /api/v1/stats` | статистика хранилища |
