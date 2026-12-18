@@ -23,13 +23,16 @@ struct Counters {
 }
 
 /// Runs a full sync. Errors of individual sources/files are logged and counted.
-pub async fn run(app: &Arc<App>, trigger: &str) {
+pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
     let settings = app.settings();
     let run_id = app.db.lock().unwrap().start_run(trigger).ok();
     let mut c = Counters::default();
     app.log(LogLevel::Info, format!("Sync started ({trigger})"));
 
     for platform in Platform::ALL {
+        if only.is_some_and(|o| o != platform) {
+            continue;
+        }
         let sources: Vec<Source> =
             platform.sources().iter().copied().filter(|s| settings.sources.enabled(*s)).collect();
         if sources.is_empty() {
@@ -136,7 +139,7 @@ async fn fetch_source(app: &App, settings: &Settings, provider: &dyn Provider, s
             let mut db = app.db.lock().unwrap();
             for post in &page.posts {
                 let mut post = post.clone();
-                if settings.skip_nsfw && post.nsfw {
+                if post.nsfw && !settings.platform(source.platform()).download_nsfw {
                     post.media.clear();
                 }
                 if db.upsert_post(&post, source)? {

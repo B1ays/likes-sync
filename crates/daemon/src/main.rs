@@ -140,7 +140,8 @@ async fn scheduler(app: Arc<App>) {
             continue;
         }
         app.update_status(|s| s.next_sync = None);
-        sync::run(&app, if manual { "manual" } else { "schedule" }).await;
+        let only = if manual { app.sync_only.lock().unwrap().take() } else { None };
+        sync::run(&app, if manual { "manual" } else { "schedule" }, only).await;
         app.sync_requested.store(false, Ordering::SeqCst);
         next = None;
     }

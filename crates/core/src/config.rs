@@ -19,8 +19,17 @@ pub struct Settings {
     pub reddit: PlatformSettings,
     pub x: PlatformSettings,
     pub classifier: ClassifierSettings,
-    pub skip_nsfw: bool,
+    pub theme: ThemeChoice,
     pub autostart: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Dark,
+    Light,
 }
 
 impl Default for Settings {
@@ -34,7 +43,7 @@ impl Default for Settings {
             reddit: PlatformSettings::default(),
             x: PlatformSettings::default(),
             classifier: ClassifierSettings::default(),
-            skip_nsfw: false,
+            theme: ThemeChoice::System,
             autostart: false,
         }
     }
@@ -81,6 +90,8 @@ pub struct PlatformSettings {
     pub mode: AuthMode,
     /// OAuth client id of the user's own registered app (OAuth mode only).
     pub client_id: String,
+    /// Download posts marked 18+ / sensitive.
+    pub download_nsfw: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

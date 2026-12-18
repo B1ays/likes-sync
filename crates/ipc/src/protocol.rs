@@ -8,6 +8,8 @@ pub enum Request {
     Ping,
     Status,
     SyncNow,
+    /// Sync a single platform.
+    SyncPlatform { platform: Platform },
     Accounts,
     /// Start interactive login: the daemon opens a browser window (cookie mode)
     /// or the system browser (OAuth mode).

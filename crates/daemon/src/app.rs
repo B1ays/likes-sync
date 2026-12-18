@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use chrono::Utc;
 use likes_classifier::Classifier;
 use likes_core::config::Settings;
 use likes_core::db::Db;
@@ -21,6 +20,8 @@ pub struct App {
     /// Wakes the scheduler: manual sync or changed interval.
     pub wake: Notify,
     pub sync_requested: std::sync::atomic::AtomicBool,
+    /// Restricts the requested sync to one platform (None = all).
+    pub sync_only: Mutex<Option<Platform>>,
     pub classifier: Arc<Mutex<Option<Classifier>>>,
     pub account_errors: Mutex<HashMap<Platform, String>>,
     pub login_running: Mutex<Option<Platform>>,
@@ -55,6 +56,7 @@ impl App {
             }),
             wake: Notify::new(),
             sync_requested: Default::default(),
+            sync_only: Mutex::new(None),
             classifier: Arc::new(Mutex::new(None)),
             account_errors: Mutex::new(HashMap::new()),
             login_running: Mutex::new(None),
@@ -94,6 +96,13 @@ impl App {
     }
 
     pub fn request_sync(&self) {
+        *self.sync_only.lock().unwrap() = None;
+        self.sync_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.wake.notify_one();
+    }
+
+    pub fn request_platform_sync(&self, p: Platform) {
+        *self.sync_only.lock().unwrap() = Some(p);
         self.sync_requested.store(true, std::sync::atomic::Ordering::SeqCst);
         self.wake.notify_one();
     }

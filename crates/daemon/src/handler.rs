@@ -18,6 +18,10 @@ impl Handler for IpcHandler {
                 app.request_sync();
                 Response::Ok
             }
+            Request::SyncPlatform { platform } => {
+                app.request_platform_sync(platform);
+                Response::Ok
+            }
             Request::Accounts => Response::Accounts(app.accounts()),
             Request::StartLogin { platform } => match accounts::start_login(app, platform) {
                 Ok(()) => Response::Ok,

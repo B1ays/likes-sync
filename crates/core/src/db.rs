@@ -366,6 +366,24 @@ impl Db {
                  GROUP BY 1 ORDER BY 1",
             )?,
             storage_root: storage_root.to_string(),
+            by_platform: Platform::ALL
+                .iter()
+                .map(|p| {
+                    self.conn.query_row(
+                        "SELECT COUNT(*), COALESCE(SUM(size), 0), MAX(downloaded_at) FROM media
+                         WHERE status = 'done' AND platform = ?1",
+                        [p.as_str()],
+                        |r| {
+                            Ok(PlatformSummary {
+                                platform: *p,
+                                files: r.get::<_, i64>(0)? as u64,
+                                bytes: r.get::<_, i64>(1)? as u64,
+                                last_download: parse_ts(r.get(2)?),
+                            })
+                        },
+                    )
+                })
+                .collect::<Result<_, _>>()?,
         })
     }
 

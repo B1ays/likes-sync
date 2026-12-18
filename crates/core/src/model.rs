@@ -240,4 +240,13 @@ pub struct StorageStats {
     /// Files per day for the last 30 days, key = YYYY-MM-DD.
     pub by_day: Vec<CountBytes>,
     pub storage_root: String,
+    pub by_platform: Vec<PlatformSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlatformSummary {
+    pub platform: Platform,
+    pub files: u64,
+    pub bytes: u64,
+    pub last_download: Option<DateTime<Utc>>,
 }
