@@ -157,6 +157,9 @@ pub fn kpi(p: &Palette, label: &str, value: String, note: impl IntoElement) -> D
 pub fn chip(text: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> Div {
     div()
         .flex_none()
+        .self_start()
+        .max_w_full()
+        .truncate()
         .text_size(px(11.5))
         .font_weight(FontWeight::MEDIUM)
         .px(px(7.))

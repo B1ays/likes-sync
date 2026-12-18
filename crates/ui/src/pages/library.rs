@@ -279,7 +279,7 @@ pub fn render(s: &mut Shell, p: &Palette, window: &mut Window, cx: &mut Context<
         .gap(px(14.))
         .items_start()
         .child(facets(s, p, cx))
-        .child(grid(s, p, cx))
+        .child(grid(s, p, columns(window), cx))
         .child(detail(s, p, cx));
 
     super::frame()
@@ -329,7 +329,15 @@ fn facets(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     }))
 }
 
-fn grid(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
+/// Cards about 170–230 px wide, however wide the window is.
+fn columns(window: &Window) -> u16 {
+    // sidebar, page padding, facets, detail panel and the gaps between them
+    let side = 220. + 64. + 210. + 270. + 28.;
+    let w = f32::from(window.viewport_size().width) - side;
+    ((w + 10.) / 210.).floor().clamp(2., 8.) as u16
+}
+
+fn grid(s: &Shell, p: &Palette, cols: u16, cx: &mut Context<Shell>) -> Div {
     let lib = &s.lib;
     let found = format!("{} {}", fmt::num(lib.total), fmt::plural(lib.total, ["файл", "файла", "файлов"]));
     div()
@@ -348,7 +356,7 @@ fn grid(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .child(div().font_weight(FontWeight::BOLD).text_color(p.text).child(found)),
         )
         .when(lib.items.is_empty() && !lib.loading, |d| d.child(ui::sub(p, "Ничего не нашлось. Уберите часть фильтров.")))
-        .child(div().grid().grid_cols(3).gap(px(10.)).children(lib.items.iter().enumerate().map(|(i, m)| card(s, p, i, m, cx))))
+        .child(div().grid().grid_cols(cols).gap(px(10.)).children(lib.items.iter().enumerate().map(|(i, m)| card(s, p, i, m, cx))))
         .when((lib.items.len() as u64) < lib.total, |d| {
             d.child(div().flex().justify_center().child(ui::button(
                 "lib-more",
@@ -384,7 +392,8 @@ fn card(s: &Shell, p: &Palette, i: usize, m: &MediaRecord, cx: &mut Context<Shel
         .child(
             div()
                 .relative()
-                .h(px(150.))
+                .w_full()
+                .aspect_ratio(0.8)
                 .rounded(px(6.))
                 .overflow_hidden()
                 .bg(p.thumbs[i % p.thumbs.len()])
@@ -408,6 +417,8 @@ fn card(s: &Shell, p: &Palette, i: usize, m: &MediaRecord, cx: &mut Context<Shel
             div()
                 .flex()
                 .flex_wrap()
+                .items_start()
+                .content_start()
                 .gap(px(4.))
                 .px(px(2.))
                 .overflow_hidden()
