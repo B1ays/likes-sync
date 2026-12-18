@@ -933,6 +933,8 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, c
     let preview = s.preview(m, Thumb::Grid, cx);
     let chars: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::Character).take(2).collect();
     let general: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::General).take(if chars.is_empty() { 3 } else { 2 }).collect();
+    // double click opens the file like the "Открыть" button (phone: one tap opens the file page)
+    let open = if compact { None } else { s.actions(m).into_iter().find(|a| a.id == "lib-open").map(|a| a.run) };
     div()
         .id(SharedString::from(format!("card-{id}")))
         .min_w_0()
@@ -983,9 +985,15 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, c
                 .children(chars.into_iter().map(|t| ui::tag_chip(p, t.kind, t.name.clone())))
                 .children(general.into_iter().map(|t| ui::tag_chip(p, t.kind, t.name.clone()))),
         )
-        .on_click(on(cx, move |s: &mut H, _, _| {
+        .on_click(cx.listener(move |s: &mut H, e: &ClickEvent, window, cx| {
             s.lib_mut().selected = Some(id);
             s.lib_mut().open = compact;
+            if e.click_count() == 2
+                && let Some(run) = &open
+            {
+                run(e, window, cx);
+            }
+            cx.notify();
         }))
 }
 
