@@ -2,8 +2,9 @@
 //! <data dir>/secrets.bin, readable only by the current user:
 //! * Windows: encrypted with DPAPI for the current user;
 //! * Linux: encrypted (ChaCha20-Poly1305) with a random key kept in the
-//!   desktop's password store (Secret Service: GNOME Keyring, KWallet). Without
-//!   one the file is written unencrypted, with access for the owner only.
+//!   desktop's password store (Secret Service: GNOME Keyring, KWallet), or in
+//!   the file named by LIKES_SYNC_SECRET_KEY_FILE (servers). Without either the
+//!   file is written unencrypted, with access for the owner only.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,12 +26,33 @@ pub struct Credential {
     pub cookies: BTreeMap<String, String>,
 }
 
+/// A token for scripts and other programs. Only a hash of the token is kept.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApiToken {
+    pub id: String,
+    pub name: String,
+    /// Hex BLAKE3 of the token.
+    pub hash: String,
+    #[serde(default)]
+    pub read_only: bool,
+    pub created: chrono::DateTime<chrono::Utc>,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Vault {
     entries: BTreeMap<String, Credential>,
     /// Argon2 hash (PHC string) of the password for the library in a browser.
     #[serde(default)]
     web_password: Option<String>,
+    #[serde(default)]
+    api_tokens: Vec<ApiToken>,
+}
+
+/// What the web server checks requests against.
+#[derive(Debug, Clone, Default)]
+pub struct WebAuth {
+    pub password_hash: Option<String>,
+    pub tokens: Vec<ApiToken>,
 }
 
 pub struct SecretStore {
@@ -38,6 +60,9 @@ pub struct SecretStore {
     #[cfg(unix)]
     key: unix::KeySource,
 }
+
+/// A file with the key for secrets.bin (Linux; made on first use when missing).
+pub const ENV_KEY_FILE: &str = "LIKES_SYNC_SECRET_KEY_FILE";
 
 fn key(p: Platform, m: AuthMode) -> String {
     format!("{}:{}", p.as_str(), match m {
@@ -51,8 +76,15 @@ impl SecretStore {
         Self {
             path: path.into(),
             #[cfg(unix)]
-            key: unix::KeySource::system(),
+            key: match std::env::var_os(ENV_KEY_FILE).filter(|v| !v.is_empty()) {
+                Some(f) => unix::KeySource::file(f.into()),
+                None => unix::KeySource::system(),
+            },
         }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     /// With a fixed key instead of the desktop's password store (tests).
@@ -125,6 +157,34 @@ impl SecretStore {
         v.web_password = hash;
         self.store(&v)
     }
+
+    /// The password hash and the API tokens, in one read.
+    pub fn web_auth(&self) -> Result<WebAuth> {
+        let v = self.load()?;
+        Ok(WebAuth { password_hash: v.web_password, tokens: v.api_tokens })
+    }
+
+    pub fn api_tokens(&self) -> Result<Vec<ApiToken>> {
+        Ok(self.load()?.api_tokens)
+    }
+
+    pub fn add_api_token(&self, t: ApiToken) -> Result<()> {
+        let mut v = self.load()?;
+        v.api_tokens.push(t);
+        self.store(&v)
+    }
+
+    /// False when there is no token with this id.
+    pub fn remove_api_token(&self, id: &str) -> Result<bool> {
+        let mut v = self.load()?;
+        let before = v.api_tokens.len();
+        v.api_tokens.retain(|t| t.id != id);
+        if v.api_tokens.len() == before {
+            return Ok(false);
+        }
+        self.store(&v)?;
+        Ok(true)
+    }
 }
 
 fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
@@ -189,6 +249,8 @@ mod unix {
         System(&'static str, Mutex<Option<[u8; 32]>>),
         /// Tests: a fixed key, or None for "no password store".
         Fixed(Option<[u8; 32]>),
+        /// A key file (servers): the key is the SHA-256 of its contents.
+        File(std::path::PathBuf, Mutex<Option<[u8; 32]>>),
     }
 
     impl KeySource {
@@ -205,10 +267,43 @@ mod unix {
             Self::Fixed(key)
         }
 
+        pub fn file(path: std::path::PathBuf) -> Self {
+            Self::File(path, Mutex::new(None))
+        }
+
         /// The key, created on first use when `create`.
         fn key(&self, create: bool) -> Result<[u8; 32]> {
             match self {
                 Self::Fixed(k) => k.ok_or_else(|| anyhow!("no password store")),
+                Self::File(path, cache) => {
+                    let mut cache = cache.lock().unwrap();
+                    if let Some(k) = *cache {
+                        return Ok(k);
+                    }
+                    let text = match std::fs::read(path) {
+                        Ok(t) => t,
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound && create => {
+                            use std::io::Write;
+                            use std::os::unix::fs::OpenOptionsExt;
+                            let k: [u8; 32] = ChaCha20Poly1305::generate_key(&mut OsRng).into();
+                            let hex: String = k.iter().map(|b| format!("{b:02x}")).collect();
+                            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
+                                .with_context(|| format!("create key file {}", path.display()))?;
+                            f.write_all(hex.as_bytes())?;
+                            tracing::info!("created the key file {}", path.display());
+                            hex.into_bytes()
+                        }
+                        Err(e) => return Err(anyhow!("key file {}: {e}", path.display())),
+                    };
+                    let text = text.trim_ascii();
+                    if text.len() < 16 {
+                        bail!("key file {} is too short", path.display());
+                    }
+                    use sha2::Digest;
+                    let k: [u8; 32] = sha2::Sha256::digest(text).into();
+                    *cache = Some(k);
+                    Ok(k)
+                }
                 Self::System(service, cache) => {
                     let mut cache = cache.lock().unwrap();
                     if let Some(k) = *cache {
@@ -255,7 +350,7 @@ mod unix {
             if rest.len() < 12 {
                 bail!("secrets file is truncated");
             }
-            let key = self.key(false).context("the key for secrets.bin is not in the password store")?;
+            let key = self.key(false).context("the key for secrets.bin is missing")?;
             let (nonce, ct) = rest.split_at(12);
             ChaCha20Poly1305::new(Key::from_slice(&key))
                 .decrypt(Nonce::from_slice(nonce), ct)
@@ -304,6 +399,28 @@ mod tests {
         assert!(std::fs::read(&path).unwrap().starts_with(b"LSV1"));
         assert!(SecretStore::with_key(&path, Some([2; 32])).web_password_hash().is_err());
         std::fs::remove_file(path).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn key_file_and_tokens() {
+        let dir = std::env::temp_dir().join(format!("likes-keyfile-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, keyf) = (dir.join("secrets.bin"), dir.join("key"));
+        let store = || SecretStore { path: path.clone(), key: unix::KeySource::file(keyf.clone()) };
+        let t = ApiToken { id: "a1".into(), name: "script".into(), hash: "00".into(), read_only: true, created: chrono::Utc::now() };
+        store().add_api_token(t.clone()).unwrap();
+        assert!(std::fs::read(&path).unwrap().starts_with(b"LSV1"));
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&keyf).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(store().web_auth().unwrap().tokens, vec![t]);
+        assert!(!store().remove_api_token("nope").unwrap());
+        assert!(store().remove_api_token("a1").unwrap());
+        assert!(store().api_tokens().unwrap().is_empty());
+        // another key cannot read it
+        std::fs::write(&keyf, "another key, long enough").unwrap();
+        assert!(store().api_tokens().is_err());
+        std::fs::remove_dir_all(dir).ok();
     }
 
     /// The real password store: run with a Secret Service on the session bus, e.g.

@@ -1,3 +1,9 @@
 *.sh text eol=lf
 packaging/linux/AppRun text eol=lf
 packaging/linux/*.desktop text eol=lf
+Dockerfile eol=lf
+*.service eol=lf
+*.conf eol=lf
+Caddyfile eol=lf
+*.yml eol=lf
+*.env.example eol=lf

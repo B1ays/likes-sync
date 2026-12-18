@@ -11,9 +11,16 @@ struct Inner(windows::Win32::Foundation::HANDLE);
 struct Inner(#[allow(dead_code)] std::fs::File);
 
 impl SingleInstance {
-    /// None when another process already holds `name`.
-    #[cfg(windows)]
+    /// None when another process already holds `name` for the same data directory.
     pub fn acquire(name: &str) -> Option<Self> {
+        match crate::paths::instance_tag() {
+            Some(tag) => Self::lock(&format!("{name}-{tag}")),
+            None => Self::lock(name),
+        }
+    }
+
+    #[cfg(windows)]
+    fn lock(name: &str) -> Option<Self> {
         use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
         use windows::Win32::System::Threading::CreateMutexW;
         use windows::core::HSTRING;
@@ -29,7 +36,7 @@ impl SingleInstance {
     }
 
     #[cfg(unix)]
-    pub fn acquire(name: &str) -> Option<Self> {
+    fn lock(name: &str) -> Option<Self> {
         use std::os::unix::fs::OpenOptionsExt;
         let path = crate::paths::runtime_dir().ok()?.join(format!("{name}.lock"));
         let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(path).ok()?;

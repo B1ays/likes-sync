@@ -397,7 +397,7 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
                 // the processor-only onnxruntime is already loaded: only a restart can swap it
                 if likes_classifier::loaded_runtime().is_some_and(|p| p != rt.onnxruntime) {
                     app.log(LogLevel::Info, "Включаю ускорение на видеокарте: служба перезапускается");
-                    return crate::restart(app);
+                    return (app.restart)();
                 }
                 likes_classifier::Accel::Gpu(rt)
             }

@@ -1,26 +1,16 @@
 //! likes-syncd: background daemon with a tray icon.
-//! Main thread: tao event loop (tray). Tokio runtime: IPC server, scheduler, sync.
+//! Main thread: tao event loop (tray). Tokio runtime: the engine (likes_daemon).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod accounts;
-mod app;
-mod autostart;
-mod handler;
-mod library;
-mod sync;
-mod web;
-
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Result;
+use likes_daemon::{App, Mode};
 use tao::event::Event;
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, TrayIconBuilder, TrayIconEvent};
-
-use crate::app::App;
 
 enum UserEvent {
     Menu(MenuEvent),
@@ -29,12 +19,9 @@ enum UserEvent {
 }
 
 fn main() -> Result<()> {
-    let _guard = init_logging()?;
-    // started by restart(): wait until the old process has exited
-    let args: Vec<String> = std::env::args().collect();
-    if let Some(pid) = args.iter().position(|a| a == "--after").and_then(|i| args.get(i + 1)).and_then(|p| p.parse::<u32>().ok()) {
-        wait_for_exit(pid);
-    }
+    let _guard = likes_daemon::init_logging(Some("likes-syncd.log"))?;
+    // started by a restart: wait until the old process has exited
+    likes_daemon::wait_for_previous();
     let Some(_instance) = likes_core::instance::SingleInstance::acquire("likes-sync-daemon") else {
         tracing::info!("another likes-syncd is already running");
         return Ok(());
@@ -43,25 +30,24 @@ fn main() -> Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let quit_proxy = std::sync::Mutex::new(proxy.clone());
-    let app = App::new(Box::new(move || {
-        let _ = quit_proxy.lock().unwrap().send_event(UserEvent::Quit);
-    }))?;
+    let restart_proxy = std::sync::Mutex::new(proxy.clone());
+    let app = App::new(
+        Mode::Desktop,
+        Box::new(move || {
+            let _ = quit_proxy.lock().unwrap().send_event(UserEvent::Quit);
+        }),
+        Box::new(move || match likes_daemon::respawn() {
+            Ok(()) => {
+                let _ = restart_proxy.lock().unwrap().send_event(UserEvent::Quit);
+            }
+            Err(e) => tracing::error!("restart: {e}"),
+        }),
+    )?;
 
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(4).build()?;
-    rt.spawn(ipc_server(app.clone()));
-    rt.spawn(scheduler(app.clone()));
     {
         let app = app.clone();
-        rt.spawn(async move { web::apply(&app) });
-    }
-    {
-        // load the model in the background so the first sync does not wait for it
-        let app = app.clone();
-        rt.spawn(async move {
-            let settings = app.settings();
-            sync::ensure_classifier_ready(&app, &settings).await;
-            library::spawn(&app, library::Pass::Missing);
-        });
+        rt.spawn(async move { likes_daemon::start(&app) });
     }
 
     let p = std::sync::Mutex::new(proxy.clone());
@@ -112,81 +98,6 @@ fn main() -> Result<()> {
     });
 }
 
-async fn ipc_server(app: Arc<App>) {
-    let events = app.events.clone();
-    if let Err(e) = likes_ipc::serve(likes_core::paths::ipc_endpoint(), Arc::new(handler::IpcHandler(app.clone())), events).await {
-        tracing::error!("IPC server stopped: {e:#}");
-        (app.quit)();
-    }
-}
-
-/// Runs a sync every `sync_interval_minutes` or when requested.
-async fn scheduler(app: Arc<App>) {
-    use std::sync::atomic::Ordering;
-    // first automatic sync shortly after start
-    let mut next = Some(tokio::time::Instant::now() + Duration::from_secs(20));
-    loop {
-        let interval = app.settings().sync_interval_minutes;
-        if interval == 0 {
-            next = None;
-        } else if next.is_none() {
-            next = Some(tokio::time::Instant::now() + Duration::from_secs(interval as u64 * 60));
-        }
-        let next_wall = next.map(|n| chrono::Utc::now() + (n - tokio::time::Instant::now()));
-        app.update_status(|s| s.next_sync = next_wall);
-
-        let manual = match next {
-            Some(at) => tokio::select! {
-                _ = tokio::time::sleep_until(at) => false,
-                _ = app.wake.notified() => true,
-            },
-            None => {
-                app.wake.notified().await;
-                true
-            }
-        };
-        if manual && !app.sync_requested.swap(false, Ordering::SeqCst) {
-            // woken by a settings change: recompute the schedule
-            next = None;
-            continue;
-        }
-        app.update_status(|s| s.next_sync = None);
-        let only = if manual { app.sync_only.lock().unwrap().take() } else { None };
-        sync::run(&app, if manual { "manual" } else { "schedule" }, only).await;
-        app.sync_requested.store(false, Ordering::SeqCst);
-        next = None;
-    }
-}
-
-/// Starts a new daemon that waits for this one, then quits this one.
-pub fn restart(app: &Arc<App>) {
-    match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg("--after").arg(std::process::id().to_string()).spawn()) {
-        Ok(_) => (app.quit)(),
-        Err(e) => app.log(likes_ipc::LogLevel::Error, format!("Не удалось перезапустить службу: {e}")),
-    }
-}
-
-#[cfg(windows)]
-fn wait_for_exit(pid: u32) {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
-    unsafe {
-        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
-            WaitForSingleObject(h, 30_000);
-            let _ = CloseHandle(h);
-        }
-    }
-}
-
-#[cfg(unix)]
-fn wait_for_exit(pid: u32) {
-    let proc = std::path::PathBuf::from(format!("/proc/{pid}"));
-    let start = std::time::Instant::now();
-    while proc.exists() && start.elapsed() < Duration::from_secs(30) {
-        std::thread::sleep(Duration::from_millis(100));
-    }
-}
-
 fn open_ui() {
     // from an AppImage: the image starts the UI by default
     let ui = match std::env::var_os("APPIMAGE").filter(|_| cfg!(unix)) {
@@ -223,19 +134,4 @@ fn tray_icon_image() -> Icon {
         }
     }
     Icon::from_rgba(rgba, N, N).expect("valid icon")
-}
-
-fn init_logging() -> Result<tracing_appender::non_blocking::WorkerGuard> {
-    use tracing_subscriber::prelude::*;
-    let dir = likes_core::paths::logs_dir()?;
-    std::fs::create_dir_all(&dir)?;
-    let (file, guard) = tracing_appender::non_blocking(tracing_appender::rolling::daily(&dir, "likes-syncd.log"));
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| "info,ort=warn,reqwest=warn,hyper=warn,tk_encode=warn".into());
-    tracing_subscriber::registry()
-        .with(filter)
-        .with(tracing_subscriber::fmt::layer().with_writer(file).with_ansi(false))
-        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
-        .init();
-    Ok(guard)
 }

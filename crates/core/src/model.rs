@@ -180,6 +180,18 @@ pub struct WebStatus {
     pub error: Option<String>,
 }
 
+/// An API token as listed: never the token itself, which is shown once when made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApiTokenInfo {
+    pub id: String,
+    pub name: String,
+    /// Can only read: no syncs, sign-ins or settings changes.
+    pub read_only: bool,
+    pub created: DateTime<Utc>,
+    /// Since the program started (not kept across restarts).
+    pub last_used: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MediaRecord {
     pub id: i64,

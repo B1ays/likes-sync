@@ -15,6 +15,9 @@ use crate::app::App;
 /// Starts an interactive login in the background. `link` is a Reddit one-time
 /// sign-in link; it is a credential, so it is never logged.
 pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>) -> Result<()> {
+    if app.is_server() {
+        bail!("на сервере нет окна для входа: вставьте cookie из браузера (PUT /api/v1/accounts/{}/cookies)", platform.as_str());
+    }
     let link = match link {
         None => None,
         Some(l) => {
@@ -77,6 +80,44 @@ async fn finish(app: &App, platform: Platform, mode: AuthMode, mut cred: Credent
     cred.username = name.clone();
     app.secrets.set(platform, mode, cred)?;
     Ok(name.unwrap_or_else(|| "имя пользователя пока не получено".into()))
+}
+
+/// Cookies each service needs for a session.
+pub fn required_cookies(platform: Platform) -> &'static [&'static str] {
+    match platform {
+        Platform::Reddit => &["reddit_session"],
+        Platform::X => &["auth_token", "ct0"],
+    }
+}
+
+/// Signs in with cookies copied from a browser. They are checked with the
+/// service first; their values are never logged.
+pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: BTreeMap<String, String>) -> Result<String> {
+    if app.settings().platform(platform).mode != AuthMode::Cookie {
+        bail!("вставка cookie работает в режиме «Вход через сайт»: переключите его в настройках {}", platform.title());
+    }
+    let mut clean = BTreeMap::new();
+    for (name, value) in cookies {
+        let (name, value) = (name.trim(), value.trim());
+        if name.is_empty() || value.is_empty() {
+            continue;
+        }
+        let bad = |s: &str| s.chars().any(|c| c.is_control() || c == ';' || c == ',' || c.is_whitespace());
+        if bad(name) || bad(value) || name.contains('=') {
+            bail!("cookie {name:?} содержит недопустимые символы");
+        }
+        clean.insert(name.to_string(), value.to_string());
+    }
+    let missing: Vec<&str> = required_cookies(platform).iter().copied().filter(|n| !clean.contains_key(*n)).collect();
+    if !missing.is_empty() {
+        bail!("не хватает cookie: {}", missing.join(", "));
+    }
+    let name = finish(app, platform, AuthMode::Cookie, Credential { cookies: clean, ..Default::default() })
+        .await
+        .map_err(|e| anyhow::anyhow!("{} не принял эти cookie: {e:#}", platform.title()))?;
+    app.set_account_error(platform, None);
+    app.log(LogLevel::Info, format!("{}: вход выполнен ({name})", platform.title()));
+    Ok(name)
 }
 
 fn helper_exe() -> Result<std::path::PathBuf> {

@@ -34,7 +34,7 @@ struct Info {
 impl Web {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.spawn(async move |this, cx| {
-            if let Ok(info) = get::<Info>("/api/info").await {
+            if let Ok(info) = get::<Info>("/api/v1/info").await {
                 let _ = this.update(cx, |s, cx| {
                     s.folders = info.folders;
                     cx.notify();
@@ -76,11 +76,11 @@ impl Host for Web {
 
     fn search(&mut self, query: MediaQuery, cx: &mut Context<Self>, then: Then<Self, SearchResult>) {
         let body = serde_json::to_string(&query).ok();
-        self.call("POST", "/api/search".into(), body, cx, then);
+        self.call("POST", "/api/v1/search".into(), body, cx, then);
     }
 
     fn top_tags(&mut self, kind: TagKind, limit: usize, cx: &mut Context<Self>, then: Then<Self, Vec<TagCount>>) {
-        self.call("GET", format!("/api/tags?kind={}&limit={limit}", kind.as_str()), None, cx, then);
+        self.call("GET", format!("/api/v1/tags?kind={}&limit={limit}", kind.as_str()), None, cx, then);
     }
 
     fn preview(&self, m: &MediaRecord, size: Thumb, _: &mut Context<Self>) -> Option<ImageSource> {
@@ -89,11 +89,11 @@ impl Host for Web {
             Thumb::Grid => "grid",
             Thumb::Detail => "detail",
         };
-        Some(SharedString::from(format!("{}/api/preview/{}/{size}", origin(), m.id)).into())
+        Some(SharedString::from(format!("{}/api/v1/media/{}/preview/{size}", origin(), m.id)).into())
     }
 
     fn actions(&self, m: &MediaRecord) -> Vec<Action> {
-        let file = format!("/api/file/{}", m.id);
+        let file = format!("/api/v1/media/{}/file", m.id);
         let mut out = vec![Action { id: "lib-open", icon: IconName::File, label: "Открыть", run: Box::new(move |_, _, _| open_tab(&file)) }];
         if let Some(link) = library::post_url(m) {
             out.push(Action { id: "lib-post", icon: IconName::ExternalLink, label: "Пост", run: Box::new(move |_, _, _| open_tab(&link)) });
@@ -253,7 +253,7 @@ async fn sign_out() {
     let init = web_sys::RequestInit::new();
     init.set_method("POST");
     init.set_credentials(web_sys::RequestCredentials::SameOrigin);
-    if let Ok(req) = web_sys::Request::new_with_str_and_init("/api/logout", &init) {
+    if let Ok(req) = web_sys::Request::new_with_str_and_init("/api/v1/auth/logout", &init) {
         let _ = JsFuture::from(browser().fetch_with_request(&req)).await;
     }
     to_login();

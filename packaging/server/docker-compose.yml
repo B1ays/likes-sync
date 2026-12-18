@@ -1,0 +1,25 @@
+# docker compose -f packaging/server/docker-compose.yml ...
+# First time:  ... run --rm likes-sync password     (sets the password)
+# Then:        ... up -d
+services:
+  likes-sync:
+    build:
+      context: ../..
+      dockerfile: packaging/server/Dockerfile
+    image: likes-sync-server:latest
+    restart: unless-stopped
+    environment:
+      # the address people open through your proxy
+      LIKES_SYNC_PUBLIC_URL: https://likes.example.com
+      # a proxy on the host reaches the container from the Docker network
+      LIKES_SYNC_TRUSTED_PROXIES: 172.16.0.0/12,192.168.0.0/16,10.0.0.0/8,127.0.0.1
+    ports:
+      # only the proxy on this machine connects; do not publish it to the network
+      - "127.0.0.1:8790:8790"
+    volumes:
+      - likes-data:/data
+      - likes-pictures:/pictures
+
+volumes:
+  likes-data:
+  likes-pictures:

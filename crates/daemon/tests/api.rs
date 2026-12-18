@@ -1,0 +1,157 @@
+//! The web API end to end, in-process, on a temporary data directory.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{Request, StatusCode, header};
+use likes_daemon::web::{self, IpNet, PublicUrl, ServerConfig};
+use likes_daemon::{App, Mode};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+struct Client {
+    router: axum::Router,
+}
+
+impl Client {
+    async fn send(&self, method: &str, path: &str, headers: &[(&str, &str)], body: Option<Value>) -> (StatusCode, Option<String>, Value) {
+        let mut b = Request::builder().method(method).uri(path).header(header::HOST, "likes.example.com");
+        for (k, v) in headers {
+            b = b.header(*k, *v);
+        }
+        let body = match body {
+            Some(v) => {
+                b = b.header(header::CONTENT_TYPE, "application/json");
+                Body::from(v.to_string())
+            }
+            None => Body::empty(),
+        };
+        let mut req = b.body(body).unwrap();
+        req.extensions_mut().insert(ConnectInfo::<SocketAddr>(([127, 0, 0, 1], 50000).into()));
+        let res = self.router.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let cookie = res.headers().get(header::SET_COOKIE).map(|v| v.to_str().unwrap().to_string());
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        (status, cookie, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+}
+
+#[tokio::test]
+async fn api_flow() {
+    let dir = std::env::temp_dir().join(format!("likes-api-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // SAFETY: set before anything reads them, in the only test of this binary
+    unsafe {
+        std::env::set_var(likes_core::paths::ENV_CONFIG_DIR, dir.join("config"));
+        std::env::set_var(likes_core::paths::ENV_DATA_DIR, dir.join("data"));
+        std::env::set_var(likes_core::paths::ENV_STORAGE_DIR, dir.join("pictures"));
+        std::env::set_var(likes_core::secrets::ENV_KEY_FILE, dir.join("key"));
+    }
+    let cfg = ServerConfig {
+        listen: ([127, 0, 0, 1], 18791).into(),
+        public_url: Some(PublicUrl::parse("https://likes.example.com").unwrap()),
+        trusted_proxies: vec![IpNet::parse("127.0.0.0/8").unwrap()],
+    };
+    let app: Arc<App> = App::new(Mode::Server(cfg), Box::new(|| {}), Box::new(|| {})).unwrap();
+    let c = Client { router: web::router(&app, dir.join("web")) };
+
+    // nothing without signing in
+    assert_eq!(c.send("GET", "/healthz", &[], None).await.0, StatusCode::OK);
+    assert_eq!(c.send("GET", "/api/v1/status", &[], None).await.0, StatusCode::UNAUTHORIZED);
+    let wrong_host = {
+        let mut req = Request::builder().uri("/healthz").header(header::HOST, "evil.example").body(Body::empty()).unwrap();
+        req.extensions_mut().insert(ConnectInfo::<SocketAddr>(([127, 0, 0, 1], 1).into()));
+        c.router.clone().oneshot(req).await.unwrap().status()
+    };
+    assert_eq!(wrong_host, StatusCode::MISDIRECTED_REQUEST);
+
+    web::set_password(&app, Some("correct horse".into())).unwrap();
+    let (s, _, _) = c.send("POST", "/api/v1/auth/login", &[], Some(json!({ "password": "wrong password" }))).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, cookie, _) = c.send("POST", "/api/v1/auth/login", &[("x-forwarded-proto", "https")], Some(json!({ "password": "correct horse" }))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let cookie = cookie.unwrap();
+    assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict") && cookie.contains("Secure"));
+    let session = cookie.split(';').next().unwrap().to_string();
+    let me = [("cookie", session.as_str())];
+
+    let (s, _, status) = c.send("GET", "/api/v1/status", &me, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(status["web"]["running"].is_boolean());
+    let (_, _, info) = c.send("GET", "/api/v1/info", &me, None).await;
+    assert_eq!(info["mode"], "server");
+    let (s, _, accounts) = c.send("GET", "/api/v1/accounts", &me, None).await;
+    assert_eq!((s, accounts.as_array().map(Vec::len)), (StatusCode::OK, Some(2)));
+    assert_eq!(c.send("GET", "/api/v1/nope", &me, None).await.0, StatusCode::NOT_FOUND);
+
+    // settings: a patch merges; web access and autostart stay as they are
+    let (s, _, _) = c.send("PATCH", "/api/v1/settings", &me, Some(json!({ "sync_interval_minutes": 0, "autostart": true }))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, _, settings) = c.send("GET", "/api/v1/settings", &me, None).await;
+    assert_eq!((settings["sync_interval_minutes"].as_u64(), settings["autostart"].as_bool()), (Some(0), Some(false)));
+
+    // CSRF: another site's page cannot change anything with the cookie
+    let evil = [("cookie", session.as_str()), ("origin", "https://evil.example")];
+    assert_eq!(c.send("POST", "/api/v1/sync", &evil, None).await.0, StatusCode::FORBIDDEN);
+    let same = [("cookie", session.as_str()), ("origin", "https://likes.example.com")];
+    assert_eq!(c.send("POST", "/api/v1/media/retry-failed", &same, None).await.0, StatusCode::NO_CONTENT);
+
+    // cookie sign-in: checked before anything is stored
+    let (s, _, e) = c.send("PUT", "/api/v1/accounts/x/cookies", &me, Some(json!({ "cookie_header": "ct0=abc" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(e["error"].as_str().unwrap().contains("auth_token"), "{e}");
+    // no login window on a server
+    let (s, _, e) = c.send("POST", "/api/v1/accounts/reddit/login", &me, None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(e["error"].as_str().unwrap().contains("cookie"), "{e}");
+
+    // tokens: shown once, hashed, read-only ones cannot change anything
+    let (s, _, made) = c.send("POST", "/api/v1/tokens", &me, Some(json!({ "name": "backup", "read_only": true }))).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let token = made["token"].as_str().unwrap().to_string();
+    let secrets = std::fs::read(dir.join("data").join("secrets.bin")).unwrap();
+    assert!(!String::from_utf8_lossy(&secrets).contains(&token[4..]));
+    let bearer = format!("Bearer {token}");
+    let ro = [("authorization", bearer.as_str())];
+    assert_eq!(c.send("GET", "/api/v1/stats", &ro, None).await.0, StatusCode::OK);
+    assert_eq!(c.send("POST", "/api/v1/search", &ro, Some(json!({ "tags": [], "limit": 5 }))).await.0, StatusCode::OK);
+    assert_eq!(c.send("POST", "/api/v1/sync", &ro, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.send("GET", "/api/v1/tokens", &ro, None).await.0, StatusCode::FORBIDDEN);
+    let (_, _, list) = c.send("GET", "/api/v1/tokens", &me, None).await;
+    assert!(list[0]["last_used"].is_string());
+    assert!(list[0].get("hash").is_none());
+    let (s, _, full) = c.send("POST", "/api/v1/tokens", &me, Some(json!({ "name": "cron" }))).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let full_bearer = format!("Bearer {}", full["token"].as_str().unwrap());
+    // a token is not a browser: no Origin check, and it can change things
+    assert_eq!(c.send("POST", "/api/v1/media/retry-failed", &[("authorization", full_bearer.as_str())], None).await.0, StatusCode::NO_CONTENT);
+    let id = made["info"]["id"].as_str().unwrap();
+    assert_eq!(c.send("DELETE", &format!("/api/v1/tokens/{id}"), &me, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(c.send("GET", "/api/v1/stats", &ro, None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(c.send("GET", "/api/v1/stats", &[("authorization", "Bearer lsk_forged")], None).await.0, StatusCode::UNAUTHORIZED);
+
+    // a new password ends every session
+    let (s, _, _) = c.send("POST", "/api/v1/auth/password", &me, Some(json!({ "current": "nope nope", "new": "another password" }))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _, _) = c.send("POST", "/api/v1/auth/password", &me, Some(json!({ "current": "correct horse", "new": "another password" }))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(c.send("GET", "/api/v1/status", &me, None).await.0, StatusCode::UNAUTHORIZED);
+    // tokens outlive a new password
+    assert_eq!(c.send("GET", "/api/v1/status", &[("authorization", full_bearer.as_str())], None).await.0, StatusCode::OK);
+
+    // too many wrong passwords from one client (behind the proxy: its forwarded address)
+    for _ in 0..5 {
+        c.send("POST", "/api/v1/auth/login", &[("x-forwarded-for", "198.51.100.1")], Some(json!({ "password": "bad password" }))).await;
+    }
+    let (s, _, _) = c.send("POST", "/api/v1/auth/login", &[("x-forwarded-for", "198.51.100.1")], Some(json!({ "password": "another password" }))).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+    // another client behind the same proxy is not locked out
+    let (s, _, _) = c.send("POST", "/api/v1/auth/login", &[("x-forwarded-for", "198.51.100.2")], Some(json!({ "password": "another password" }))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+
+    drop(c);
+    drop(app);
+    std::fs::remove_dir_all(&dir).ok();
+}

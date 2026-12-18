@@ -1,0 +1,7 @@
+# Caddy in front of likes-server: gets the certificate itself.
+# likes-server needs LIKES_SYNC_PUBLIC_URL=https://likes.example.com
+likes.example.com {
+    reverse_proxy 127.0.0.1:8790 {
+        flush_interval -1
+    }
+}

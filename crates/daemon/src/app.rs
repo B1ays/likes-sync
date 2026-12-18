@@ -10,8 +10,15 @@ use likes_core::secrets::SecretStore;
 use likes_ipc::{Event, LogLevel};
 use tokio::sync::{Notify, broadcast};
 
+/// Desktop (tray, window, IPC for the window) or a server without a screen.
+pub enum Mode {
+    Desktop,
+    Server(crate::web::ServerConfig),
+}
+
 /// Shared daemon state.
 pub struct App {
+    pub mode: Mode,
     pub settings: Mutex<Settings>,
     pub db: Mutex<Db>,
     pub secrets: SecretStore,
@@ -29,10 +36,12 @@ pub struct App {
     pub login_running: Mutex<Option<Platform>>,
     /// Signals the main thread to quit (tray / IPC shutdown).
     pub quit: Box<dyn Fn() + Send + Sync>,
+    /// Starts the process again (to load another onnxruntime).
+    pub restart: Box<dyn Fn() + Send + Sync>,
 }
 
 impl App {
-    pub fn new(quit: Box<dyn Fn() + Send + Sync>) -> Result<Arc<Self>> {
+    pub fn new(mode: Mode, quit: Box<dyn Fn() + Send + Sync>, restart: Box<dyn Fn() + Send + Sync>) -> Result<Arc<Self>> {
         let settings = Settings::load().unwrap_or_else(|e| {
             tracing::error!("settings unreadable, using defaults: {e:#}");
             Settings::default()
@@ -42,6 +51,7 @@ impl App {
         let last_sync = db.last_finished_run().ok().flatten();
         let (events, _) = broadcast::channel(256);
         Ok(Arc::new(Self {
+            mode,
             settings: Mutex::new(settings),
             db: Mutex::new(db),
             secrets: SecretStore::default_location()?,
@@ -69,7 +79,12 @@ impl App {
             account_errors: Mutex::new(HashMap::new()),
             login_running: Mutex::new(None),
             quit,
+            restart,
         }))
+    }
+
+    pub fn is_server(&self) -> bool {
+        matches!(self.mode, Mode::Server(_))
     }
 
     pub fn settings(&self) -> Settings {

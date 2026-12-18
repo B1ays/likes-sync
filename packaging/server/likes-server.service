@@ -1,0 +1,45 @@
+# systemd unit for likes-server. Install: see docs/SERVER.md.
+[Unit]
+Description=Likes Sync server (sync and web API)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=likes-sync
+Group=likes-sync
+ExecStart=/opt/likes-sync-server/likes-server serve
+Restart=on-failure
+RestartSec=10
+
+# /var/lib/likes-sync: settings, database, secrets, models, pictures
+StateDirectory=likes-sync
+StateDirectoryMode=0700
+Environment=LIKES_SYNC_CONFIG_DIR=/var/lib/likes-sync/config
+Environment=LIKES_SYNC_DATA_DIR=/var/lib/likes-sync/data
+Environment=LIKES_SYNC_STORAGE_DIR=/var/lib/likes-sync/pictures
+Environment=LIKES_SYNC_SECRET_KEY_FILE=/var/lib/likes-sync/secret.key
+Environment=LIKES_SYNC_LISTEN=127.0.0.1:8790
+# your address and anything else: LIKES_SYNC_PUBLIC_URL=https://likes.example.com
+EnvironmentFile=-/etc/likes-sync/server.env
+
+# Stronger: keep the key in a root-only file outside the data folder
+#LoadCredential=secret-key:/etc/likes-sync/secret.key
+#Environment=LIKES_SYNC_SECRET_KEY_FILE=%d/secret-key
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+# pictures somewhere else (a NAS mount): add it here and in the settings
+#ReadWritePaths=/srv/pictures
+
+[Install]
+WantedBy=multi-user.target

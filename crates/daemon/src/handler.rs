@@ -31,6 +31,10 @@ impl Handler for IpcHandler {
                 Ok(()) => Response::Ok,
                 Err(e) => Response::error(e),
             },
+            Request::SignInWithCookies { platform, cookies } => match accounts::sign_in_with_cookies(app, platform, cookies).await {
+                Ok(_) => Response::Ok,
+                Err(e) => Response::error(format!("{e:#}")),
+            },
             Request::Stats => {
                 let root = app.settings().storage_root.to_string_lossy().to_string();
                 match app.db.lock().unwrap().stats(&root) {
@@ -72,6 +76,18 @@ impl Handler for IpcHandler {
                 Ok(()) => Response::Ok,
                 Err(e) => Response::error(format!("{e:#}")),
             },
+            Request::ApiTokens => match crate::web::list_tokens(app) {
+                Ok(t) => Response::ApiTokens(t),
+                Err(e) => Response::error(format!("{e:#}")),
+            },
+            Request::CreateApiToken { name, read_only } => match crate::web::create_token(app, &name, read_only) {
+                Ok((token, info)) => Response::ApiTokenCreated { token, info },
+                Err(e) => Response::error(format!("{e:#}")),
+            },
+            Request::RevokeApiToken { id } => match crate::web::revoke_token(app, &id) {
+                Ok(()) => Response::Ok,
+                Err(e) => Response::error(format!("{e:#}")),
+            },
             Request::Subscribe => Response::error("subscribe is handled by the transport"),
             Request::Shutdown => {
                 (app.quit)();
@@ -90,6 +106,7 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
     *app.settings.lock().unwrap() = new.clone();
 
     if new.autostart != old.autostart
+        && !app.is_server()
         && let Err(e) = autostart::set(new.autostart) {
             app.log(LogLevel::Error, format!("Autostart: {e:#}"));
         }
@@ -130,7 +147,7 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
     {
         library::spawn(app, library::Pass::Place);
     }
-    if new.web != old.web {
+    if new.web != old.web && !app.is_server() {
         crate::web::apply(app);
     }
     if new.platform(likes_core::model::Platform::Reddit).mode != old.reddit.mode || new.x.mode != old.x.mode {

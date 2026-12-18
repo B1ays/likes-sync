@@ -21,6 +21,9 @@ pub enum Request {
         link: Option<String>,
     },
     Logout { platform: Platform },
+    /// Sign in with session cookies copied from a browser (servers without a
+    /// screen); checked with the service before they are kept.
+    SignInWithCookies { platform: Platform, cookies: std::collections::BTreeMap<String, String> },
     Stats,
     RecentMedia { limit: usize },
     RecentRuns { limit: usize },
@@ -39,6 +42,10 @@ pub enum Request {
     },
     /// Password for the library in a browser; None removes it (and signs everyone out).
     SetWebPassword { password: Option<String> },
+    /// Tokens for scripts and other programs (web API).
+    ApiTokens,
+    CreateApiToken { name: String, read_only: bool },
+    RevokeApiToken { id: String },
     Subscribe,
     Shutdown,
 }
@@ -57,6 +64,9 @@ pub enum Response {
     Settings(Settings),
     Search(SearchResult),
     Tags(Vec<TagCount>),
+    ApiTokens(Vec<ApiTokenInfo>),
+    /// The token itself is in this answer only.
+    ApiTokenCreated { token: String, info: ApiTokenInfo },
     Event(Event),
 }
 

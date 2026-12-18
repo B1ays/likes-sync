@@ -11,8 +11,8 @@ function showError(text) {
 }
 
 // Already signed in on this device: straight to the library.
-fetch("/api/session", { credentials: "same-origin" }).then((r) => {
-  if (r.status === 204) location.replace("/");
+fetch("/api/v1/auth/session", { credentials: "same-origin" }).then((r) => {
+  if (r.ok) location.replace("/");
 }).catch(() => {});
 
 form.addEventListener("submit", async (e) => {
@@ -26,7 +26,7 @@ form.addEventListener("submit", async (e) => {
   submit.disabled = true;
   showError("");
   try {
-    const r = await fetch("/api/login", {
+    const r = await fetch("/api/v1/auth/login", {
       method: "POST",
       credentials: "same-origin",
       headers: { "content-type": "application/json" },

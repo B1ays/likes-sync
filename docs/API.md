@@ -1,0 +1,188 @@
+# Likes Sync: веб-API
+
+Все возможности программы доступны по HTTP: состояние, синхронизация, аккаунты,
+библиотека, файлы, настройки, токены и поток событий. API работает в двух местах:
+
+- **likes-server** (сервер без экрана, см. [SERVER.md](SERVER.md)): всегда включён;
+- **likes-syncd** (программа на компьютере): когда в настройках включена «Библиотека в браузере».
+
+Окно программы и API работают через один и тот же обработчик, поэтому возможности
+у них одинаковые. Адреса начинаются с `/api/v1`. Ответы в JSON, время в UTC (RFC 3339).
+
+## Вход
+
+Два способа:
+
+| Способ | Для чего | Как |
+|---|---|---|
+| Сессия | браузер | `POST /api/v1/auth/login` с паролем; ответ ставит cookie `ls_session` (HttpOnly, SameSite=Strict, Secure при HTTPS) на 30 дней |
+| Токен | скрипты и программы | заголовок `Authorization: Bearer lsk_…` |
+
+- Токен создают после входа по паролю (`POST /api/v1/tokens`) или на сервере командой
+  `likes-server token create`. Токен показывается **один раз**, программа хранит только его хэш.
+- Токен «только для чтения» может читать всё и искать (`POST /api/v1/search`), но
+  не может ничего менять.
+- Токены не могут менять пароль и управлять токенами — для этого нужна сессия.
+- Новый пароль завершает все сессии. Токены продолжают работать, пока их не отзовут.
+- После 5 неверных паролей с одного адреса вход для него закрывается на минуту.
+  За прокси адрес берётся из `X-Forwarded-For`, но только от доверенных прокси.
+
+**Защита от CSRF.** Если запрос, который что-то меняет, пришёл с cookie сессии и
+у него есть заголовок `Origin`, этот адрес должен совпадать с адресом программы.
+Иначе ответ 403. Запросы с токеном не проверяются: браузер не подставляет токен сам.
+
+**Имя сервера.** Принимаются только запросы к `127.0.0.1`/`localhost`, к IP-адресам
+(когда программа слушает сеть) и к имени из `LIKES_SYNC_PUBLIC_URL`. На другие имена
+ответ 421: это защита от DNS rebinding.
+
+## Ошибки
+
+| Код | Значение |
+|---|---|
+| 200, 201 | данные в теле |
+| 204 | выполнено, тела нет |
+| 400 | неверный запрос или операция не удалась: `{"error": "текст"}` |
+| 401 | нужен вход (нет сессии или неверный токен) |
+| 403 | нельзя: токен только для чтения, нужна сессия, чужой Origin, неверный текущий пароль |
+| 404 | нет такого файла или адреса API |
+| 421 | неизвестное имя сервера |
+| 429 | слишком много неверных паролей |
+
+Текст ошибок на русском, он годится для показа пользователю.
+
+## Адреса
+
+### Вход и токены
+
+| Метод и адрес | Тело | Ответ |
+|---|---|---|
+| `POST /api/v1/auth/login` | `{"password": "…"}` | 204 и cookie |
+| `POST /api/v1/auth/logout` | — | 204 |
+| `GET /api/v1/auth/session` | — | `{"kind": "session"}` или `{"kind": "token", "token_id": "…", "read_only": true}` |
+| `POST /api/v1/auth/password` (сессия) | `{"current": "…", "new": "…"}` | 204; после этого нужно войти заново |
+| `GET /api/v1/tokens` (сессия) | — | `[ApiTokenInfo]` |
+| `POST /api/v1/tokens` (сессия) | `{"name": "backup", "read_only": true}` | 201 `{"token": "lsk_…", "info": ApiTokenInfo}` |
+| `DELETE /api/v1/tokens/{id}` (сессия) | — | 204 |
+
+`ApiTokenInfo`: `id`, `name`, `read_only`, `created`, `last_used`. `last_used` хранится
+только с момента запуска программы.
+
+### Состояние и события
+
+| Метод и адрес | Ответ |
+|---|---|
+| `GET /healthz` (без входа) | `ok` |
+| `GET /api/v1/info` | `{"version", "mode": "server"\|"desktop", "folders"}` |
+| `GET /api/v1/status` | `DaemonStatus`: фаза синхронизации, прогресс, последняя и следующая синхронизация, классификатор, веб |
+| `GET /api/v1/events` | поток Server-Sent Events, см. ниже |
+| `GET /api/v1/stats` | статистика хранилища |
+| `GET /api/v1/runs?limit=20` | последние синхронизации |
+
+### Синхронизация и библиотека
+
+| Метод и адрес | Тело | Ответ |
+|---|---|---|
+| `POST /api/v1/sync` | пусто или `{"platform": "reddit"\|"x"}` | 204, синхронизация запущена |
+| `POST /api/v1/media/retry-failed` | — | 204, повторить неудачные загрузки |
+| `POST /api/v1/library/reclassify` | — | 204, заново разобрать и разложить все файлы |
+| `POST /api/v1/search` | `MediaQuery` | `{"total", "items": [MediaRecord]}` |
+| `GET /api/v1/tags?kind=character&limit=100` | — | `[{"kind", "name", "files"}]`; `kind`: `character`, `fandom`, `general` или нет |
+| `GET /api/v1/media/recent?limit=50` | — | `[MediaRecord]` |
+| `GET /api/v1/media/{id}` | — | `MediaRecord` |
+| `GET /api/v1/media/{id}/preview/{size}` | — | картинка-превью |
+| `GET /api/v1/media/{id}/file` | — | исходный файл |
+
+`MediaQuery`:
+
+```json
+{
+  "tags": [{"kind": "character", "name": "hatsune miku"}],
+  "folder": "art",
+  "platform": "reddit",
+  "oldest_first": false,
+  "limit": 60,
+  "offset": 0
+}
+```
+
+Все теги должны совпасть. `folder` и `platform` необязательны, `limit` от 1 до 200.
+В `MediaRecord.path` только имя файла: где файл лежит на диске, API не сообщает.
+
+### Аккаунты
+
+| Метод и адрес | Тело | Ответ |
+|---|---|---|
+| `GET /api/v1/accounts` | — | `[{"platform", "mode", "connected", "username", "last_error"}]` |
+| `PUT /api/v1/accounts/{platform}/cookies` | `{"cookies": {"name": "value"}}` или `{"cookie_header": "a=1; b=2"}` | 204 после проверки у сервиса |
+| `POST /api/v1/accounts/{platform}/login` | пусто или `{"link": "…"}` | 204; только на компьютере: открывает окно входа там, где запущена программа |
+| `DELETE /api/v1/accounts/{platform}` | — | 204, выход |
+
+`platform`: `reddit` или `x`.
+
+Вставка cookie работает в режиме «Вход через сайт» (`mode: "cookie"` в настройках
+сервиса). Нужные cookie:
+
+- **Reddit:** `reddit_session`;
+- **X:** `auth_token` и `ct0`.
+
+Перед сохранением программа проверяет cookie: спрашивает у сервиса имя пользователя.
+Значения cookie не попадают в журнал. Как их скопировать, написано в [SERVER.md](SERVER.md#вход-в-reddit-и-x).
+
+### Настройки
+
+| Метод и адрес | Тело | Ответ |
+|---|---|---|
+| `GET /api/v1/settings` | — | `Settings` |
+| `PUT /api/v1/settings` | `Settings` целиком | 204 |
+| `PATCH /api/v1/settings` | JSON Merge Patch (RFC 7396) | 204 |
+
+Через API нельзя менять `web` (доступ через браузер) и `autostart`: эти поля остаются
+как были. На сервере их задают переменные окружения, на компьютере — окно программы.
+
+```bash
+curl -X PATCH https://likes.example.com/api/v1/settings \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"sync_interval_minutes": 120, "x": {"download_nsfw": false}}'
+```
+
+## Поток событий
+
+`GET /api/v1/events` отдаёт `text/event-stream`. Первое событие — текущий `status`,
+дальше события приходят по мере появления:
+
+| `event:` | `data:` |
+|---|---|
+| `status` | `DaemonStatus` |
+| `media_saved` | `MediaRecord` |
+| `sync_finished` | `SyncRun` |
+| `accounts_changed` | `null` |
+| `settings_changed` | `null` |
+| `log` | `{"level": "info"\|"warn"\|"error", "message"}` |
+
+Поток закрывается при выходе, смене пароля или отзыве токена. Каждые 15 секунд
+приходит комментарий, чтобы соединение не закрылось. В браузере удобно использовать
+`new EventSource("/api/v1/events")`. Ответ содержит `X-Accel-Buffering: no`, чтобы
+nginx не буферизовал поток.
+
+## Примеры
+
+```bash
+# вход по паролю и токен для скриптов
+curl -c jar -H "Content-Type: application/json" -d '{"password":"…"}' https://likes.example.com/api/v1/auth/login
+curl -b jar -H "Content-Type: application/json" -d '{"name":"cron"}' https://likes.example.com/api/v1/tokens
+
+TOKEN=lsk_…
+H="Authorization: Bearer $TOKEN"
+curl -H "$H" https://likes.example.com/api/v1/status
+curl -H "$H" -X POST https://likes.example.com/api/v1/sync
+curl -H "$H" -H "Content-Type: application/json" \
+  -d '{"tags":[{"kind":"fandom","name":"genshin impact"}],"limit":20}' \
+  https://likes.example.com/api/v1/search
+curl -H "$H" -o picture.jpg https://likes.example.com/api/v1/media/42/file
+curl -N -H "$H" https://likes.example.com/api/v1/events
+
+# вход в X по cookie из браузера
+curl -H "$H" -X PUT -H "Content-Type: application/json" \
+  -d '{"cookie_header":"auth_token=…; ct0=…"}' \
+  https://likes.example.com/api/v1/accounts/x/cookies
+```
