@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use gpui_kit::component::{ActiveTheme, IconName, Theme, ThemeMode};
+use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use likes_core::config::{Settings, ThemeChoice};
@@ -52,6 +53,9 @@ pub struct Shell {
     pub top_characters: Vec<TagCount>,
     pub top_tags: Vec<TagCount>,
     pub thumbs: crate::thumbs::Thumbs,
+    main_scroll: ScrollHandle,
+    /// Page shown in the last frame: a new page starts at the top.
+    shown_page: Option<Page>,
     _subs: Vec<Subscription>,
 }
 
@@ -96,6 +100,8 @@ impl Shell {
             top_characters: Vec::new(),
             top_tags: Vec::new(),
             thumbs: Default::default(),
+            main_scroll: ScrollHandle::new(),
+            shown_page: None,
             _subs: subs,
         }
     }
@@ -446,6 +452,10 @@ impl Render for Shell {
         if std::mem::take(&mut self.pending_link_login) {
             crate::pages::service::login_with_link(self, window, cx);
         }
+        if self.shown_page != Some(self.page) {
+            self.shown_page = Some(self.page);
+            self.main_scroll.set_offset(point(px(0.), px(0.)));
+        }
         let p = Self::palette(cx);
         let page: AnyElement = match self.page {
             Page::Overview => crate::pages::overview::render(self, &p, cx).into_any_element(),
@@ -471,13 +481,14 @@ impl Render for Shell {
             .font_family("Segoe UI")
             .child(self.sidebar(&p, cx))
             .child(
+                // the scrollbar is a sibling of the scrolled area, so it stays in place
                 div()
-                    .id("main")
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .overflow_y_scroll()
-                    .child(page),
+                    .child(div().id("main").size_full().overflow_y_scroll().track_scroll(&self.main_scroll).child(page))
+                    .child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(&self.main_scroll))),
             )
     }
 }
@@ -492,6 +503,8 @@ pub fn apply_theme(choice: ThemeChoice, window: &mut Window, cx: &mut App) {
     Theme::update(cx, |t| {
         let p = Palette::for_dark(t.is_dark());
         t.font_family = "Segoe UI".into();
+        // a visible scrollbar on long pages such as the library
+        t.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Always;
         t.background = p.bg;
         t.foreground = p.text;
         t.border = p.border;
