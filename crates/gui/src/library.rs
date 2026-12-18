@@ -88,6 +88,9 @@ pub struct Library {
     /// A suggestion clicked in the search field; applied in render.
     pub pick: Option<TagRef>,
     loading: bool,
+    /// Bumped by every new search; answers to older ones are dropped, so a
+    /// slow reply for one tag cannot overwrite the results for two.
+    generation: u64,
     input: Entity<InputState>,
     sort: Entity<SelectState<SearchableVec<SharedString>>>,
     _subs: Vec<Subscription>,
@@ -133,6 +136,7 @@ impl Library {
             pending: None,
             pick: None,
             loading: false,
+            generation: 0,
             input,
             sort,
             _subs: subs,
@@ -159,6 +163,8 @@ pub fn search<H: Host>(s: &mut H, more: bool, cx: &mut Context<H>) {
     let lib = s.lib_mut();
     lib.stale = false;
     lib.loading = true;
+    lib.generation += 1;
+    let generation = lib.generation;
     let query = MediaQuery {
         tags: lib.filters.clone(),
         folder: lib.folder,
@@ -172,6 +178,9 @@ pub fn search<H: Host>(s: &mut H, more: bool, cx: &mut Context<H>) {
         cx,
         Box::new(move |s, res, cx| {
             let lib = s.lib_mut();
+            if lib.generation != generation {
+                return;
+            }
             lib.loading = false;
             if let Some(res) = res {
                 lib.total = res.total;
@@ -582,6 +591,7 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, cx: &mut Context<H>) -> Div {
                 .right_0()
                 .bottom_0()
                 .h(relative(0.78))
+                .occlude()
                 .bg(p.surf)
                 .rounded_t(px(16.))
                 .flex()
