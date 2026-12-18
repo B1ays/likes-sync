@@ -33,7 +33,7 @@ if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force $out | Out-Null
 & $bindgen --target web --no-typescript --out-dir (Join-Path $out "pkg") "target\wasm32-unknown-unknown\$Profile\likes_web.wasm"
 if ($LASTEXITCODE -ne 0) { throw "wasm-bindgen failed" }
-Copy-Item crates\web\static\* $out
+Copy-Item -Recurse crates\web\static\* $out
 
 # icons the components draw, from the gpui-kit-assets crate
 $meta = & cargo metadata --format-version 1 --filter-platform wasm32-unknown-unknown | ConvertFrom-Json

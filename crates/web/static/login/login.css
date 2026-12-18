@@ -1,0 +1,43 @@
+:root {
+  --bg: #FBFBFC; --card: #FFFFFF; --border: #E3E5EA; --text: #1B1E24; --muted: #5B6170;
+  --accent: #1F4FD1; --danger: #B42318; --focus: rgba(31, 79, 209, .25);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171C; --card: #1C1F26; --border: #2A2E37; --text: #E7E9EE; --muted: #9AA1AE;
+    --accent: #3B6BEA; --danger: #F97066; --focus: rgba(59, 107, 234, .35);
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 24px;
+  background: var(--bg); color: var(--text);
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+.card {
+  width: 100%; max-width: 380px; padding: 28px 28px 24px; display: flex; flex-direction: column; gap: 18px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+.logo { width: 30px; height: 30px; border-radius: 8px; background: #D64045; color: #FFFFFF; display: flex; align-items: center; justify-content: center; }
+.name { font-size: 15px; font-weight: 700; }
+h1 { margin: 0; font-size: 22px; font-weight: 700; }
+.sub { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+form { display: flex; flex-direction: column; gap: 12px; margin: 0; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
+.inp {
+  font: inherit; font-size: 14px; height: 38px; padding: 0 10px; width: 100%;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--card); color: var(--text);
+}
+.inp:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+.error { font-size: 12px; color: var(--danger); }
+.btn {
+  font: inherit; font-size: 13px; font-weight: 500; height: 38px; border-radius: 7px; cursor: pointer;
+  border: 1px solid var(--accent); background: var(--accent); color: #FFFFFF;
+}
+.btn:hover { opacity: .9; }
+.btn:disabled { opacity: .6; cursor: default; }
+.btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
+.note { margin: 0; font-size: 12px; color: var(--muted); }

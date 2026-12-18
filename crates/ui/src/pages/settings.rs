@@ -6,8 +6,8 @@ use gpui_kit::component::{IconName, IndexPath};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::config::{CustomCharacter, Settings, ThemeChoice};
-use likes_core::model::FolderKind;
-use likes_ipc::Request;
+use likes_core::model::{FolderKind, WebStatus};
+use likes_ipc::{Request, Response};
 
 use crate::palette::Palette;
 use crate::shell::Shell;
@@ -51,6 +51,9 @@ pub struct SettingsPage {
     root: Entity<InputState>,
     threshold: Entity<SliderState>,
     folders: Vec<(FolderKind, Entity<InputState>)>,
+    web_password: Entity<InputState>,
+    /// Result of the last "Задать пароль": Ok(()) or the daemon's error.
+    web_password_result: Option<Result<(), String>>,
     chars: Vec<CharRow>,
     char_subs: Vec<Subscription>,
     _subs: Vec<Subscription>,
@@ -173,6 +176,14 @@ impl SettingsPage {
             }));
         }
 
+        let web_password = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Новый пароль, от 8 символов"));
+        subs.push(cx.subscribe(&web_password, |this, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) && this.web_password_result.is_some() {
+                this.web_password_result = None;
+                cx.notify();
+            }
+        }));
+
         let mut page = Self {
             shell,
             server: st.clone(),
@@ -185,6 +196,8 @@ impl SettingsPage {
             root,
             threshold,
             folders,
+            web_password,
+            web_password_result: None,
             chars: Vec::new(),
             char_subs: Vec::new(),
             _subs: subs,
@@ -311,6 +324,31 @@ impl SettingsPage {
         .detach();
     }
 
+    /// Sends the typed password to the daemon right away (it is not part of
+    /// settings.toml and never stays in the window after it is set).
+    fn set_web_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let password = self.web_password.read(cx).value().to_string();
+        if password.chars().count() < 8 {
+            self.web_password_result = Some(Err("Пароль должен быть не короче 8 символов".into()));
+            cx.notify();
+            return;
+        }
+        self.web_password.update(cx, |s, cx| s.set_value("", window, cx));
+        let page = cx.entity().downgrade();
+        let _ = self.shell.update(cx, |s, cx| {
+            s.request(Request::SetWebPassword { password: Some(password) }, cx, move |_, r, cx| {
+                let result = match r {
+                    Response::Error { message } => Err(message),
+                    _ => Ok(()),
+                };
+                let _ = page.update(cx, |p, cx| {
+                    p.web_password_result = Some(result);
+                    cx.notify();
+                });
+            });
+        });
+    }
+
     fn on(cx: &mut Context<Self>, f: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static) -> ui::Handler {
         Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| f(this, window, cx)))
     }
@@ -328,6 +366,7 @@ pub fn with_page_fields(server: &Settings, draft: &Settings) -> Settings {
         storage_root: draft.storage_root.clone(),
         autostart: draft.autostart,
         classifier: draft.classifier.clone(),
+        web: draft.web.clone(),
         ..server.clone()
     }
 }
@@ -338,6 +377,105 @@ fn section(p: &Palette, title: &str) -> Div {
 
 fn field(p: &Palette, label: &str, control: impl IntoElement) -> Div {
     div().flex().flex_col().gap(px(6.)).child(ui::lbl(p, label.to_string())).child(control)
+}
+
+impl SettingsPage {
+    fn web_section(&self, p: &Palette, d: &Settings, st: &WebStatus, cx: &mut Context<Self>) -> Div {
+        let (pw_note, pw_color) = match &self.web_password_result {
+            Some(Err(e)) => (e.clone(), p.danger),
+            Some(Ok(())) => ("Пароль задан. Все входы в браузере сброшены".to_string(), p.ok),
+            None if st.password_set => ("Пароль задан. Если поменять его, все входы сбросятся".to_string(), p.ok),
+            None => ("Пароль не задан. Без него библиотека в браузере не откроется".to_string(), p.muted),
+        };
+        let address: AnyElement = if st.running {
+            let first = st.urls.first().cloned().unwrap_or_default();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(div().flex_none().child(ui::lbl(p, "Адрес")))
+                .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).children(st.urls.iter().enumerate().map(|(i, u)| {
+                    let u2 = u.clone();
+                    ui::link(SharedString::from(format!("web-url-{i}")), p, u.clone(), Box::new(move |_, _, _| {
+                        let _ = open::that_detached(&u2);
+                    }))
+                })))
+                .child(ui::button("web-open", p, Kind::Normal, Some(IconName::ExternalLink), "Открыть", Box::new(move |_, _, _| {
+                    let _ = open::that_detached(&first);
+                })))
+                .into_any_element()
+        } else {
+            let text = match (&st.error, d.web.enabled) {
+                (Some(e), _) => e.clone(),
+                (None, true) if self.server.web.enabled => "Запускается…".to_string(),
+                (None, true) => "Включится после сохранения".to_string(),
+                (None, false) => "Выключено".to_string(),
+            };
+            let color = if st.error.is_some() { p.danger } else { p.muted };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(div().flex_none().child(ui::lbl(p, "Адрес")))
+                .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(color).child(text))
+                .into_any_element()
+        };
+        ui::card(p)
+            .px(px(18.))
+            .py(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(div().flex().items_center().gap(px(8.)).child(ui::h2("Библиотека в браузере")).child(ui::tag("эксперимент", p.accent_text, p.accent_soft)))
+                    .child(Switch::new("web-enabled").checked(d.web.enabled).on_click(cx.listener(|this, v: &bool, _, cx| {
+                        this.draft.web.enabled = *v;
+                        cx.notify();
+                    }))),
+            )
+            .child(div().text_size(px(12.)).text_color(p.muted).child("Поиск и просмотр файлов в браузере, по паролю. Работает, пока запущена программа"))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(ui::lbl(p, "Пароль"))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(div().flex_1().min_w_0().child(Input::new(&self.web_password).mask_toggle()))
+                            .child(ui::button("web-password", p, Kind::Normal, None, "Задать пароль", Self::on(cx, |this, window, cx| this.set_web_password(window, cx)))),
+                    )
+                    .child(div().text_size(px(12.)).text_color(pw_color).child(pw_note)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(12.))
+                    .child(div().pt(px(2.)).child(Switch::new("web-lan").checked(d.web.lan).on_click(cx.listener(|this, v: &bool, _, cx| {
+                        this.draft.web.lan = *v;
+                        cx.notify();
+                    }))))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("Доступ из домашней сети"))
+                            .child(div().text_size(px(12.)).text_color(p.muted).child(
+                                "Можно открыть с телефона. Соединение не шифруется, включайте только в своей сети. Windows спросит разрешение для брандмауэра",
+                            )),
+                    ),
+            )
+            .child(ui::row_divider(p).pt(px(12.)).child(address))
+    }
 }
 
 impl Render for SettingsPage {
@@ -567,6 +705,9 @@ impl Render for SettingsPage {
                 "Персонажей, которых программа уже знает (около 2 750), можно не добавлять: их имена тоже ищутся в тексте поста",
             ));
 
+        let web_status = self.shell.upgrade().and_then(|s| s.read(cx).status.as_ref().map(|st| st.web.clone())).unwrap_or_default();
+        let web = self.web_section(&p, &d, &web_status, cx);
+
         let header_actions = vec![
             ui::button("cancel", &p, Kind::Normal, None, "Отменить", Self::on(cx, |this, _, cx| this.cancel(cx)))
                 .when(!dirty, |b| b.opacity(0.5))
@@ -595,7 +736,8 @@ impl Render for SettingsPage {
                             .flex_col()
                             .gap(px(16.))
                             .child(sorting)
-                            .child(characters),
+                            .child(characters)
+                            .child(web),
                     ),
             )
     }

@@ -157,6 +157,8 @@ fn lan_ip() -> Option<IpAddr> {
 
 fn router(ctx: Ctx) -> Router {
     let files = tower_http::services::ServeDir::new(&ctx.files).append_index_html_on_directories(true);
+    // the sign-in page is plain HTML (crates/web/static/login), open to everyone
+    let login_page = tower_http::services::ServeDir::new(ctx.files.join("login")).append_index_html_on_directories(true);
     let api = Router::new()
         .route("/api/session", get(|| async { StatusCode::NO_CONTENT }))
         .route("/api/logout", post(logout))
@@ -168,7 +170,7 @@ fn router(ctx: Ctx) -> Router {
         .fallback_service(files)
         .layer(middleware::from_fn_with_state(ctx.clone(), require_session));
     Router::new()
-        .route("/login", get(login_page))
+        .nest_service("/login", login_page)
         .route("/api/login", post(login))
         .merge(api)
         .layer(tower_http::compression::CompressionLayer::new())
@@ -242,13 +244,8 @@ async fn require_session(State(ctx): State<Ctx>, req: Request, next: Next) -> Re
     if req.uri().path().starts_with("/api/") {
         StatusCode::UNAUTHORIZED.into_response()
     } else {
-        Redirect::to("/login").into_response()
+        Redirect::to("/login/").into_response()
     }
-}
-
-async fn login_page() -> Response {
-    // the sign-in page comes with the approved mockup
-    (StatusCode::NOT_FOUND, "not yet").into_response()
 }
 
 #[derive(Deserialize)]
@@ -256,7 +253,7 @@ struct LoginForm {
     password: String,
 }
 
-async fn login(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, Json(form): Json<LoginForm>) -> Response {
+async fn login(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Json(form): Json<LoginForm>) -> Response {
     let ip = peer.ip();
     {
         let f = ctx.failures.lock().unwrap();
@@ -289,7 +286,6 @@ async fn login(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo<SocketAddr
     ctx.failures.lock().unwrap().remove(&ip);
     let token: String = (0..32).map(|_| format!("{:02x}", rand::random::<u8>())).collect();
     ctx.sessions.lock().unwrap().insert(token.clone(), Instant::now() + SESSION_TTL);
-    let _ = headers;
     let cookie = format!("{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}", SESSION_TTL.as_secs());
     let mut res = StatusCode::NO_CONTENT.into_response();
     res.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).expect("ascii"));

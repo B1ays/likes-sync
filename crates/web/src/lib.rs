@@ -109,14 +109,53 @@ impl Render for Web {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_dark(cx.theme().is_dark());
         let page = library::render(self, &p, window, cx);
+        let bar = div()
+            .h(px(56.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .px(px(32.))
+            .bg(p.side)
+            .border_b_1()
+            .border_color(p.border)
+            .child(
+                div()
+                    .size(px(28.))
+                    .rounded(px(8.))
+                    .bg(rgb(0xD64045))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(ui::icon(IconName::Heart, 16., white())),
+            )
+            .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).child("Likes Sync"))
+            .child(ui::tag("в браузере", p.accent_text, p.accent_soft))
+            .child(div().flex_1())
+            .child(ui::button(
+                "sign-out",
+                &p,
+                Kind::Normal,
+                Some(IconName::ArrowLeft),
+                "Выйти",
+                Box::new(|_, _, cx| cx.spawn(async |_| sign_out().await).detach()),
+            ));
         div()
             .size_full()
             .font_family("Inter")
             .bg(p.bg)
             .text_color(p.text)
-            .relative()
-            .child(div().id("main").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(page))
-            .child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(&self.scroll)))
+            .flex()
+            .flex_col()
+            .child(bar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .child(div().id("main").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(page))
+                    .child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(&self.scroll))),
+            )
     }
 }
 
@@ -167,7 +206,18 @@ fn open_tab(url: &str) {
 
 /// The session ended (signed out elsewhere, daemon restarted): back to the sign-in page.
 fn to_login() {
-    let _ = browser().location().set_href("/login");
+    let _ = browser().location().replace("/login/");
+}
+
+/// Ends the session on the server, then goes to the sign-in page either way.
+async fn sign_out() {
+    let init = web_sys::RequestInit::new();
+    init.set_method("POST");
+    init.set_credentials(web_sys::RequestCredentials::SameOrigin);
+    if let Ok(req) = web_sys::Request::new_with_str_and_init("/api/logout", &init) {
+        let _ = JsFuture::from(browser().fetch_with_request(&req)).await;
+    }
+    to_login();
 }
 
 async fn get<T: DeserializeOwned>(path: &str) -> Result<T, JsValue> {
