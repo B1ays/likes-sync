@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::model::{AuthMode, Platform, Source};
+use crate::model::{AuthMode, FolderKind, Platform, Source};
 use crate::paths;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -97,40 +97,88 @@ pub struct PlatformSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClassifierSettings {
+    /// Sort files into folders by type; when off every file goes to the storage root.
     pub enabled: bool,
-    /// Minimum softmax probability to accept a category; below it the file goes to `unsorted`.
-    pub threshold: f32,
-    pub categories: Vec<Category>,
+    /// Folder names on disk, per folder kind.
+    pub folders: FolderNames,
+    /// Minimum score for a content tag to be shown and written into files.
+    pub tag_threshold: f32,
+    /// Write characters, fandom and tags into the file (XMP keywords).
+    pub write_tags: bool,
+    /// Treat images the tagger rates questionable/explicit as 18+ even when the post isn't marked.
+    pub nsfw_from_image: bool,
+    /// Characters to look for in the post text, for those the tagger does not know.
+    pub characters: Vec<CustomCharacter>,
 }
 
 impl Default for ClassifierSettings {
     fn default() -> Self {
-        let c = |name: &str, prompts: &[&str]| Category {
-            name: name.to_string(),
-            prompts: prompts.iter().map(|s| s.to_string()).collect(),
-        };
         Self {
             enabled: true,
-            threshold: 0.35,
-            categories: vec![
-                c("photo", &["a photo", "a photograph of a real scene"]),
-                c("art", &["a digital painting", "an illustration", "concept art"]),
-                c("anime", &["an anime drawing", "a manga illustration"]),
-                c("meme", &["a meme with text", "a funny image with a caption"]),
-                c("screenshot", &["a screenshot of a website or app", "a screenshot of text"]),
-                c("nature", &["a landscape photo", "a photo of nature"]),
-                c("animals", &["a photo of an animal", "a photo of a cat or dog"]),
-            ],
+            folders: FolderNames::default(),
+            tag_threshold: 0.5,
+            write_tags: true,
+            nsfw_from_image: false,
+            characters: Vec::new(),
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Category {
-    /// Folder name.
+#[serde(default)]
+pub struct FolderNames {
+    pub art: String,
+    pub comics: String,
+    pub memes: String,
+    pub photos: String,
+    pub screenshots: String,
+    pub other: String,
+}
+
+impl Default for FolderNames {
+    fn default() -> Self {
+        Self {
+            art: "Арт".into(),
+            comics: "Комиксы".into(),
+            memes: "Мемы".into(),
+            photos: "Фото".into(),
+            screenshots: "Скриншоты".into(),
+            other: "Разное".into(),
+        }
+    }
+}
+
+impl FolderNames {
+    pub fn get(&self, kind: FolderKind) -> &str {
+        match kind {
+            FolderKind::Art => &self.art,
+            FolderKind::Comics => &self.comics,
+            FolderKind::Memes => &self.memes,
+            FolderKind::Photos => &self.photos,
+            FolderKind::Screenshots => &self.screenshots,
+            FolderKind::Other => &self.other,
+        }
+    }
+
+    pub fn get_mut(&mut self, kind: FolderKind) -> &mut String {
+        match kind {
+            FolderKind::Art => &mut self.art,
+            FolderKind::Comics => &mut self.comics,
+            FolderKind::Memes => &mut self.memes,
+            FolderKind::Photos => &mut self.photos,
+            FolderKind::Screenshots => &mut self.screenshots,
+            FolderKind::Other => &mut self.other,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomCharacter {
     pub name: String,
-    /// Text prompts that describe the category for CLIP.
-    pub prompts: Vec<String>,
+    pub fandom: String,
+    /// Other spellings to look for, e.g. the name in Japanese.
+    pub aliases: Vec<String>,
 }
 
 impl Settings {
@@ -178,14 +226,18 @@ impl Settings {
     /// Sanitize values coming from the UI.
     pub fn normalized(mut self) -> Self {
         self.max_parallel_downloads = self.max_parallel_downloads.clamp(1, 16);
-        self.classifier.threshold = self.classifier.threshold.clamp(0.0, 1.0);
-        self.classifier.categories.retain(|c| !c.name.trim().is_empty());
-        for c in &mut self.classifier.categories {
-            c.name = sanitize_component(c.name.trim());
-            c.prompts.retain(|p| !p.trim().is_empty());
-            if c.prompts.is_empty() {
-                c.prompts.push(format!("a picture of {}", c.name));
-            }
+        let c = &mut self.classifier;
+        c.tag_threshold = if c.tag_threshold.is_finite() { c.tag_threshold.clamp(0.2, 0.95) } else { 0.5 };
+        let defaults = FolderNames::default();
+        for kind in FolderKind::ALL {
+            let name = c.folders.get_mut(kind);
+            *name = if name.trim().is_empty() { defaults.get(kind).to_string() } else { sanitize_component(name.trim()) };
+        }
+        c.characters.retain(|ch| !ch.name.trim().is_empty());
+        for ch in &mut c.characters {
+            ch.name = ch.name.trim().to_string();
+            ch.fandom = ch.fandom.trim().to_string();
+            ch.aliases = ch.aliases.iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
         }
         self
     }
@@ -236,6 +288,19 @@ mod tests {
         let s: Settings = toml::from_str("sync_interval_minutes = 5").unwrap();
         assert_eq!(s.sync_interval_minutes, 5);
         assert!(s.sources.x_likes);
+    }
+
+    #[test]
+    fn old_classifier_settings_are_ignored() {
+        // settings written by the CLIP-category version still load
+        let s: Settings = toml::from_str(
+            "[classifier]\nenabled = true\nthreshold = 0.35\n[[classifier.categories]]\nname = \"photo\"\nprompts = [\"a photo\"]\n",
+        )
+        .unwrap();
+        assert!(s.classifier.enabled);
+        assert_eq!(s.classifier.folders, FolderNames::default());
+        let n = Settings { classifier: ClassifierSettings { tag_threshold: 2.0, ..Default::default() }, ..Default::default() }.normalized();
+        assert_eq!(n.classifier.tag_threshold, 0.95);
     }
 
     #[test]

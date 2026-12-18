@@ -72,13 +72,51 @@ const SCHEMA: &[&str] = &[
      WHERE platform = 'reddit' AND status IN ('pending', 'failed')
        AND url LIKE 'https://i.redd.it/%.jpg' AND error LIKE '%404%';
     ",
+    // v3: tags from image analysis and post text
+    r"
+    CREATE TABLE tags (
+        id      INTEGER PRIMARY KEY,
+        kind    TEXT NOT NULL,
+        key     TEXT NOT NULL,
+        name    TEXT NOT NULL,
+        fandom  TEXT,
+        UNIQUE (kind, key)
+    );
+    CREATE TABLE media_tags (
+        media_id INTEGER NOT NULL,
+        tag_id   INTEGER NOT NULL,
+        score    REAL NOT NULL,
+        source   TEXT NOT NULL,
+        PRIMARY KEY (media_id, tag_id)
+    );
+    CREATE INDEX media_tags_tag ON media_tags(tag_id, score);
+    ALTER TABLE media ADD COLUMN analyzed_at TEXT;
+    ALTER TABLE media ADD COLUMN rating TEXT;
+    ",
 ];
 
 pub const NSFW_SKIP: &str = "nsfw";
+/// Skipped because the image itself looks 18+ (the post was not marked).
+pub const NSFW_IMAGE_SKIP: &str = "nsfw_image";
+/// Characters are shown only from this score up, whatever the tag threshold.
+pub const CHARACTER_MIN_SCORE: f32 = 0.75;
 pub const MAX_ATTEMPTS: i64 = 3;
 
 pub struct Db {
     conn: Connection,
+    /// Display threshold for content tags (settings.classifier.tag_threshold).
+    tag_min: f32,
+}
+
+/// A stored file to (re)analyze, with its post context.
+#[derive(Debug, Clone)]
+pub struct AnalysisTarget {
+    pub id: i64,
+    pub platform: Platform,
+    pub path: String,
+    pub category: Option<String>,
+    pub title: String,
+    pub community: Option<String>,
 }
 
 /// A media row waiting to be downloaded, with its post context.
@@ -92,6 +130,8 @@ pub struct PendingMedia {
     pub url: String,
     pub kind: MediaKind,
     pub author: String,
+    pub title: String,
+    pub community: Option<String>,
 }
 
 const MEDIA_SELECT: &str = "SELECT m.id, m.platform, m.source, m.post_id, p.author, p.title, m.url, m.path,
@@ -114,6 +154,7 @@ fn media_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaRecord> {
         status: MediaStatus::parse(&r.get::<_, String>(11)?),
         error: r.get(12)?,
         downloaded_at: parse_ts(r.get(13)?),
+        tags: Vec::new(),
     })
 }
 
@@ -161,7 +202,7 @@ impl Db {
         for (i, sql) in SCHEMA.iter().enumerate().skip(version as usize) {
             conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", i + 1))?;
         }
-        Ok(Self { conn })
+        Ok(Self { conn, tag_min: 0.5 })
     }
 
     /// Records the post and its media. Returns true when the post is new for this source.
@@ -211,7 +252,7 @@ impl Db {
 
     pub fn pending_media(&self, limit: usize) -> Result<Vec<PendingMedia>> {
         let mut st = self.conn.prepare(
-            "SELECT m.id, m.platform, m.source, m.post_id, m.idx, m.url, m.kind, p.author
+            "SELECT m.id, m.platform, m.source, m.post_id, m.idx, m.url, m.kind, p.author, p.title, p.community
              FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id
              WHERE m.status = 'pending' AND m.attempts < ?1
              ORDER BY m.id LIMIT ?2",
@@ -226,6 +267,8 @@ impl Db {
                 url: r.get(5)?,
                 kind: parse_kind(&r.get::<_, String>(6)?),
                 author: r.get(7)?,
+                title: r.get(8)?,
+                community: r.get(9)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -285,19 +328,33 @@ impl Db {
     }
 
     /// Parks pending 18+ media as skipped, or puts it back in the queue when allowed.
-    pub fn set_nsfw_allowed(&self, platform: Platform, allowed: bool) -> Result<u64> {
-        let (from, to, err) = if allowed {
-            ("skipped", "pending", None)
+    /// Files skipped because the image looked 18+ come back when 18+ is allowed or
+    /// when that check is turned off (`image_check`).
+    pub fn set_nsfw_allowed(&self, platform: Platform, allowed: bool, image_check: bool) -> Result<u64> {
+        let p = platform.as_str();
+        let mut n = 0;
+        if allowed {
+            n += self.conn.execute(
+                "UPDATE media SET status = 'pending', error = NULL, attempts = 0
+                 WHERE status = 'skipped' AND platform = ?1 AND error IN (?2, ?3)",
+                params![p, NSFW_SKIP, NSFW_IMAGE_SKIP],
+            )?;
         } else {
-            ("pending", "skipped", Some(NSFW_SKIP))
-        };
-        Ok(self.conn.execute(
-            "UPDATE media SET status = ?1, error = ?2
-             WHERE status = ?3 AND platform = ?4
-               AND (?3 = 'pending' OR error = ?5)
-               AND post_id IN (SELECT post_id FROM posts WHERE platform = ?4 AND nsfw = 1)",
-            params![to, err, from, platform.as_str(), NSFW_SKIP],
-        )? as u64)
+            n += self.conn.execute(
+                "UPDATE media SET status = 'skipped', error = ?2
+                 WHERE status = 'pending' AND platform = ?1
+                   AND post_id IN (SELECT post_id FROM posts WHERE platform = ?1 AND nsfw = 1)",
+                params![p, NSFW_SKIP],
+            )?;
+            if !image_check {
+                n += self.conn.execute(
+                    "UPDATE media SET status = 'pending', error = NULL, attempts = 0
+                     WHERE status = 'skipped' AND platform = ?1 AND error = ?2",
+                    params![p, NSFW_IMAGE_SKIP],
+                )?;
+            }
+        }
+        Ok(n as u64)
     }
 
     /// Records a failed attempt; after MAX_ATTEMPTS the row becomes 'failed'.
@@ -318,21 +375,184 @@ impl Db {
             as u64)
     }
 
-    pub fn update_classification(&self, id: i64, path: &str, category: &str, score: f32) -> Result<()> {
-        self.conn.execute(
-            "UPDATE media SET path = ?2, category = ?3, score = ?4 WHERE id = ?1",
-            params![id, path, category, score],
-        )?;
+    /// New location and folder of a stored file.
+    pub fn update_file(&self, id: i64, path: &str, category: &str) -> Result<()> {
+        self.conn.execute("UPDATE media SET path = ?2, category = ?3 WHERE id = ?1", params![id, path, category])?;
         Ok(())
     }
 
-    /// (id, path, category) of every stored file.
-    pub fn stored_files(&self) -> Result<Vec<(i64, String, Option<String>)>> {
-        let mut st = self
-            .conn
-            .prepare("SELECT id, path, category FROM media WHERE status = 'done' AND path IS NOT NULL")?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    pub fn update_size(&self, id: i64, size: u64) -> Result<()> {
+        self.conn.execute("UPDATE media SET size = ?2 WHERE id = ?1", params![id, size as i64])?;
+        Ok(())
+    }
+
+    /// Fandom keys of a file that came from characters recognized in the image.
+    pub fn model_fandoms(&self, id: i64) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare(
+            "SELECT t.key FROM media_tags mt JOIN tags t ON t.id = mt.tag_id
+             WHERE mt.media_id = ?1 AND t.kind = 'fandom' AND mt.source = 'model'",
+        )?;
+        let rows = st.query_map([id], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    fn insert_tags(tx: &Connection, id: i64, tags: &[NewTag]) -> Result<()> {
+        for t in tags {
+            tx.execute(
+                "INSERT INTO tags (kind, key, name, fandom) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (kind, key) DO UPDATE SET name = excluded.name, fandom = excluded.fandom",
+                params![t.kind.as_str(), t.key, t.name, t.fandom],
+            )?;
+            let tag_id: i64 = tx.query_row(
+                "SELECT id FROM tags WHERE kind = ?1 AND key = ?2",
+                params![t.kind.as_str(), t.key],
+                |r| r.get(0),
+            )?;
+            tx.execute(
+                "INSERT INTO media_tags (media_id, tag_id, score, source) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (media_id, tag_id) DO UPDATE SET score = MAX(score, excluded.score)",
+                params![id, tag_id, t.score, t.source.as_str()],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Replaces only the tags found in the post text (after the custom character list changed).
+    pub fn replace_text_tags(&self, id: i64, tags: &[NewTag]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM media_tags WHERE media_id = ?1 AND source = 'text'", [id])?;
+        Self::insert_tags(&tx, id, tags)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Stored files, all of them or only those never analyzed.
+    pub fn analysis_targets(&self, only_missing: bool) -> Result<Vec<AnalysisTarget>> {
+        let mut st = self.conn.prepare(
+            "SELECT m.id, m.platform, m.path, m.category, p.title, p.community
+             FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id
+             WHERE m.status = 'done' AND m.path IS NOT NULL AND (?1 = 0 OR m.analyzed_at IS NULL)
+             ORDER BY m.id",
+        )?;
+        let rows = st.query_map([only_missing as i64], |r| {
+            Ok(AnalysisTarget {
+                id: r.get(0)?,
+                platform: Platform::parse(&r.get::<_, String>(1)?).unwrap_or(Platform::Reddit),
+                path: r.get(2)?,
+                category: r.get(3)?,
+                title: r.get(4)?,
+                community: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn set_tag_threshold(&mut self, min: f32) {
+        self.tag_min = min;
+    }
+
+    /// Replaces a file's tags and rating with a new analysis.
+    pub fn set_analysis(&self, id: i64, tags: &[NewTag], rating: Option<&str>) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM media_tags WHERE media_id = ?1", [id])?;
+        Self::insert_tags(&tx, id, tags)?;
+        tx.execute("UPDATE media SET analyzed_at = ?2, rating = ?3 WHERE id = ?1", params![id, ts(Utc::now()), rating])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// SQL condition on a media_tags row `mt` joined to its tag `t`: shown to the user.
+    fn visible(&self) -> String {
+        format!(
+            "((t.kind = 'character' AND mt.score >= {c}) OR (t.kind = 'fandom') OR (t.kind = 'general' AND mt.score >= {g}))",
+            c = CHARACTER_MIN_SCORE.max(self.tag_min),
+            g = self.tag_min
+        )
+    }
+
+    /// Visible tags of a file: characters, fandoms, then content tags, best first.
+    pub fn media_tags(&self, id: i64) -> Result<Vec<MediaTag>> {
+        let mut st = self.conn.prepare(&format!(
+            "SELECT t.kind, t.name, mt.score FROM media_tags mt JOIN tags t ON t.id = mt.tag_id
+             WHERE mt.media_id = ?1 AND {}
+             ORDER BY CASE t.kind WHEN 'character' THEN 0 WHEN 'fandom' THEN 1 ELSE 2 END, mt.score DESC",
+            self.visible()
+        ))?;
+        let rows = st.query_map([id], |r| {
+            Ok(MediaTag {
+                kind: TagKind::parse(&r.get::<_, String>(0)?).unwrap_or(TagKind::General),
+                name: r.get(1)?,
+                score: r.get::<_, f64>(2)? as f32,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    fn with_tags(&self, mut items: Vec<MediaRecord>) -> Result<Vec<MediaRecord>> {
+        for m in &mut items {
+            m.tags = self.media_tags(m.id)?;
+        }
+        Ok(items)
+    }
+
+    /// Most used tags among stored files.
+    pub fn top_tags(&self, kind: Option<TagKind>, limit: usize) -> Result<Vec<TagCount>> {
+        let mut st = self.conn.prepare(&format!(
+            "SELECT t.kind, t.name, COUNT(DISTINCT mt.media_id) FROM media_tags mt
+             JOIN tags t ON t.id = mt.tag_id JOIN media m ON m.id = mt.media_id
+             WHERE m.status = 'done' AND {} AND (?1 IS NULL OR t.kind = ?1)
+             GROUP BY t.kind, t.name ORDER BY 3 DESC, t.name LIMIT ?2",
+            self.visible()
+        ))?;
+        let rows = st.query_map(params![kind.map(|k| k.as_str()), limit as i64], |r| {
+            Ok(TagCount {
+                kind: TagKind::parse(&r.get::<_, String>(0)?).unwrap_or(TagKind::General),
+                name: r.get(1)?,
+                files: r.get::<_, i64>(2)? as u64,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Stored files matching every tag of the query.
+    pub fn search(&self, q: &MediaQuery) -> Result<SearchResult> {
+        let mut cond = String::from("m.status = 'done'");
+        let mut args: Vec<rusqlite::types::Value> = Vec::new();
+        for t in &q.tags {
+            args.push(t.kind.as_str().to_string().into());
+            args.push(t.name.clone().into());
+            cond += &format!(
+                " AND m.id IN (SELECT mt.media_id FROM media_tags mt JOIN tags t ON t.id = mt.tag_id
+                   WHERE t.kind = ?{} AND t.name = ?{} COLLATE NOCASE AND {})",
+                args.len() - 1,
+                args.len(),
+                self.visible()
+            );
+        }
+        if let Some(f) = q.folder {
+            args.push(f.key().to_string().into());
+            cond += &format!(" AND m.category = ?{}", args.len());
+        }
+        if let Some(p) = q.platform {
+            args.push(p.as_str().to_string().into());
+            cond += &format!(" AND m.platform = ?{}", args.len());
+        }
+        let total: i64 = self.conn.query_row(
+            &format!("SELECT COUNT(*) FROM media m WHERE {cond}"),
+            rusqlite::params_from_iter(args.iter()),
+            |r| r.get(0),
+        )?;
+        let order = if q.oldest_first { "ASC" } else { "DESC" };
+        args.push((q.limit.clamp(1, 500) as i64).into());
+        args.push((q.offset as i64).into());
+        let mut st = self.conn.prepare(&format!(
+            "{MEDIA_SELECT} WHERE {cond} ORDER BY COALESCE(m.downloaded_at, '') {order}, m.id {order} LIMIT ?{} OFFSET ?{}",
+            args.len() - 1,
+            args.len()
+        ))?;
+        let rows = st.query_map(rusqlite::params_from_iter(args.iter()), media_row)?;
+        let items = self.with_tags(rows.collect::<Result<_, _>>()?)?;
+        Ok(SearchResult { total: total as u64, items })
     }
 
     pub fn recent_media(&self, limit: usize) -> Result<Vec<MediaRecord>> {
@@ -341,11 +561,15 @@ impl Db {
              ORDER BY COALESCE(m.downloaded_at, '') DESC, m.id DESC LIMIT ?1"
         ))?;
         let rows = st.query_map([limit as i64], media_row)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        self.with_tags(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn media_by_id(&self, id: i64) -> Result<Option<MediaRecord>> {
-        Ok(self.conn.query_row(&format!("{MEDIA_SELECT} WHERE m.id = ?1"), [id], media_row).optional()?)
+        let m = self.conn.query_row(&format!("{MEDIA_SELECT} WHERE m.id = ?1"), [id], media_row).optional()?;
+        Ok(match m {
+            Some(m) => self.with_tags(vec![m])?.pop(),
+            None => None,
+        })
     }
 
     fn grouped(&self, sql: &str) -> Result<Vec<CountBytes>> {
@@ -391,6 +615,8 @@ impl Db {
                  GROUP BY 1 ORDER BY 1",
             )?,
             storage_root: storage_root.to_string(),
+            characters: self.distinct_tags(TagKind::Character)?,
+            fandoms: self.distinct_tags(TagKind::Fandom)?,
             by_platform: Platform::ALL
                 .iter()
                 .map(|p| {
@@ -410,6 +636,18 @@ impl Db {
                 })
                 .collect::<Result<_, _>>()?,
         })
+    }
+
+    fn distinct_tags(&self, kind: TagKind) -> Result<u64> {
+        Ok(self.conn.query_row(
+            &format!(
+                "SELECT COUNT(DISTINCT t.id) FROM media_tags mt JOIN tags t ON t.id = mt.tag_id
+                 JOIN media m ON m.id = mt.media_id WHERE m.status = 'done' AND t.kind = ?1 AND {}",
+                self.visible()
+            ),
+            [kind.as_str()],
+            |r| r.get::<_, i64>(0),
+        )? as u64)
     }
 
     pub fn start_run(&self, trigger: &str) -> Result<i64> {
@@ -530,10 +768,63 @@ mod tests {
         p.nsfw = true;
         db.upsert_post(&p, Source::RedditSaved).unwrap();
         db.upsert_post(&post("s", &["u10"]), Source::RedditSaved).unwrap();
-        assert_eq!(db.set_nsfw_allowed(Platform::Reddit, false).unwrap(), 1);
+        assert_eq!(db.set_nsfw_allowed(Platform::Reddit, false, true).unwrap(), 1);
         assert_eq!(db.pending_count().unwrap(), 1);
-        assert_eq!(db.set_nsfw_allowed(Platform::Reddit, true).unwrap(), 1);
+        assert_eq!(db.set_nsfw_allowed(Platform::Reddit, true, true).unwrap(), 1);
         assert_eq!(db.pending_count().unwrap(), 2);
+
+        // skipped because the image looked 18+: back when the image check is turned off
+        let id = db.pending_media(10).unwrap().into_iter().find(|m| m.post_id == "s").unwrap().id;
+        db.mark_skipped(id, NSFW_IMAGE_SKIP).unwrap();
+        assert_eq!(db.set_nsfw_allowed(Platform::Reddit, false, true).unwrap(), 1); // parks "n" only
+        assert_eq!(db.pending_count().unwrap(), 0);
+        db.set_nsfw_allowed(Platform::Reddit, false, false).unwrap();
+        assert_eq!(db.pending_count().unwrap(), 1);
+    }
+
+    fn tag(kind: TagKind, key: &str, name: &str, score: f32) -> NewTag {
+        NewTag { kind, key: key.into(), name: name.into(), fandom: None, score, source: TagSource::Model }
+    }
+
+    #[test]
+    fn tags_and_search() {
+        let mut db = Db::open_in_memory().unwrap();
+        db.upsert_post(&post("p", &["a", "b", "c"]), Source::RedditUpvoted).unwrap();
+        let ids: Vec<i64> = db.pending_media(10).unwrap().iter().map(|m| m.id).collect();
+        for (i, id) in ids.iter().enumerate() {
+            db.mark_done(*id, &format!("h{i}"), &format!("C:/x/{i}.jpg"), 10, Some("art"), None).unwrap();
+        }
+        let rabbit = tag(TagKind::Character, "white_rabbit_(looking_glass)", "White Rabbit", 0.98);
+        let glass = tag(TagKind::Fandom, "lookingglass", "Looking Glass", 1.0);
+        db.set_analysis(ids[0], &[rabbit.clone(), glass.clone(), tag(TagKind::General, "rain", "rain", 0.8)], Some("general")).unwrap();
+        db.set_analysis(ids[1], &[rabbit.clone(), glass.clone(), tag(TagKind::General, "rain", "rain", 0.3)], None).unwrap();
+        // a weak character guess is not shown
+        db.set_analysis(ids[2], &[tag(TagKind::Character, "white_rabbit_(looking_glass)", "White Rabbit", 0.6)], None).unwrap();
+        db.update_file(ids[2], "C:/x/m/2.jpg", "memes").unwrap();
+
+        let q = |tags: Vec<(TagKind, &str)>| MediaQuery {
+            tags: tags.into_iter().map(|(kind, n)| TagRef { kind, name: n.into() }).collect(),
+            ..Default::default()
+        };
+        assert_eq!(db.search(&q(vec![(TagKind::Character, "white rabbit")])).unwrap().total, 2);
+        let both = db.search(&q(vec![(TagKind::Character, "White Rabbit"), (TagKind::General, "rain")])).unwrap();
+        assert_eq!(both.total, 1);
+        assert_eq!(both.items[0].id, ids[0]);
+        assert_eq!(both.items[0].tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["White Rabbit", "Looking Glass", "rain"]);
+        db.set_tag_threshold(0.25);
+        assert_eq!(db.search(&q(vec![(TagKind::General, "rain")])).unwrap().total, 2);
+        let memes = MediaQuery { folder: Some(FolderKind::Memes), ..Default::default() };
+        assert_eq!(db.search(&memes).unwrap().total, 1);
+
+        let top = db.top_tags(Some(TagKind::Character), 5).unwrap();
+        assert_eq!((top[0].name.as_str(), top[0].files), ("White Rabbit", 2));
+        let s = db.stats("").unwrap();
+        assert_eq!((s.characters, s.fandoms), (1, 1));
+        assert!(db.analysis_targets(true).unwrap().is_empty());
+        assert_eq!(db.analysis_targets(false).unwrap().len(), 3);
+        // re-analysis replaces the old tags
+        db.set_analysis(ids[0], &[glass], None).unwrap();
+        assert_eq!(db.media_tags(ids[0]).unwrap().len(), 1);
     }
 
     #[test]

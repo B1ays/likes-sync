@@ -4809,6 +4809,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "directories",
+ "image",
  "rusqlite",
  "serde",
  "serde_json",

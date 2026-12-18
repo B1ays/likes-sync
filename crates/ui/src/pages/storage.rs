@@ -28,7 +28,7 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
             div()
                 .flex()
                 .gap(px(14.))
-                .child(ui::kpi(p, "Файлов", fmt::num(st.total_files), note(format!("в {} {}", cats, fmt::plural(cats, ["категории", "категориях", "категориях"])))))
+                .child(ui::kpi(p, "Файлов", fmt::num(st.total_files), note(format!("в {} {}", cats, fmt::plural(cats, ["папке", "папках", "папках"])))))
                 .child(ui::kpi(p, "Объём", fmt::bytes(st.total_bytes), note("за всё время".into())))
                 .child(ui::kpi(p, "В очереди", fmt::num(st.pending), note("ждут загрузки".into())))
                 .child(ui::kpi(
@@ -50,7 +50,7 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
                 .flex()
                 .gap(px(14.))
                 .items_start()
-                .child(categories(&st.by_category, p).flex_grow(1.2).flex_shrink(1.).flex_basis(relative(0.)).min_w_0())
+                .child(categories(&st.by_category, &s.settings.classifier.folders, p).flex_grow(1.2).flex_shrink(1.).flex_basis(relative(0.)).min_w_0())
                 .child(sources(&st.by_source, p).flex_1().min_w_0()),
         )
 }
@@ -144,17 +144,20 @@ fn table_row(p: &Palette, name: String, share: Option<f32>, files: u64, bytes: u
         .child(div().w(px(72.)).flex().justify_end().text_color(p.muted).child(fmt::bytes(bytes)))
 }
 
-fn categories(rows: &[likes_core::model::CountBytes], p: &Palette) -> Div {
+fn categories(rows: &[likes_core::model::CountBytes], folders: &likes_core::config::FolderNames, p: &Palette) -> Div {
     let max = rows.iter().map(|r| r.files).max().unwrap_or(1).max(1) as f32;
     ui::card(p)
         .px(px(18.))
         .py(px(14.))
         .flex()
         .flex_col()
-        .child(ui::h2("По категориям").mb(px(6.)))
-        .child(table_head(p, "Категория", true))
+        .child(ui::h2("По папкам").mb(px(6.)))
+        .child(table_head(p, "Папка", true))
         .when(rows.is_empty(), |d| d.child(ui::sub(p, "Пока пусто").py(px(6.))))
-        .children(rows.iter().map(|r| table_row(p, r.key.clone(), Some(r.files as f32 / max), r.files, r.bytes)))
+        .children(rows.iter().map(|r| {
+            let name = likes_core::model::FolderKind::parse(&r.key).map(|f| folders.get(f).to_string()).unwrap_or_else(|| r.key.clone());
+            table_row(p, name, Some(r.files as f32 / max), r.files, r.bytes)
+        }))
 }
 
 fn sources(rows: &[likes_core::model::CountBytes], p: &Palette) -> Div {

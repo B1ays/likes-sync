@@ -82,8 +82,7 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
     } else if let Some(msg) = st.as_ref().filter(|s| !s.classifier_ready).and_then(|s| s.classifier_message.clone()) {
         (false, msg)
     } else {
-        let n = cls.categories.len() as u64;
-        (true, format!("Включена · {} {}", n, fmt::plural(n, ["категория", "категории", "категорий"])))
+        (true, "Включена · теги и 6 папок".to_string())
     };
 
     ui::card(p)

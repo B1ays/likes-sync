@@ -12,5 +12,9 @@ rusqlite.workspace = true
 directories.workspace = true
 chrono.workspace = true
 
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+anyhow.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_System_Memory"] }

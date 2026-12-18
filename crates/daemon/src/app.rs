@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use likes_classifier::Classifier;
+use likes_classifier::Analyzer;
 use likes_core::config::Settings;
 use likes_core::db::Db;
 use likes_core::model::*;
@@ -22,7 +22,9 @@ pub struct App {
     pub sync_requested: std::sync::atomic::AtomicBool,
     /// Restricts the requested sync to one platform (None = all).
     pub sync_only: Mutex<Option<Platform>>,
-    pub classifier: Arc<Mutex<Option<Classifier>>>,
+    pub classifier: Arc<Mutex<Option<Analyzer>>>,
+    /// A re-analysis / re-sort pass is running.
+    pub resort_running: std::sync::atomic::AtomicBool,
     pub account_errors: Mutex<HashMap<Platform, String>>,
     pub login_running: Mutex<Option<Platform>>,
     /// Signals the main thread to quit (tray / IPC shutdown).
@@ -35,7 +37,8 @@ impl App {
             tracing::error!("settings unreadable, using defaults: {e:#}");
             Settings::default()
         });
-        let db = Db::open(&likes_core::paths::db_file()?)?;
+        let mut db = Db::open(&likes_core::paths::db_file()?)?;
+        db.set_tag_threshold(settings.classifier.tag_threshold);
         let last_sync = db.last_finished_run().ok().flatten();
         let (events, _) = broadcast::channel(256);
         Ok(Arc::new(Self {
@@ -58,6 +61,7 @@ impl App {
             sync_requested: Default::default(),
             sync_only: Mutex::new(None),
             classifier: Arc::new(Mutex::new(None)),
+            resort_running: Default::default(),
             account_errors: Mutex::new(HashMap::new()),
             login_running: Mutex::new(None),
             quit,

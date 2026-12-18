@@ -1,6 +1,6 @@
-//! Debug client: cargo run -p likes-ipc --example ctl -- <ping|status|accounts|stats|media|runs|settings|sync|reclassify|retry|login-reddit|login-x|events|shutdown>
+//! Debug client: cargo run -p likes-ipc --example ctl -- <ping|status|accounts|stats|media|runs|settings|sync|reclassify|retry|login-reddit|login-x|events|shutdown|tags [character|fandom|general]|search kind:name...>
 
-use likes_core::model::Platform;
+use likes_core::model::{MediaQuery, Platform, TagKind, TagRef};
 use likes_ipc::{Client, Request};
 
 fn main() -> anyhow::Result<()> {
@@ -26,6 +26,20 @@ fn main() -> anyhow::Result<()> {
         "login-reddit" => Request::StartLogin { platform: Platform::Reddit, link: None },
         "login-x" => Request::StartLogin { platform: Platform::X, link: None },
         "shutdown" => Request::Shutdown,
+        "tags" => Request::TopTags { kind: std::env::args().nth(2).and_then(|k| TagKind::parse(&k)), limit: 30 },
+        "search" => Request::Search {
+            query: MediaQuery {
+                tags: std::env::args()
+                    .skip(2)
+                    .filter_map(|a| {
+                        let (k, n) = a.split_once(':')?;
+                        Some(TagRef { kind: TagKind::parse(k)?, name: n.to_string() })
+                    })
+                    .collect(),
+                limit: 5,
+                ..Default::default()
+            },
+        },
         other => anyhow::bail!("unknown command {other}"),
     };
     let resp = Client::connect(pipe)?.call(&req)?;

@@ -1,5 +1,6 @@
 //! Model and runtime files, downloaded on first use:
 //! * CLIP ViT-B/32 ONNX export (quantized) from HuggingFace (Xenova/clip-vit-base-patch32);
+//! * WD ViT Tagger v3 (SmilingWolf/wd-vit-tagger-v3, pinned commit) for tags and characters;
 //! * ONNX Runtime DLL from the official GitHub release (microsoft/onnxruntime).
 
 use std::io::Read;
@@ -11,6 +12,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 struct Asset {
+    base: &'static str,
     url: &'static str,
     file: &'static str,
     sha256: &'static str,
@@ -18,17 +20,33 @@ struct Asset {
 
 const HF: &str = "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main";
 
+const WD: &str = "https://huggingface.co/SmilingWolf/wd-vit-tagger-v3/resolve/7f6b584d0bd3f55c4531f14ba3d4761b2bccdc0f";
+
 const VISION: Asset = Asset {
+    base: HF,
     url: "onnx/vision_model_quantized.onnx",
     file: "clip-vision-q8.onnx",
     sha256: "583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299",
 };
 const TEXT: Asset = Asset {
+    base: HF,
     url: "onnx/text_model_quantized.onnx",
     file: "clip-text-q8.onnx",
     sha256: "73baab855d406190da9faa498cfedf65f15cf309f4cc7385b7b032e6d08e5c3a",
 };
-const TOKENIZER: Asset = Asset { url: "tokenizer.json", file: "clip-tokenizer.json", sha256: "" };
+const TOKENIZER: Asset = Asset { base: HF, url: "tokenizer.json", file: "clip-tokenizer.json", sha256: "" };
+const TAGGER: Asset = Asset {
+    base: WD,
+    url: "model.onnx",
+    file: "wd-vit-tagger-v3.onnx",
+    sha256: "35f23693620b668f4d53fd3c62bf65e40af739bc52c7eb0fbc49258b58d065b6",
+};
+const TAGGER_TAGS: Asset = Asset {
+    base: WD,
+    url: "selected_tags.csv",
+    file: "wd-vit-tagger-v3-tags.csv",
+    sha256: "298633d94d0031d2081c0893f29c82eab7f0df00b08483ba8f29d1e979441217",
+};
 
 const ORT_ZIP: &str = "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip";
 const ORT_ZIP_SHA256: &str = "aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127";
@@ -40,6 +58,8 @@ pub struct AssetPaths {
     pub vision: PathBuf,
     pub text: PathBuf,
     pub tokenizer: PathBuf,
+    pub tagger: PathBuf,
+    pub tagger_tags: PathBuf,
     pub onnxruntime: PathBuf,
 }
 
@@ -49,12 +69,14 @@ impl AssetPaths {
             vision: dir.join(VISION.file),
             text: dir.join(TEXT.file),
             tokenizer: dir.join(TOKENIZER.file),
+            tagger: dir.join(TAGGER.file),
+            tagger_tags: dir.join(TAGGER_TAGS.file),
             onnxruntime: dir.join(ORT_DLL),
         }
     }
 
     pub fn all_present(&self) -> bool {
-        [&self.vision, &self.text, &self.tokenizer, &self.onnxruntime].iter().all(|p| p.exists())
+        [&self.vision, &self.text, &self.tokenizer, &self.tagger, &self.tagger_tags, &self.onnxruntime].iter().all(|p| p.exists())
     }
 }
 
@@ -64,10 +86,10 @@ pub async fn ensure_assets(dir: &Path, progress: impl Fn(String)) -> Result<Asse
     let paths = AssetPaths::in_dir(dir);
     let http = reqwest::Client::builder().user_agent("likes-sync").build()?;
 
-    for a in [&VISION, &TEXT, &TOKENIZER] {
+    for a in [&VISION, &TEXT, &TOKENIZER, &TAGGER_TAGS, &TAGGER] {
         let dest = dir.join(a.file);
         if !dest.exists() {
-            download(&http, &format!("{HF}/{}", a.url), &dest, a.sha256, &progress).await?;
+            download(&http, &format!("{}/{}", a.base, a.url), &dest, a.sha256, &progress).await?;
         }
     }
 

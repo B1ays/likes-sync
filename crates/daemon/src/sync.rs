@@ -1,12 +1,12 @@
 //! Sync pipeline: fetch feeds -> record posts -> download media -> classify -> store.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use futures::StreamExt;
-use likes_classifier::UNSORTED;
+use likes_classifier::PostText;
 use likes_core::config::{Settings, sanitize_component};
 use likes_core::db::PendingMedia;
 use likes_core::model::*;
@@ -14,6 +14,7 @@ use likes_ipc::{Event, LogLevel};
 use likes_providers::{Provider, ProviderError, oauth};
 
 use crate::app::App;
+use crate::library;
 
 #[derive(Default)]
 struct Counters {
@@ -88,6 +89,8 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
             app.log(LogLevel::Error, format!("Загрузка файлов: {e:#}"));
         }
     }
+
+    library::spawn(app, library::Pass::Missing);
 
     let now = chrono::Utc::now();
     if let Some(id) = run_id {
@@ -175,7 +178,7 @@ pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u6
     let pending = {
         let db = app.db.lock().unwrap();
         for p in Platform::ALL {
-            db.set_nsfw_allowed(p, settings.platform(p).download_nsfw)?;
+            db.set_nsfw_allowed(p, settings.platform(p).download_nsfw, settings.classifier.nsfw_from_image)?;
         }
         db.pending_media(100_000)?
     };
@@ -193,16 +196,14 @@ pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u6
         .user_agent(likes_providers::BROWSER_UA)
         .timeout(Duration::from_secs(120))
         .build()?;
-    let root = settings.storage_root.clone();
-    let classify = settings.classifier.enabled;
     let parallel = settings.max_parallel_downloads.max(1) as usize;
 
     let results: Vec<Result<bool>> = futures::stream::iter(pending)
         .map(|m| {
-            let (app, http, root) = (app.clone(), http.clone(), root.clone());
+            let (app, http, settings) = (app.clone(), http.clone(), settings.clone());
             async move {
                 let id = m.id;
-                let r = process_media(&app, &http, &root, classify, m).await;
+                let r = process_media(&app, &http, &settings, m).await;
                 if let Err(e) = &r {
                     let _ = app.db.lock().unwrap().mark_attempt_failed(id, &format!("{e:#}"));
                     tracing::warn!("media {id}: {e:#}");
@@ -221,7 +222,7 @@ pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u6
 }
 
 /// Returns true when a new file was stored.
-async fn process_media(app: &Arc<App>, http: &reqwest::Client, root: &Path, classify: bool, m: PendingMedia) -> Result<bool> {
+async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settings, m: PendingMedia) -> Result<bool> {
     if m.kind == MediaKind::Video || (m.kind == MediaKind::Gif && m.url.contains(".mp4")) {
         app.db.lock().unwrap().mark_skipped(m.id, "video is not supported yet")?;
         return Ok(false);
@@ -235,25 +236,42 @@ async fn process_media(app: &Arc<App>, http: &reqwest::Client, root: &Path, clas
     }
     let ext = sniff_ext(&bytes).context("not an image")?;
 
-    let (category, score) = if classify {
+    // tags, characters, rating and folder; without a ready model the file goes to
+    // "other" and is analyzed later (analyzed_at stays empty)
+    let analysis = {
         app.update_status(|s| s.phase = SyncPhase::Classifying);
         let clf = app.classifier.clone();
         let data = bytes.clone();
-        let pred = tokio::task::spawn_blocking(move || {
-            clf.lock().unwrap().as_mut().map(|c| c.classify(&data))
+        let (title, community) = (m.title.clone(), m.community.clone());
+        let r = tokio::task::spawn_blocking(move || {
+            clf.lock().unwrap().as_mut().map(|c| c.analyze(&data, &PostText { title: &title, community: community.as_deref() }))
         })
         .await?;
         app.update_status(|s| s.phase = SyncPhase::Downloading);
-        match pred {
-            Some(Ok(p)) => (p.category, Some(p.score)),
+        match r {
+            Some(Ok(a)) => Some(a),
             Some(Err(e)) => {
-                tracing::warn!("classify {}: {e:#}", m.url);
-                (UNSORTED.to_string(), None)
+                tracing::warn!("analyze media {}: {e:#}", m.id);
+                None
             }
-            None => (UNSORTED.to_string(), None),
+            None => None,
         }
-    } else {
-        (UNSORTED.to_string(), None)
+    };
+    if let Some(a) = &analysis
+        && a.explicit()
+        && settings.classifier.nsfw_from_image
+        && !settings.platform(m.platform).download_nsfw
+    {
+        app.db.lock().unwrap().mark_skipped(m.id, likes_core::db::NSFW_IMAGE_SKIP)?;
+        return Ok(false);
+    }
+    let folder = analysis.as_ref().map(|a| a.folder).unwrap_or(FolderKind::Other);
+    let data: Vec<u8> = match &analysis {
+        Some(a) if settings.classifier.write_tags => {
+            let kw = likes_classifier::keywords(&a.tags, settings.classifier.tag_threshold);
+            likes_core::xmp::embed(&bytes, &kw).unwrap_or_else(|| bytes.to_vec())
+        }
+        _ => bytes.to_vec(),
     };
 
     let name = format!(
@@ -263,17 +281,20 @@ async fn process_media(app: &Arc<App>, http: &reqwest::Client, root: &Path, clas
         sanitize_component(&m.post_id),
         m.idx
     );
-    let dir = root.join(sanitize_component(&category));
+    let dir = library::folder_dir(settings, folder);
     tokio::fs::create_dir_all(&dir).await?;
     let path = unique_path(dir.join(name));
     let tmp = path.with_extension("part");
-    tokio::fs::write(&tmp, &bytes).await?;
+    tokio::fs::write(&tmp, &data).await?;
     tokio::fs::rename(&tmp, &path).await?;
 
     let path_str = path.to_string_lossy().to_string();
     let record = {
         let db = app.db.lock().unwrap();
-        db.mark_done(m.id, &hash, &path_str, bytes.len() as u64, Some(&category), score)?;
+        db.mark_done(m.id, &hash, &path_str, data.len() as u64, Some(folder.key()), None)?;
+        if let Some(a) = &analysis {
+            db.set_analysis(m.id, &a.tags, Some(&a.rating))?;
+        }
         db.media_by_id(m.id)?
     };
     if let Some(r) = record {
@@ -293,7 +314,7 @@ pub fn sniff_ext(b: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn unique_path(p: PathBuf) -> PathBuf {
+pub fn unique_path(p: PathBuf) -> PathBuf {
     if !p.exists() {
         return p;
     }
@@ -302,9 +323,9 @@ fn unique_path(p: PathBuf) -> PathBuf {
     (1..).map(|i| p.with_file_name(format!("{stem} ({i}).{ext}"))).find(|c| !c.exists()).unwrap()
 }
 
-/// Loads the model on first use (downloading it if needed).
+/// Loads the models on first use (downloading them if needed).
 pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
-    if !settings.classifier.enabled || app.classifier.lock().unwrap().is_some() {
+    if app.classifier.lock().unwrap().is_some() {
         return;
     }
     let dir = match likes_core::paths::models_dir() {
@@ -316,17 +337,13 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
     let paths = match likes_classifier::ensure_assets(&dir, progress).await {
         Ok(p) => p,
         Err(e) => {
-            app.update_status(|s| s.classifier_message = Some(format!("Model download failed: {e:#}")));
-            return app.log(LogLevel::Error, format!("Classifier model download failed: {e:#}"));
+            app.update_status(|s| s.classifier_message = Some(format!("Не удалось скачать модели: {e:#}")));
+            return app.log(LogLevel::Error, format!("Не удалось скачать модели: {e:#}"));
         }
     };
     app.update_status(|s| s.classifier_message = Some("Подготовка автосортировки…".into()));
-    let cats = settings.classifier.clone();
-    let loaded = tokio::task::spawn_blocking(move || -> Result<likes_classifier::Classifier> {
-        let clip = likes_classifier::Clip::load(&paths)?;
-        likes_classifier::Classifier::new(clip, &cats)
-    })
-    .await;
+    let custom = settings.classifier.characters.clone();
+    let loaded = tokio::task::spawn_blocking(move || likes_classifier::Analyzer::load(&paths, &custom)).await;
     match loaded {
         Ok(Ok(c)) => {
             *app.classifier.lock().unwrap() = Some(c);
@@ -337,50 +354,11 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
             app.log(LogLevel::Info, "Автосортировка готова");
         }
         Ok(Err(e)) => {
-            app.update_status(|s| s.classifier_message = Some(format!("Model failed to load: {e:#}")));
-            app.log(LogLevel::Error, format!("Classifier failed to load: {e:#}"));
+            app.update_status(|s| s.classifier_message = Some(format!("Модель не загрузилась: {e:#}")));
+            app.log(LogLevel::Error, format!("Модель не загрузилась: {e:#}"));
         }
         Err(e) => app.log(LogLevel::Error, format!("Classifier task: {e}")),
     }
-}
-
-/// Re-runs classification on every stored file and moves files between category folders.
-pub async fn reclassify(app: &Arc<App>) -> Result<u64> {
-    let settings = app.settings();
-    ensure_classifier_ready(app, &settings).await;
-    let files = app.db.lock().unwrap().stored_files()?;
-    let total = files.len() as u64;
-    app.update_status(|s| {
-        s.phase = SyncPhase::Classifying;
-        s.progress_done = 0;
-        s.progress_total = total;
-    });
-    let mut moved = 0;
-    for (id, path, old_cat) in files {
-        let src = PathBuf::from(&path);
-        let Ok(bytes) = tokio::fs::read(&src).await else { continue };
-        let clf = app.classifier.clone();
-        let pred = tokio::task::spawn_blocking(move || clf.lock().unwrap().as_mut().map(|c| c.classify(&bytes))).await?;
-        app.update_status(|s| s.progress_done += 1);
-        let Some(Ok(p)) = pred else { continue };
-        if old_cat.as_deref() == Some(p.category.as_str()) {
-            continue;
-        }
-        let dir = settings.storage_root.join(sanitize_component(&p.category));
-        tokio::fs::create_dir_all(&dir).await?;
-        let dest = unique_path(dir.join(src.file_name().unwrap_or_default()));
-        if tokio::fs::rename(&src, &dest).await.is_ok() {
-            app.db.lock().unwrap().update_classification(id, &dest.to_string_lossy(), &p.category, p.score)?;
-            moved += 1;
-        }
-    }
-    app.update_status(|s| {
-        s.phase = SyncPhase::Idle;
-        s.progress_done = 0;
-        s.progress_total = 0;
-    });
-    app.log(LogLevel::Info, format!("Пересортировка завершена: перемещено файлов {moved}"));
-    Ok(moved)
 }
 
 #[cfg(test)]

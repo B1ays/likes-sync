@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use anyhow::{Context, Result, anyhow};
 use image::DynamicImage;
 use image::imageops::FilterType;
@@ -26,27 +24,13 @@ pub struct Clip {
 }
 
 impl Clip {
-    /// Loads onnxruntime from the downloaded DLL and both CLIP towers.
-    /// Call once per process (the DLL is loaded globally).
-    pub fn load(paths: &AssetPaths) -> Result<Self> {
-        let env = ort::init_from(&paths.onnxruntime)
-            .map_err(|e| anyhow!("load onnxruntime: {e}"))?
-            .with_name("likes-sync")
-            .build()
-            .map_err(|e| anyhow!("onnxruntime environment: {e}"))?;
-        let session = |p: &Path| -> Result<Session> {
-            Session::builder(&env)
-                .map_err(|e| anyhow!("{e}"))?
-                .with_intra_threads(2)
-                .map_err(|e| anyhow!("{e}"))?
-                .commit_from_file(p)
-                .map_err(|e| anyhow!("load {}: {e}", p.display()))
-        };
+    /// Loads both CLIP towers into the shared onnxruntime environment.
+    pub fn load(env: &Environment, paths: &AssetPaths) -> Result<Self> {
         Ok(Self {
-            vision: session(&paths.vision)?,
-            text: session(&paths.text)?,
+            vision: crate::session(env, &paths.vision)?,
+            text: crate::session(env, &paths.text)?,
             tokenizer: tokenizers::from_file(&paths.tokenizer).map_err(|e| anyhow!("tokenizer: {e}"))?,
-            _env: env,
+            _env: env.clone(),
         })
     }
 

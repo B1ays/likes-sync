@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // one message per call; boxing buys nothing
 pub enum Request {
     Ping,
     Status,
@@ -26,7 +27,16 @@ pub enum Request {
     GetSettings,
     SetSettings { settings: Settings },
     RetryFailed,
+    /// Re-analyze every stored file and sort it again.
     Reclassify,
+    /// Stored files matching tags / folder.
+    Search { query: MediaQuery },
+    /// Most used characters, fandoms or content tags.
+    TopTags {
+        #[serde(default)]
+        kind: Option<TagKind>,
+        limit: usize,
+    },
     Subscribe,
     Shutdown,
 }
@@ -43,6 +53,8 @@ pub enum Response {
     Media(Vec<MediaRecord>),
     Runs(Vec<SyncRun>),
     Settings(Settings),
+    Search(SearchResult),
+    Tags(Vec<TagCount>),
     Event(Event),
 }
 

@@ -176,6 +176,9 @@ pub struct MediaRecord {
     pub status: MediaStatus,
     pub error: Option<String>,
     pub downloaded_at: Option<DateTime<Utc>>,
+    /// Characters, fandoms and content tags above the display threshold, best first.
+    #[serde(default)]
+    pub tags: Vec<MediaTag>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,6 +244,11 @@ pub struct StorageStats {
     pub by_day: Vec<CountBytes>,
     pub storage_root: String,
     pub by_platform: Vec<PlatformSummary>,
+    /// Distinct characters and fandoms among stored files.
+    #[serde(default)]
+    pub characters: u64,
+    #[serde(default)]
+    pub fandoms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -249,4 +257,148 @@ pub struct PlatformSummary {
     pub files: u64,
     pub bytes: u64,
     pub last_download: Option<DateTime<Utc>>,
+}
+
+/// Folder a file is sorted into. The key is stored in the database; the folder
+/// name on disk comes from the settings and can be renamed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderKind {
+    Art,
+    Comics,
+    Memes,
+    Photos,
+    Screenshots,
+    Other,
+}
+
+impl FolderKind {
+    pub const ALL: [FolderKind; 6] = [
+        FolderKind::Art,
+        FolderKind::Comics,
+        FolderKind::Memes,
+        FolderKind::Photos,
+        FolderKind::Screenshots,
+        FolderKind::Other,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            FolderKind::Art => "art",
+            FolderKind::Comics => "comics",
+            FolderKind::Memes => "memes",
+            FolderKind::Photos => "photos",
+            FolderKind::Screenshots => "screenshots",
+            FolderKind::Other => "other",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        FolderKind::ALL.into_iter().find(|f| f.key() == s)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TagKind {
+    Character,
+    Fandom,
+    General,
+}
+
+impl TagKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TagKind::Character => "character",
+            TagKind::Fandom => "fandom",
+            TagKind::General => "general",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "character" => Some(TagKind::Character),
+            "fandom" => Some(TagKind::Fandom),
+            "general" => Some(TagKind::General),
+            _ => None,
+        }
+    }
+}
+
+/// Where a tag came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TagSource {
+    /// Recognized in the image.
+    Model,
+    /// Found in the post title or hashtags.
+    Text,
+}
+
+impl TagSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TagSource::Model => "model",
+            TagSource::Text => "text",
+        }
+    }
+}
+
+/// A tag attached to a stored file, as shown to the user.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MediaTag {
+    pub kind: TagKind,
+    /// Display name, e.g. "White Rabbit", "Looking Glass", "rain".
+    pub name: String,
+    pub score: f32,
+}
+
+/// A tag produced by image analysis, ready to be stored.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewTag {
+    pub kind: TagKind,
+    /// Stable key: the tagger's own name ("white_rabbit_(looking_glass)") or a derived one.
+    pub key: String,
+    pub name: String,
+    /// Fandom display name, for characters.
+    pub fandom: Option<String>,
+    pub score: f32,
+    pub source: TagSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TagCount {
+    pub kind: TagKind,
+    pub name: String,
+    pub files: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TagRef {
+    pub kind: TagKind,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MediaQuery {
+    /// Every tag must match.
+    pub tags: Vec<TagRef>,
+    pub folder: Option<FolderKind>,
+    pub platform: Option<Platform>,
+    pub oldest_first: bool,
+    pub limit: usize,
+    pub offset: usize,
+}
+
+impl Default for MediaQuery {
+    fn default() -> Self {
+        Self { tags: Vec::new(), folder: None, platform: None, oldest_first: false, limit: 60, offset: 0 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SearchResult {
+    pub total: u64,
+    pub items: Vec<MediaRecord>,
 }

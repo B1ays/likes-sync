@@ -2,6 +2,8 @@
 //! cargo run --release -p likes-classifier --example tag_probe -- <model dir> <out.jsonl> [limit]
 //! The model dir holds model.onnx and selected_tags.csv from SmilingWolf/wd-vit-tagger-v3.
 
+#![allow(clippy::type_complexity)]
+
 use anyhow::{Context, Result, anyhow};
 use image::{DynamicImage, Rgba, RgbaImage, imageops::FilterType};
 use ndarray::Array4;

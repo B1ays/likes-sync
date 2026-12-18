@@ -5,7 +5,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{IconName, IndexPath};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::config::{Category, Settings, ThemeChoice};
+use likes_core::config::{Settings, ThemeChoice};
 use likes_ipc::Request;
 
 use crate::palette::Palette;
@@ -42,9 +42,6 @@ pub struct SettingsPage {
     parallel: TextSelect,
     root: Entity<InputState>,
     threshold: Entity<SliderState>,
-    adding: bool,
-    new_name: Entity<InputState>,
-    new_prompts: Entity<InputState>,
     _subs: Vec<Subscription>,
 }
 
@@ -80,9 +77,7 @@ impl SettingsPage {
         );
         let root_value = st.storage_root.to_string_lossy().into_owned();
         let root = cx.new(|cx| InputState::new(window, cx).default_value(root_value));
-        let threshold = cx.new(|_| SliderState::new().min(0.05).max(0.95).step(0.05).default_value(st.classifier.threshold));
-        let new_name = cx.new(|cx| InputState::new(window, cx).placeholder("Папка, например cars"));
-        let new_prompts = cx.new(|cx| InputState::new(window, cx).placeholder("Описание по-английски: a photo of a car; a sports car"));
+        let threshold = cx.new(|_| SliderState::new().min(0.2).max(0.95).step(0.05).default_value(st.classifier.tag_threshold));
 
         let subs = vec![
             cx.subscribe(&interval, |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
@@ -118,7 +113,7 @@ impl SettingsPage {
                     SliderValue::Single(x) => x,
                     SliderValue::Range(_, b) => b,
                 };
-                this.draft.classifier.threshold = (x * 100.).round() / 100.;
+                this.draft.classifier.tag_threshold = (x * 100.).round() / 100.;
                 cx.notify();
             }),
         ];
@@ -133,9 +128,6 @@ impl SettingsPage {
             parallel,
             root,
             threshold,
-            adding: false,
-            new_name,
-            new_prompts,
             _subs: subs,
         }
     }
@@ -173,7 +165,7 @@ impl SettingsPage {
         if self.root.read(cx).value().as_ref() != root {
             self.root.update(cx, |s, cx| s.set_value(root, window, cx));
         }
-        self.threshold.update(cx, |s, cx| s.set_value(d.classifier.threshold, window, cx));
+        self.threshold.update(cx, |s, cx| s.set_value(d.classifier.tag_threshold, window, cx));
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -186,28 +178,7 @@ impl SettingsPage {
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
         self.draft = self.server.clone();
-        self.adding = false;
         self.needs_reset = true;
-        cx.notify();
-    }
-
-    fn add_category(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.new_name.read(cx).value().trim().to_string();
-        if name.is_empty() {
-            return;
-        }
-        let prompts: Vec<String> = self
-            .new_prompts
-            .read(cx)
-            .value()
-            .split([';', '·', '\n'])
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        self.draft.classifier.categories.push(Category { name, prompts });
-        self.adding = false;
-        self.new_name.update(cx, |s, cx| s.set_value("", window, cx));
-        self.new_prompts.update(cx, |s, cx| s.set_value("", window, cx));
         cx.notify();
     }
 
@@ -320,58 +291,6 @@ impl Render for SettingsPage {
             );
 
         let cls = &d.classifier;
-        let categories = div().flex().flex_col().children(cls.categories.iter().enumerate().map(|(i, c)| {
-            ui::row_divider(&p)
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .py(px(7.))
-                .child(div().w(px(92.)).flex_none().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(c.name.clone()))
-                .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(p.muted).child(c.prompts.join(" · ")))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("del-cat-{i}")))
-                        .p(px(5.))
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(p.seg))
-                        .child(ui::icon(IconName::Close, 15., p.muted))
-                        .on_click(Self::on(cx, move |this, _, cx| {
-                            if i < this.draft.classifier.categories.len() {
-                                this.draft.classifier.categories.remove(i);
-                                cx.notify();
-                            }
-                        })),
-                )
-        }));
-
-        let add_form = self.adding.then(|| {
-            ui::card(&p)
-                .p(px(12.))
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(Input::new(&self.new_name))
-                .child(Input::new(&self.new_prompts))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .child(ui::button("add-ok", &p, Kind::Primary, None, "Добавить", Self::on(cx, |this, window, cx| this.add_category(window, cx))))
-                        .child(ui::button(
-                            "add-cancel",
-                            &p,
-                            Kind::Normal,
-                            None,
-                            "Отмена",
-                            Self::on(cx, |this, _, cx| {
-                                this.adding = false;
-                                cx.notify();
-                            }),
-                        )),
-                )
-        });
-
         let sorting = ui::card(&p)
             .px(px(18.))
             .py(px(16.))
@@ -398,35 +317,12 @@ impl Render for SettingsPage {
                         div()
                             .flex()
                             .justify_between()
-                            .child(ui::lbl(&p, "Уверенность"))
-                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(format!("{:.2}", cls.threshold).replace('.', ","))),
+                            .child(ui::lbl(&p, "Уверенность для тегов"))
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(format!("{:.2}", cls.tag_threshold).replace('.', ","))),
                     )
                     .child(Slider::new(&self.threshold))
-                    .child(div().text_size(px(12.)).text_color(p.muted).child("Если программа не уверена, файл попадёт в папку «unsorted»")),
+                    .child(div().text_size(px(12.)).text_color(p.muted).child("Персонажи всегда с уверенностью от 0,75")),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(ui::lbl(&p, "Категории · папка и описание содержимого"))
-                    .child(
-                        ui::button(
-                            "add-cat",
-                            &p,
-                            Kind::Normal,
-                            Some(IconName::Plus),
-                            "Добавить",
-                            Self::on(cx, |this, _, cx| {
-                                this.adding = true;
-                                cx.notify();
-                            }),
-                        )
-                        .h(px(30.)),
-                    ),
-            )
-            .when_some(add_form, |d, f| d.child(f))
-            .child(categories)
             .child(div().flex().child(ui::button(
                 "reclassify-all",
                 &p,
@@ -473,14 +369,14 @@ mod tests {
     #[::std::prelude::v1::test]
     fn save_keeps_changes_from_other_pages() {
         let mut draft = Settings { sync_interval_minutes: 360, ..Default::default() };
-        draft.classifier.threshold = 0.5;
+        draft.classifier.tag_threshold = 0.6;
         // meanwhile the service page turned on 18+ and the theme changed
         let mut server = Settings::default();
         server.platform_mut(Platform::Reddit).download_nsfw = true;
         server.theme = ThemeChoice::Dark;
         let merged = with_page_fields(&server, &draft);
         assert_eq!(merged.sync_interval_minutes, 360);
-        assert_eq!(merged.classifier.threshold, 0.5);
+        assert_eq!(merged.classifier.tag_threshold, 0.6);
         assert!(merged.platform(Platform::Reddit).download_nsfw);
         assert_eq!(merged.theme, ThemeChoice::Dark);
     }

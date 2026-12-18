@@ -7,6 +7,7 @@ mod accounts;
 mod app;
 mod autostart;
 mod handler;
+mod library;
 mod sync;
 
 use std::sync::Arc;
@@ -50,6 +51,7 @@ fn main() -> Result<()> {
         rt.spawn(async move {
             let settings = app.settings();
             sync::ensure_classifier_ready(&app, &settings).await;
+            library::spawn(&app, library::Pass::Missing);
         });
     }
 

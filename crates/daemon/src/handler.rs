@@ -3,7 +3,7 @@ use std::sync::Arc;
 use likes_ipc::{Event, Handler, LogLevel, Request, Response};
 
 use crate::app::App;
-use crate::{accounts, autostart, sync};
+use crate::{accounts, autostart, library};
 
 pub struct IpcHandler(pub Arc<App>);
 
@@ -57,14 +57,17 @@ impl Handler for IpcHandler {
                 Err(e) => Response::error(e),
             },
             Request::Reclassify => {
-                let app = app.clone();
-                tokio::spawn(async move {
-                    if let Err(e) = sync::reclassify(&app).await {
-                        app.log(LogLevel::Error, format!("Reclassify: {e:#}"));
-                    }
-                });
+                library::spawn(app, library::Pass::All);
                 Response::Ok
             }
+            Request::Search { query } => match app.db.lock().unwrap().search(&query) {
+                Ok(r) => Response::Search(r),
+                Err(e) => Response::error(e),
+            },
+            Request::TopTags { kind, limit } => match app.db.lock().unwrap().top_tags(kind, limit.min(500)) {
+                Ok(t) => Response::Tags(t),
+                Err(e) => Response::error(e),
+            },
             Request::Subscribe => Response::error("subscribe is handled by the transport"),
             Request::Shutdown => {
                 (app.quit)();
@@ -90,17 +93,34 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
         app.update_status(|s| s.next_sync = None);
         app.wake.notify_one();
     }
-    if new.classifier.categories != old.classifier.categories || new.classifier.threshold != old.classifier.threshold {
+    let (nc, oc) = (&new.classifier, &old.classifier);
+    if nc.tag_threshold != oc.tag_threshold {
+        app.db.lock().unwrap().set_tag_threshold(nc.tag_threshold);
+    }
+    if nc.nsfw_from_image != oc.nsfw_from_image {
+        let db = app.db.lock().unwrap();
+        for p in likes_core::model::Platform::ALL {
+            let _ = db.set_nsfw_allowed(p, new.platform(p).download_nsfw, nc.nsfw_from_image);
+        }
+    }
+    if nc.characters != oc.characters {
         let clf = app.classifier.clone();
-        let cats = new.classifier.clone();
-        let res = tokio::task::spawn_blocking(move || match clf.lock().unwrap().as_mut() {
-            Some(c) => c.set_categories(&cats.categories, cats.threshold),
-            None => Ok(()),
+        let custom = nc.characters.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Some(c) = clf.lock().unwrap().as_mut() {
+                c.set_custom_characters(&custom);
+            }
         })
         .await;
-        if let Ok(Err(e)) = res {
-            app.log(LogLevel::Error, format!("Categories: {e:#}"));
-        }
+        library::spawn(app, library::Pass::Text);
+    }
+    // files move or their tags change: the text pass places and rewrites them too
+    if nc.characters == oc.characters
+        && (nc.enabled != oc.enabled
+            || nc.folders != oc.folders
+            || (nc.write_tags && (!oc.write_tags || nc.tag_threshold != oc.tag_threshold)))
+    {
+        library::spawn(app, library::Pass::Place);
     }
     if new.platform(likes_core::model::Platform::Reddit).mode != old.reddit.mode || new.x.mode != old.x.mode {
         app.emit(Event::AccountsChanged);

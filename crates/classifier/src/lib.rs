@@ -1,58 +1,328 @@
-//! Zero-shot image classification with CLIP ViT-B/32 (ONNX) and user-defined categories.
+//! Image analysis: content tags, characters and rating (WD tagger), photo /
+//! screenshot / drawing detection (CLIP zero-shot), and the folder a file goes to.
 
 pub mod assets;
 mod clip;
+pub mod names;
+pub mod tagger;
+
+use std::collections::HashSet;
+use std::path::Path;
 
 pub use assets::{AssetPaths, ensure_assets};
 pub use clip::Clip;
 
-use anyhow::Result;
-use likes_core::config::{Category, ClassifierSettings};
+use anyhow::{Result, anyhow};
+use likes_core::config::CustomCharacter;
+use likes_core::model::{FolderKind, NewTag, TagKind, TagSource};
+use ort::environment::Environment;
+use ort::session::Session;
 
-pub const UNSORTED: &str = "unsorted";
+use names::NameIndex;
+use tagger::{CATEGORY_CHARACTER, CATEGORY_GENERAL, CATEGORY_RATING, Tagger};
 
-pub struct Classifier {
-    clip: Clip,
-    labels: Vec<(String, Vec<f32>)>,
-    threshold: f32,
+/// Scores below these are not stored at all.
+const STORE_GENERAL: f32 = 0.25;
+const STORE_CHARACTER: f32 = 0.5;
+/// A character must be at least this sure to name its fandom.
+const FANDOM_FROM_CHARACTER: f32 = likes_core::db::CHARACTER_MIN_SCORE;
+/// Score given to names found in the post text.
+const TEXT_SCORE: f32 = 0.9;
+
+pub(crate) fn session(env: &Environment, path: &Path) -> Result<Session> {
+    Session::builder(env)
+        .map_err(|e| anyhow!("{e}"))?
+        .with_intra_threads(2)
+        .map_err(|e| anyhow!("{e}"))?
+        .commit_from_file(path)
+        .map_err(|e| anyhow!("load {}: {e}", path.display()))
+}
+
+/// Loads onnxruntime from the downloaded DLL. Once per process.
+pub fn runtime(paths: &AssetPaths) -> Result<Environment> {
+    ort::init_from(&paths.onnxruntime)
+        .map_err(|e| anyhow!("load onnxruntime: {e}"))?
+        .with_name("likes-sync")
+        .build()
+        .map_err(|e| anyhow!("onnxruntime environment: {e}"))
+}
+
+/// What CLIP thinks an image without drawn characters is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    Photo,
+    Screenshot,
+    Meme,
+    Drawing,
+}
+
+const LOOKS: &[(Look, &[&str])] = &[
+    (Look::Photo, &["a photo", "a photograph of a real scene", "a photo of an object"]),
+    (Look::Screenshot, &["a screenshot of a website or app", "a screenshot of text", "a screenshot of a chat"]),
+    (Look::Meme, &["a meme with text", "a funny image with a caption"]),
+    (Look::Drawing, &["a drawing", "a digital illustration", "an anime drawing", "a cartoon"]),
+];
+const LOOK_MIN: f32 = 0.4;
+
+/// Tags that only appear on drawn characters and scenes.
+const DRAWN: &[&str] = &[
+    "1girl", "2girls", "3girls", "4girls", "5girls", "6+girls", "multiple_girls", "1boy", "2boys", "3boys",
+    "multiple_boys", "solo", "chibi", "animal_ears", "horse_girl", "anime_coloring", "sketch", "monochrome",
+    "greyscale", "lineart", "looking_at_viewer", "blush",
+];
+const COMIC: &[&str] = &["comic", "2koma", "3koma", "4koma", "manga"];
+
+/// The folder for an image. `general` gives a content tag's score (0 when absent).
+pub fn decide_folder(general: impl Fn(&str) -> f32, has_character: bool, look: Option<(Look, f32)>) -> FolderKind {
+    let any = |list: &[&str]| list.iter().any(|t| general(t) >= 0.5);
+    if any(COMIC) {
+        return FolderKind::Comics;
+    }
+    if general("meme") >= 0.5 {
+        return FolderKind::Memes;
+    }
+    if has_character || any(DRAWN) {
+        return FolderKind::Art;
+    }
+    match look {
+        Some((_, s)) if s < LOOK_MIN => FolderKind::Other,
+        Some((Look::Photo, _)) => FolderKind::Photos,
+        Some((Look::Screenshot, _)) => FolderKind::Screenshots,
+        Some((Look::Meme, _)) => FolderKind::Memes,
+        Some((Look::Drawing, _)) => FolderKind::Art,
+        None => FolderKind::Other,
+    }
+}
+
+/// A character the model saw from this score up makes an image "drawn"
+/// (the folder rule was calibrated with it).
+const DRAWN_CHARACTER: f32 = 0.6;
+
+fn model_score(tags: &[NewTag], kind: TagKind, key: &str) -> f32 {
+    tags.iter()
+        .find(|t| t.source == TagSource::Model && t.kind == kind && t.key == key)
+        .map(|t| t.score)
+        .unwrap_or(0.0)
+}
+
+fn model_character(tags: &[NewTag]) -> bool {
+    tags.iter().any(|t| t.source == TagSource::Model && t.kind == TagKind::Character && t.score >= DRAWN_CHARACTER)
+}
+
+/// The tagger saw drawn characters or a drawn scene: CLIP is not needed.
+fn image_is_drawn(tags: &[NewTag]) -> bool {
+    model_character(tags) || DRAWN.iter().chain(COMIC).chain(&["meme"]).any(|t| model_score(tags, TagKind::General, t) >= 0.5)
+}
+
+/// Folder from the model's own tags; names found in the post text don't count.
+pub fn image_folder(tags: &[NewTag], look: Option<(Look, f32)>) -> FolderKind {
+    decide_folder(|n| model_score(tags, TagKind::General, n), model_character(tags), look)
+}
+
+/// Post text used to find characters.
+pub struct PostText<'a> {
+    pub title: &'a str,
+    pub community: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Prediction {
-    pub category: String,
-    /// Softmax probability of the best category.
-    pub score: f32,
+pub struct Analysis {
+    /// Characters, fandoms and content tags with raw scores (filtered on display).
+    pub tags: Vec<NewTag>,
+    /// "general", "sensitive", "questionable" or "explicit".
+    pub rating: String,
+    pub folder: FolderKind,
 }
 
-impl Classifier {
-    pub fn new(clip: Clip, settings: &ClassifierSettings) -> Result<Self> {
-        let mut c = Self { clip, labels: Vec::new(), threshold: settings.threshold };
-        c.set_categories(&settings.categories, settings.threshold)?;
-        Ok(c)
-    }
+/// Keywords shown to the user and written into files: characters, fandoms,
+/// then content tags from `min` up (at most `MAX_KEYWORD_TAGS` of those).
+pub fn keywords(tags: &[NewTag], min: f32) -> Vec<String> {
+    let char_min = likes_core::db::CHARACTER_MIN_SCORE.max(min);
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |s: &str| {
+        if !out.iter().any(|o| o == s) {
+            out.push(s.to_string());
+        }
+    };
+    let mut sorted: Vec<&NewTag> = tags.iter().collect();
+    sorted.sort_by(|a, b| b.score.total_cmp(&a.score));
+    sorted.iter().filter(|t| t.kind == TagKind::Character && t.score >= char_min).for_each(|t| push(&t.name));
+    sorted.iter().filter(|t| t.kind == TagKind::Fandom).for_each(|t| push(&t.name));
+    sorted
+        .iter()
+        .filter(|t| t.kind == TagKind::General && t.score >= min)
+        .take(MAX_KEYWORD_TAGS)
+        .for_each(|t| push(&t.name));
+    out
+}
 
-    /// Recomputes label embeddings (mean of the prompt embeddings).
-    pub fn set_categories(&mut self, cats: &[Category], threshold: f32) -> Result<()> {
-        self.threshold = threshold;
-        self.labels.clear();
-        for cat in cats {
-            let embs = self.clip.embed_texts(&cat.prompts)?;
+const MAX_KEYWORD_TAGS: usize = 40;
+
+impl Analysis {
+    /// The tagger considers the image 18+.
+    pub fn explicit(&self) -> bool {
+        matches!(self.rating.as_str(), "questionable" | "explicit")
+    }
+}
+
+pub struct Analyzer {
+    clip: Clip,
+    looks: Vec<(Look, Vec<f32>)>,
+    tagger: Tagger,
+    names: NameIndex,
+    custom: Vec<CustomCharacter>,
+}
+
+impl Analyzer {
+    pub fn load(paths: &AssetPaths, custom: &[CustomCharacter]) -> Result<Self> {
+        let env = runtime(paths)?;
+        let mut clip = Clip::load(&env, paths)?;
+        let tagger = Tagger::load(&env, &paths.tagger, &paths.tagger_tags)?;
+        let mut looks = Vec::new();
+        for (look, prompts) in LOOKS {
+            let embs = clip.embed_texts(&prompts.iter().map(|s| s.to_string()).collect::<Vec<_>>())?;
             let mut mean = vec![0f32; embs[0].len()];
             for e in &embs {
-                for (m, v) in mean.iter_mut().zip(e) {
-                    *m += v;
-                }
+                mean.iter_mut().zip(e).for_each(|(m, v)| *m += v);
             }
             normalize(&mut mean);
-            self.labels.push((cat.name.clone(), mean));
+            looks.push((*look, mean));
         }
-        Ok(())
+        let names = Self::index(&tagger, custom);
+        Ok(Self { clip, looks, tagger, names, custom: custom.to_vec() })
     }
 
-    pub fn classify(&mut self, image_bytes: &[u8]) -> Result<Prediction> {
-        let img = image::load_from_memory(image_bytes)?;
-        let emb = self.clip.embed_image(&img)?;
-        Ok(pick(&self.labels, &emb, self.threshold))
+    fn index(tagger: &Tagger, custom: &[CustomCharacter]) -> NameIndex {
+        let keys: Vec<String> =
+            tagger.tags.iter().filter(|t| t.category == CATEGORY_CHARACTER).map(|t| t.name.clone()).collect();
+        let general: HashSet<String> =
+            tagger.tags.iter().filter(|t| t.category == CATEGORY_GENERAL).map(|t| names::squash_key(&t.name)).collect();
+        NameIndex::new(&keys, &general, custom)
+    }
+
+    fn is_fandom(&self, key: &str) -> bool {
+        self.names.knows_fandom(key)
+    }
+
+    pub fn set_custom_characters(&mut self, custom: &[CustomCharacter]) {
+        if custom != self.custom.as_slice() {
+            self.names = Self::index(&self.tagger, custom);
+            self.custom = custom.to_vec();
+        }
+    }
+
+    pub fn analyze(&mut self, bytes: &[u8], post: &PostText) -> Result<Analysis> {
+        let img = image::load_from_memory(bytes)?;
+        let scores = self.tagger.scores(&img)?;
+        let mut tags: Vec<NewTag> = Vec::new();
+        let mut rating = ("general", 0f32);
+        let mut fandoms: HashSet<String> = HashSet::new();
+        for (def, &score) in self.tagger.tags.iter().zip(&scores) {
+            match def.category {
+                CATEGORY_RATING if score > rating.1 => rating = (rating_name(&def.name), score),
+                CATEGORY_CHARACTER if score >= STORE_CHARACTER => {
+                    let (name, fandom_key) = names::split_character(&def.name);
+                    let fandom_key = fandom_key.filter(|f| self.is_fandom(f));
+                    if score >= FANDOM_FROM_CHARACTER
+                        && let Some(f) = &fandom_key
+                    {
+                        fandoms.insert(f.clone());
+                    }
+                    tags.push(NewTag {
+                        kind: TagKind::Character,
+                        key: def.name.clone(),
+                        name,
+                        fandom: fandom_key.as_deref().map(names::fandom_name),
+                        score,
+                        source: TagSource::Model,
+                    });
+                }
+                CATEGORY_GENERAL if score >= STORE_GENERAL => tags.push(NewTag {
+                    kind: TagKind::General,
+                    key: def.name.clone(),
+                    name: names::pretty_tag(&def.name),
+                    fandom: None,
+                    score,
+                    source: TagSource::Model,
+                }),
+                _ => {}
+            }
+        }
+
+        // the folder depends only on what the model saw in the image, not on names in the post
+        let look = if image_is_drawn(&tags) { None } else { Some(self.look(&img)?) };
+        let folder = image_folder(&tags, look);
+
+        let model_fandoms = fandoms.clone();
+        for t in self.text_tags(post, &model_fandoms) {
+            match tags.iter_mut().find(|m| m.kind == t.kind && m.key == t.key) {
+                Some(m) => m.score = m.score.max(t.score),
+                None => tags.push(t),
+            }
+        }
+        for f in model_fandoms {
+            if !tags.iter().any(|t| t.kind == TagKind::Fandom && t.key == names::squash_key(&f)) {
+                tags.push(self.fandom_tag(&f, TagSource::Model));
+            }
+        }
+
+        Ok(Analysis { tags, rating: rating.0.to_string(), folder })
+    }
+
+    fn fandom_tag(&self, key: &str, source: TagSource) -> NewTag {
+        let name = self
+            .custom
+            .iter()
+            .find(|c| names::squash_key(&c.fandom) == names::squash_key(key))
+            .map(|c| c.fandom.clone())
+            .unwrap_or_else(|| names::fandom_name(key));
+        NewTag { kind: TagKind::Fandom, key: names::squash_key(key), name, fandom: None, score: 1.0, source }
+    }
+
+    /// Characters and fandoms named in the post text. `model_fandoms` are fandom
+    /// keys of characters recognized in the image; they confirm built-in names.
+    pub fn text_tags(&self, post: &PostText, model_fandoms: &HashSet<String>) -> Vec<NewTag> {
+        let mut out: Vec<NewTag> = Vec::new();
+        let mut fandoms: HashSet<String> = self.names.fandoms_in(post.title, post.community);
+        for c in self.names.find(post.title, post.community, model_fandoms) {
+            if let Some(f) = &c.fandom_key {
+                fandoms.insert(f.clone());
+            }
+            out.push(NewTag {
+                kind: TagKind::Character,
+                key: c.key.clone(),
+                name: c.name.clone(),
+                fandom: self.names.character_fandom(c, &self.custom),
+                score: TEXT_SCORE,
+                source: TagSource::Text,
+            });
+        }
+        let known: HashSet<String> = model_fandoms.iter().map(|f| names::squash_key(f)).collect();
+        for f in fandoms {
+            if !known.contains(&names::squash_key(&f)) {
+                out.push(self.fandom_tag(&f, TagSource::Text));
+            }
+        }
+        out
+    }
+
+    fn look(&mut self, img: &image::DynamicImage) -> Result<(Look, f32)> {
+        let emb = self.clip.embed_image(img)?;
+        let logits: Vec<f32> = self.looks.iter().map(|(_, l)| 100.0 * l.iter().zip(&emb).map(|(a, b)| a * b).sum::<f32>()).collect();
+        let max = logits.iter().cloned().fold(f32::MIN, f32::max);
+        let exp: Vec<f32> = logits.iter().map(|l| (l - max).exp()).collect();
+        let sum: f32 = exp.iter().sum();
+        let (i, p) = exp.iter().enumerate().map(|(i, e)| (i, e / sum)).fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
+        Ok((self.looks[i].0, p))
+    }
+}
+
+fn rating_name(s: &str) -> &'static str {
+    match s {
+        "sensitive" => "sensitive",
+        "questionable" => "questionable",
+        "explicit" => "explicit",
+        _ => "general",
     }
 }
 
@@ -63,34 +333,43 @@ pub fn normalize(v: &mut [f32]) {
     }
 }
 
-/// CLIP logits (cosine * 100) -> softmax -> best label, or UNSORTED below the threshold.
-pub fn pick(labels: &[(String, Vec<f32>)], image: &[f32], threshold: f32) -> Prediction {
-    if labels.is_empty() {
-        return Prediction { category: UNSORTED.into(), score: 0.0 };
-    }
-    let logits: Vec<f32> = labels.iter().map(|(_, l)| 100.0 * l.iter().zip(image).map(|(a, b)| a * b).sum::<f32>()).collect();
-    let max = logits.iter().cloned().fold(f32::MIN, f32::max);
-    let exp: Vec<f32> = logits.iter().map(|l| (l - max).exp()).collect();
-    let sum: f32 = exp.iter().sum();
-    let (best, p) = exp.iter().enumerate().map(|(i, e)| (i, e / sum)).fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
-    if p < threshold {
-        Prediction { category: UNSORTED.into(), score: p }
-    } else {
-        Prediction { category: labels[best].0.clone(), score: p }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn tags(list: &'static [(&'static str, f32)]) -> impl Fn(&str) -> f32 {
+        move |n| list.iter().find(|(t, _)| *t == n).map(|(_, s)| *s).unwrap_or(0.0)
+    }
+
     #[test]
-    fn picks_best_and_respects_threshold() {
-        let labels = vec![("a".to_string(), vec![1.0, 0.0]), ("b".to_string(), vec![0.0, 1.0])];
-        let p = pick(&labels, &[0.9, 0.1], 0.5);
-        assert_eq!(p.category, "a");
-        assert!(p.score > 0.99);
-        let p = pick(&labels, &[0.5, 0.5], 0.6);
-        assert_eq!(p.category, UNSORTED);
+    fn folders() {
+        // comic beats meme and art
+        assert_eq!(decide_folder(tags(&[("comic", 0.9), ("meme", 0.6), ("1girl", 0.9)]), true, None), FolderKind::Comics);
+        assert_eq!(decide_folder(tags(&[("meme", 0.7), ("1girl", 0.9)]), true, None), FolderKind::Memes);
+        // a drawn character with a photo inset is still art: CLIP is not asked
+        assert_eq!(decide_folder(tags(&[("animal_ears", 0.9)]), false, Some((Look::Photo, 0.9))), FolderKind::Art);
+        assert_eq!(decide_folder(tags(&[]), true, None), FolderKind::Art);
+        // nothing drawn: CLIP decides
+        assert_eq!(decide_folder(tags(&[("plant", 0.8)]), false, Some((Look::Photo, 0.8))), FolderKind::Photos);
+        assert_eq!(decide_folder(tags(&[("text_focus", 0.6)]), false, Some((Look::Screenshot, 0.7))), FolderKind::Screenshots);
+        assert_eq!(decide_folder(tags(&[]), false, Some((Look::Meme, 0.6))), FolderKind::Memes);
+        assert_eq!(decide_folder(tags(&[]), false, Some((Look::Photo, 0.3))), FolderKind::Other);
+    }
+
+    #[test]
+    fn names_in_the_post_do_not_make_a_photo_art() {
+        let t = |kind, key: &str, score, source| NewTag { kind, key: key.into(), name: key.into(), fandom: None, score, source };
+        // a figure photo in r/LookingGlass titled with the character's name
+        let tags = vec![
+            t(TagKind::Character, "white_rabbit_(looking_glass)", 0.9, TagSource::Text),
+            t(TagKind::Fandom, "lookingglass", 1.0, TagSource::Text),
+            t(TagKind::General, "figure", 0.8, TagSource::Model),
+        ];
+        assert!(!image_is_drawn(&tags));
+        assert_eq!(image_folder(&tags, Some((Look::Photo, 0.8))), FolderKind::Photos);
+        // the model itself saw the character
+        let seen = vec![t(TagKind::Character, "white_rabbit_(looking_glass)", 0.65, TagSource::Model)];
+        assert!(image_is_drawn(&seen));
+        assert_eq!(image_folder(&seen, None), FolderKind::Art);
     }
 }

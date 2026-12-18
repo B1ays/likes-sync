@@ -9,3 +9,4 @@ pub mod secrets;
 
 pub use config::Settings;
 pub use model::*;
+pub mod xmp;
