@@ -8,5 +8,5 @@ Comment[ru]=Скачивает картинки из понравившихся 
 Exec=likes-sync
 Icon=likes-sync
 Terminal=false
-Categories=Graphics;Network;
+Categories=Graphics;Viewer;
 StartupWMClass=likes-sync

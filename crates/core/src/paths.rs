@@ -37,9 +37,13 @@ pub fn models_dir() -> Result<PathBuf> {
     Ok(data_dir()?.join("models"))
 }
 
+/// Pictures\LikesSync; ~/Pictures/LikesSync when the system names no pictures folder
+/// (Linux without xdg-user-dirs).
 pub fn default_storage_root() -> PathBuf {
-    UserDirs::new()
+    let dirs = UserDirs::new();
+    dirs.as_ref()
         .and_then(|u| u.picture_dir().map(|p| p.to_path_buf()))
+        .or_else(|| dirs.as_ref().map(|u| u.home_dir().join("Pictures")))
         .unwrap_or_else(|| PathBuf::from("."))
         .join("LikesSync")
 }

@@ -51,7 +51,11 @@ fn start_daemon() -> Result<()> {
 fn spawn_detached(mut cmd: Command) -> Result<()> {
     use std::os::unix::process::CommandExt;
     // own process group: closing the UI or its terminal does not stop the daemon
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn()?;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn()?;
+    // collect its exit status when it ends, or it stays behind as a zombie while the UI runs
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     Ok(())
 }
 

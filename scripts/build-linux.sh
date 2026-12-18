@@ -89,7 +89,7 @@ Version: $VERSION
 Architecture: amd64
 Maintainer: Likes Sync <likes-sync@localhost>
 Installed-Size: $SIZE
-Depends: libc6 (>= 2.39), libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0, libayatana-appindicator3-1, libxdo3, libdbus-1-3, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1, libfreetype6, libvulkan1
+Depends: libc6 (>= 2.39), libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0, libayatana-appindicator3-1, libdbus-1-3, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1, libvulkan1
 Recommends: gnome-keyring | kwalletmanager
 Section: graphics
 Priority: optional

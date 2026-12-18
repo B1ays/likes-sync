@@ -371,6 +371,9 @@ pub fn unique_path(p: PathBuf) -> PathBuf {
 
 /// Loads the models on first use (downloading them if needed).
 pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
+    // the start-up load and the first sync both get here: one downloads, the other waits
+    static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _preparing = PREPARING.lock().await;
     if app.classifier.lock().unwrap().is_some() {
         return;
     }

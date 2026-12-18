@@ -55,9 +55,9 @@ fn main() -> anyhow::Result<()> {
 
     let profile = likes_core::paths::data_dir()?.join("webview").join(platform.as_str());
     std::fs::create_dir_all(&profile)?;
-    let mut ctx = WebContext::new(Some(profile));
-
+    // the event loop first: on Linux it starts GTK, which WebContext needs
     let event_loop = EventLoop::new();
+    let mut ctx = WebContext::new(Some(profile));
     let window = WindowBuilder::new()
         .with_title(format!("Likes Sync — sign in to {}", platform.title()))
         .with_inner_size(LogicalSize::new(520.0, 760.0))

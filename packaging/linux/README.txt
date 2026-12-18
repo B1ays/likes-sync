@@ -19,7 +19,7 @@ Likes Sync {VERSION} для Linux
 Что нужно в системе (для AppImage и архива; пакет .deb ставит это сам)
 -----------------------------------------------------------------------
 glibc 2.39 или новее (Ubuntu 24.04 и новее) и библиотеки:
-    sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0t64 libayatana-appindicator3-1 libxdo3 libdbus-1-3
+    sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0t64 libayatana-appindicator3-1 libdbus-1-3 libxkbcommon-x11-0 libvulkan1
 
 Значок в трее
 -------------
@@ -44,7 +44,8 @@ glibc 2.39 или новее (Ubuntu 24.04 и новее) и библиотек�
 -------------------
 * настройки:            ~/.config/likes-sync
 * база, модели, журнал: ~/.local/share/likes-sync
-* скачанные картинки:   папка из настроек (по умолчанию ~/Изображения/LikesSync)
+* скачанные картинки:   папка из настроек (по умолчанию LikesSync в папке
+                        «Изображения», или ~/Pictures/LikesSync)
 При первом включении автосортировки программа скачивает модели и ONNX Runtime —
 около 520 МБ (с huggingface.co и github.com).
 <web>

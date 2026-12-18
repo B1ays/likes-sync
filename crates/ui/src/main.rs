@@ -17,6 +17,8 @@ fn main() {
         focus_existing();
         return;
     };
+    #[cfg(target_os = "linux")]
+    use_x11_without_wayland();
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {
         load_fonts(cx);
         gpui_kit::init(cx);
@@ -53,6 +55,23 @@ fn load_fonts(cx: &mut App) {
     ];
     if let Err(e) = cx.text_system().add_fonts(fonts) {
         eprintln!("bundled fonts: {e:#}");
+    }
+}
+
+/// GPUI picks Wayland whenever WAYLAND_DISPLAY is set and panics when the
+/// compositor's socket is not there (seen under WSL with systemd); fall back to X11 then.
+#[cfg(target_os = "linux")]
+fn use_x11_without_wayland() {
+    let Some(name) = std::env::var_os("WAYLAND_DISPLAY") else { return };
+    let socket = std::path::PathBuf::from(&name);
+    let socket = if socket.is_absolute() {
+        socket
+    } else {
+        std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_default().join(socket)
+    };
+    if !socket.exists() && std::env::var_os("DISPLAY").is_some() {
+        // SAFETY: called first thing in main, before any other thread exists
+        unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
     }
 }
 

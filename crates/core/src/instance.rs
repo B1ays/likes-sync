@@ -1,7 +1,8 @@
 //! One running copy per user session: a named mutex on Windows, a locked file
 //! in the private runtime directory elsewhere. Released when dropped.
 
-pub struct SingleInstance(Inner);
+// on Unix the lock is only held, never read
+pub struct SingleInstance(#[cfg_attr(unix, allow(dead_code))] Inner);
 
 #[cfg(windows)]
 struct Inner(windows::Win32::Foundation::HANDLE);
@@ -56,5 +57,6 @@ mod tests {
         assert!(super::SingleInstance::acquire(&name).is_none());
         drop(a);
         assert!(super::SingleInstance::acquire(&name).is_some());
+        std::fs::remove_file(crate::paths::runtime_dir().unwrap().join(format!("{name}.lock"))).ok();
     }
 }
