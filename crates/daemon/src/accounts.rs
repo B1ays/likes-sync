@@ -36,13 +36,11 @@ pub fn start_login(app: &Arc<App>, platform: Platform) -> Result<()> {
                     app.log(LogLevel::Info, format!("{}: вход выполнен ({name})", platform.title()));
                 }
                 Err(e) => {
-                    app.set_account_error(platform, Some(format!("{e:#}")));
                     app.log(LogLevel::Error, format!("{}: не удалось проверить вход: {e:#}", platform.title()));
                 }
             },
             Ok(None) => app.log(LogLevel::Info, format!("{}: вход отменён", platform.title())),
             Err(e) => {
-                app.set_account_error(platform, Some(format!("{e:#}")));
                 app.log(LogLevel::Error, format!("{}: вход не удался: {e:#}", platform.title()));
             }
         }

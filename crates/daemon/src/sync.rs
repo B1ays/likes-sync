@@ -43,7 +43,9 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
             Ok(None) => continue, // not connected
             Err(e) => {
                 c.errors += 1;
-                app.set_account_error(platform, Some(format!("{e:#}")));
+                if is_auth_error(&e) {
+                    app.set_account_error(platform, Some("Сессия истекла — войдите снова".into()));
+                }
                 app.log(LogLevel::Error, format!("{}: {e:#}", platform.title()));
                 continue;
             }
@@ -64,7 +66,7 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
                 Err(e) => {
                     platform_ok = false;
                     c.errors += 1;
-                    if matches!(e.downcast_ref::<ProviderError>(), Some(ProviderError::Auth(_))) {
+                    if is_auth_error(&e) {
                         app.set_account_error(platform, Some("Сессия истекла — войдите снова".into()));
                     }
                     app.log(LogLevel::Error, format!("{} {}: {e:#}", platform.title(), source.title()));
@@ -159,6 +161,12 @@ async fn fetch_source(app: &App, settings: &Settings, provider: &dyn Provider, s
     }
     app.db.lock().unwrap().set_source_synced(source)?;
     Ok(new_posts)
+}
+
+/// Only a rejected session means the user has to sign in again; network,
+/// rate-limit and parse errors are logged but leave the account status alone.
+fn is_auth_error(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| matches!(c.downcast_ref::<ProviderError>(), Some(ProviderError::Auth(_))))
 }
 
 /// Downloads every pending media item. Returns (stored files, errors).

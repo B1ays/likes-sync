@@ -141,20 +141,20 @@ impl SettingsPage {
     }
 
     fn dirty(&self) -> bool {
-        let mut d = self.draft.clone();
-        d.theme = self.server.theme;
-        d != self.server
+        with_page_fields(&self.server, &self.draft) != self.server
     }
 
     /// New settings arrived from the daemon (after a save or from elsewhere).
     pub fn server_changed(&mut self, st: Settings, cx: &mut Context<Self>) {
         let was_dirty = self.dirty();
+        let pending = self.draft.clone();
         self.server = st;
-        if !was_dirty || self.draft.clone().normalized() == self.server {
-            self.draft = self.server.clone();
+        // Fields owned by other pages always follow the daemon; unsaved edits made
+        // here survive unless the daemon now holds exactly those values.
+        self.draft = if was_dirty { with_page_fields(&self.server, &pending) } else { self.server.clone() };
+        if !self.dirty() {
             self.needs_reset = true;
         }
-        self.draft.theme = self.server.theme;
         cx.notify();
     }
 
@@ -177,7 +177,7 @@ impl SettingsPage {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
-        let st = self.draft.clone().normalized();
+        let st = with_page_fields(&self.server, &self.draft).normalized();
         self.draft = st.clone();
         self.needs_reset = true;
         let _ = self.shell.update(cx, |s, cx| s.save_settings(st, cx));
@@ -230,6 +230,21 @@ impl SettingsPage {
 
     fn on(cx: &mut Context<Self>, f: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static) -> ui::Handler {
         Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| f(this, window, cx)))
+    }
+}
+
+/// The daemon's settings with the fields this page edits taken from `draft`.
+/// Theme, feeds, sign-in mode, Client ID and 18+ are saved by their own controls,
+/// so a stale draft must never overwrite them.
+pub fn with_page_fields(server: &Settings, draft: &Settings) -> Settings {
+    Settings {
+        sync_interval_minutes: draft.sync_interval_minutes,
+        max_parallel_downloads: draft.max_parallel_downloads,
+        initial_limit: draft.initial_limit,
+        storage_root: draft.storage_root.clone(),
+        autostart: draft.autostart,
+        classifier: draft.classifier.clone(),
+        ..server.clone()
     }
 }
 
@@ -446,5 +461,27 @@ impl Render for SettingsPage {
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(appearance).child(sync).child(general))
                     .child(sorting.flex_grow(1.15).flex_shrink(1.).flex_basis(relative(0.)).min_w_0()),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use likes_core::model::Platform;
+
+    // plain std test: `gpui_kit::*` brings GPUI's own #[test] macro into scope
+    #[::std::prelude::v1::test]
+    fn save_keeps_changes_from_other_pages() {
+        let mut draft = Settings { sync_interval_minutes: 360, ..Default::default() };
+        draft.classifier.threshold = 0.5;
+        // meanwhile the service page turned on 18+ and the theme changed
+        let mut server = Settings::default();
+        server.platform_mut(Platform::Reddit).download_nsfw = true;
+        server.theme = ThemeChoice::Dark;
+        let merged = with_page_fields(&server, &draft);
+        assert_eq!(merged.sync_interval_minutes, 360);
+        assert_eq!(merged.classifier.threshold, 0.5);
+        assert!(merged.platform(Platform::Reddit).download_nsfw);
+        assert_eq!(merged.theme, ThemeChoice::Dark);
     }
 }
