@@ -50,10 +50,24 @@ const TAGGER_TAGS: Asset = Asset {
     sha256: "298633d94d0031d2081c0893f29c82eab7f0df00b08483ba8f29d1e979441217",
 };
 
+#[cfg(windows)]
 const ORT_ZIP: &str = "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip";
+#[cfg(windows)]
 const ORT_ZIP_SHA256: &str = "aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127";
+#[cfg(windows)]
 const ORT_DLL_IN_ZIP: &str = "onnxruntime-win-x64-1.32.0/lib/onnxruntime.dll";
+#[cfg(windows)]
 const ORT_DLL: &str = "onnxruntime-1.32.0.dll";
+
+#[cfg(unix)]
+const ORT_ZIP: &str = "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz";
+#[cfg(unix)]
+const ORT_ZIP_SHA256: &str = "bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503";
+/// The library itself; libonnxruntime.so and .so.1 in the archive are links to it.
+#[cfg(unix)]
+const ORT_DLL_IN_ZIP: &str = "onnxruntime-linux-x64-1.32.0/lib/libonnxruntime.so.1.32.0";
+#[cfg(unix)]
+const ORT_DLL: &str = "libonnxruntime-1.32.0.so";
 
 /// A file taken out of a pinned package.
 struct Packaged {
@@ -170,7 +184,7 @@ pub async fn ensure_assets(dir: &Path, progress: impl Fn(String)) -> Result<Asse
     }
 
     if !paths.onnxruntime.exists() {
-        let zip_path = dir.join("onnxruntime.zip");
+        let zip_path = dir.join(if ORT_ZIP.ends_with(".tgz") { "onnxruntime.tgz" } else { "onnxruntime.zip" });
         download(&http, ORT_ZIP, &zip_path, ORT_ZIP_SHA256, &progress).await?;
         progress("Подготовка модели автосортировки…".into());
         let dll = paths.onnxruntime.clone();
@@ -212,13 +226,37 @@ async fn download(http: &reqwest::Client, url: &str, dest: &Path, sha256: &str, 
     Ok(())
 }
 
-fn extract(zip_path: &Path, inner: &str, dest: &Path) -> Result<()> {
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path)?)?;
-    let mut entry = archive.by_name(inner).with_context(|| format!("{inner} not found in archive"))?;
-    let mut buf = Vec::with_capacity(entry.size() as usize);
-    entry.read_to_end(&mut buf)?;
+fn extract(archive_path: &Path, inner: &str, dest: &Path) -> Result<()> {
+    let buf = if archive_path.extension().is_some_and(|e| e == "tgz") { from_tgz(archive_path, inner)? } else { from_zip(archive_path, inner)? };
     let tmp = dest.with_extension("part");
     std::fs::write(&tmp, buf)?;
     std::fs::rename(tmp, dest)?;
     Ok(())
+}
+
+fn from_zip(path: &Path, inner: &str) -> Result<Vec<u8>> {
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(path)?)?;
+    let mut entry = archive.by_name(inner).with_context(|| format!("{inner} not found in archive"))?;
+    let mut buf = Vec::with_capacity(entry.size() as usize);
+    entry.read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
+#[cfg(unix)]
+fn from_tgz(path: &Path, inner: &str) -> Result<Vec<u8>> {
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(std::fs::File::open(path)?));
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        if entry.path()?.to_str() == Some(inner) {
+            let mut buf = Vec::with_capacity(entry.size() as usize);
+            entry.read_to_end(&mut buf)?;
+            return Ok(buf);
+        }
+    }
+    anyhow::bail!("{inner} not found in archive")
+}
+
+#[cfg(not(unix))]
+fn from_tgz(_: &Path, _: &str) -> Result<Vec<u8>> {
+    anyhow::bail!(".tgz archives are used on Linux only")
 }

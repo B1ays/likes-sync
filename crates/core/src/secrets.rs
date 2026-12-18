@@ -1,5 +1,9 @@
-//! Credentials (OAuth tokens, session cookies) encrypted with Windows DPAPI
-//! for the current user and stored in %LOCALAPPDATA%\likes-sync\secrets.bin.
+//! Credentials (OAuth tokens, session cookies) stored in
+//! <data dir>/secrets.bin, readable only by the current user:
+//! * Windows: encrypted with DPAPI for the current user;
+//! * Linux: encrypted (ChaCha20-Poly1305) with a random key kept in the
+//!   desktop's password store (Secret Service: GNOME Keyring, KWallet). Without
+//!   one the file is written unencrypted, with access for the owner only.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,6 +35,8 @@ struct Vault {
 
 pub struct SecretStore {
     path: PathBuf,
+    #[cfg(unix)]
+    key: unix::KeySource,
 }
 
 fn key(p: Platform, m: AuthMode) -> String {
@@ -42,7 +48,17 @@ fn key(p: Platform, m: AuthMode) -> String {
 
 impl SecretStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            #[cfg(unix)]
+            key: unix::KeySource::system(),
+        }
+    }
+
+    /// With a fixed key instead of the desktop's password store (tests).
+    #[cfg(unix)]
+    pub fn with_key(path: impl Into<PathBuf>, key: Option<[u8; 32]>) -> Self {
+        Self { path: path.into(), key: unix::KeySource::fixed(key) }
     }
 
     pub fn default_location() -> Result<Self> {
@@ -54,14 +70,34 @@ impl SecretStore {
             return Ok(Vault::default());
         }
         let enc = std::fs::read(&self.path)?;
-        let plain = unprotect(&enc).context("decrypt secrets (DPAPI)")?;
+        let plain = self.unprotect(&enc).context("decrypt secrets")?;
         Ok(serde_json::from_slice(&plain)?)
     }
 
     fn store(&self, vault: &Vault) -> Result<()> {
         let plain = serde_json::to_vec(vault)?;
-        let enc = protect(&plain).context("encrypt secrets (DPAPI)")?;
+        let enc = self.protect(&plain).context("encrypt secrets")?;
         write_atomic(&self.path, &enc)
+    }
+
+    #[cfg(windows)]
+    fn protect(&self, data: &[u8]) -> Result<Vec<u8>> {
+        dpapi(data, true)
+    }
+
+    #[cfg(windows)]
+    fn unprotect(&self, data: &[u8]) -> Result<Vec<u8>> {
+        dpapi(data, false)
+    }
+
+    #[cfg(unix)]
+    fn protect(&self, data: &[u8]) -> Result<Vec<u8>> {
+        self.key.seal(data)
+    }
+
+    #[cfg(unix)]
+    fn unprotect(&self, data: &[u8]) -> Result<Vec<u8>> {
+        self.key.open(data)
     }
 
     pub fn get(&self, p: Platform, m: AuthMode) -> Result<Option<Credential>> {
@@ -96,7 +132,19 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, data)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    {
+        use std::io::Write;
+        let mut f = opts.open(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+    }
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
@@ -122,25 +170,92 @@ fn dpapi(data: &[u8], encrypt: bool) -> Result<Vec<u8>> {
     }
 }
 
-#[cfg(windows)]
-fn protect(data: &[u8]) -> Result<Vec<u8>> {
-    dpapi(data, true)
-}
+#[cfg(unix)]
+mod unix {
+    use std::sync::Mutex;
 
-#[cfg(windows)]
-fn unprotect(data: &[u8]) -> Result<Vec<u8>> {
-    dpapi(data, false)
-}
+    use anyhow::{Context, Result, anyhow, bail};
+    use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng};
+    use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 
-// Non-Windows builds (tests/CI only): no encryption.
-#[cfg(not(windows))]
-fn protect(data: &[u8]) -> Result<Vec<u8>> {
-    Ok(data.to_vec())
-}
+    /// Marks an encrypted file; a file without it is plain JSON (no password store).
+    const MAGIC: &[u8; 4] = b"LSV1";
+    const SERVICE: &str = "likes-sync";
+    const ACCOUNT: &str = "secrets-key";
 
-#[cfg(not(windows))]
-fn unprotect(data: &[u8]) -> Result<Vec<u8>> {
-    Ok(data.to_vec())
+    pub(super) enum KeySource {
+        /// The desktop's password store; the key, once read, is kept for the process.
+        System(Mutex<Option<[u8; 32]>>),
+        /// Tests: a fixed key, or None for "no password store".
+        Fixed(Option<[u8; 32]>),
+    }
+
+    impl KeySource {
+        pub fn system() -> Self {
+            Self::System(Mutex::new(None))
+        }
+
+        pub fn fixed(key: Option<[u8; 32]>) -> Self {
+            Self::Fixed(key)
+        }
+
+        /// The key, created on first use when `create`.
+        fn key(&self, create: bool) -> Result<[u8; 32]> {
+            match self {
+                Self::Fixed(k) => k.ok_or_else(|| anyhow!("no password store")),
+                Self::System(cache) => {
+                    let mut cache = cache.lock().unwrap();
+                    if let Some(k) = *cache {
+                        return Ok(k);
+                    }
+                    let entry = keyring::Entry::new(SERVICE, ACCOUNT)?;
+                    let k = match entry.get_secret() {
+                        Ok(v) => v.try_into().map_err(|_| anyhow!("stored key has the wrong length"))?,
+                        Err(keyring::Error::NoEntry) if create => {
+                            let k: [u8; 32] = ChaCha20Poly1305::generate_key(&mut OsRng).into();
+                            entry.set_secret(&k)?;
+                            k
+                        }
+                        Err(e) => return Err(e.into()),
+                    };
+                    *cache = Some(k);
+                    Ok(k)
+                }
+            }
+        }
+
+        pub fn seal(&self, plain: &[u8]) -> Result<Vec<u8>> {
+            let key = match self.key(true) {
+                Ok(k) => k,
+                Err(e) => {
+                    tracing::warn!("no password store ({e:#}); secrets.bin is stored unencrypted, readable by this user only");
+                    return Ok(plain.to_vec());
+                }
+            };
+            let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
+            let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
+            let ct = cipher.encrypt(&nonce, plain).map_err(|_| anyhow!("encryption failed"))?;
+            let mut out = Vec::with_capacity(MAGIC.len() + nonce.len() + ct.len());
+            out.extend_from_slice(MAGIC);
+            out.extend_from_slice(&nonce);
+            out.extend_from_slice(&ct);
+            Ok(out)
+        }
+
+        pub fn open(&self, data: &[u8]) -> Result<Vec<u8>> {
+            let Some(rest) = data.strip_prefix(MAGIC.as_slice()) else {
+                return Ok(data.to_vec());
+            };
+            if rest.len() < 12 {
+                bail!("secrets file is truncated");
+            }
+            let key = self.key(false).context("the key for secrets.bin is not in the password store")?;
+            let (nonce, ct) = rest.split_at(12);
+            ChaCha20Poly1305::new(Key::from_slice(&key))
+                .decrypt(Nonce::from_slice(nonce), ct)
+                .map_err(|_| anyhow!("secrets.bin does not match the key in the password store"))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -150,7 +265,10 @@ mod tests {
     #[test]
     fn roundtrip() {
         let path = std::env::temp_dir().join(format!("likes-secrets-{}.bin", std::process::id()));
+        #[cfg(windows)]
         let s = SecretStore::new(&path);
+        #[cfg(unix)]
+        let s = SecretStore::with_key(&path, Some([7; 32]));
         assert!(s.get(Platform::X, AuthMode::Cookie).unwrap().is_none());
         let mut c = Credential::default();
         c.cookies.insert("auth_token".into(), "abc".into());
@@ -160,6 +278,25 @@ mod tests {
         assert!(!String::from_utf8_lossy(&raw).contains("auth_token"));
         s.remove(Platform::X, AuthMode::Cookie).unwrap();
         assert!(s.get(Platform::X, AuthMode::Cookie).unwrap().is_none());
+        std::fs::remove_file(path).ok();
+    }
+
+    /// Without a password store the file is plain, but only its owner can read it.
+    #[cfg(unix)]
+    #[test]
+    fn no_password_store() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("likes-secrets-plain-{}.bin", std::process::id()));
+        let s = SecretStore::with_key(&path, None);
+        s.set_web_password_hash(Some("h".into())).unwrap();
+        assert_eq!(s.web_password_hash().unwrap().as_deref(), Some("h"));
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        // a store that later gets a key still reads the plain file, then encrypts it
+        let s = SecretStore::with_key(&path, Some([1; 32]));
+        assert_eq!(s.web_password_hash().unwrap().as_deref(), Some("h"));
+        s.set_web_password_hash(Some("h2".into())).unwrap();
+        assert!(std::fs::read(&path).unwrap().starts_with(b"LSV1"));
+        assert!(SecretStore::with_key(&path, Some([2; 32])).web_password_hash().is_err());
         std::fs::remove_file(path).ok();
     }
 }

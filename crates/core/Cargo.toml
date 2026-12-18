@@ -6,7 +6,7 @@ edition.workspace = true
 [features]
 default = ["native"]
 # storage, settings files, secrets, previews: everything but the shared data types
-native = ["dep:anyhow", "dep:serde_json", "dep:rusqlite", "dep:directories", "dep:toml", "dep:image", "dep:windows"]
+native = ["dep:anyhow", "dep:serde_json", "dep:rusqlite", "dep:directories", "dep:toml", "dep:image", "dep:windows", "dep:keyring", "dep:chacha20poly1305", "dep:tracing"]
 
 [dependencies]
 anyhow = { workspace = true, optional = true }
@@ -17,9 +17,14 @@ toml = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 directories = { workspace = true, optional = true }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"], optional = true }
-
 [dev-dependencies]
 anyhow.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_System_Memory"], optional = true }
+windows = { workspace = true, features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_System_Memory", "Win32_System_Threading"], optional = true }
+
+# Linux: secrets.bin is encrypted with a key kept in the desktop's password store (Secret Service)
+[target.'cfg(unix)'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["sync-secret-service", "crypto-rust"], optional = true }
+chacha20poly1305 = { version = "0.10", optional = true }
+tracing = { workspace = true, optional = true }

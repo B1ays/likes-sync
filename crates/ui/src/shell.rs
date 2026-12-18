@@ -476,7 +476,7 @@ impl Render for Shell {
             .bg(p.bg)
             .text_color(p.text)
             .text_size(px(14.))
-            .font_family("Segoe UI")
+            .font_family(crate::FONT)
             .child(self.sidebar(&p, cx))
             .child(
                 // the scrollbar is a sibling of the scrolled area, so it stays in place
@@ -498,6 +498,6 @@ pub fn apply_theme(choice: ThemeChoice, window: &mut Window, cx: &mut App) {
         ThemeChoice::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
         ThemeChoice::Light => Theme::change(ThemeMode::Light, Some(window), cx),
     }
-    Theme::update(cx, |t| likes_gui::palette::paint_theme(t, "Segoe UI"));
+    Theme::update(cx, |t| likes_gui::palette::paint_theme(t, crate::FONT));
     window.refresh();
 }

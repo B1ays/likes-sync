@@ -5,7 +5,8 @@ use likes_ipc::{Client, Request};
 
 fn main() -> anyhow::Result<()> {
     let cmd = std::env::args().nth(1).unwrap_or_else(|| "status".into());
-    let pipe = likes_core::paths::PIPE_NAME;
+    let endpoint = likes_core::paths::ipc_endpoint();
+    let pipe = endpoint.as_str();
     if cmd == "events" {
         for e in Client::connect(pipe)?.subscribe()? {
             println!("{}", serde_json::to_string(&e?)?);

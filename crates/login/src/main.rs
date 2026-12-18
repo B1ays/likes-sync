@@ -62,7 +62,16 @@ fn main() -> anyhow::Result<()> {
         .with_title(format!("Likes Sync — sign in to {}", platform.title()))
         .with_inner_size(LogicalSize::new(520.0, 760.0))
         .build(&event_loop)?;
-    let webview = WebViewBuilder::new_with_web_context(&mut ctx).with_url(&start_url).build(&window)?;
+    let builder = WebViewBuilder::new_with_web_context(&mut ctx).with_url(&start_url);
+    #[cfg(not(target_os = "linux"))]
+    let webview = builder.build(&window)?;
+    // WebKitGTK goes into the window's GTK box (works on X11 and Wayland)
+    #[cfg(target_os = "linux")]
+    let webview = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        builder.build_gtk(window.default_vbox().ok_or_else(|| anyhow::anyhow!("no GTK container in the window"))?)?
+    };
 
     let started = Instant::now();
     event_loop.run(move |event, _, control_flow| {

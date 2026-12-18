@@ -15,7 +15,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use likes_core::paths::PIPE_NAME;
 use tao::event::Event;
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -36,7 +35,7 @@ fn main() -> Result<()> {
     if let Some(pid) = args.iter().position(|a| a == "--after").and_then(|i| args.get(i + 1)).and_then(|p| p.parse::<u32>().ok()) {
         wait_for_exit(pid);
     }
-    let Some(_instance) = SingleInstance::acquire() else {
+    let Some(_instance) = likes_core::instance::SingleInstance::acquire("likes-sync-daemon") else {
         tracing::info!("another likes-syncd is already running");
         return Ok(());
     };
@@ -115,7 +114,7 @@ fn main() -> Result<()> {
 
 async fn ipc_server(app: Arc<App>) {
     let events = app.events.clone();
-    if let Err(e) = likes_ipc::serve(PIPE_NAME.to_string(), Arc::new(handler::IpcHandler(app.clone())), events).await {
+    if let Err(e) = likes_ipc::serve(likes_core::paths::ipc_endpoint(), Arc::new(handler::IpcHandler(app.clone())), events).await {
         tracing::error!("IPC server stopped: {e:#}");
         (app.quit)();
     }
@@ -167,6 +166,7 @@ pub fn restart(app: &Arc<App>) {
     }
 }
 
+#[cfg(windows)]
 fn wait_for_exit(pid: u32) {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
@@ -178,9 +178,24 @@ fn wait_for_exit(pid: u32) {
     }
 }
 
+#[cfg(unix)]
+fn wait_for_exit(pid: u32) {
+    let proc = std::path::PathBuf::from(format!("/proc/{pid}"));
+    let start = std::time::Instant::now();
+    while proc.exists() && start.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 fn open_ui() {
-    let Ok(exe) = std::env::current_exe() else { return };
-    let ui = exe.with_file_name("likes-sync.exe");
+    // from an AppImage: the image starts the UI by default
+    let ui = match std::env::var_os("APPIMAGE").filter(|_| cfg!(unix)) {
+        Some(image) => std::path::PathBuf::from(image),
+        None => {
+            let Ok(exe) = std::env::current_exe() else { return };
+            exe.with_file_name(format!("likes-sync{}", std::env::consts::EXE_SUFFIX))
+        }
+    };
     if let Err(e) = std::process::Command::new(&ui).spawn() {
         tracing::error!("start {}: {e}", ui.display());
     }
@@ -223,31 +238,4 @@ fn init_logging() -> Result<tracing_appender::non_blocking::WorkerGuard> {
         .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
         .init();
     Ok(guard)
-}
-
-/// Named mutex so only one daemon runs per user session.
-struct SingleInstance(windows::Win32::Foundation::HANDLE);
-
-impl SingleInstance {
-    fn acquire() -> Option<Self> {
-        use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
-        use windows::Win32::System::Threading::CreateMutexW;
-        use windows::core::w;
-        unsafe {
-            let h = CreateMutexW(None, true, w!("Local\\likes-sync-daemon")).ok()?;
-            if GetLastError() == ERROR_ALREADY_EXISTS {
-                let _ = windows::Win32::Foundation::CloseHandle(h);
-                return None;
-            }
-            Some(Self(h))
-        }
-    }
-}
-
-impl Drop for SingleInstance {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = windows::Win32::Foundation::CloseHandle(self.0);
-        }
-    }
 }

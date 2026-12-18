@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Builds Likes Sync for Linux x86_64: a .tar.gz, a .deb and an AppImage in dist/linux.
+#
+#   scripts/build-linux.sh [--no-web] [--no-deb] [--no-appimage] [--out DIR]
+#
+#   --no-web       without the library in a browser
+#   --no-deb       skip the .deb package
+#   --no-appimage  skip the AppImage
+#   --out DIR      where to put the result (default dist/linux)
+#
+# Needs: Rust 1.100+, the -dev packages listed in packaging/linux/BUILD.md
+# and, for the AppImage, appimagetool (downloaded from its GitHub releases into
+# tools/ on first use). The browser client is built on Windows by
+# scripts/build-web.ps1 (target/release/web) or taken from WEB_DIR.
+# CARGO_TARGET_DIR defaults to target/linux so a Windows build in the same
+# folder is not disturbed; under WSL point it at the Linux disk for speed.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+WEB=1; DEB=1; APPIMAGE=1; OUT="$ROOT/dist/linux"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --no-web) WEB=0 ;;
+        --no-deb) DEB=0 ;;
+        --no-appimage) APPIMAGE=0 ;;
+        --out) OUT="$2"; shift ;;
+        *) echo "unknown option: $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+VERSION="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)"
+[ -n "$VERSION" ] || { echo "workspace version not found in Cargo.toml" >&2; exit 1; }
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target/linux}"
+WEB_DIR="${WEB_DIR:-$ROOT/target/release/web}"
+if [ "$WEB" = 1 ] && [ ! -f "$WEB_DIR/pkg/likes_web_bg.wasm" ]; then
+    echo "browser client not found in $WEB_DIR: build it with scripts/build-web.ps1, set WEB_DIR, or pass --no-web" >&2
+    exit 1
+fi
+
+echo "== building Likes Sync $VERSION for Linux"
+cargo build --release -p likes-ui -p likes-daemon -p likes-login
+BIN="$CARGO_TARGET_DIR/release"
+
+NAME="LikesSync-$VERSION-linux-x64"
+STAGE="$OUT/$NAME"
+rm -rf "$STAGE"; mkdir -p "$STAGE/licenses"
+for b in likes-sync likes-syncd likes-login; do
+    install -m 755 "$BIN/$b" "$STAGE/$b"
+    strip "$STAGE/$b" 2>/dev/null || true
+done
+[ "$WEB" = 1 ] && cp -r "$WEB_DIR" "$STAGE/web"
+install -m 644 packaging/linux/likes-sync.png packaging/linux/likes-sync.desktop "$STAGE/"
+cp crates/web/fonts/Inter-LICENSE.txt "$STAGE/licenses/Inter-OFL.txt"
+cp crates/web/fonts/DejaVu-LICENSE.txt "$STAGE/licenses/DejaVu.txt"
+LUCIDE="$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -path '*gpui-kit-assets-*/LICENSE-LUCIDE' 2>/dev/null | head -n1)"
+[ -n "$LUCIDE" ] && cp "$LUCIDE" "$STAGE/licenses/Lucide-icons.txt"
+if [ "$WEB" = 1 ]; then
+    sed -e "s/{VERSION}/$VERSION/g" -e '/^<web>$/d' -e '/^<\/web>$/d' packaging/linux/README.txt > "$STAGE/README.txt"
+else
+    sed -e "s/{VERSION}/$VERSION/g" -e '/^<web>$/,/^<\/web>$/d' packaging/linux/README.txt > "$STAGE/README.txt"
+fi
+
+tar -C "$OUT" -czf "$OUT/$NAME.tar.gz" "$NAME"
+echo "tar.gz:   $OUT/$NAME.tar.gz"
+
+# files of one installed copy under $1/<prefix>
+install_tree() {
+    local lib="$1/$2"
+    mkdir -p "$lib"
+    cp -r "$STAGE/likes-sync" "$STAGE/likes-syncd" "$STAGE/likes-login" "$STAGE/licenses" "$lib/"
+    [ "$WEB" = 1 ] && cp -r "$STAGE/web" "$lib/"
+    return 0
+}
+
+if [ "$DEB" = 1 ]; then
+    PKG="$OUT/deb"; rm -rf "$PKG"
+    install_tree "$PKG" opt/likes-sync
+    mkdir -p "$PKG/usr/bin" "$PKG/usr/share/applications" "$PKG/usr/share/icons/hicolor/256x256/apps" "$PKG/usr/share/doc/likes-sync" "$PKG/DEBIAN"
+    ln -s /opt/likes-sync/likes-sync "$PKG/usr/bin/likes-sync"
+    install -m 644 packaging/linux/likes-sync.desktop "$PKG/usr/share/applications/"
+    install -m 644 packaging/linux/likes-sync.png "$PKG/usr/share/icons/hicolor/256x256/apps/"
+    install -m 644 "$STAGE/README.txt" "$PKG/usr/share/doc/likes-sync/"
+    SIZE="$(du -sk --exclude=DEBIAN "$PKG" | cut -f1)"
+    cat > "$PKG/DEBIAN/control" <<EOF
+Package: likes-sync
+Version: $VERSION
+Architecture: amd64
+Maintainer: Likes Sync <likes-sync@localhost>
+Installed-Size: $SIZE
+Depends: libc6 (>= 2.39), libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0, libayatana-appindicator3-1, libxdo3, libdbus-1-3, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1, libfreetype6, libvulkan1
+Recommends: gnome-keyring | kwalletmanager
+Section: graphics
+Priority: optional
+Description: Downloads pictures from liked Reddit and X posts
+ Background service with a tray icon and a window: syncs liked and saved
+ posts, downloads their pictures and sorts them by characters, fandoms and
+ tags recognised by local models.
+EOF
+    dpkg-deb --root-owner-group --build "$PKG" "$OUT/likes-sync_${VERSION}_amd64.deb" >/dev/null
+    rm -rf "$PKG"
+    echo "deb:      $OUT/likes-sync_${VERSION}_amd64.deb"
+fi
+
+if [ "$APPIMAGE" = 1 ]; then
+    TOOL="$ROOT/tools/appimagetool-x86_64.AppImage"
+    if [ ! -x "$TOOL" ]; then
+        mkdir -p "$ROOT/tools"
+        curl -fsSL -o "$TOOL" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+        chmod +x "$TOOL"
+    fi
+    APPDIR="$OUT/AppDir"; rm -rf "$APPDIR"
+    install_tree "$APPDIR" usr/lib/likes-sync
+    install -m 755 packaging/linux/AppRun "$APPDIR/AppRun"
+    install -m 644 packaging/linux/likes-sync.desktop packaging/linux/likes-sync.png "$APPDIR/"
+    mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"
+    cp packaging/linux/likes-sync.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/"
+    ln -s likes-sync.png "$APPDIR/.DirIcon"
+    # without FUSE (containers, WSL) the tool unpacks itself instead of mounting
+    APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$TOOL" --no-appstream "$APPDIR" "$OUT/LikesSync-$VERSION-x86_64.AppImage" >/dev/null
+    rm -rf "$APPDIR"
+    echo "AppImage: $OUT/LikesSync-$VERSION-x86_64.AppImage"
+fi

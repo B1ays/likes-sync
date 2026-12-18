@@ -26,12 +26,14 @@ blake3.workspace = true
 tao = "0.38"
 tray-icon = "0.28"
 open = "5"
-windows = { workspace = true, features = ["Win32_System_Threading", "Win32_Foundation", "Win32_Security"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 tower-http = { version = "0.7", features = ["fs", "compression-gzip"] }
 argon2 = { version = "0.5", features = ["std"] }
 serde.workspace = true
 rand.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_System_Threading", "Win32_Foundation"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

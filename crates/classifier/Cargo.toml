@@ -17,6 +17,11 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 tokenizers = { version = "1", default-features = false, features = ["convert", "bpe", "normalizers", "regex"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
+# the Linux build of ONNX Runtime comes as .tgz
+[target.'cfg(unix)'.dependencies]
+tar = "0.4"
+flate2 = "1"
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
 

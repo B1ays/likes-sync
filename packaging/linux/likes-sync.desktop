@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Likes Sync
+GenericName=Liked posts downloader
+GenericName[ru]=Загрузка понравившихся постов
+Comment=Downloads pictures from liked Reddit and X posts and sorts them by tags
+Comment[ru]=Скачивает картинки из понравившихся постов Reddit и X и раскладывает их по тегам
+Exec=likes-sync
+Icon=likes-sync
+Terminal=false
+Categories=Graphics;Network;
+StartupWMClass=likes-sync

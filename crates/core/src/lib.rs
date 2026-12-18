@@ -4,6 +4,8 @@
 pub mod config;
 #[cfg(feature = "native")]
 pub mod db;
+#[cfg(feature = "native")]
+pub mod instance;
 pub mod links;
 pub mod model;
 #[cfg(feature = "native")]

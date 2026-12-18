@@ -1,4 +1,3 @@
-use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::time::{Duration, Instant};
 
@@ -8,9 +7,34 @@ use crate::protocol::{Event, Request, Response};
 
 /// Blocking client. Usable from any thread, without an async runtime
 /// (the GPUI app and the login helper use it from background threads).
+#[cfg(windows)]
+type Conn = std::fs::File;
+#[cfg(unix)]
+type Conn = std::os::unix::net::UnixStream;
+
+#[cfg(windows)]
+fn open(pipe: &str) -> std::io::Result<Conn> {
+    std::fs::OpenOptions::new().read(true).write(true).open(pipe)
+}
+
+#[cfg(unix)]
+fn open(socket: &str) -> std::io::Result<Conn> {
+    std::os::unix::net::UnixStream::connect(socket)
+}
+
+/// The daemon is starting or busy: worth trying again.
+fn retryable(e: &std::io::Error) -> bool {
+    // Windows: 231 = ERROR_PIPE_BUSY, 2 = not found; Unix: no socket yet, or nobody listening
+    if cfg!(windows) {
+        matches!(e.raw_os_error(), Some(231) | Some(2))
+    } else {
+        matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
+    }
+}
+
 pub struct Client {
-    reader: BufReader<File>,
-    writer: File,
+    reader: BufReader<Conn>,
+    writer: Conn,
 }
 
 impl Client {
@@ -21,16 +45,15 @@ impl Client {
     pub fn connect_timeout(pipe: &str, timeout: Duration) -> Result<Self> {
         let deadline = Instant::now() + timeout;
         loop {
-            match OpenOptions::new().read(true).write(true).open(pipe) {
+            match open(pipe) {
                 Ok(f) => {
                     let writer = f.try_clone()?;
                     return Ok(Self { reader: BufReader::new(f), writer });
                 }
-                // 231 = ERROR_PIPE_BUSY, 2 = not found (daemon starting)
-                Err(e) if Instant::now() < deadline && matches!(e.raw_os_error(), Some(231) | Some(2)) => {
+                Err(e) if Instant::now() < deadline && retryable(&e) => {
                     std::thread::sleep(Duration::from_millis(50));
                 }
-                Err(e) => return Err(e).with_context(|| format!("connect to daemon pipe {pipe}")),
+                Err(e) => return Err(e).with_context(|| format!("connect to daemon at {pipe}")),
             }
         }
     }

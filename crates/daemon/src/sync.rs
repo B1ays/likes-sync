@@ -387,7 +387,8 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
             return app.log(LogLevel::Error, format!("Не удалось скачать модели: {e:#}"));
         }
     };
-    let accel = if settings.classifier.gpu {
+    // DirectML exists on Windows only
+    let accel = if settings.classifier.gpu && cfg!(windows) {
         match likes_classifier::ensure_gpu_runtime(&dir, &progress).await {
             Ok(rt) => {
                 // the processor-only onnxruntime is already loaded: only a restart can swap it

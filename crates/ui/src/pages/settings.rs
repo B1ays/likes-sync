@@ -470,7 +470,11 @@ impl SettingsPage {
                             .min_w_0()
                             .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("Доступ из домашней сети"))
                             .child(div().text_size(px(12.)).text_color(p.muted).child(
-                                "Можно открыть с телефона. Соединение не шифруется, включайте только в своей сети. Windows спросит разрешение для брандмауэра",
+                                if cfg!(windows) {
+                                    "Можно открыть с телефона. Соединение не шифруется, включайте только в своей сети. Windows спросит разрешение для брандмауэра"
+                                } else {
+                                    "Можно открыть с телефона. Соединение не шифруется, включайте только в своей сети. Если включён брандмауэр, откройте в нём порт 8790"
+                                },
                             )),
                     ),
             )
@@ -542,7 +546,7 @@ impl Render for SettingsPage {
                         this.draft.autostart = *v;
                         cx.notify();
                     })))
-                    .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("Запускать вместе с Windows")),
+                    .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(if cfg!(windows) { "Запускать вместе с Windows" } else { "Запускать при входе в систему" })),
             );
 
         let cls = &d.classifier;
@@ -590,7 +594,11 @@ impl Render for SettingsPage {
                 "write-tags",
                 cls.write_tags,
                 "Записывать теги в файлы",
-                "Персонажи, фэндом и теги видны в Проводнике в поле «Теги» и находятся поиском".into(),
+                if cfg!(windows) {
+                    "Персонажи, фэндом и теги видны в Проводнике в поле «Теги» и находятся поиском".into()
+                } else {
+                    "Персонажи, фэндом и теги записываются в метаданные XMP: их видят digiKam, Shotwell и другие программы для фото".into()
+                },
                 |s, v| s.classifier.write_tags = v,
                 cx,
             ))
@@ -602,7 +610,8 @@ impl Render for SettingsPage {
                 |s, v| s.classifier.nsfw_from_image = v,
                 cx,
             ))
-            .child(toggle("gpu", cls.gpu, "Ускорять на видеокарте", gpu_note, |s, v| s.classifier.gpu = v, cx));
+            // DirectML is Windows only; on Linux the models run on the processor
+            .when(cfg!(windows), |d| d.child(toggle("gpu", cls.gpu, "Ускорять на видеокарте", gpu_note, |s, v| s.classifier.gpu = v, cx)));
 
         let sorting = ui::card(&p)
             .px(px(18.))

@@ -81,7 +81,7 @@ async fn finish(app: &App, platform: Platform, mode: AuthMode, mut cred: Credent
 
 fn helper_exe() -> Result<std::path::PathBuf> {
     let exe = std::env::current_exe()?;
-    let p = exe.with_file_name("likes-login.exe");
+    let p = exe.with_file_name(format!("likes-login{}", std::env::consts::EXE_SUFFIX));
     if !p.exists() {
         bail!("{} not found", p.display());
     }

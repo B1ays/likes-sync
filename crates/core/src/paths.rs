@@ -44,4 +44,30 @@ pub fn default_storage_root() -> PathBuf {
         .join("LikesSync")
 }
 
+#[cfg(windows)]
 pub const PIPE_NAME: &str = r"\\.\pipe\likes-sync";
+
+/// Where the daemon listens for the UI: a named pipe on Windows, a Unix socket elsewhere.
+#[cfg(windows)]
+pub fn ipc_endpoint() -> String {
+    PIPE_NAME.into()
+}
+
+#[cfg(unix)]
+pub fn ipc_endpoint() -> String {
+    runtime_dir().unwrap_or_else(|_| std::env::temp_dir()).join("ipc.sock").to_string_lossy().into_owned()
+}
+
+/// Per-user directory only this user can enter, for the socket and lock files:
+/// $XDG_RUNTIME_DIR/likes-sync, or the data directory when there is none.
+#[cfg(unix)]
+pub fn runtime_dir() -> Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let dir = match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_dir()) {
+        Some(base) => base.join("likes-sync"),
+        None => data_dir()?.join("run"),
+    };
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    Ok(dir)
+}
