@@ -3,13 +3,14 @@
 
 pub mod assets;
 mod clip;
+pub mod gpu;
 pub mod names;
 pub mod tagger;
 
 use std::collections::HashSet;
 use std::path::Path;
 
-pub use assets::{AssetPaths, ensure_assets};
+pub use assets::{AssetPaths, GpuRuntime, ensure_assets, ensure_gpu_runtime};
 pub use clip::Clip;
 
 use anyhow::{Result, anyhow};
@@ -29,22 +30,60 @@ const FANDOM_FROM_CHARACTER: f32 = likes_core::db::CHARACTER_MIN_SCORE;
 /// Score given to names found in the post text.
 const TEXT_SCORE: f32 = 0.9;
 
-pub(crate) fn session(env: &Environment, path: &Path) -> Result<Session> {
-    Session::builder(env)
-        .map_err(|e| anyhow!("{e}"))?
-        .with_intra_threads(2)
-        .map_err(|e| anyhow!("{e}"))?
-        .commit_from_file(path)
-        .map_err(|e| anyhow!("load {}: {e}", path.display()))
+pub(crate) fn session(env: &Environment, path: &Path, gpu: bool) -> Result<Session> {
+    let mut b = Session::builder(env).map_err(|e| anyhow!("{e}"))?;
+    if gpu {
+        b = b
+            .with_memory_pattern(false)
+            .map_err(|e| anyhow!("{e}"))?
+            .with_execution_providers([dml_ep().build().error_on_failure()])
+            .map_err(|e| anyhow!("DirectML: {e}"))?;
+    } else {
+        b = b.with_intra_threads(2).map_err(|e| anyhow!("{e}"))?;
+    }
+    b.commit_from_file(path).map_err(|e| anyhow!("load {}: {e}", path.display()))
 }
 
-/// Loads onnxruntime from the downloaded DLL. Once per process.
-pub fn runtime(paths: &AssetPaths) -> Result<Environment> {
-    ort::init_from(&paths.onnxruntime)
+fn dml_ep() -> ort::ep::DirectML {
+    ort::ep::DirectML::default()
+        .with_device_filter(ort::ep::directml::DeviceFilter::Gpu)
+        .with_performance_preference(ort::ep::directml::PerformancePreference::HighPerformance)
+}
+
+static RUNTIME: std::sync::Mutex<Option<(std::path::PathBuf, Environment)>> = std::sync::Mutex::new(None);
+
+/// The onnxruntime DLL loaded in this process, if any. It stays loaded until exit.
+pub fn loaded_runtime() -> Option<std::path::PathBuf> {
+    RUNTIME.lock().unwrap().as_ref().map(|(p, _)| p.clone())
+}
+
+/// Loads onnxruntime from `dll` (once per process; DirectML.dll first when given).
+/// Asking for a different DLL later fails: the process has to restart.
+pub fn runtime(dll: &Path, directml: Option<&Path>) -> Result<Environment> {
+    let mut g = RUNTIME.lock().unwrap();
+    if let Some((p, env)) = g.as_ref() {
+        if p == dll {
+            return Ok(env.clone());
+        }
+        return Err(anyhow!("another onnxruntime is already loaded ({})", p.display()));
+    }
+    if let Some(d) = directml {
+        gpu::preload(d)?;
+    }
+    let env = ort::init_from(dll)
         .map_err(|e| anyhow!("load onnxruntime: {e}"))?
         .with_name("likes-sync")
         .build()
-        .map_err(|e| anyhow!("onnxruntime environment: {e}"))
+        .map_err(|e| anyhow!("onnxruntime environment: {e}"))?;
+    *g = Some((dll.to_path_buf(), env.clone()));
+    Ok(env)
+}
+
+/// Where the models run.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Accel {
+    Cpu,
+    Gpu(GpuRuntime),
 }
 
 /// What CLIP thinks an image without drawn characters is.
@@ -166,6 +205,10 @@ impl Analysis {
 }
 
 pub struct Analyzer {
+    /// Graphics card name when the models run on it.
+    pub gpu: Option<String>,
+    /// Why the graphics card was asked for but is not used.
+    pub gpu_error: Option<String>,
     clip: Clip,
     looks: Vec<(Look, Vec<f32>)>,
     tagger: Tagger,
@@ -174,10 +217,38 @@ pub struct Analyzer {
 }
 
 impl Analyzer {
-    pub fn load(paths: &AssetPaths, custom: &[CustomCharacter]) -> Result<Self> {
-        let env = runtime(paths)?;
-        let mut clip = Clip::load(&env, paths)?;
-        let tagger = Tagger::load(&env, &paths.tagger, &paths.tagger_tags)?;
+    /// With `Accel::Gpu` the DirectML runtime is used; if the card can't run the
+    /// models they run on the processor and `gpu_error` says why.
+    pub fn load(paths: &AssetPaths, custom: &[CustomCharacter], accel: &Accel) -> Result<Self> {
+        let (env, want_gpu) = match accel {
+            Accel::Gpu(rt) => (runtime(&rt.onnxruntime, Some(&rt.directml))?, true),
+            // the DirectML runtime runs on the processor as well: keep whichever is loaded
+            Accel::Cpu => match loaded_runtime() {
+                Some(p) => (runtime(&p, None)?, false),
+                None => (runtime(&paths.onnxruntime, None)?, false),
+            },
+        };
+        let mut gpu_error = None;
+        let mut on_gpu = false;
+        // Only the tagger (fp32, the heavy model) goes to the card. The quantized CLIP
+        // crashes DirectML 1.24 while the session is created (not an error, a crash),
+        // and it only runs for images without anything drawn, so it stays on the processor.
+        let tagger = if want_gpu {
+            match Tagger::load(&env, &paths.tagger, &paths.tagger_tags, true) {
+                Ok(t) => {
+                    on_gpu = true;
+                    t
+                }
+                Err(e) => {
+                    gpu_error = Some(format!("{e:#}"));
+                    Tagger::load(&env, &paths.tagger, &paths.tagger_tags, false)?
+                }
+            }
+        } else {
+            Tagger::load(&env, &paths.tagger, &paths.tagger_tags, false)?
+        };
+        let mut clip = Clip::load(&env, paths, false)?;
+        let gpu = on_gpu.then(|| gpu::adapter_name().unwrap_or_else(|| "видеокарта".into()));
         let mut looks = Vec::new();
         for (look, prompts) in LOOKS {
             let embs = clip.embed_texts(&prompts.iter().map(|s| s.to_string()).collect::<Vec<_>>())?;
@@ -189,7 +260,7 @@ impl Analyzer {
             looks.push((*look, mean));
         }
         let names = Self::index(&tagger, custom);
-        Ok(Self { clip, looks, tagger, names, custom: custom.to_vec() })
+        Ok(Self { gpu, gpu_error, clip, looks, tagger, names, custom: custom.to_vec() })
     }
 
     fn index(tagger: &Tagger, custom: &[CustomCharacter]) -> NameIndex {

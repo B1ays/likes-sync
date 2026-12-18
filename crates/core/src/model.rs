@@ -158,6 +158,9 @@ pub struct DaemonStatus {
     pub next_sync: Option<DateTime<Utc>>,
     pub classifier_ready: bool,
     pub classifier_message: Option<String>,
+    /// What the models run on, e.g. the name of the graphics card or "Процессор".
+    #[serde(default)]
+    pub classifier_device: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

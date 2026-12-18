@@ -4799,6 +4799,7 @@ dependencies = [
  "tokenizers",
  "tokio",
  "tracing",
+ "windows 0.101.0",
  "zip",
 ]
 

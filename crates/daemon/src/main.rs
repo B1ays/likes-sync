@@ -30,6 +30,11 @@ enum UserEvent {
 
 fn main() -> Result<()> {
     let _guard = init_logging()?;
+    // started by restart(): wait until the old process has exited
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(pid) = args.iter().position(|a| a == "--after").and_then(|i| args.get(i + 1)).and_then(|p| p.parse::<u32>().ok()) {
+        wait_for_exit(pid);
+    }
     let Some(_instance) = SingleInstance::acquire() else {
         tracing::info!("another likes-syncd is already running");
         return Ok(());
@@ -146,6 +151,25 @@ async fn scheduler(app: Arc<App>) {
         sync::run(&app, if manual { "manual" } else { "schedule" }, only).await;
         app.sync_requested.store(false, Ordering::SeqCst);
         next = None;
+    }
+}
+
+/// Starts a new daemon that waits for this one, then quits this one.
+pub fn restart(app: &Arc<App>) {
+    match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg("--after").arg(std::process::id().to_string()).spawn()) {
+        Ok(_) => (app.quit)(),
+        Err(e) => app.log(likes_ipc::LogLevel::Error, format!("Не удалось перезапустить службу: {e}")),
+    }
+}
+
+fn wait_for_exit(pid: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    unsafe {
+        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            WaitForSingleObject(h, 30_000);
+            let _ = CloseHandle(h);
+        }
     }
 }
 

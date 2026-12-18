@@ -29,8 +29,8 @@ pub struct Tagger {
 }
 
 impl Tagger {
-    pub fn load(env: &Environment, model: &Path, tags_csv: &Path) -> Result<Self> {
-        let session = crate::session(env, model)?;
+    pub fn load(env: &Environment, model: &Path, tags_csv: &Path, gpu: bool) -> Result<Self> {
+        let session = crate::session(env, model, gpu)?;
         let input = session.inputs().first().context("tagger has no input")?.name().to_string();
         let output = session.outputs().first().context("tagger has no output")?.name().to_string();
         let tags = parse_tags(&std::fs::read_to_string(tags_csv).with_context(|| format!("read {}", tags_csv.display()))?)?;

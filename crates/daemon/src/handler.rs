@@ -103,6 +103,10 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
             let _ = db.set_nsfw_allowed(p, new.platform(p).download_nsfw, nc.nsfw_from_image);
         }
     }
+    if nc.gpu != oc.gpu {
+        let app = app.clone();
+        tokio::spawn(async move { crate::sync::reload_classifier(&app).await });
+    }
     if nc.characters != oc.characters {
         let clf = app.classifier.clone();
         let custom = nc.characters.clone();

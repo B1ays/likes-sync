@@ -1,4 +1,4 @@
-//! Debug client: cargo run -p likes-ipc --example ctl -- <ping|status|accounts|stats|media|runs|settings|sync|reclassify|retry|login-reddit|login-x|events|shutdown|tags [character|fandom|general]|search kind:name...>
+//! Debug client: cargo run -p likes-ipc --example ctl -- <ping|status|accounts|stats|media|runs|settings|sync|reclassify|retry|login-reddit|login-x|events|shutdown|gpu on|off|tags [character|fandom|general]|search kind:name...>
 
 use likes_core::model::{MediaQuery, Platform, TagKind, TagRef};
 use likes_ipc::{Client, Request};
@@ -10,6 +10,14 @@ fn main() -> anyhow::Result<()> {
         for e in Client::connect(pipe)?.subscribe()? {
             println!("{}", serde_json::to_string(&e?)?);
         }
+        return Ok(());
+    }
+    if cmd == "gpu" {
+        // gpu on|off: flips settings.classifier.gpu
+        let on = std::env::args().nth(2).as_deref() == Some("on");
+        let likes_ipc::Response::Settings(mut s) = Client::connect(pipe)?.call(&Request::GetSettings)? else { anyhow::bail!("no settings") };
+        s.classifier.gpu = on;
+        println!("{:?}", Client::connect(pipe)?.call(&Request::SetSettings { settings: s })?);
         return Ok(());
     }
     let req = match cmd.as_str() {

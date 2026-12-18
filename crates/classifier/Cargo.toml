@@ -11,11 +11,14 @@ tracing.workspace = true
 reqwest.workspace = true
 sha2.workspace = true
 futures.workspace = true
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "ndarray", "api-31"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "ndarray", "directml", "api-24"] }
 ndarray = "0.17"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 tokenizers = { version = "1", default-features = false, features = ["convert", "bpe", "normalizers", "regex"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
 
 [dev-dependencies]
 rusqlite.workspace = true

@@ -56,6 +56,7 @@ impl App {
                 next_sync: None,
                 classifier_ready: false,
                 classifier_message: None,
+                classifier_device: None,
             }),
             wake: Notify::new(),
             sync_requested: Default::default(),

@@ -1,7 +1,9 @@
 //! Model and runtime files, downloaded on first use:
 //! * CLIP ViT-B/32 ONNX export (quantized) from HuggingFace (Xenova/clip-vit-base-patch32);
 //! * WD ViT Tagger v3 (SmilingWolf/wd-vit-tagger-v3, pinned commit) for tags and characters;
-//! * ONNX Runtime DLL from the official GitHub release (microsoft/onnxruntime).
+//! * ONNX Runtime DLL from the official GitHub release (microsoft/onnxruntime);
+//! * for the graphics card option only: the DirectML build of ONNX Runtime and
+//!   DirectML.dll from Microsoft's NuGet packages (not published on GitHub).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -52,6 +54,80 @@ const ORT_ZIP: &str = "https://github.com/microsoft/onnxruntime/releases/downloa
 const ORT_ZIP_SHA256: &str = "aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127";
 const ORT_DLL_IN_ZIP: &str = "onnxruntime-win-x64-1.32.0/lib/onnxruntime.dll";
 const ORT_DLL: &str = "onnxruntime-1.32.0.dll";
+
+/// A file taken out of a pinned package.
+struct Packaged {
+    url: &'static str,
+    sha256: &'static str,
+    inner: &'static str,
+    file: &'static str,
+    file_sha256: &'static str,
+}
+
+const DML_DIR: &str = "directml-1.24.4";
+const DML_ORT: Packaged = Packaged {
+    url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.24.4/microsoft.ml.onnxruntime.directml.1.24.4.nupkg",
+    sha256: "57e9f11b73437bef7a309496135d4c1f96b1a8e9ddba60013fa27bfc1d788681",
+    inner: "runtimes/win-x64/native/onnxruntime.dll",
+    file: "onnxruntime.dll",
+    file_sha256: "e7eedec6a6f26dc39dc948276a75ef6d2bee3fff944d874ceed0bbd3b97bff40",
+};
+const DML_LIB: Packaged = Packaged {
+    url: "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg",
+    sha256: "4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9",
+    inner: "bin/x64-win/DirectML.dll",
+    file: "DirectML.dll",
+    file_sha256: "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1",
+};
+
+/// ONNX Runtime with DirectML, for running the models on the graphics card.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GpuRuntime {
+    pub onnxruntime: PathBuf,
+    pub directml: PathBuf,
+}
+
+impl GpuRuntime {
+    pub fn in_dir(models: &Path) -> Self {
+        let d = models.join(DML_DIR);
+        Self { onnxruntime: d.join(DML_ORT.file), directml: d.join(DML_LIB.file) }
+    }
+}
+
+/// Downloads the DirectML runtime (about 215 MB of packages, 36 MB kept).
+pub async fn ensure_gpu_runtime(models: &Path, progress: impl Fn(String)) -> Result<GpuRuntime> {
+    let rt = GpuRuntime::in_dir(models);
+    let dir = models.join(DML_DIR);
+    tokio::fs::create_dir_all(&dir).await?;
+    let http = reqwest::Client::builder().user_agent("likes-sync").build()?;
+    for (p, dest) in [(&DML_LIB, &rt.directml), (&DML_ORT, &rt.onnxruntime)] {
+        if dest.exists() {
+            continue;
+        }
+        let pkg = dir.join(format!("{}.nupkg", p.file));
+        download(&http, p.url, &pkg, p.sha256, &progress).await?;
+        progress("Подготовка ускорения на видеокарте…".into());
+        let (pk, d, inner, sha) = (pkg.clone(), dest.clone(), p.inner, p.file_sha256);
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            extract(&pk, inner, &d)?;
+            let got = sha256_file(&d)?;
+            if got != sha {
+                std::fs::remove_file(&d).ok();
+                bail!("checksum mismatch for {inner}: expected {sha}, got {got}");
+            }
+            Ok(())
+        })
+        .await??;
+        tokio::fs::remove_file(&pkg).await.ok();
+    }
+    Ok(rt)
+}
+
+fn sha256_file(p: &Path) -> Result<String> {
+    let mut h = Sha256::new();
+    h.update(std::fs::read(p)?);
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
 
 #[derive(Debug, Clone)]
 pub struct AssetPaths {

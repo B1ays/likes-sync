@@ -25,10 +25,10 @@ pub struct Clip {
 
 impl Clip {
     /// Loads both CLIP towers into the shared onnxruntime environment.
-    pub fn load(env: &Environment, paths: &AssetPaths) -> Result<Self> {
+    pub fn load(env: &Environment, paths: &AssetPaths, gpu: bool) -> Result<Self> {
         Ok(Self {
-            vision: crate::session(env, &paths.vision)?,
-            text: crate::session(env, &paths.text)?,
+            vision: crate::session(env, &paths.vision, gpu)?,
+            text: crate::session(env, &paths.text, gpu)?,
             tokenizer: tokenizers::from_file(&paths.tokenizer).map_err(|e| anyhow!("tokenizer: {e}"))?,
             _env: env.clone(),
         })

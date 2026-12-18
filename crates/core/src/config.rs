@@ -109,6 +109,8 @@ pub struct ClassifierSettings {
     pub nsfw_from_image: bool,
     /// Characters to look for in the post text, for those the tagger does not know.
     pub characters: Vec<CustomCharacter>,
+    /// Run the models on the graphics card (DirectML).
+    pub gpu: bool,
 }
 
 impl Default for ClassifierSettings {
@@ -120,6 +122,7 @@ impl Default for ClassifierSettings {
             write_tags: true,
             nsfw_from_image: false,
             characters: Vec::new(),
+            gpu: false,
         }
     }
 }

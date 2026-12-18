@@ -334,24 +334,50 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
     };
     let app2 = app.clone();
     let progress = move |msg: String| app2.update_status(|s| s.classifier_message = Some(msg));
-    let paths = match likes_classifier::ensure_assets(&dir, progress).await {
+    let paths = match likes_classifier::ensure_assets(&dir, &progress).await {
         Ok(p) => p,
         Err(e) => {
             app.update_status(|s| s.classifier_message = Some(format!("Не удалось скачать модели: {e:#}")));
             return app.log(LogLevel::Error, format!("Не удалось скачать модели: {e:#}"));
         }
     };
+    let accel = if settings.classifier.gpu {
+        match likes_classifier::ensure_gpu_runtime(&dir, &progress).await {
+            Ok(rt) => {
+                // the processor-only onnxruntime is already loaded: only a restart can swap it
+                if likes_classifier::loaded_runtime().is_some_and(|p| p != rt.onnxruntime) {
+                    app.log(LogLevel::Info, "Включаю ускорение на видеокарте: служба перезапускается");
+                    return crate::restart(app);
+                }
+                likes_classifier::Accel::Gpu(rt)
+            }
+            Err(e) => {
+                app.log(LogLevel::Error, format!("Не удалось скачать ускорение для видеокарты: {e:#}"));
+                likes_classifier::Accel::Cpu
+            }
+        }
+    } else {
+        likes_classifier::Accel::Cpu
+    };
     app.update_status(|s| s.classifier_message = Some("Подготовка автосортировки…".into()));
     let custom = settings.classifier.characters.clone();
-    let loaded = tokio::task::spawn_blocking(move || likes_classifier::Analyzer::load(&paths, &custom)).await;
+    let loaded = tokio::task::spawn_blocking(move || likes_classifier::Analyzer::load(&paths, &custom, &accel)).await;
     match loaded {
         Ok(Ok(c)) => {
+            let device = match &c.gpu {
+                Some(name) => name.clone(),
+                None => "Процессор".to_string(),
+            };
+            if let Some(e) = &c.gpu_error {
+                app.log(LogLevel::Warn, format!("Видеокарта недоступна, модели работают на процессоре: {e}"));
+            }
+            app.log(LogLevel::Info, format!("Автосортировка готова · {device}"));
             *app.classifier.lock().unwrap() = Some(c);
             app.update_status(|s| {
                 s.classifier_ready = true;
                 s.classifier_message = None;
+                s.classifier_device = Some(device);
             });
-            app.log(LogLevel::Info, "Автосортировка готова");
         }
         Ok(Err(e)) => {
             app.update_status(|s| s.classifier_message = Some(format!("Модель не загрузилась: {e:#}")));
@@ -359,6 +385,19 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
         }
         Err(e) => app.log(LogLevel::Error, format!("Classifier task: {e}")),
     }
+}
+
+/// Drops the loaded models and loads them again with the current settings.
+pub async fn reload_classifier(app: &Arc<App>) {
+    let clf = app.classifier.clone();
+    // waits for an analysis in progress
+    let _ = tokio::task::spawn_blocking(move || clf.lock().unwrap().take()).await;
+    app.update_status(|s| {
+        s.classifier_ready = false;
+        s.classifier_device = None;
+    });
+    let settings = app.settings();
+    ensure_classifier_ready(app, &settings).await;
 }
 
 #[cfg(test)]
