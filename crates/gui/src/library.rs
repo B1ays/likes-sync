@@ -711,7 +711,9 @@ fn file_page<H: Host>(s: &H, p: &Palette, m: &MediaRecord, window: &Window, cx: 
                         .flex_none()
                         .overflow_hidden()
                         .bg(p.side)
-                        .when_some(preview, |d, x| d.child(img(x).w_full().h(px(img_h)).object_fit(ObjectFit::Contain))),
+                        // both sides in pixels: with a relative width the image keeps its own
+                        // proportions and gets cut instead of fitted
+                        .when_some(preview, |d, x| d.child(img(x).w(px(vw)).h(px(img_h)).aspect_ratio(vw / img_h).object_fit(ObjectFit::Contain))),
                 )
                 .child(div().px(px(16.)).py(px(14.)).flex().flex_col().gap(px(12.)).children(file_info(s, p, m, 15.))),
         )
@@ -932,8 +934,9 @@ fn detail<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
                 .h(px(170.))
                 .rounded(px(6.))
                 .overflow_hidden()
-                .bg(p.thumbs[0])
-                .when_some(preview, |d, x| d.child(img(x).size_full().object_fit(ObjectFit::Contain))),
+                .bg(p.side)
+                // panel 270 minus padding; exact sizes so the whole picture fits (see file_page)
+                .when_some(preview, |d, x| d.child(img(x).w(px(242.)).h(px(170.)).aspect_ratio(242. / 170.).object_fit(ObjectFit::Contain))),
         )
         .children(file_info(s, p, &m, 14.))
         .child(div().flex().flex_wrap().gap(px(8.)).pt(px(6.)).children(actions.into_iter().map(|a| ui::button(a.id, p, Kind::Normal, Some(a.icon), a.label, a.run))))
