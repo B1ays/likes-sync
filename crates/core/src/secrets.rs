@@ -184,15 +184,21 @@ mod unix {
     const ACCOUNT: &str = "secrets-key";
 
     pub(super) enum KeySource {
-        /// The desktop's password store; the key, once read, is kept for the process.
-        System(Mutex<Option<[u8; 32]>>),
+        /// The desktop's password store (entry service, cached key); the key, once read,
+        /// is kept for the process.
+        System(&'static str, Mutex<Option<[u8; 32]>>),
         /// Tests: a fixed key, or None for "no password store".
         Fixed(Option<[u8; 32]>),
     }
 
     impl KeySource {
         pub fn system() -> Self {
-            Self::System(Mutex::new(None))
+            Self::System(SERVICE, Mutex::new(None))
+        }
+
+        #[cfg(test)]
+        pub fn system_named(service: &'static str) -> Self {
+            Self::System(service, Mutex::new(None))
         }
 
         pub fn fixed(key: Option<[u8; 32]>) -> Self {
@@ -203,12 +209,12 @@ mod unix {
         fn key(&self, create: bool) -> Result<[u8; 32]> {
             match self {
                 Self::Fixed(k) => k.ok_or_else(|| anyhow!("no password store")),
-                Self::System(cache) => {
+                Self::System(service, cache) => {
                     let mut cache = cache.lock().unwrap();
                     if let Some(k) = *cache {
                         return Ok(k);
                     }
-                    let entry = keyring::Entry::new(SERVICE, ACCOUNT)?;
+                    let entry = keyring::Entry::new(service, ACCOUNT)?;
                     let k = match entry.get_secret() {
                         Ok(v) => v.try_into().map_err(|_| anyhow!("stored key has the wrong length"))?,
                         Err(keyring::Error::NoEntry) if create => {
@@ -297,6 +303,29 @@ mod tests {
         s.set_web_password_hash(Some("h2".into())).unwrap();
         assert!(std::fs::read(&path).unwrap().starts_with(b"LSV1"));
         assert!(SecretStore::with_key(&path, Some([2; 32])).web_password_hash().is_err());
+        std::fs::remove_file(path).ok();
+    }
+
+    /// The real password store: run with a Secret Service on the session bus, e.g.
+    /// dbus-run-session -- sh -c 'echo | gnome-keyring-daemon --unlock --components=secrets; cargo test -p likes-core -- --ignored'
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "needs a Secret Service (gnome-keyring) on the session bus"]
+    fn system_password_store() {
+        const SERVICE: &str = "likes-sync-test";
+        let path = std::env::temp_dir().join(format!("likes-secrets-ss-{}.bin", std::process::id()));
+        let store = |p: &Path| SecretStore { path: p.to_path_buf(), key: unix::KeySource::system_named(SERVICE) };
+        let mut c = Credential::default();
+        c.cookies.insert("auth_token".into(), "secret-value".into());
+        store(&path).set(Platform::X, AuthMode::Cookie, c.clone()).unwrap();
+        let raw = std::fs::read(&path).unwrap();
+        assert!(raw.starts_with(b"LSV1"), "file is not encrypted");
+        assert!(!String::from_utf8_lossy(&raw).contains("secret-value"));
+        // a fresh store has no cached key: it must come from the password store
+        assert_eq!(store(&path).get(Platform::X, AuthMode::Cookie).unwrap(), Some(c));
+        keyring::Entry::new(SERVICE, "secrets-key").unwrap().delete_credential().unwrap();
+        // without the key the file cannot be read
+        assert!(store(&path).get(Platform::X, AuthMode::Cookie).is_err());
         std::fs::remove_file(path).ok();
     }
 }
