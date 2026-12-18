@@ -57,6 +57,8 @@ impl App {
                 classifier_ready: false,
                 classifier_message: None,
                 classifier_device: None,
+                sorting_done: 0,
+                sorting_total: 0,
             }),
             wake: Notify::new(),
             sync_requested: Default::default(),

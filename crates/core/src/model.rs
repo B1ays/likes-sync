@@ -161,6 +161,11 @@ pub struct DaemonStatus {
     /// What the models run on, e.g. the name of the graphics card or "Процессор".
     #[serde(default)]
     pub classifier_device: Option<String>,
+    /// Progress of a pass over stored files (analysis, re-sort), separate from the sync.
+    #[serde(default)]
+    pub sorting_done: u64,
+    #[serde(default)]
+    pub sorting_total: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -182,6 +187,11 @@ pub struct MediaRecord {
     /// Characters, fandoms and content tags above the display threshold, best first.
     #[serde(default)]
     pub tags: Vec<MediaTag>,
+    /// Subreddit for Reddit posts.
+    #[serde(default)]
+    pub community: Option<String>,
+    #[serde(default)]
+    pub permalink: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

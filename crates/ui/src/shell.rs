@@ -8,7 +8,7 @@ use gpui_kit::component::{ActiveTheme, IconName, Theme, ThemeMode};
 use gpui_kit::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use likes_core::config::{Settings, ThemeChoice};
-use likes_core::model::{AccountStatus, DaemonStatus, MediaRecord, Platform, StorageStats, SyncPhase};
+use likes_core::model::{AccountStatus, DaemonStatus, MediaRecord, Platform, StorageStats, SyncPhase, TagCount, TagKind, TagRef};
 use likes_ipc::{Event, LogLevel, Request, Response};
 
 use crate::bridge::{self, Msg};
@@ -19,6 +19,7 @@ use crate::ui::{self, Handler};
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     Overview,
+    Library,
     Accounts,
     Service(Platform),
     Storage,
@@ -45,6 +46,11 @@ pub struct Shell {
     pub(crate) service_inputs: crate::pages::service::ServiceInputs,
     /// Enter pressed in the sign-in link field; handled in render, which has the window.
     pub(crate) pending_link_login: bool,
+    pub lib: crate::pages::library::Library,
+    /// A tag picked in the library search field; added in render, which has the window.
+    pub(crate) pending_library_pick: Option<TagRef>,
+    pub top_characters: Vec<TagCount>,
+    pub top_tags: Vec<TagCount>,
     _subs: Vec<Subscription>,
 }
 
@@ -69,6 +75,7 @@ impl Shell {
         })];
         apply_theme(settings.theme, window, cx);
         let service_inputs = crate::pages::service::ServiceInputs::new(&settings, window, cx);
+        let lib = crate::pages::library::Library::new(window, cx);
 
         Self {
             page: Page::Overview,
@@ -83,6 +90,10 @@ impl Shell {
             settings_page: None,
             service_inputs,
             pending_link_login: false,
+            lib,
+            pending_library_pick: None,
+            top_characters: Vec::new(),
+            top_tags: Vec::new(),
             _subs: subs,
         }
     }
@@ -183,6 +194,16 @@ impl Shell {
                 s.stats = Some(st);
             }
         });
+        self.request(Request::TopTags { kind: Some(TagKind::Character), limit: 8 }, cx, |s, r, _| {
+            if let Response::Tags(t) = r {
+                s.top_characters = t;
+            }
+        });
+        self.request(Request::TopTags { kind: Some(TagKind::General), limit: 16 }, cx, |s, r, _| {
+            if let Response::Tags(t) = r {
+                s.top_tags = t;
+            }
+        });
     }
 
     fn refresh_recent(&mut self, cx: &mut Context<Self>) {
@@ -218,12 +239,17 @@ impl Shell {
                 self.queue_stats_refresh(cx);
             }
             Event::SyncFinished(_) => {
+                self.lib.stale = true;
                 self.refresh_stats(cx);
                 self.refresh_recent(cx);
                 self.refresh_accounts(cx);
             }
             Event::AccountsChanged => self.refresh_accounts(cx),
             Event::SettingsChanged => {
+                // also sent when a re-sort finishes
+                self.lib.stale = true;
+                self.refresh_stats(cx);
+                self.refresh_recent(cx);
                 self.request(Request::GetSettings, cx, |s, r, cx| {
                     if let Response::Settings(st) = r {
                         s.set_settings(st, cx);
@@ -314,6 +340,7 @@ impl Shell {
     fn sidebar(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let nav = [
             (Page::Overview, IconName::LayoutDashboard, "Обзор"),
+            (Page::Library, IconName::Search, "Библиотека"),
             (Page::Accounts, IconName::User, "Аккаунты"),
             (Page::Storage, IconName::HardDrive, "Хранилище"),
             (Page::Settings, IconName::Settings, "Настройки"),
@@ -420,6 +447,7 @@ impl Render for Shell {
         let p = Self::palette(cx);
         let page: AnyElement = match self.page {
             Page::Overview => crate::pages::overview::render(self, &p, cx).into_any_element(),
+            Page::Library => crate::pages::library::render(self, &p, window, cx).into_any_element(),
             Page::Accounts => crate::pages::accounts::render(self, &p, cx).into_any_element(),
             Page::Service(pl) => crate::pages::service::render(self, pl, &p, window, cx).into_any_element(),
             Page::Storage => crate::pages::storage::render(self, &p, cx).into_any_element(),

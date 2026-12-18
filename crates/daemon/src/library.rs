@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use likes_classifier::PostText;
 use likes_core::config::Settings;
 use likes_core::db::AnalysisTarget;
-use likes_core::model::{FolderKind, SyncPhase};
+use likes_core::model::FolderKind;
 use likes_ipc::LogLevel;
 
 use crate::app::App;
@@ -76,9 +76,8 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
         });
     }
     app.update_status(|s| {
-        s.phase = SyncPhase::Classifying;
-        s.progress_done = 0;
-        s.progress_total = total;
+        s.sorting_done = 0;
+        s.sorting_total = total;
     });
     let mut left_dirs: BTreeSet<PathBuf> = BTreeSet::new();
     let (mut moved, mut failed) = (0u64, 0u64);
@@ -96,7 +95,7 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
                 tracing::warn!("file {}: {e:#}", t.id);
             }
         }
-        app.update_status(|s| s.progress_done += 1);
+        app.update_status(|s| s.sorting_done += 1);
     }
     let settings = app.settings();
     for name in LEGACY_DIRS {
@@ -108,9 +107,8 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
         }
     }
     app.update_status(|s| {
-        s.phase = SyncPhase::Idle;
-        s.progress_done = 0;
-        s.progress_total = 0;
+        s.sorting_done = 0;
+        s.sorting_total = 0;
     });
     let mut msg = format!("Сортировка завершена: обработано {total}, перемещено {moved}");
     if failed > 0 {

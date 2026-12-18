@@ -135,7 +135,7 @@ pub struct PendingMedia {
 }
 
 const MEDIA_SELECT: &str = "SELECT m.id, m.platform, m.source, m.post_id, p.author, p.title, m.url, m.path,
-    m.category, m.score, m.size, m.status, m.error, m.downloaded_at
+    m.category, m.score, m.size, m.status, m.error, m.downloaded_at, p.community, p.permalink
     FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id";
 
 fn media_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaRecord> {
@@ -155,6 +155,8 @@ fn media_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaRecord> {
         error: r.get(12)?,
         downloaded_at: parse_ts(r.get(13)?),
         tags: Vec::new(),
+        community: r.get(14)?,
+        permalink: r.get(15)?,
     })
 }
 

@@ -64,7 +64,7 @@ impl Handler for IpcHandler {
                 Ok(r) => Response::Search(r),
                 Err(e) => Response::error(e),
             },
-            Request::TopTags { kind, limit } => match app.db.lock().unwrap().top_tags(kind, limit.min(500)) {
+            Request::TopTags { kind, limit } => match app.db.lock().unwrap().top_tags(kind, limit.min(20_000)) {
                 Ok(t) => Response::Tags(t),
                 Err(e) => Response::error(e),
             },

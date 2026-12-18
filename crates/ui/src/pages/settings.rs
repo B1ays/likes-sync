@@ -5,7 +5,8 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{IconName, IndexPath};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::config::{Settings, ThemeChoice};
+use likes_core::config::{CustomCharacter, Settings, ThemeChoice};
+use likes_core::model::FolderKind;
 use likes_ipc::Request;
 
 use crate::palette::Palette;
@@ -42,7 +43,30 @@ pub struct SettingsPage {
     parallel: TextSelect,
     root: Entity<InputState>,
     threshold: Entity<SliderState>,
+    folders: Vec<(FolderKind, Entity<InputState>)>,
+    chars: Vec<CharRow>,
+    char_subs: Vec<Subscription>,
     _subs: Vec<Subscription>,
+}
+
+/// One editable row of "Персонажи по тексту поста".
+struct CharRow {
+    name: Entity<InputState>,
+    fandom: Entity<InputState>,
+    aliases: Entity<InputState>,
+}
+
+const FOLDER_HINTS: [(FolderKind, &str); 6] = [
+    (FolderKind::Art, "Рисунки и иллюстрации"),
+    (FolderKind::Comics, "Есть теги comic, 4koma и похожие"),
+    (FolderKind::Memes, "Есть тег meme или подпись поверх картинки"),
+    (FolderKind::Photos, "Фотографии без рисованных персонажей"),
+    (FolderKind::Screenshots, "Снимки экрана, текст"),
+    (FolderKind::Other, "Не удалось определить"),
+];
+
+fn split_aliases(s: &str) -> Vec<String> {
+    s.split([',', '·', ';']).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()
 }
 
 fn index_of<T: PartialEq>(items: &[T], v: &T, fallback: usize) -> usize {
@@ -78,8 +102,15 @@ impl SettingsPage {
         let root_value = st.storage_root.to_string_lossy().into_owned();
         let root = cx.new(|cx| InputState::new(window, cx).default_value(root_value));
         let threshold = cx.new(|_| SliderState::new().min(0.2).max(0.95).step(0.05).default_value(st.classifier.tag_threshold));
+        let folders: Vec<(FolderKind, Entity<InputState>)> = FolderKind::ALL
+            .iter()
+            .map(|&k| {
+                let v = st.classifier.folders.get(k).to_string();
+                (k, cx.new(|cx| InputState::new(window, cx).default_value(v)))
+            })
+            .collect();
 
-        let subs = vec![
+        let mut subs = vec![
             cx.subscribe(&interval, |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
                 let SelectEvent::Confirm(Some(v)) = ev else { return };
                 if let Some((m, _)) = INTERVALS.iter().find(|x| x.1 == v.as_ref()) {
@@ -117,8 +148,17 @@ impl SettingsPage {
                 cx.notify();
             }),
         ];
+        for (k, input) in &folders {
+            let k = *k;
+            subs.push(cx.subscribe(input, move |this, input, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    *this.draft.classifier.folders.get_mut(k) = input.read(cx).value().to_string();
+                    cx.notify();
+                }
+            }));
+        }
 
-        Self {
+        let mut page = Self {
             shell,
             server: st.clone(),
             draft: st,
@@ -128,8 +168,55 @@ impl SettingsPage {
             parallel,
             root,
             threshold,
+            folders,
+            chars: Vec::new(),
+            char_subs: Vec::new(),
             _subs: subs,
+        };
+        page.rebuild_chars(window, cx);
+        page
+    }
+
+    fn char_row(&mut self, c: &CustomCharacter, window: &mut Window, cx: &mut Context<Self>) {
+        let mk = |v: String, ph: &str, window: &mut Window, cx: &mut Context<Self>| {
+            let ph = ph.to_string();
+            cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v))
+        };
+        let row = CharRow {
+            name: mk(c.name.clone(), "Имя", window, cx),
+            fandom: mk(c.fandom.clone(), "Фэндом", window, cx),
+            aliases: mk(c.aliases.join(", "), "Через запятую", window, cx),
+        };
+        for input in [&row.name, &row.fandom, &row.aliases] {
+            self.char_subs.push(cx.subscribe(input, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    this.collect_chars(cx);
+                }
+            }));
         }
+        self.chars.push(row);
+    }
+
+    fn rebuild_chars(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.chars.clear();
+        self.char_subs.clear();
+        for c in self.draft.classifier.characters.clone() {
+            self.char_row(&c, window, cx);
+        }
+    }
+
+    /// Copies the rows into `draft`.
+    fn collect_chars(&mut self, cx: &mut Context<Self>) {
+        self.draft.classifier.characters = self
+            .chars
+            .iter()
+            .map(|r| CustomCharacter {
+                name: r.name.read(cx).value().trim().to_string(),
+                fandom: r.fandom.read(cx).value().trim().to_string(),
+                aliases: split_aliases(&r.aliases.read(cx).value()),
+            })
+            .collect();
+        cx.notify();
     }
 
     fn dirty(&self) -> bool {
@@ -166,6 +253,13 @@ impl SettingsPage {
             self.root.update(cx, |s, cx| s.set_value(root, window, cx));
         }
         self.threshold.update(cx, |s, cx| s.set_value(d.classifier.tag_threshold, window, cx));
+        for (k, input) in &self.folders {
+            let v = d.classifier.folders.get(*k).to_string();
+            if input.read(cx).value().as_ref() != v {
+                input.update(cx, |s, cx| s.set_value(v, window, cx));
+            }
+        }
+        self.rebuild_chars(window, cx);
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -291,23 +385,31 @@ impl Render for SettingsPage {
             );
 
         let cls = &d.classifier;
-        let sorting = ui::card(&p)
-            .px(px(18.))
-            .py(px(16.))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(ui::h2("Автосортировка по папкам"))
-                    .child(Switch::new("cls-enabled").checked(cls.enabled).on_click(cx.listener(|this, v: &bool, _, cx| {
-                        this.draft.classifier.enabled = *v;
-                        cx.notify();
-                    }))),
-            )
+        let device = self.shell.upgrade().and_then(|s| s.read(cx).status.as_ref().and_then(|st| st.classifier_device.clone()));
+        let toggle = |id: &'static str, on: bool, title: &str, note: String, f: fn(&mut Settings, bool), cx: &mut Context<Self>| {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(12.))
+                .child(div().pt(px(2.)).child(Switch::new(id).checked(on).on_click(cx.listener(move |this, v: &bool, _, cx| {
+                    f(&mut this.draft, *v);
+                    cx.notify();
+                }))))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(title.to_string()))
+                        .child(div().text_size(px(12.)).text_color(p.muted).child(note)),
+                )
+        };
+        let gpu_note = match (&device, cls.gpu) {
+            (Some(dev), true) if dev != "Процессор" => format!("Сейчас: {dev} — разбор примерно в 8 раз быстрее"),
+            (_, true) => "Видеокарта сейчас не используется, разбор идёт на процессоре".to_string(),
+            (_, false) => "Разбор примерно в 8 раз быстрее. При первом включении скачивается около 215 МБ".to_string(),
+        };
+        let tags = section(&p, "Теги")
             .child(
                 div()
                     .flex()
@@ -317,13 +419,59 @@ impl Render for SettingsPage {
                         div()
                             .flex()
                             .justify_between()
-                            .child(ui::lbl(&p, "Уверенность для тегов"))
+                            .child(ui::lbl(&p, "Уверенность"))
                             .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(format!("{:.2}", cls.tag_threshold).replace('.', ","))),
                     )
                     .child(Slider::new(&self.threshold))
-                    .child(div().text_size(px(12.)).text_color(p.muted).child("Персонажи всегда с уверенностью от 0,75")),
+                    .child(div().text_size(px(12.)).text_color(p.muted).child("Ниже — больше тегов, выше — меньше, но точнее. Персонажи всегда с уверенностью от 0,75")),
             )
-            .child(div().flex().child(ui::button(
+            .child(toggle(
+                "write-tags",
+                cls.write_tags,
+                "Записывать теги в файлы",
+                "Персонажи, фэндом и теги видны в Проводнике в поле «Теги» и находятся поиском".into(),
+                |s, v| s.classifier.write_tags = v,
+                cx,
+            ))
+            .child(toggle(
+                "nsfw-image",
+                cls.nsfw_from_image,
+                "Определять 18+ по картинке",
+                "Считать 18+ и откровенные картинки из постов без отметки автора. Работает вместе с переключателем 18+ на странице сервиса".into(),
+                |s, v| s.classifier.nsfw_from_image = v,
+                cx,
+            ))
+            .child(toggle("gpu", cls.gpu, "Ускорять на видеокарте", gpu_note, |s, v| s.classifier.gpu = v, cx));
+
+        let sorting = ui::card(&p)
+            .px(px(18.))
+            .py(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(ui::h2("Сортировка по папкам"))
+                    .child(Switch::new("cls-enabled").checked(cls.enabled).on_click(cx.listener(|this, v: &bool, _, cx| {
+                        this.draft.classifier.enabled = *v;
+                        cx.notify();
+                    }))),
+            )
+            .child(div().text_size(px(12.)).text_color(p.muted).child("Папку выбирает программа по тегам. Названия папок можно поменять"))
+            .children(self.folders.iter().map(|(k, input)| {
+                let hint = FOLDER_HINTS.iter().find(|h| h.0 == *k).map(|h| h.1).unwrap_or("");
+                ui::row_divider(&p)
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .pt(px(8.))
+                    .child(div().w(px(130.)).flex_none().child(Input::new(input)))
+                    .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(p.muted).child(hint))
+            }))
+            .child(div().pt(px(4.)).flex().child(ui::button(
                 "reclassify-all",
                 &p,
                 Kind::Normal,
@@ -336,6 +484,65 @@ impl Render for SettingsPage {
                     })
                 },
             )));
+
+        let char_rows = self.chars.iter().enumerate().map(|(i, r)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_1().min_w_0().child(Input::new(&r.name)))
+                .child(div().flex_1().min_w_0().child(Input::new(&r.fandom)))
+                .child(div().flex_1().min_w_0().child(Input::new(&r.aliases)))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("char-rm-{i}")))
+                        .cursor_pointer()
+                        .p(px(4.))
+                        .child(ui::icon(IconName::Close, 13., p.muted))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            if i < this.chars.len() {
+                                this.chars.remove(i);
+                                this.collect_chars(cx);
+                            }
+                        })),
+                )
+        });
+        let char_rows: Vec<Div> = char_rows.collect();
+        let col_head = |t: &str| div().flex_1().min_w_0().text_size(px(12.)).text_color(p.muted).child(t.to_string());
+        let characters = ui::card(&p)
+            .px(px(18.))
+            .py(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(ui::h2("Персонажи по тексту поста"))
+                    .child(ui::button(
+                        "char-add",
+                        &p,
+                        Kind::Normal,
+                        Some(IconName::Plus),
+                        "Добавить",
+                        Self::on(cx, |this, window, cx| {
+                            this.char_row(&CustomCharacter::default(), window, cx);
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .child(div().text_size(px(12.)).text_color(p.muted).child(
+                "Для новых персонажей, которых программа не узнаёт по картинке. Если имя есть в названии поста или хэштегах, персонаж добавится в теги",
+            ))
+            .when(!self.chars.is_empty(), |d| {
+                d.child(div().flex().gap(px(8.)).child(col_head("Имя")).child(col_head("Фэндом")).child(col_head("Другие написания")).child(div().w(px(21.))))
+            })
+            .children(char_rows)
+            .child(div().text_size(px(12.)).text_color(p.muted).child(
+                "Персонажей, которых программа уже знает (около 2 750), можно не добавлять: их имена тоже ищутся в тексте поста",
+            ));
 
         let header_actions = vec![
             ui::button("cancel", &p, Kind::Normal, None, "Отменить", Self::on(cx, |this, _, cx| this.cancel(cx)))
@@ -354,8 +561,19 @@ impl Render for SettingsPage {
                     .flex()
                     .gap(px(16.))
                     .items_start()
-                    .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(appearance).child(sync).child(general))
-                    .child(sorting.flex_grow(1.15).flex_shrink(1.).flex_basis(relative(0.)).min_w_0()),
+                    .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(appearance).child(sync).child(general).child(tags))
+                    .child(
+                        div()
+                            .flex_grow(1.15)
+                            .flex_shrink(1.)
+                            .flex_basis(relative(0.))
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(16.))
+                            .child(sorting)
+                            .child(characters),
+                    ),
             )
     }
 }

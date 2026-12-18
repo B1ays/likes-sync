@@ -2,12 +2,13 @@ use chrono::{Duration, Local, NaiveDate};
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::model::Source;
+use likes_core::model::{Source, TagCount, TagKind};
 use likes_ipc::Request;
 
 use crate::fmt;
 use crate::palette::Palette;
-use crate::shell::Shell;
+use crate::pages::library;
+use crate::shell::{Page, Shell};
 use crate::ui::{self, Kind};
 
 pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
@@ -30,7 +31,12 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
                 .gap(px(14.))
                 .child(ui::kpi(p, "Файлов", fmt::num(st.total_files), note(format!("в {} {}", cats, fmt::plural(cats, ["папке", "папках", "папках"])))))
                 .child(ui::kpi(p, "Объём", fmt::bytes(st.total_bytes), note("за всё время".into())))
-                .child(ui::kpi(p, "В очереди", fmt::num(st.pending), note("ждут загрузки".into())))
+                .child(ui::kpi(
+                    p,
+                    "Персонажей",
+                    fmt::num(st.characters),
+                    note(format!("в {} {}", fmt::num(st.fandoms), fmt::plural(st.fandoms, ["фэндоме", "фэндомах", "фэндомах"]))),
+                ))
                 .child(ui::kpi(
                     p,
                     "Не загрузились",
@@ -53,6 +59,88 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
                 .child(categories(&st.by_category, &s.settings.classifier.folders, p).flex_grow(1.2).flex_shrink(1.).flex_basis(relative(0.)).min_w_0())
                 .child(sources(&st.by_source, p).flex_1().min_w_0()),
         )
+        .child(
+            div()
+                .flex()
+                .gap(px(14.))
+                .items_start()
+                .child(characters(&s.top_characters, p, cx).flex_grow(1.2).flex_shrink(1.).flex_basis(relative(0.)).min_w_0())
+                .child(cloud(&s.top_tags, p, cx).flex_1().min_w_0()),
+        )
+}
+
+fn characters(list: &[TagCount], p: &Palette, cx: &mut Context<Shell>) -> Div {
+    let half = list.len().div_ceil(2);
+    let col = |items: &[TagCount], off: usize, cx: &mut Context<Shell>| {
+        div().flex_1().min_w_0().flex().flex_col().children(items.iter().enumerate().map(|(i, t)| {
+            let name = t.name.clone();
+            ui::row_divider(p)
+                .id(SharedString::from(format!("top-char-{}", off + i)))
+                .flex()
+                .justify_between()
+                .py(px(6.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(t.name.clone()))
+                .child(div().text_color(p.muted).child(fmt::num(t.files)))
+                .on_click(Shell::on(cx, move |s, _, cx| library::show_tag(s, TagKind::Character, name.clone(), cx)))
+        }))
+    };
+    ui::card(p)
+        .px(px(18.))
+        .py(px(14.))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .items_center()
+                .mb(px(6.))
+                .child(ui::h2("Персонажи"))
+                .child(ui::link("chars-all", p, "Все в библиотеке", Shell::go(cx, Page::Library)).text_size(px(12.))),
+        )
+        .when(list.is_empty(), |d| d.child(ui::sub(p, "Пока не найдены").py(px(6.))))
+        .child(div().flex().gap(px(20.)).child(col(&list[..half], 0, cx)).child(col(&list[half..], half, cx)))
+}
+
+fn cloud(list: &[TagCount], p: &Palette, cx: &mut Context<Shell>) -> Div {
+    let max = list.iter().map(|t| t.files).max().unwrap_or(1).max(1) as f32;
+    ui::card(p)
+        .px(px(18.))
+        .py(px(14.))
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .items_center()
+                .child(ui::h2("Частые теги"))
+                .child(div().text_size(px(12.)).text_color(p.muted).child("нажмите, чтобы найти")),
+        )
+        .when(list.is_empty(), |d| d.child(ui::sub(p, "Пока нет тегов")))
+        .child(div().flex().flex_wrap().items_baseline().gap_x(px(10.)).gap_y(px(4.)).children(list.iter().enumerate().map(|(i, t)| {
+            let share = t.files as f32 / max;
+            let (size, weight, color) = if share > 0.5 {
+                (18., FontWeight::SEMIBOLD, p.accent_text)
+            } else if share > 0.25 {
+                (15., FontWeight::MEDIUM, p.text)
+            } else {
+                (13., FontWeight::NORMAL, p.text)
+            };
+            let name = t.name.clone();
+            div()
+                .id(SharedString::from(format!("cloud-{i}")))
+                .text_size(px(size))
+                .font_weight(weight)
+                .text_color(color)
+                .cursor_pointer()
+                .hover(|d| d.underline())
+                .child(t.name.clone())
+                .on_click(Shell::on(cx, move |s, _, cx| library::show_tag(s, TagKind::General, name.clone(), cx)))
+        })))
 }
 
 fn chart(by_day: &[likes_core::model::CountBytes], p: &Palette) -> Div {

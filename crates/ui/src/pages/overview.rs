@@ -82,7 +82,14 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
     } else if let Some(msg) = st.as_ref().filter(|s| !s.classifier_ready).and_then(|s| s.classifier_message.clone()) {
         (false, msg)
     } else {
-        (true, "Включена · теги и 6 папок".to_string())
+        let device = st.as_ref().and_then(|s| s.classifier_device.clone()).filter(|_| cls.gpu);
+        let mut t = "Включена · теги и 6 папок".to_string();
+        if let Some(sorting) = st.as_ref().filter(|s| s.sorting_total > 0) {
+            t = format!("Разбор файлов: {} из {}", fmt::num(sorting.sorting_done), fmt::num(sorting.sorting_total));
+        } else if let Some(d) = device.filter(|d| d != "Процессор") {
+            t += &format!(" · {d}");
+        }
+        (true, t)
     };
 
     ui::card(p)
@@ -180,7 +187,7 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .justify_between()
                 .items_center()
                 .child(ui::h2("Последние загрузки"))
-                .child(ui::link("all-files", p, "Все файлы", Shell::go(cx, Page::Storage))),
+                .child(ui::link("all-files", p, "Открыть библиотеку", Shell::go(cx, Page::Library))),
         )
         .when(empty, |d| d.child(ui::sub(p, "Пока ничего не загружено. Подключите аккаунт и запустите синхронизацию.")))
         .children(items.into_iter().enumerate().map(|(i, m)| {
@@ -191,7 +198,6 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| format!("{}_{}_{}", m.platform.as_str(), m.author, m.post_id));
             let when = m.downloaded_at.map(fmt::ago).unwrap_or_default();
-            let meta = format!("{} · {} · {}", m.platform.title(), m.source.title(), when);
             let thumb_bg = p.thumbs[i % p.thumbs.len()];
             let thumb = div().size(px(40.)).flex_none().rounded(px(6.)).bg(thumb_bg).overflow_hidden().when_some(
                 m.path.clone().filter(|_| m.status == MediaStatus::Done),
@@ -200,8 +206,21 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
             let badge = if m.status == MediaStatus::Failed {
                 ui::tag("ошибка", p.danger, p.warn_bg)
             } else {
-                ui::tag(m.category.clone().unwrap_or_else(|| "unsorted".into()), p.accent_text, p.accent_soft)
+                ui::folder_pill(p, ui::folder_label(&s.settings, m.category.as_deref()))
             };
+            let place = match &m.community {
+                Some(c) => format!("r/{c}"),
+                None => m.platform.title().to_string(),
+            };
+            let meta = format!("{place} · {} · {when}", m.source.title());
+            let chips: Vec<_> = m
+                .tags
+                .iter()
+                .filter(|t| t.kind == likes_core::model::TagKind::Character)
+                .take(2)
+                .chain(m.tags.iter().filter(|t| t.kind == likes_core::model::TagKind::General).take(2))
+                .map(|t| ui::tag_chip(p, t.kind, t.name.clone()))
+                .collect();
             ui::row_divider(p)
                 .flex()
                 .items_center()
@@ -212,8 +231,16 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).truncate().child(name))
-                        .child(div().text_size(px(12.)).text_color(p.muted).child(meta)),
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(6.))
+                                .items_baseline()
+                                .min_w_0()
+                                .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(name))
+                                .child(div().min_w_0().truncate().text_size(px(12.)).text_color(p.muted).child(meta)),
+                        )
+                        .when(!chips.is_empty(), |d| d.child(div().flex().gap(px(4.)).mt(px(3.)).overflow_hidden().children(chips))),
                 )
                 .child(badge)
         }))

@@ -152,3 +152,69 @@ pub fn kpi(p: &Palette, label: &str, value: String, note: impl IntoElement) -> D
         .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).child(value))
         .child(note)
 }
+
+/// Small rounded label used for characters, fandoms and tags.
+pub fn chip(text: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> Div {
+    div()
+        .flex_none()
+        .text_size(px(11.5))
+        .font_weight(FontWeight::MEDIUM)
+        .px(px(7.))
+        .py(px(1.))
+        .rounded(px(9.))
+        .bg(bg)
+        .text_color(fg)
+        .child(text.into())
+}
+
+/// Chip colored by what the tag is.
+pub fn tag_chip(p: &Palette, kind: likes_core::model::TagKind, name: impl Into<SharedString>) -> Div {
+    use likes_core::model::TagKind;
+    match kind {
+        TagKind::Character => chip(name, p.accent_text, p.accent_soft),
+        TagKind::Fandom => chip(name, p.warn, p.warn_bg),
+        TagKind::General => chip(name, p.muted, p.seg),
+    }
+}
+
+/// Folder name shown to the user for a stored category key.
+pub fn folder_label(settings: &likes_core::config::Settings, key: Option<&str>) -> String {
+    match key.and_then(likes_core::model::FolderKind::parse) {
+        Some(f) => settings.classifier.folders.get(f).to_string(),
+        None => key.unwrap_or("—").to_string(),
+    }
+}
+
+/// Folder name as a small grey pill.
+pub fn folder_pill(p: &Palette, name: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .px(px(8.))
+        .py(px(2.))
+        .rounded_full()
+        .bg(p.seg)
+        .text_color(p.text)
+        .child(name.into())
+}
+
+/// A small checkbox drawn like the mockups.
+pub fn check_box(p: &Palette, on: bool) -> Div {
+    div()
+        .size(px(15.))
+        .flex_none()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(if on { p.accent } else { p.switch_off })
+        .when(on, |d| d.bg(p.accent).flex().items_center().justify_center().child(icon(IconName::Check, 11., p.on_accent)))
+}
+
+/// Opens a file, its folder (selected in Explorer) or a web page.
+pub fn open_file(path: &str) {
+    let _ = open::that_detached(path);
+}
+
+pub fn show_in_folder(path: &str) {
+    let _ = std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn();
+}
