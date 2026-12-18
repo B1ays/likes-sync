@@ -64,6 +64,14 @@ const SCHEMA: &[&str] = &[
         last_sync    TEXT
     );
     "#,
+    // v2: gallery images were requested as .jpg while Reddit serves them as .jpeg;
+    // point those links at .jpeg and queue them again.
+    r"
+    UPDATE OR IGNORE media
+       SET url = substr(url, 1, length(url) - 4) || '.jpeg', status = 'pending', attempts = 0, error = NULL
+     WHERE platform = 'reddit' AND status IN ('pending', 'failed')
+       AND url LIKE 'https://i.redd.it/%.jpg' AND error LIKE '%404%';
+    ",
 ];
 
 pub const NSFW_SKIP: &str = "nsfw";

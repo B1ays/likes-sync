@@ -163,11 +163,17 @@ fn parse_post(d: &Value) -> Post {
     }
 }
 
-fn mime_ext(m: &str) -> &str {
-    match m.rsplit('/').next().unwrap_or("jpg") {
-        "jpeg" => "jpg",
-        other => other,
-    }
+/// File extension of a gallery image on i.redd.it. Taken from the source preview
+/// URL (`preview.redd.it/<id>.<ext>?…`) when present, otherwise from the MIME type
+/// as is: Reddit stores image/jpeg files as .jpeg, and .jpg answers 404.
+fn gallery_ext<'a>(id: &str, mime: &'a str, source_url: Option<&'a str>) -> &'a str {
+    let from_url = source_url.and_then(|u| {
+        let path = u.split(['?', '#']).next()?;
+        let name = path.rsplit('/').next()?;
+        let ext = name.strip_prefix(id)?.strip_prefix('.')?;
+        (!ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric())).then_some(ext)
+    });
+    from_url.unwrap_or_else(|| mime.rsplit('/').next().unwrap_or("jpeg"))
 }
 
 fn is_image_url(u: &str) -> bool {
@@ -197,7 +203,11 @@ pub fn extract_media(d: &Value) -> Vec<MediaRef> {
                     let url = match kind {
                         MediaKind::Gif => m.pointer("/s/gif").and_then(Value::as_str)?.to_string(),
                         _ => {
-                            let ext = mime_ext(m.get("m").and_then(Value::as_str).unwrap_or("image/jpg"));
+                            let ext = gallery_ext(
+                                id,
+                                m.get("m").and_then(Value::as_str).unwrap_or("image/jpeg"),
+                                m.pointer("/s/u").and_then(Value::as_str),
+                            );
                             format!("https://i.redd.it/{id}.{ext}")
                         }
                     };
@@ -228,6 +238,13 @@ pub fn extract_media(d: &Value) -> Vec<MediaRef> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gallery_extension() {
+        assert_eq!(gallery_ext("abc", "image/jpeg", Some("https://preview.redd.it/abc.jpeg?width=1&s=x")), "jpeg");
+        assert_eq!(gallery_ext("abc", "image/jpeg", None), "jpeg");
+        assert_eq!(gallery_ext("abc", "image/png", Some("https://preview.redd.it/other.png")), "png");
+    }
 
     #[test]
     fn parses_listing_fixture() {

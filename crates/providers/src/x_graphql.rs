@@ -32,6 +32,8 @@ struct Session {
     likes_qid: String,
     bookmarks_qid: String,
     created: Instant,
+    /// Signed-in user's handle from the page's embedded viewer data.
+    viewer: Option<String>,
 }
 
 pub struct XGraphql {
@@ -126,7 +128,8 @@ impl XGraphql {
             }
         }
         tracing::info!("x: query ids Likes={likes_qid} Bookmarks={bookmarks_qid}");
-        Ok(Session { txid, likes_qid, bookmarks_qid, created: Instant::now() })
+        let viewer = viewer_screen_name(&html);
+        Ok(Session { txid, likes_qid, bookmarks_qid, viewer, created: Instant::now() })
     }
 
     fn request(&self, session: &Session, url: &str) -> reqwest::RequestBuilder {
@@ -212,6 +215,17 @@ impl XGraphql {
     }
 }
 
+/// The signed-in user's handle from x.com's embedded data
+/// (`data.viewer.user_results.result.core.screen_name`, JSON that may be escaped
+/// inside a script string). Only a screen_name after the "viewer" key counts, so
+/// handles of other people on the page are never picked up.
+pub fn viewer_screen_name(html: &str) -> Option<String> {
+    let start = html.find(r#"\"viewer\""#).or_else(|| html.find(r#""viewer""#))?;
+    let window = &html[start..html.len().min(start + 4000)];
+    let re = Regex::new(r#"\\?"screen_name\\?"\s*:\s*\\?"([A-Za-z0-9_]{1,15})\\?""#).unwrap();
+    re.captures(window).map(|c| c[1].to_string())
+}
+
 fn find_query_id(js: &str, op: &str) -> Option<String> {
     let re = Regex::new(&format!(r#"queryId:"([\w-]+)",operationName:"{op}""#)).ok()?;
     re.captures(js).map(|c| c[1].to_string())
@@ -235,6 +249,10 @@ impl Provider for XGraphql {
             .username
             .get_or_try_init(|| async {
                 let session = self.session().await?;
+                if let Some(v) = &session.viewer {
+                    return Ok(v.clone());
+                }
+                // older endpoint; X answers 404 here since its 2026 web app update
                 let url = "https://x.com/i/api/1.1/account/settings.json";
                 let v: Value = check(self.request(&session, url).send().await?).await?.json().await?;
                 v.get("screen_name")
@@ -409,6 +427,16 @@ fn default_features() -> BTreeMap<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn viewer_handle_from_page() {
+        let escaped = r#"x\"pinned_timelines\":[],\"data\":{\"viewer\":{\"user_results\":{\"result\":{\"core\":{\"created_at_ms\":1,\"name\":\"A B\",\"screen_name\":\"some_user\"}}}}}"#;
+        assert_eq!(viewer_screen_name(escaped).as_deref(), Some("some_user"));
+        let plain = r#"{"data":{"viewer":{"core":{"screen_name":"plain_1"}}}}"#;
+        assert_eq!(viewer_screen_name(plain).as_deref(), Some("plain_1"));
+        // a handle before the viewer object is someone else's
+        assert_eq!(viewer_screen_name(r#"{"screen_name":"other"}"#), None);
+    }
 
     #[test]
     fn parses_likes_fixture() {

@@ -64,10 +64,19 @@ pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>) -> 
 /// Verifies the credential with the API and stores it with the account name.
 async fn finish(app: &App, platform: Platform, mode: AuthMode, mut cred: Credential) -> Result<String> {
     let provider = likes_providers::build(platform, mode, cred.clone())?;
-    let name = provider.whoami().await?;
-    cred.username = Some(name.clone());
+    // Only a session the service rejects is a failed login; any other error while
+    // reading the user name (API changes, network) must not throw the session away.
+    let name = match provider.whoami().await {
+        Ok(name) => Some(name),
+        Err(e @ likes_providers::ProviderError::Auth(_)) => return Err(e.into()),
+        Err(e) => {
+            tracing::warn!("{}: signed in, but the user name is unknown: {e}", platform.title());
+            None
+        }
+    };
+    cred.username = name.clone();
     app.secrets.set(platform, mode, cred)?;
-    Ok(name)
+    Ok(name.unwrap_or_else(|| "имя пользователя пока не получено".into()))
 }
 
 fn helper_exe() -> Result<std::path::PathBuf> {
