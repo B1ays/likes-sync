@@ -1,12 +1,11 @@
 //! The program in a browser: the window's pages (likes_gui) on top of the
-//! daemon's web API. Other devices on a desktop's home network get the library only.
+//! daemon's web API.
 
 #![cfg(target_family = "wasm")]
 
 mod backend;
 mod events;
 mod http;
-mod library_only;
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -20,12 +19,10 @@ use likes_gui::shell::Shell;
 use wasm_bindgen::prelude::*;
 
 use backend::WebBackend;
-use library_only::LibraryOnly;
 
 enum View {
     Loading,
     Full(Entity<Shell>),
-    Library(Entity<LibraryOnly>),
     Failed(&'static str),
 }
 
@@ -39,7 +36,6 @@ impl Root {
         cx.spawn_in(window, async move |this, cx| {
             let info = http::get::<http::Info>("/api/v1/info").await;
             // the settings come first: pages must never save over them with defaults.
-            // 403: another device on a desktop's home network, the library only
             let probe = http::fetch("GET", "/api/v1/settings", None).await;
             let _ = this.update_in(cx, |root, window, cx| {
                 root.view = match (info, probe) {
@@ -47,7 +43,6 @@ impl Root {
                         http::to_login();
                         View::Loading
                     }
-                    (Ok(info), Ok((403, _))) => View::Library(cx.new(|cx| LibraryOnly::new(info.folders, window, cx))),
                     (Ok(info), Ok((s, body))) if (200..300).contains(&s) => match serde_json::from_str::<Settings>(&body) {
                         Ok(settings) => {
                             let caps = Caps { local: false, server: info.mode == "server", windows: info.os == "windows", font: "Inter", compact_ok: true };
@@ -71,7 +66,6 @@ impl Render for Root {
         let p = Palette::for_dark(cx.theme().is_dark());
         match &self.view {
             View::Full(v) => v.clone().into_any_element(),
-            View::Library(v) => v.clone().into_any_element(),
             // icons start loading while the daemon is asked what to show
             View::Loading => div()
                 .size_full()

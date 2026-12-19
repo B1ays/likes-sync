@@ -1,8 +1,5 @@
 #!/bin/sh
-# AppImage entry: the window by default, the background service with --daemon
+# AppImage entry: likes-sync with the given arguments (none: the window;
+# --background: the background service; server: the server mode)
 HERE="$(dirname "$(readlink -f "$0")")"
-if [ "$1" = "--daemon" ]; then
-    shift
-    exec "$HERE/usr/lib/likes-sync/likes-syncd" "$@"
-fi
 exec "$HERE/usr/lib/likes-sync/likes-sync" "$@"

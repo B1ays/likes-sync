@@ -16,7 +16,7 @@ pub fn set(enabled: bool) -> Result<()> {
     let mut cmd = Command::new("reg");
     if enabled {
         let exe = std::env::current_exe()?;
-        cmd.args(["add", KEY, "/v", VALUE, "/t", "REG_SZ", "/f", "/d"]).arg(format!("\"{}\"", exe.display()));
+        cmd.args(["add", KEY, "/v", VALUE, "/t", "REG_SZ", "/f", "/d"]).arg(format!("\"{}\" --background", exe.display()));
     } else {
         cmd.args(["delete", KEY, "/v", VALUE, "/f"]);
     }
@@ -43,18 +43,15 @@ pub fn set(enabled: bool) -> Result<()> {
         }
     }
     // an AppImage runs from a temporary mount; start the image itself
-    let exe = match std::env::var_os("APPIMAGE") {
-        Some(p) => std::path::PathBuf::from(p),
-        None => std::env::current_exe()?,
-    };
+    let exe = crate::self_exe()?;
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(&file, desktop_entry(&exe.to_string_lossy(), std::env::var_os("APPIMAGE").is_some()))?;
+    std::fs::write(&file, desktop_entry(&exe.to_string_lossy()))?;
     Ok(())
 }
 
-/// The daemon starts with the session; an AppImage is started with --daemon.
+/// The background service starts with the session.
 #[cfg(unix)]
-fn desktop_entry(exe: &str, appimage: bool) -> String {
+fn desktop_entry(exe: &str) -> String {
     // Exec quoting (Desktop Entry spec): double quotes, with \ " ` $ escaped
     let mut quoted = String::from("\"");
     for c in exe.chars() {
@@ -64,9 +61,8 @@ fn desktop_entry(exe: &str, appimage: bool) -> String {
         quoted.push(c);
     }
     quoted.push('"');
-    let args = if appimage { " --daemon" } else { "" };
     format!(
-        "[Desktop Entry]\nType=Application\nName=Likes Sync\nComment=Background sync of liked posts\nExec={quoted}{args}\nIcon=likes-sync\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n"
+        "[Desktop Entry]\nType=Application\nName=Likes Sync\nComment=Background sync of liked posts\nExec={quoted} --background\nIcon=likes-sync\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n"
     )
 }
 
@@ -74,7 +70,7 @@ fn desktop_entry(exe: &str, appimage: bool) -> String {
 mod tests {
     #[test]
     fn exec_is_quoted() {
-        let e = super::desktop_entry("/home/a b/$x/likes-syncd", false);
-        assert!(e.contains("Exec=\"/home/a b/\\$x/likes-syncd\"\n"), "{e}");
+        let e = super::desktop_entry("/home/a b/$x/likes-sync");
+        assert!(e.contains("Exec=\"/home/a b/\\$x/likes-sync\" --background\n"), "{e}");
     }
 }

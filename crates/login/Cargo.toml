@@ -3,6 +3,11 @@ name = "likes-login"
 version.workspace = true
 edition.workspace = true
 
+[lib]
+name = "likes_login"
+path = "src/lib.rs"
+
+# Linux only ships this one: on Windows the window is part of likes-sync.exe
 [[bin]]
 name = "likes-login"
 path = "src/main.rs"

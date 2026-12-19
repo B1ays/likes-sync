@@ -1,7 +1,7 @@
 # Likes Sync на сервере
 
-`likes-server` — Likes Sync без экрана: без значка в трее, без окон и без GTK.
-Он синхронизирует лайки по расписанию, сортирует картинки и отдаёт [веб-API](API.md)
+Режим сервера — та же программа `likes-sync`, запущенная командой `likes-sync server`:
+без окна и без значка в трее, поэтому графическое окружение не нужно. Она синхронизирует лайки по расписанию, сортирует картинки и отдаёт [веб-API](API.md)
 и веб-интерфейс: те же страницы, что в окне программы (обзор, библиотека, аккаунты,
 хранилище, настройки), с раскладкой для телефона. В настройках браузерной версии
 меняется пароль и создаются токены для скриптов.
@@ -13,7 +13,11 @@ HTTPS. Вход закрыт паролем и токенами самой пр�
 ## Что нужно
 
 - Linux x86_64 с glibc 2.39 или новее: Debian 13, Ubuntu 24.04 и новее. Либо Docker.
-- Пакеты `libdbus-1-3` и `ca-certificates`.
+- Архив `LikesSync-<версия>-linux-x64.tar.gz` — тот же, что для компьютера.
+- Пакеты `ca-certificates`, `libdbus-1-3`, `libxcb1`, `libxkbcommon0` и
+  `libxkbcommon-x11-0`. Последние три — небольшие библиотеки, нужные окну
+  программы. Без них она не запустится даже в режиме сервера; X-сервер, GTK и
+  WebKit не нужны.
 - Около 1 ГБ на диске под модели. При первом запуске программа скачивает их
   (~520 МБ с HuggingFace) и ONNX Runtime (~10 МБ с GitHub).
 
@@ -38,32 +42,48 @@ cookie в журнал не попадают.
 только для владельца, и программа предупреждает об этом в журнале. Ключ надёжнее
 держать отдельно от данных: в systemd через `LoadCredential`, в Docker через secrets.
 
-`likes-server check` показывает, какие адреса и папки программа возьмёт.
+`likes-sync server check` показывает, какие адреса и папки программа возьмёт.
 
 ## Пароль и токены
 
 ```bash
-likes-server password                    # спросит пароль в терминале
-printf '%s\n' "$PASS" | likes-server password   # или прочитает строку из stdin
-likes-server token create backup --read-only     # токен покажется один раз
-likes-server token list
-likes-server token revoke 1a2b3c4d
+likes-sync server password                    # спросит пароль в терминале
+printf '%s\n' "$PASS" | likes-sync server password   # или прочитает строку из stdin
+likes-sync server token create backup --read-only     # токен покажется один раз
+likes-sync server token list
+likes-sync server token revoke 1a2b3c4d
 ```
 
-Без пароля `likes-server serve` не запустится. Команды меняют `secrets.bin`, и
+Без пароля `likes-sync server` не запустится. Команды меняют `secrets.bin`, и
 запущенный сервер сразу это видит. Новый пароль завершает все сессии в браузерах.
 
 Команды должны работать с теми же переменными окружения, что и сервер (папка
 данных и файл ключа).
 
+## Windows
+
+Режим сервера работает и в Windows: `likes-sync.exe server`. Программа оконная,
+поэтому командная строка не ждёт её завершения и вывод смешивается с приглашением.
+Запускайте команды так, чтобы она ждала:
+
+```bat
+start /wait likes-sync.exe server password
+```
+
+```powershell
+likes-sync.exe server password | Out-Host
+```
+
+Журнал сервера в Windows пишется в `%LOCALAPPDATA%\likes-sync\logs`.
+
 ## systemd
 
 ```bash
 sudo useradd --system --home-dir /var/lib/likes-sync --shell /usr/sbin/nologin likes-sync
-sudo mkdir -p /opt/likes-sync-server /etc/likes-sync
-sudo tar -xzf LikesSync-Server-*-linux-x64.tar.gz -C /opt/likes-sync-server --strip-components=1
-sudo cp /opt/likes-sync-server/likes-server.service /etc/systemd/system/
-sudo cp /opt/likes-sync-server/server.env.example /etc/likes-sync/server.env
+sudo mkdir -p /opt/likes-sync /etc/likes-sync
+sudo tar -xzf LikesSync-*-linux-x64.tar.gz -C /opt/likes-sync --strip-components=1
+sudo cp /opt/likes-sync/server/likes-sync.service /etc/systemd/system/
+sudo cp /opt/likes-sync/server/server.env.example /etc/likes-sync/server.env
 sudoedit /etc/likes-sync/server.env              # LIKES_SYNC_PUBLIC_URL
 sudo systemctl daemon-reload
 
@@ -71,10 +91,10 @@ sudo systemctl daemon-reload
 sudo systemd-run --pty --uid=likes-sync -p StateDirectory=likes-sync \
   -E LIKES_SYNC_DATA_DIR=/var/lib/likes-sync/data \
   -E LIKES_SYNC_SECRET_KEY_FILE=/var/lib/likes-sync/secret.key \
-  /opt/likes-sync-server/likes-server password
+  /opt/likes-sync/likes-sync server password
 
-sudo systemctl enable --now likes-server
-journalctl -u likes-server -f
+sudo systemctl enable --now likes-sync
+journalctl -u likes-sync -f
 ```
 
 Все данные лежат в `/var/lib/likes-sync`: `config`, `data`, `pictures` и ключ.
@@ -96,11 +116,11 @@ docker compose -f packaging/server/docker-compose.yml up -d
 Программа в контейнере работает от пользователя с uid 10001. Если монтируете свою
 папку для картинок, дайте этому пользователю права на запись в неё.
 
-Токены в Docker: `docker compose … exec likes-sync likes-server token create cron`.
+Токены в Docker: `docker compose … exec likes-sync likes-sync server token create cron`.
 
 ## Прокси
 
-Примеры: `nginx.conf` и `Caddyfile` (в архиве сервера лежат рядом с программой,
+Примеры: `nginx.conf` и `Caddyfile` (в архиве лежат в папке `server`,
 в репозитории — в `packaging/server`). Прокси должен:
 
 - передавать имя сервера (`Host`);
@@ -143,3 +163,10 @@ curl -X PUT https://likes.example.com/api/v1/accounts/x/cookies \
   выполняет скрипты и проверку от ботов, а без браузера их не пройти. Откройте
   ссылку в своём браузере и передайте cookie, как описано выше.
 - **OAuth** на сервере не работает: для него нужен браузер на той же машине.
+
+## Программа на компьютере
+
+Веб-сервер есть и в обычном режиме: «Настройки» → «Веб-сервер». Там он выключен
+по умолчанию, слушает только этот компьютер, а с включённым «Доступ из домашней
+сети» — и другие устройства в сети. После входа по паролю доступно всё, как на
+сервере, но по HTTP без шифрования: включайте доступ из сети только дома.

@@ -120,19 +120,26 @@ pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: B
     Ok(name)
 }
 
-fn helper_exe() -> Result<std::path::PathBuf> {
+/// The sign-in window: `likes-sync --login` on Windows; on Linux the separate
+/// likes-login next to the program, which keeps WebKitGTK out of likes-sync.
+fn helper_command() -> Result<tokio::process::Command> {
     let exe = std::env::current_exe()?;
-    let p = exe.with_file_name(format!("likes-login{}", std::env::consts::EXE_SUFFIX));
+    if cfg!(windows) {
+        let mut cmd = tokio::process::Command::new(exe);
+        cmd.arg("--login");
+        return Ok(cmd);
+    }
+    let p = exe.with_file_name("likes-login");
     if !p.exists() {
         bail!("{} not found", p.display());
     }
-    Ok(p)
+    Ok(tokio::process::Command::new(p))
 }
 
 /// Runs the WebView2 login helper and reads the captured cookies from its stdout.
 /// Ok(None) = the user closed the window.
 async fn cookie_login(platform: Platform, link: Option<String>) -> Result<Option<Credential>> {
-    let mut cmd = tokio::process::Command::new(helper_exe()?);
+    let mut cmd = helper_command()?;
     cmd.arg(platform.as_str()).stdout(Stdio::piped()).kill_on_drop(true);
     // the link goes through stdin, not the command line, which other processes can read
     if link.is_some() {

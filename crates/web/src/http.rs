@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use likes_core::config::FolderNames;
 use likes_core::model::Platform;
 use likes_core::protocol::{Request, Response};
 use serde::Deserialize;
@@ -52,7 +51,6 @@ pub struct Info {
     pub mode: String,
     #[serde(default)]
     pub os: String,
-    pub folders: FolderNames,
 }
 
 #[derive(Deserialize)]

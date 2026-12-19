@@ -7,7 +7,7 @@
 #   -NoZip  only the folder, no archive
 #   -Out    where to put the result (default .\dist)
 #
-# The folder holds the three programs, the browser client, README.txt and the
+# The folder holds the program (likes-sync.exe), the browser client, README.txt and the
 # third-party licenses. Models and ONNX Runtime are not bundled: the program
 # downloads them on first start, as it does when built from source.
 
@@ -29,7 +29,7 @@ $version = $m.Groups[1].Value
 $name = "LikesSync-$version-win-x64"
 
 Write-Host "== building $name"
-& cargo build --release -p likes-ui -p likes-daemon -p likes-login
+& cargo build --release -p likes-ui
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 if (-not $NoWeb) {
@@ -42,7 +42,7 @@ $dir = Join-Path $Out $name
 if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
 New-Item -ItemType Directory -Force $dir | Out-Null
 
-foreach ($exe in "likes-sync.exe", "likes-syncd.exe", "likes-login.exe") {
+foreach ($exe in @("likes-sync.exe")) {
     $src = Join-Path $release $exe
     if (-not (Test-Path $src)) { throw "$exe not built" }
     Copy-Item $src $dir

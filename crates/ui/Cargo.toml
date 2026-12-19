@@ -3,6 +3,7 @@ name = "likes-ui"
 version.workspace = true
 edition.workspace = true
 
+# the one program: window, background service, server (see src/main.rs)
 [[bin]]
 name = "likes-sync"
 path = "src/main.rs"
@@ -11,11 +12,22 @@ path = "src/main.rs"
 likes-core.workspace = true
 likes-ipc.workspace = true
 likes-gui.workspace = true
+likes-daemon = { path = "../daemon" }
 anyhow.workspace = true
 chrono.workspace = true
 futures.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 gpui-kit = "1"
 open = "5"
+rpassword = "7"
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Console"] }
+likes-login = { path = "../login" }
+tao = "0.38"
+tray-icon = "0.28"
+
+# the tray over D-Bus, without GTK; async-io: zbus must not depend on which runtime runs it
+[target.'cfg(not(windows))'.dependencies]
+ksni = { version = "0.3", default-features = false, features = ["async-io"] }

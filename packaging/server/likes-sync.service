@@ -1,4 +1,4 @@
-# systemd unit for likes-server. Install: see docs/SERVER.md.
+# systemd unit for likes-sync in server mode. Install: see docs/SERVER.md.
 [Unit]
 Description=Likes Sync server (sync and web API)
 Wants=network-online.target
@@ -8,7 +8,7 @@ After=network-online.target
 Type=simple
 User=likes-sync
 Group=likes-sync
-ExecStart=/opt/likes-sync-server/likes-server serve
+ExecStart=/opt/likes-sync/likes-sync server serve
 Restart=on-failure
 RestartSec=10
 

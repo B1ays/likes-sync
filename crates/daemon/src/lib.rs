@@ -1,5 +1,6 @@
 //! The engine of Likes Sync: sync, sorting, storage, the IPC handler and the web
-//! API. Shared by likes-syncd (desktop, tray icon) and likes-server (no screen).
+//! API. likes-sync runs it in the background with a tray icon (`--background`) or
+//! as a server without a screen (`server`).
 
 pub mod accounts;
 pub mod app;
@@ -79,10 +80,20 @@ pub async fn scheduler(app: Arc<App>) {
     }
 }
 
-/// Starts this program again with `--after <pid>`; the new copy waits until this one has exited.
-pub fn respawn() -> std::io::Result<()> {
-    let exe = std::env::current_exe()?;
-    std::process::Command::new(exe).arg("--after").arg(std::process::id().to_string()).spawn().map(|_| ())
+/// Starts this program again in the same mode (`args`) with `--after <pid>`; the new
+/// copy waits until this one has exited.
+pub fn respawn(args: &[&str]) -> std::io::Result<()> {
+    std::process::Command::new(self_exe()?).args(args).arg("--after").arg(std::process::id().to_string()).spawn().map(|_| ())
+}
+
+/// The program to start again: the AppImage itself when running from one (its
+/// mount goes away with this process), else this executable.
+pub fn self_exe() -> std::io::Result<std::path::PathBuf> {
+    #[cfg(unix)]
+    if let Some(image) = std::env::var_os("APPIMAGE") {
+        return Ok(image.into());
+    }
+    std::env::current_exe()
 }
 
 /// `--after <pid>` on the command line: wait until that process has exited.

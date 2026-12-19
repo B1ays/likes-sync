@@ -186,7 +186,8 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
     let ps = s.settings.platform(pl).clone();
     let login = move |cx: &mut Context<Shell>| Shell::on(cx, move |s, _, cx| s.send(Request::StartLogin { platform: pl, link: None }, cx));
     // a server has no screen for the sign-in window: cookies are pasted below
-    let window_login = !s.caps.server;
+    // the sign-in window opens on the computer that runs the program: only from its own window
+    let window_login = s.caps.local;
 
     let actions: Vec<AnyElement> = match conn {
         Conn::Disconnected if !window_login => vec![],
@@ -256,10 +257,11 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
                 ],
             )),
         )
-        .child(div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(if s.caps.server {
-            match ps.mode {
-                AuthMode::Cookie => "На сервере нет окна для входа: вставьте cookie из браузера, в котором вы вошли в аккаунт.",
-                AuthMode::OAuth => "На сервере вход через официальный API недоступен: войти можно только в программе на компьютере. Выберите вход через сайт и вставьте cookie.",
+        .child(div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(if !window_login {
+            match (ps.mode, s.caps.server) {
+                (AuthMode::Cookie, _) => "Отсюда окно для входа не открыть: вставьте cookie из браузера, в котором вы вошли в аккаунт.",
+                (AuthMode::OAuth, true) => "На сервере вход через официальный API недоступен: войти можно только в программе на компьютере. Выберите вход через сайт и вставьте cookie.",
+                (AuthMode::OAuth, false) => "Вход через официальный API открывается только в окне программы на компьютере. Здесь выберите вход через сайт и вставьте cookie.",
             }
         } else {
             mode_note(pl, ps.mode)
@@ -418,7 +420,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
 /// Sign-in with cookies copied from a browser: the only way on a server, a
 /// fallback behind a link in the window.
 fn cookie_form(s: &Shell, pl: Platform, p: &Palette, cx: &mut Context<Shell>) -> Div {
-    let open = s.caps.server || s.service_inputs.cookies_open;
+    let open = !s.caps.local || s.service_inputs.cookies_open;
     let result = s.service_inputs.cookie_result.as_ref().filter(|r| r.0 == pl).map(|r| r.1.clone());
     let block = ui::row_divider(p).pt(px(12.)).flex().flex_col().gap(px(8.));
     if !open {

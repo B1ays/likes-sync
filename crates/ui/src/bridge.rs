@@ -23,23 +23,13 @@ fn daemon_running() -> bool {
     Client::connect_timeout(&likes_core::paths::ipc_endpoint(), Duration::from_millis(200)).is_ok()
 }
 
-/// Starts the daemon from the UI's folder, detached so it outlives the UI.
+/// Starts the background service (this program with --background), detached so it
+/// outlives the window. From an AppImage it gets its own copy of the image, which
+/// unmounts when the window exits.
 fn start_daemon() -> Result<()> {
-    // An AppImage unmounts when the UI exits: the daemon gets its own copy of the image
-    #[cfg(unix)]
-    if let Some(image) = std::env::var_os("APPIMAGE") {
-        let mut cmd = Command::new(image);
-        cmd.arg("--daemon");
-        return spawn_detached(cmd);
-    }
-    let exe = std::env::current_exe()?.with_file_name(format!("likes-syncd{}", std::env::consts::EXE_SUFFIX));
-    if !exe.exists() {
-        bail!("{} not found", exe.display());
-    }
-    #[cfg(unix)]
-    return spawn_detached(Command::new(exe));
-    #[cfg(windows)]
-    spawn_detached(&exe)
+    let mut cmd = Command::new(likes_daemon::self_exe()?);
+    cmd.arg("--background");
+    spawn_detached(cmd)
 }
 
 #[cfg(unix)]
@@ -55,19 +45,13 @@ fn spawn_detached(mut cmd: Command) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn spawn_detached(exe: &std::path::Path) -> Result<()> {
+fn spawn_detached(mut cmd: Command) -> Result<()> {
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-    let spawn = |flags: u32| {
-        Command::new(exe)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(flags)
-            .spawn()
-    };
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut spawn = |flags: u32| cmd.creation_flags(flags).spawn();
     // Leave the UI's job object if there is one, so closing the UI keeps the daemon alive;
     // a job that forbids breakaway makes that call fail, then start it normally.
     spawn(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB)

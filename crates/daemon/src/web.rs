@@ -1,9 +1,9 @@
-//! The web API and the library in a browser.
+//! The web server: the API and the whole program in a browser.
 //!
-//! * Desktop (likes-syncd): experimental, off by default; listens on 127.0.0.1,
-//!   or on every interface when the home network option is on.
-//! * Server (likes-server): always on, at LIKES_SYNC_LISTEN, meant to sit behind
-//!   a reverse proxy (nginx, Caddy) that adds HTTPS.
+//! * Desktop (`likes-sync --background`): off by default; listens on 127.0.0.1,
+//!   or on every interface when the home network option is on (plain HTTP there).
+//! * Server (`likes-sync server`): always on, at LIKES_SYNC_LISTEN, meant to sit
+//!   behind a reverse proxy (nginx, Caddy) that adds HTTPS.
 //!
 //! Everything but the sign-in page and /healthz needs a session (password, then
 //! an HttpOnly cookie) or an API token (`Authorization: Bearer lsk_…`). The API
@@ -627,27 +627,8 @@ fn access_of(ctx: &Ctx, headers: &HeaderMap) -> Option<Access> {
     session_valid(&ctx.app, &id).then_some(Access::Session(id))
 }
 
-/// What other devices on the home network may use on a desktop: the library, as
-/// before the full API. The rest stays on this computer (or behind a server's proxy).
-fn library_only(method: &Method, path: &str) -> bool {
-    let read = matches!(*method, Method::GET | Method::HEAD);
-    let Some(api) = path.strip_prefix("/api/v1/") else {
-        // the browser client's files
-        return read && !path.starts_with("/api/");
-    };
-    match api {
-        "auth/logout" => *method == Method::POST,
-        "search" => *method == Method::POST,
-        "auth/session" | "info" | "tags" => read,
-        _ => read && api.strip_prefix("media/").is_some_and(|m| m.ends_with("/file") || m.contains("/preview/")),
-    }
-}
-
-async fn require_auth(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut req: Request, next: Next) -> Response {
+async fn require_auth(State(ctx): State<Ctx>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
-    if !ctx.app.is_server() && !peer.ip().to_canonical().is_loopback() && !library_only(req.method(), &path) {
-        return error(StatusCode::FORBIDDEN, "С других устройств доступна только библиотека");
-    }
     let Some(access) = access_of(&ctx, req.headers()) else {
         return if path.starts_with("/api/") {
             error(StatusCode::UNAUTHORIZED, "Нужен вход: пароль или токен")
@@ -1148,24 +1129,6 @@ mod tests {
         let c = parse_cookie_header("Cookie: auth_token=abc; ct0=def ; empty=");
         assert_eq!(c.get("auth_token").map(String::as_str), Some("abc"));
         assert_eq!(c.get("ct0").map(String::as_str), Some("def"));
-    }
-
-    #[test]
-    fn library_from_other_devices() {
-        let (get, post) = (Method::GET, Method::POST);
-        assert!(library_only(&get, "/"));
-        assert!(library_only(&get, "/pkg/likes_web_bg.wasm"));
-        assert!(library_only(&post, "/api/v1/search"));
-        assert!(library_only(&get, "/api/v1/tags"));
-        assert!(library_only(&get, "/api/v1/media/42/preview/card"));
-        assert!(library_only(&get, "/api/v1/media/42/file"));
-        assert!(library_only(&post, "/api/v1/auth/logout"));
-        assert!(!library_only(&get, "/api/v1/settings"));
-        assert!(!library_only(&get, "/api/v1/stats"));
-        assert!(!library_only(&get, "/api/v1/media/42"));
-        assert!(!library_only(&post, "/api/v1/tokens"));
-        assert!(!library_only(&post, "/api/v1/sync"));
-        assert!(!library_only(&post, "/"));
     }
 
     #[test]

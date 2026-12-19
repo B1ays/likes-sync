@@ -153,7 +153,7 @@ async fn api_flow() {
     let (s, _, _) = c.send("POST", "/api/v1/auth/login", &[("x-forwarded-for", "198.51.100.2")], Some(json!({ "password": "another password" }))).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
 
-    // a desktop: other devices on the home network get the library, not the controls
+    // a desktop: other devices on the home network get everything, after the password
     let desktop: Arc<App> = App::new(Mode::Desktop, Box::new(|| {}), Box::new(|| {})).unwrap();
     let router = web::router(&desktop, dir.join("web"));
     let phone = Client { router: router.clone(), host: "127.0.0.1:8790", peer: ([192, 168, 1, 5], 40000).into() };
@@ -163,9 +163,10 @@ async fn api_flow() {
     let me = [("cookie", session.as_str())];
     assert_eq!(phone.send("POST", "/api/v1/search", &me, Some(json!({ "tags": [], "limit": 5 }))).await.0, StatusCode::OK);
     assert_eq!(phone.send("GET", "/api/v1/tags", &me, None).await.0, StatusCode::OK);
-    assert_eq!(phone.send("GET", "/api/v1/settings", &me, None).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(phone.send("POST", "/api/v1/tokens", &me, Some(json!({ "name": "x" }))).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(phone.send("POST", "/api/v1/sync", &me, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(phone.send("GET", "/api/v1/settings", &me, None).await.0, StatusCode::OK);
+    assert_eq!(phone.send("GET", "/api/v1/stats", &me, None).await.0, StatusCode::OK);
+    assert_eq!(phone.send("POST", "/api/v1/tokens", &me, Some(json!({ "name": "x" }))).await.0, StatusCode::CREATED);
+    assert_eq!(phone.send("GET", "/api/v1/settings", &[], None).await.0, StatusCode::UNAUTHORIZED);
     let here = Client { router, host: "127.0.0.1:8790", peer: ([127, 0, 0, 1], 40001).into() };
     assert_eq!(here.send("GET", "/api/v1/settings", &me, None).await.0, StatusCode::OK);
 

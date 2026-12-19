@@ -7,16 +7,6 @@ edition.workspace = true
 name = "likes_daemon"
 path = "src/lib.rs"
 
-# the desktop daemon with a tray icon; likes-server (crates/server) is the one without
-[[bin]]
-name = "likes-syncd"
-path = "src/main.rs"
-required-features = ["tray"]
-
-[features]
-default = ["tray"]
-tray = ["dep:tao", "dep:tray-icon"]
-
 [dependencies]
 likes-core.workspace = true
 likes-ipc.workspace = true
@@ -33,8 +23,6 @@ async-trait.workspace = true
 futures.workspace = true
 reqwest.workspace = true
 blake3.workspace = true
-tao = { version = "0.38", optional = true }
-tray-icon = { version = "0.28", optional = true }
 open = "5"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 tower-http = { version = "0.7", features = ["fs", "compression-gzip"] }

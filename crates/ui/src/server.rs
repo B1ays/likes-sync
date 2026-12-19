@@ -1,6 +1,6 @@
-//! likes-server: Likes Sync for a server without a screen. Syncs on schedule and
-//! serves the web API and the library in a browser; meant to sit behind a
-//! reverse proxy that adds HTTPS. See docs/SERVER.md.
+//! `likes-sync server`: Likes Sync on a server without a screen. Syncs on schedule
+//! and serves the web API and the web interface; meant to sit behind a reverse proxy
+//! that adds HTTPS. See docs/SERVER.md.
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::sync::Arc;
@@ -11,18 +11,18 @@ use likes_daemon::web::{self, ServerConfig};
 use likes_daemon::{App, Mode};
 
 const USAGE: &str = "\
-likes-server — Likes Sync без экрана
+likes-sync server — Likes Sync на сервере, без экрана
 
 Команды:
-  likes-server [serve]                   запустить (синхронизация и веб-API)
-  likes-server password                  задать пароль для входа в браузере
+  likes-sync server [serve]              запустить (синхронизация и веб-API)
+  likes-sync server password             задать пароль для входа в браузере
                                          (спросит в терминале или прочитает строку из stdin)
-  likes-server token create <название> [--read-only]
+  likes-sync server token create <название> [--read-only]
                                          создать токен для скриптов; он показывается один раз
-  likes-server token list                список токенов
-  likes-server token revoke <id>         отозвать токен
-  likes-server check                     проверить настройки и выйти
-  likes-server health                    проверить, что запущенный сервер отвечает (для Docker)
+  likes-sync server token list           список токенов
+  likes-sync server token revoke <id>    отозвать токен
+  likes-sync server check                проверить настройки и выйти
+  likes-sync server health               проверить, что запущенный сервер отвечает (для Docker)
 
 Переменные окружения:
   LIKES_SYNC_LISTEN            адрес и порт, по умолчанию 127.0.0.1:8790
@@ -35,15 +35,18 @@ likes-server — Likes Sync без экрана
   RUST_LOG                     подробность журнала, например info или debug
 ";
 
-fn main() {
-    if let Err(e) = run() {
-        eprintln!("Ошибка: {e:#}");
-        std::process::exit(1);
+/// `args`: what follows `server` on the command line. Returns the exit code.
+pub fn main(args: &[String]) -> i32 {
+    match run(args) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("Ошибка: {e:#}");
+            1
+        }
     }
 }
 
-fn run() -> Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--after").collect();
+fn run(args: &[String]) -> Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
         [] | ["serve"] => serve(),
@@ -65,10 +68,10 @@ fn run() -> Result<()> {
             Ok(())
         }
         ["-V" | "--version"] => {
-            println!("likes-server {}", env!("CARGO_PKG_VERSION"));
+            println!("likes-sync {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        _ => bail!("неизвестная команда: {}\n\n{USAGE}", args.join(" ")),
+        _ => bail!("неизвестная команда: server {}\n\n{USAGE}", args.join(" ")),
     }
 }
 
@@ -87,7 +90,7 @@ fn check() -> Result<()> {
     println!("Данные:       {}", likes_core::paths::data_dir()?.display());
     println!("Картинки:     {}", settings.storage_root.display());
     let auth = secrets()?.web_auth()?;
-    println!("Пароль:       {}", if auth.password_hash.is_some() { "задан" } else { "не задан (likes-server password)" });
+    println!("Пароль:       {}", if auth.password_hash.is_some() { "задан" } else { "не задан (likes-sync server password)" });
     println!("Токены:       {}", auth.tokens.len());
     Ok(())
 }
@@ -114,7 +117,8 @@ fn health() -> Result<()> {
 }
 
 fn serve() -> Result<()> {
-    let _log = likes_daemon::init_logging(None)?;
+    // a service manager (systemd, Docker) keeps stderr; Windows has no such place
+    let _log = likes_daemon::init_logging(cfg!(windows).then_some("likes-sync-server.log"))?;
     likes_daemon::wait_for_previous();
     let cfg = ServerConfig::from_env()?;
     if cfg.public_url.is_none() && !cfg.listen.ip().is_loopback() {
@@ -124,7 +128,7 @@ fn serve() -> Result<()> {
         bail!("с этой папкой данных ({}) уже работает другая копия", likes_core::paths::data_dir()?.display());
     };
     if secrets()?.web_password_hash()?.is_none() {
-        bail!("пароль не задан. Задайте его командой: likes-server password");
+        bail!("пароль не задан. Задайте его командой: likes-sync server password");
     }
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let code = rt.block_on(async move {
@@ -144,7 +148,7 @@ fn serve() -> Result<()> {
         if !app.status().web.running {
             bail!("веб-сервер не запустился: {}", app.status().web.error.unwrap_or_default());
         }
-        tracing::info!("likes-server {} started", env!("CARGO_PKG_VERSION"));
+        tracing::info!("likes-sync {} started in server mode", env!("CARGO_PKG_VERSION"));
         tokio::select! {
             _ = stop.notified() => {}
             _ = shutdown_signal() => tracing::info!("stopping"),

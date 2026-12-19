@@ -602,7 +602,7 @@ impl SettingsPage {
             Some(Err(e)) => (e.clone(), p.danger),
             Some(Ok(())) => ("Пароль задан. Все входы в браузере сброшены".to_string(), p.ok),
             None if st.password_set => ("Пароль задан. Если поменять его, все входы сбросятся".to_string(), p.ok),
-            None => ("Пароль не задан. Без него библиотека в браузере не откроется".to_string(), p.muted),
+            None => ("Пароль не задан. Без него веб-сервер не откроется".to_string(), p.muted),
         };
         let address: AnyElement = if st.running {
             let first = st.urls.first().cloned().unwrap_or_default();
@@ -649,13 +649,13 @@ impl SettingsPage {
                     .items_center()
                     .justify_between()
                     .gap(px(12.))
-                    .child(div().flex().items_center().gap(px(8.)).child(ui::h2("Библиотека в браузере")).child(ui::tag("эксперимент", p.accent_text, p.accent_soft)))
+                    .child(ui::h2("Веб-сервер"))
                     .child(Switch::new("web-enabled").checked(d.web.enabled).on_click(cx.listener(|this, v: &bool, _, cx| {
                         this.draft.web.enabled = *v;
                         cx.notify();
                     }))),
             )
-            .child(div().text_size(px(12.)).text_color(p.muted).child("Программа в браузере, по паролю. С других устройств в сети открывается только библиотека. Работает, пока запущена программа"))
+            .child(div().text_size(px(12.)).text_color(p.muted).child("Вся программа в браузере по паролю: библиотека, аккаунты, настройки. Работает, пока запущена программа"))
             .child(
                 div()
                     .flex()
@@ -688,14 +688,58 @@ impl SettingsPage {
                             .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("Доступ из домашней сети"))
                             .child(div().text_size(px(12.)).text_color(p.muted).child(
                                 if self.caps.windows {
-                                    "Можно открыть с телефона. Соединение не шифруется, включайте только в своей сети. Windows спросит разрешение для брандмауэра"
+                                    "Можно открыть с телефона или другого компьютера. Windows спросит разрешение для брандмауэра"
                                 } else {
-                                    "Можно открыть с телефона. Соединение не шифруется, включайте только в своей сети. Если включён брандмауэр, откройте в нём порт 8790"
+                                    "Можно открыть с телефона или другого компьютера. Если включён брандмауэр, откройте в нём порт 8790"
                                 },
                             )),
                     ),
             )
+            .when(d.web.lan, |c| {
+                c.child(
+                    div()
+                        .px(px(12.))
+                        .py(px(10.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(p.warn_border)
+                        .bg(p.warn_bg)
+                        .flex()
+                        .items_start()
+                        .gap(px(10.))
+                        .child(div().pt(px(1.)).child(ui::icon(IconName::TriangleAlert, 15., p.warn)))
+                        .child(div().flex_1().min_w_0().text_size(px(12.)).line_height(relative(1.5)).text_color(p.warn).child(
+                            "Соединение не шифруется: пароль, cookie аккаунтов и настройки идут по сети открытым текстом. Включайте только дома, не в общественной Wi-Fi",
+                        )),
+                )
+            })
             .child(ui::row_divider(p).pt(px(12.)).child(address))
+    }
+
+    /// The server's web server: always on, its address set when it was started.
+    fn server_web_section(&self, p: &Palette, st: &WebStatus) -> Div {
+        let url = st.urls.first().cloned();
+        ui::card(p)
+            .px(px(18.))
+            .py(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(div().flex().items_center().gap(px(8.)).child(ui::h2("Веб-сервер")).child(ui::tag("режим сервера", p.accent_text, p.accent_soft)))
+            .child(div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(
+                "Работает всегда: в режиме сервера через него управляется программа. Адрес и порт задаются при запуске, см. docs/SERVER.md",
+            ))
+            .when_some(url, |c, u| {
+                c.child(
+                    ui::row_divider(p)
+                        .pt(px(12.))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(div().flex_none().child(ui::lbl(p, "Адрес")))
+                        .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(p.accent_text).child(u)),
+                )
+            })
     }
 }
 
@@ -935,10 +979,13 @@ impl Render for SettingsPage {
                 "Персонажей, которых программа уже знает (около 2 750), можно не добавлять: их имена тоже ищутся в тексте поста",
             ));
 
+        let web_status = self.shell.upgrade().and_then(|s| s.read(cx).status.as_ref().map(|st| st.web.clone())).unwrap_or_default();
         let web = if self.caps.local {
-            let web_status = self.shell.upgrade().and_then(|s| s.read(cx).status.as_ref().map(|st| st.web.clone())).unwrap_or_default();
             self.web_section(&p, &d, &web_status, cx)
+        } else if self.caps.server {
+            div().flex().flex_col().gap(px(16.)).child(self.server_web_section(&p, &web_status)).child(self.password_section(&p, cx))
         } else {
+            // a desktop's web server opened in a browser: it is not switched off from there
             self.password_section(&p, cx)
         };
         let tokens = self.tokens_section(&p, cx);

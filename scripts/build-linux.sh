@@ -40,18 +40,23 @@ if [ "$WEB" = 1 ] && [ ! -f "$WEB_DIR/pkg/likes_web_bg.wasm" ]; then
 fi
 
 echo "== building Likes Sync $VERSION for Linux"
-cargo build --release -p likes-ui -p likes-daemon -p likes-login
+# likes-sync: every mode; likes-login: the sign-in window, kept apart so the
+# program itself needs no GTK or WebKit and also runs on servers
+cargo build --release -p likes-ui -p likes-login
 BIN="$CARGO_TARGET_DIR/release"
 
 NAME="LikesSync-$VERSION-linux-x64"
 STAGE="$OUT/$NAME"
 rm -rf "$STAGE"; mkdir -p "$STAGE/licenses"
-for b in likes-sync likes-syncd likes-login; do
+for b in likes-sync likes-login; do
     install -m 755 "$BIN/$b" "$STAGE/$b"
     strip "$STAGE/$b" 2>/dev/null || true
 done
 [ "$WEB" = 1 ] && cp -r "$WEB_DIR" "$STAGE/web"
 install -m 644 packaging/linux/likes-sync.png packaging/linux/likes-sync.desktop "$STAGE/"
+# server mode: systemd unit, proxy examples, docs
+mkdir -p "$STAGE/server"
+cp packaging/server/likes-sync.service packaging/server/server.env.example packaging/server/nginx.conf packaging/server/Caddyfile docs/SERVER.md docs/API.md "$STAGE/server/"
 cp crates/web/fonts/Inter-LICENSE.txt "$STAGE/licenses/Inter-OFL.txt"
 cp crates/web/fonts/DejaVu-LICENSE.txt "$STAGE/licenses/DejaVu.txt"
 LUCIDE="$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -path '*gpui-kit-assets-*/LICENSE-LUCIDE' 2>/dev/null | head -n1)"
@@ -69,7 +74,7 @@ echo "tar.gz:   $OUT/$NAME.tar.gz"
 install_tree() {
     local lib="$1/$2"
     mkdir -p "$lib"
-    cp -r "$STAGE/likes-sync" "$STAGE/likes-syncd" "$STAGE/likes-login" "$STAGE/licenses" "$lib/"
+    cp -r "$STAGE/likes-sync" "$STAGE/likes-login" "$STAGE/licenses" "$STAGE/server" "$lib/"
     [ "$WEB" = 1 ] && cp -r "$STAGE/web" "$lib/"
     return 0
 }
@@ -89,14 +94,15 @@ Version: $VERSION
 Architecture: amd64
 Maintainer: Likes Sync <likes-sync@localhost>
 Installed-Size: $SIZE
-Depends: libc6 (>= 2.39), libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0, libayatana-appindicator3-1, libdbus-1-3, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1, libvulkan1
-Recommends: gnome-keyring | kwalletmanager
+Depends: libc6 (>= 2.39), libdbus-1-3, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1, libvulkan1
+Recommends: libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, gnome-keyring | kwalletmanager
 Section: graphics
 Priority: optional
 Description: Downloads pictures from liked Reddit and X posts
- Background service with a tray icon and a window: syncs liked and saved
- posts, downloads their pictures and sorts them by characters, fandoms and
- tags recognised by local models.
+ A window, a background service with a tray icon, or a server without a
+ screen (likes-sync server): syncs liked and saved posts, downloads their
+ pictures and sorts them by characters, fandoms and tags recognised by local
+ models. The sign-in window needs WebKitGTK; servers sign in with cookies.
 EOF
     dpkg-deb --root-owner-group --build "$PKG" "$OUT/likes-sync_${VERSION}_amd64.deb" >/dev/null
     rm -rf "$PKG"
