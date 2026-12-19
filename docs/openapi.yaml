@@ -1,0 +1,931 @@
+openapi: 3.1.0
+info:
+  title: Likes Sync API
+  version: 0.1.0
+  summary: Web API of Likes Sync — sync, library, accounts, settings, tokens and events.
+  description: |
+    The same handler serves the program's window and this API, so everything the
+    window can do is available here. The API runs:
+
+    - in server mode (`likes-sync server`) — always on;
+    - on a desktop — when "Веб-сервер" is turned on in the settings.
+
+    All paths except `/healthz` and `/api/v1/auth/login` need a session cookie or a
+    bearer token. Times are UTC, RFC 3339. Error texts are in Russian and meant to
+    be shown to people.
+
+    **CSRF.** A changing request that carries the session cookie and an `Origin`
+    header must come from the program's own address, otherwise 403. Requests with
+    a token are not checked.
+
+    **Host names.** Only `127.0.0.1`/`localhost`, IP addresses (when listening on the
+    network) and the host of `LIKES_SYNC_PUBLIC_URL` are accepted; other names get 421
+    (DNS rebinding protection).
+
+    See docs/API.md for the narrative description.
+  license:
+    name: See the project repository
+servers:
+  - url: http://127.0.0.1:8790
+    description: Default local address
+  - url: https://likes.example.com
+    description: Behind a reverse proxy (LIKES_SYNC_PUBLIC_URL)
+security:
+  - session: []
+  - bearer: []
+tags:
+  - name: auth
+    description: Sign-in, sessions, password and API tokens
+  - name: state
+    description: Health, status, statistics and the event stream
+  - name: sync
+    description: Synchronisation and the library
+  - name: media
+    description: Stored files and previews
+  - name: accounts
+    description: Reddit and X accounts
+  - name: settings
+    description: Program settings
+
+paths:
+  /healthz:
+    get:
+      tags: [state]
+      summary: Liveness check
+      security: []
+      responses:
+        "200":
+          description: The program is up
+          content:
+            text/plain:
+              schema: { type: string, const: ok }
+
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Sign in with the password
+      description: |
+        Sets the `ls_session` cookie (HttpOnly, SameSite=Strict, Secure over HTTPS) for
+        30 days. After 5 wrong passwords from one address, sign-in for it is closed
+        for a minute (429). Behind a proxy the address comes from X-Forwarded-For,
+        only from trusted proxies.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, format: password }
+      responses:
+        "204":
+          description: Signed in
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+              description: ls_session=…; HttpOnly; SameSite=Strict; Path=/
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyAttempts" }
+
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: End the current session
+      responses:
+        "204": { description: Signed out }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/auth/session:
+    get:
+      tags: [auth]
+      summary: How this request is signed in
+      responses:
+        "200":
+          description: Session or token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionInfo" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/auth/password:
+    post:
+      tags: [auth]
+      summary: Change the password (session only)
+      description: Ends every session, this one included. Tokens keep working.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current, new]
+              properties:
+                current: { type: string, format: password }
+                new: { type: string, format: password, minLength: 8 }
+      responses:
+        "204": { description: Changed; sign in again }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyAttempts" }
+
+  /api/v1/tokens:
+    get:
+      tags: [auth]
+      summary: List API tokens (session only)
+      responses:
+        "200":
+          description: Tokens, without their secret part
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ApiTokenInfo" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [auth]
+      summary: Create an API token (session only)
+      description: The token is returned once; the program keeps only its hash.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, examples: [backup] }
+                read_only: { type: boolean, default: false }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, info]
+                properties:
+                  token: { type: string, examples: ["lsk_…"] }
+                  info: { $ref: "#/components/schemas/ApiTokenInfo" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/tokens/{id}:
+    delete:
+      tags: [auth]
+      summary: Revoke an API token (session only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Revoked; its event streams close }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/info:
+    get:
+      tags: [state]
+      summary: Program version, mode and folder names
+      responses:
+        "200":
+          description: Info
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Info" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/status:
+    get:
+      tags: [state]
+      summary: Sync phase, progress, schedule, classifier and web server
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DaemonStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/events:
+    get:
+      tags: [state]
+      summary: Server-Sent Events stream
+      description: |
+        The first event is the current `status`; then events arrive as they happen.
+        Each event's `data` is JSON:
+
+        | event | data |
+        |---|---|
+        | status | DaemonStatus |
+        | media_saved | MediaRecord |
+        | sync_finished | SyncRun |
+        | accounts_changed | null |
+        | settings_changed | null |
+        | log | LogEvent |
+
+        A keep-alive comment comes every 15 seconds. The stream closes on sign-out,
+        password change or token revocation. The response carries
+        `X-Accel-Buffering: no` so nginx does not buffer it.
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+              example: |
+                event: status
+                data: {"version":"0.1.0","phase":"idle",…}
+
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/stats:
+    get:
+      tags: [state]
+      summary: Storage statistics
+      responses:
+        "200":
+          description: Statistics
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StorageStats" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/runs:
+    get:
+      tags: [state]
+      summary: Recent syncs
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 0, maximum: 200, default: 20 }
+      responses:
+        "200":
+          description: Newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SyncRun" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/sync:
+    post:
+      tags: [sync]
+      summary: Start a sync now
+      description: Without a body every enabled source is synced.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                platform: { $ref: "#/components/schemas/Platform" }
+      responses:
+        "204": { description: Started }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/media/retry-failed:
+    post:
+      tags: [sync]
+      summary: Retry failed downloads
+      responses:
+        "204": { description: Queued }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/library/reclassify:
+    post:
+      tags: [sync]
+      summary: Analyse and sort every stored file again
+      description: Progress is reported in DaemonStatus.sorting_done / sorting_total.
+      responses:
+        "204": { description: Started }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/search:
+    post:
+      tags: [sync]
+      summary: Search the library
+      description: Every tag must match. Allowed for read-only tokens.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MediaQuery" }
+      responses:
+        "200":
+          description: One page of results
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/tags:
+    get:
+      tags: [sync]
+      summary: Most used characters, fandoms or content tags
+      parameters:
+        - name: kind
+          in: query
+          description: Omit for every kind
+          schema: { $ref: "#/components/schemas/TagKind" }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 0, maximum: 20000, default: 100 }
+      responses:
+        "200":
+          description: Tags with file counts, most used first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/TagCount" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/media/recent:
+    get:
+      tags: [media]
+      summary: Recently downloaded files
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 0, maximum: 500, default: 50 }
+      responses:
+        "200":
+          description: Newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/MediaRecord" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/media/{id}:
+    get:
+      tags: [media]
+      summary: One file's record
+      parameters:
+        - $ref: "#/components/parameters/MediaId"
+      responses:
+        "200":
+          description: Record
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaRecord" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/media/{id}/preview/{size}:
+    get:
+      tags: [media]
+      summary: A preview image
+      description: |
+        `small` — at least 96 px on the short side; `grid` — at least 360 px, for
+        cropped grid cells; `detail` — the whole picture, up to 760 px on the long side.
+        Previews are cached; if one cannot be made, the original is sent.
+      parameters:
+        - $ref: "#/components/parameters/MediaId"
+        - name: size
+          in: path
+          required: true
+          schema: { type: string, enum: [small, grid, detail] }
+      responses:
+        "200":
+          description: Image
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/media/{id}/file:
+    get:
+      tags: [media]
+      summary: The original file
+      parameters:
+        - $ref: "#/components/parameters/MediaId"
+      responses:
+        "200":
+          description: File
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+            video/*:
+              schema: { type: string, format: binary }
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/accounts:
+    get:
+      tags: [accounts]
+      summary: Account states
+      responses:
+        "200":
+          description: One entry per platform
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AccountStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/accounts/{platform}:
+    delete:
+      tags: [accounts]
+      summary: Sign out of the service
+      parameters:
+        - $ref: "#/components/parameters/PlatformPath"
+      responses:
+        "204": { description: Signed out; the stored cookies or tokens are removed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/accounts/{platform}/login:
+    post:
+      tags: [accounts]
+      summary: Open the sign-in window on the program's computer
+      description: |
+        Desktop only: opens a browser window (site sign-in) or the system browser
+        (OAuth) where the program runs. `link` is a Reddit one-time sign-in link to
+        open instead of the sign-in page (site sign-in mode only).
+      parameters:
+        - $ref: "#/components/parameters/PlatformPath"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                link: { type: string, format: uri }
+      responses:
+        "204": { description: The window is open; the result arrives as accounts_changed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/accounts/{platform}/cookies:
+    put:
+      tags: [accounts]
+      summary: Sign in with cookies copied from a browser
+      description: |
+        Works in site sign-in mode (`mode: cookie`). Needed cookies — Reddit:
+        `reddit_session`; X: `auth_token` and `ct0`. The program asks the service for the
+        user name first; if the service rejects the cookies, nothing is stored (400).
+        Cookie values never reach the log.
+      parameters:
+        - $ref: "#/components/parameters/PlatformPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Either `cookies` or `cookie_header`
+              properties:
+                cookies:
+                  type: object
+                  additionalProperties: { type: string }
+                  examples: [{ auth_token: "…", ct0: "…" }]
+                cookie_header:
+                  type: string
+                  description: A Cookie header as browser developer tools show it
+                  examples: ["auth_token=…; ct0=…"]
+      responses:
+        "204": { description: Signed in }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/settings:
+    get:
+      tags: [settings]
+      summary: Current settings
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [settings]
+      summary: Replace the settings
+      description: "`web` and `autostart` cannot be changed through the API and keep their values."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Settings" }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    patch:
+      tags: [settings]
+      summary: Change some settings (JSON Merge Patch, RFC 7396)
+      description: Objects merge, null removes (the default comes back), anything else replaces. `web` and `autostart` are kept.
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { type: object }
+            example: { sync_interval_minutes: 120, x: { download_nsfw: false } }
+          application/json:
+            schema: { type: object }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: ls_session
+      description: Set by POST /api/v1/auth/login
+    bearer:
+      type: http
+      scheme: bearer
+      description: |
+        An API token (`lsk_…`). Read-only tokens can read and search but change
+        nothing. Tokens cannot change the password or manage tokens.
+
+  parameters:
+    MediaId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    PlatformPath:
+      name: platform
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Platform" }
+
+  responses:
+    BadRequest:
+      description: Invalid request or the operation failed
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Sign-in needed (no session, wrong password or token)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Not allowed — read-only token, session required, foreign Origin, wrong current password
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: No such file
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooManyAttempts:
+      description: Too many wrong passwords from this address; try again in a minute
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, description: Message in Russian, fit to show to people }
+
+    Platform:
+      type: string
+      enum: [reddit, x]
+    Source:
+      type: string
+      enum: [reddit_upvoted, reddit_saved, x_likes, x_bookmarks]
+    AuthMode:
+      type: string
+      enum: [cookie, o_auth]
+      description: "cookie: site sign-in (session cookies); o_auth: the official API"
+    SyncPhase:
+      type: string
+      enum: [idle, fetching, downloading, classifying]
+    MediaStatus:
+      type: string
+      enum: [pending, done, duplicate, skipped, failed]
+    TagKind:
+      type: string
+      enum: [character, fandom, general]
+    FolderKind:
+      type: string
+      enum: [art, comics, memes, photos, screenshots, other]
+    DateTime:
+      type: string
+      format: date-time
+
+    SessionInfo:
+      type: object
+      required: [kind, read_only]
+      properties:
+        kind: { type: string, enum: [session, token] }
+        token_id: { type: string, description: Only for tokens }
+        read_only: { type: boolean }
+
+    ApiTokenInfo:
+      type: object
+      required: [id, name, read_only, created]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        read_only: { type: boolean }
+        created: { $ref: "#/components/schemas/DateTime" }
+        last_used:
+          description: Since the program started; not kept across restarts
+          oneOf: [{ $ref: "#/components/schemas/DateTime" }, { type: "null" }]
+
+    Info:
+      type: object
+      required: [version, mode, os, folders]
+      properties:
+        version: { type: string }
+        mode: { type: string, enum: [desktop, server] }
+        os: { type: string, examples: [windows, linux] }
+        folders: { $ref: "#/components/schemas/FolderNames" }
+
+    WebStatus:
+      type: object
+      properties:
+        running: { type: boolean }
+        urls:
+          type: array
+          items: { type: string }
+          description: Addresses to open, this computer's first
+        password_set: { type: boolean }
+        error: { type: [string, "null"] }
+
+    DaemonStatus:
+      type: object
+      required: [version, phase, progress_done, progress_total, classifier_ready]
+      properties:
+        version: { type: string }
+        phase: { $ref: "#/components/schemas/SyncPhase" }
+        current_source:
+          oneOf: [{ $ref: "#/components/schemas/Source" }, { type: "null" }]
+        progress_done: { type: integer }
+        progress_total: { type: integer }
+        last_sync:
+          oneOf: [{ $ref: "#/components/schemas/DateTime" }, { type: "null" }]
+        next_sync:
+          oneOf: [{ $ref: "#/components/schemas/DateTime" }, { type: "null" }]
+        classifier_ready: { type: boolean }
+        classifier_message: { type: [string, "null"] }
+        classifier_device:
+          type: [string, "null"]
+          description: What the models run on, e.g. a video card name or "Процессор"
+        sorting_done: { type: integer, description: Progress of a pass over stored files }
+        sorting_total: { type: integer }
+        web: { $ref: "#/components/schemas/WebStatus" }
+
+    AccountStatus:
+      type: object
+      required: [platform, mode, connected]
+      properties:
+        platform: { $ref: "#/components/schemas/Platform" }
+        mode: { $ref: "#/components/schemas/AuthMode" }
+        connected: { type: boolean }
+        username: { type: [string, "null"] }
+        last_error: { type: [string, "null"] }
+
+    MediaTag:
+      type: object
+      required: [kind, name, score]
+      properties:
+        kind: { $ref: "#/components/schemas/TagKind" }
+        name: { type: string, examples: [rain] }
+        score: { type: number, format: float }
+
+    MediaRecord:
+      type: object
+      required: [id, platform, source, post_id, author, title, url, status]
+      properties:
+        id: { type: integer, format: int64 }
+        platform: { $ref: "#/components/schemas/Platform" }
+        source: { $ref: "#/components/schemas/Source" }
+        post_id: { type: string }
+        author: { type: string }
+        title: { type: string }
+        url: { type: string, description: Where the file was downloaded from }
+        path:
+          type: [string, "null"]
+          description: File name only; the location on disk is not exposed
+        category:
+          type: [string, "null"]
+          description: Folder kind key (see FolderKind)
+        score: { type: [number, "null"] }
+        size: { type: [integer, "null"], description: Bytes }
+        status: { $ref: "#/components/schemas/MediaStatus" }
+        error: { type: [string, "null"] }
+        downloaded_at:
+          oneOf: [{ $ref: "#/components/schemas/DateTime" }, { type: "null" }]
+        tags:
+          type: array
+          items: { $ref: "#/components/schemas/MediaTag" }
+          description: Characters, fandoms and content tags, best first
+        community: { type: [string, "null"], description: Subreddit for Reddit posts }
+        permalink: { type: [string, "null"] }
+
+    TagRef:
+      type: object
+      required: [kind, name]
+      properties:
+        kind: { $ref: "#/components/schemas/TagKind" }
+        name: { type: string }
+
+    TagCount:
+      type: object
+      required: [kind, name, files]
+      properties:
+        kind: { $ref: "#/components/schemas/TagKind" }
+        name: { type: string }
+        files: { type: integer }
+
+    MediaQuery:
+      type: object
+      properties:
+        tags:
+          type: array
+          items: { $ref: "#/components/schemas/TagRef" }
+          default: []
+        folder:
+          oneOf: [{ $ref: "#/components/schemas/FolderKind" }, { type: "null" }]
+        platform:
+          oneOf: [{ $ref: "#/components/schemas/Platform" }, { type: "null" }]
+        oldest_first: { type: boolean, default: false }
+        limit: { type: integer, minimum: 1, maximum: 200, default: 60 }
+        offset: { type: integer, minimum: 0, default: 0 }
+      example:
+        tags: [{ kind: character, name: hatsune miku }]
+        folder: art
+        platform: reddit
+        limit: 60
+
+    SearchResult:
+      type: object
+      required: [total, items]
+      properties:
+        total: { type: integer }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MediaRecord" }
+
+    SyncRun:
+      type: object
+      required: [id, started_at, trigger, new_posts, new_files, errors]
+      properties:
+        id: { type: integer, format: int64 }
+        started_at: { $ref: "#/components/schemas/DateTime" }
+        finished_at:
+          oneOf: [{ $ref: "#/components/schemas/DateTime" }, { type: "null" }]
+        trigger: { type: string }
+        new_posts: { type: integer }
+        new_files: { type: integer }
+        errors: { type: integer }
+        message: { type: [string, "null"] }
+
+    CountBytes:
+      type: object
+      properties:
+        key: { type: string }
+        files: { type: integer }
+        bytes: { type: integer }
+
+    PlatformSummary:
+      type: object
+      properties:
+        platform: { $ref: "#/components/schemas/Platform" }
+        files: { type: integer }
+        bytes: { type: integer }
+        last_download:
+          oneOf: [{ $ref: "#/components/schemas/DateTime" }, { type: "null" }]
+
+    StorageStats:
+      type: object
+      properties:
+        total_files: { type: integer }
+        total_bytes: { type: integer }
+        duplicates: { type: integer }
+        failed: { type: integer }
+        pending: { type: integer }
+        by_category: { type: array, items: { $ref: "#/components/schemas/CountBytes" } }
+        by_source: { type: array, items: { $ref: "#/components/schemas/CountBytes" } }
+        by_day:
+          type: array
+          items: { $ref: "#/components/schemas/CountBytes" }
+          description: Files per day for the last 30 days, key = YYYY-MM-DD
+        storage_root: { type: string }
+        by_platform: { type: array, items: { $ref: "#/components/schemas/PlatformSummary" } }
+        characters: { type: integer, description: Distinct characters among stored files }
+        fandoms: { type: integer }
+
+    LogEvent:
+      type: object
+      required: [level, message]
+      properties:
+        level: { type: string, enum: [info, warn, error] }
+        message: { type: string }
+
+    SourceToggles:
+      type: object
+      properties:
+        reddit_upvoted: { type: boolean, default: true }
+        reddit_saved: { type: boolean, default: true }
+        x_likes: { type: boolean, default: true }
+        x_bookmarks: { type: boolean, default: true }
+
+    PlatformSettings:
+      type: object
+      properties:
+        mode: { $ref: "#/components/schemas/AuthMode" }
+        client_id: { type: string, description: OAuth client id of your own registered app (o_auth mode) }
+        download_nsfw: { type: boolean, default: false, description: Download posts marked 18+ }
+
+    FolderNames:
+      type: object
+      description: Folder names on disk per folder kind; empty restores the default
+      properties:
+        art: { type: string, default: Арт }
+        comics: { type: string, default: Комиксы }
+        memes: { type: string, default: Мемы }
+        photos: { type: string, default: Фото }
+        screenshots: { type: string, default: Скриншоты }
+        other: { type: string, default: Разное }
+
+    CustomCharacter:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        fandom: { type: string }
+        aliases:
+          type: array
+          items: { type: string }
+          description: Other spellings to look for in the post text
+
+    ClassifierSettings:
+      type: object
+      properties:
+        enabled: { type: boolean, default: true, description: Sort files into folders by type }
+        folders: { $ref: "#/components/schemas/FolderNames" }
+        tag_threshold: { type: number, minimum: 0.2, maximum: 0.95, default: 0.5 }
+        write_tags: { type: boolean, default: true, description: Write tags into files (XMP) }
+        nsfw_from_image: { type: boolean, default: false }
+        characters:
+          type: array
+          items: { $ref: "#/components/schemas/CustomCharacter" }
+        gpu: { type: boolean, default: false, description: Run the models on the video card (DirectML, Windows) }
+
+    WebSettings:
+      type: object
+      description: Read-only through the API
+      properties:
+        enabled: { type: boolean, default: false }
+        lan: { type: boolean, default: false }
+        port: { type: integer, minimum: 1024, maximum: 65535, default: 8790 }
+
+    Settings:
+      type: object
+      description: Missing fields take their defaults; out-of-range values are clamped.
+      properties:
+        sync_interval_minutes: { type: integer, minimum: 0, default: 60, description: 0 turns the schedule off }
+        storage_root: { type: string }
+        max_parallel_downloads: { type: integer, minimum: 1, maximum: 16, default: 4 }
+        download_delay_ms: { type: integer, minimum: 0, maximum: 60000, default: 0 }
+        initial_limit: { type: integer, minimum: 0, default: 500, description: Posts per source on the first sync; 0 = all }
+        sources: { $ref: "#/components/schemas/SourceToggles" }
+        reddit: { $ref: "#/components/schemas/PlatformSettings" }
+        x: { $ref: "#/components/schemas/PlatformSettings" }
+        classifier: { $ref: "#/components/schemas/ClassifierSettings" }
+        theme: { type: string, enum: [system, dark, light], default: system }
+        autostart: { type: boolean, description: Read-only through the API }
+        web: { $ref: "#/components/schemas/WebSettings" }

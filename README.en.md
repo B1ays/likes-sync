@@ -1,0 +1,179 @@
+# Likes Sync
+
+**English** · [Русский](README.md)
+
+Likes Sync downloads the pictures from posts you liked or saved on Reddit and X and
+sorts them into folders with tags: characters, fandoms, what is in the picture. It runs
+on Windows and Linux: as a regular windowed program, in the background with a tray
+icon, or on a headless server with a web interface.
+
+## Features
+
+- **Sources:** Reddit (Upvoted, Saved) and X (Likes, Bookmarks).
+- **Sync** on a schedule and on demand. Repeats and duplicates are not downloaded.
+  The delay between downloads and the number of parallel downloads can be set.
+- **Local sorting**, no cloud:
+  - [WD Tagger v3](https://huggingface.co/SmilingWolf/wd-vit-tagger-v3) finds
+    characters, fandoms and tags;
+  - [CLIP](https://huggingface.co/Xenova/clip-vit-base-patch32) decides the kind of
+    picture (art, comic, meme, photo, screenshot) and the folder it goes to.
+  - The models run on [ONNX Runtime](https://github.com/microsoft/onnxruntime).
+  - On Windows the analysis can use the video card (DirectML).
+- **Tags in files (XMP):** they show up in Explorer's "Tags" field and in search.
+- **Library:** search by several tags, filters by folder and service, a viewer, and
+  opening a file in the system viewer.
+- **Account sign-in**, either:
+  - through the site (a browser window, a Reddit one-time link, or pasted cookies);
+  - through the official API (OAuth, with your own app).
+- **Web interface:** the whole program in a browser, with a phone layout. Password
+  sign-in, tokens for scripts, an [HTTP API](docs/API.md) (in Russian) and an
+  [OpenAPI spec](docs/openapi.yaml).
+- **Themes:** system, light and dark.
+
+The interface is in Russian.
+
+## Modes
+
+One program, `likes-sync`. What it does depends on its arguments:
+
+| Command | Mode |
+|---|---|
+| `likes-sync` | the window; it starts the background part itself |
+| `likes-sync --background` | background work only, with a tray icon |
+| `likes-sync server` | headless server: only the web interface and API, see [docs/SERVER.md](docs/SERVER.md) |
+| `likes-sync server --help` | server commands: `password`, `token create/list/revoke`, `check`, `health` |
+
+The background part does the syncing. You can close the window and the work goes on.
+
+## Install
+
+### Windows
+
+1. Download `LikesSync-<version>-win-x64.zip` and unpack it anywhere.
+2. Run `likes-sync.exe`. Nothing gets installed.
+
+It needs Windows 10/11 x64 and WebView2 (built into Windows 11).
+
+### Linux
+
+It needs a distribution with glibc 2.39 or newer (Ubuntu 24.04+, Debian 13+). There
+are three builds:
+
+- `LikesSync-<version>-linux-x64.tar.gz`: unpack it and run `./likes-sync`. The same
+  archive works on servers.
+- `likes-sync_<version>_amd64.deb`: `sudo apt install ./likes-sync_*.deb`.
+- `LikesSync-<version>-x86_64.AppImage`.
+
+Required packages: `libdbus-1-3 libxcb1 libxkbcommon0 libxkbcommon-x11-0`. The sign-in
+window for Reddit and X also needs `libwebkit2gtk-4.1-0 libgtk-3-0t64`. Without them
+you can sign in by pasting cookies. The tray icon shows up in desktops with
+StatusNotifierItem (KDE, GNOME with the AppIndicator extension, and others).
+
+### Server
+
+You can install it with systemd or Docker. [docs/SERVER.md](docs/SERVER.md) covers
+both, with nginx and Caddy examples (it is in Russian).
+
+### First start
+
+On first start the program downloads:
+
+- the models, about 520 MB from HuggingFace;
+- ONNX Runtime, about 10 MB from GitHub;
+- about 215 MB more from nuget.org for video card acceleration, only when it is on.
+
+Every download is checked against its sha256.
+
+## Usage
+
+1. **Аккаунты** (Accounts) → Reddit or X → sign in. You can sign in through the site,
+   or through the official API if you have your own app (client_id).
+2. **Обзор** (Overview) → «Синхронизировать сейчас» (Sync now). After that the
+   schedule from the settings takes over (hourly by default).
+3. **Библиотека** (Library): search by characters, fandoms and tags. Double-click a
+   file to open it in the system viewer.
+4. **Настройки** (Settings) cover:
+   - the schedule, download folder and sources;
+   - folder names, the tag threshold and your own characters;
+   - video card acceleration, theme, autostart and the web server.
+
+Files go to `<download folder>/<kind folder>/`; the default is `~/Pictures/LikesSync`.
+The kind folders (Арт, Комиксы, Мемы, Фото, Скриншоты, Разное) can be renamed in the
+settings.
+
+### Web server on a desktop
+
+Settings → «Веб-сервер» (Web server): set a password and turn it on. By default it
+is open only to this computer, at `http://127.0.0.1:8790`. With «Доступ из домашней
+сети» (home network access) on, other devices such as a phone or tablet can connect
+too. That connection is plain HTTP with no encryption, so only turn it on in a network
+you trust.
+
+## Where data lives
+
+| | Windows | Linux |
+|---|---|---|
+| Settings | `%APPDATA%\likes-sync` | `~/.config/likes-sync` |
+| Database, models, logs | `%LOCALAPPDATA%\likes-sync` | `~/.local/share/likes-sync` |
+
+Account tokens and cookies, the web password and API tokens are kept in
+`secrets.bin`, which only its owner can read. How it is encrypted:
+
+- on Windows, with the current user's DPAPI;
+- on Linux, with a key from the password store (GNOME Keyring, KWallet), or on a
+  server with a key from the file `LIKES_SYNC_SECRET_KEY_FILE`. With neither, the
+  file is not encrypted.
+
+Secrets never go into the logs.
+
+## Please note
+
+- Site sign-in talks to the internal endpoints of Reddit and X the way a browser does.
+  This may go against the services' terms and can break when they change. The
+  official API is more stable, but X charges for it and Reddit hands out keys only
+  after reviewing an application.
+- Only download what you are allowed to keep. The pictures belong to their authors.
+
+## Building from source
+
+You need:
+
+- Rust 1.100 or newer;
+- on Windows, Visual Studio Build Tools (MSVC and the Windows SDK);
+- for the web interface, `rustup target add wasm32-unknown-unknown`. The scripts
+  fetch the matching wasm-bindgen into `tools/` themselves.
+
+```powershell
+# Windows: a portable folder and zip in dist\
+scripts\build-portable.cmd              # or -NoWeb, without the web interface
+```
+
+```bash
+# Linux (or WSL2): tar.gz, .deb and AppImage in dist/linux
+scripts/build-linux.sh                  # build packages: packaging/linux/BUILD.md
+```
+
+```bash
+cargo run -p likes-ui                   # the window, debug build
+cargo test --workspace --exclude likes-web
+```
+
+### Layout
+
+| Crate | What it does |
+|---|---|
+| `crates/ui` | the `likes-sync` program: window (GPUI), background mode with tray icon, server mode |
+| `crates/daemon` | the engine: scheduling, downloads, sorting, IPC and the web server (axum) |
+| `crates/gui` | interface pages shared by the window and the browser |
+| `crates/web` | the web interface: the same pages built for WebAssembly |
+| `crates/core` | data model, settings, SQLite database, secrets, previews, XMP |
+| `crates/providers` | Reddit and X: site (cookies) and official API |
+| `crates/classifier` | WD Tagger and CLIP on ONNX Runtime |
+| `crates/ipc` | protocol between the window and the background part (named pipe / Unix socket) |
+| `crates/login` | the sign-in window (WebView2 / WebKitGTK); on Linux the separate `likes-login` |
+
+## Documentation
+
+- [docs/SERVER.md](docs/SERVER.md): server mode, systemd, Docker, proxies, cookie sign-in (Russian).
+- [docs/API.md](docs/API.md): the HTTP API (Russian).
+- [docs/openapi.yaml](docs/openapi.yaml): the OpenAPI 3.1 spec (English).
