@@ -129,7 +129,8 @@ mod platform {
                     } else if e.id == sync_item.id() {
                         app.request_sync();
                     } else if e.id == quit_item.id() {
-                        *control_flow = ControlFlow::Exit;
+                        // the window closes too; the loop exits on UserEvent::Quit
+                        app.quit_all();
                     }
                 }
                 Event::UserEvent(UserEvent::Tray(TrayIconEvent::DoubleClick { button: MouseButton::Left, .. })) => open_ui(),
@@ -176,7 +177,8 @@ mod platform {
                 StandardItem { label: "Open Likes Sync".into(), activate: Box::new(|_: &mut Self| open_ui()), ..Default::default() }.into(),
                 StandardItem { label: "Sync now".into(), activate: Box::new(|t: &mut Self| t.app.request_sync()), ..Default::default() }.into(),
                 ksni::MenuItem::Separator,
-                StandardItem { label: "Quit".into(), activate: Box::new(|t: &mut Self| t.quit.notify_one()), ..Default::default() }.into(),
+                // the window closes too; quit_all ends with the app's quit, which notifies `quit`
+                StandardItem { label: "Quit".into(), activate: Box::new(|t: &mut Self| t.app.quit_all()), ..Default::default() }.into(),
             ]
         }
     }

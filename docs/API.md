@@ -163,6 +163,7 @@ curl -X PATCH https://likes.example.com/api/v1/settings \
 | `accounts_changed` | `null` |
 | `settings_changed` | `null` |
 | `log` | `{"level": "info"\|"warn"\|"error", "message"}` |
+| `quitting` | `null`: программу закрыли (значок в трее или `Shutdown`), поток сейчас закроется |
 
 Поток закрывается при выходе, смене пароля или отзыве токена. Каждые 15 секунд
 приходит комментарий, чтобы соединение не закрылось. В браузере удобно использовать

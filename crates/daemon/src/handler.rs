@@ -90,7 +90,7 @@ impl Handler for IpcHandler {
             },
             Request::Subscribe => Response::error("subscribe is handled by the transport"),
             Request::Shutdown => {
-                (app.quit)();
+                app.quit_all();
                 Response::Ok
             }
         }

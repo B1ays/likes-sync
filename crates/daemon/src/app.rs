@@ -126,6 +126,17 @@ impl App {
         self.emit(Event::Log { level, message });
     }
 
+    /// Quits the program at the user's request: tells the windows to close, then
+    /// stops this process once the event has had time to reach them.
+    pub fn quit_all(self: &Arc<Self>) {
+        self.emit(Event::Quitting);
+        let app = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            (app.quit)();
+        });
+    }
+
     pub fn request_sync(&self) {
         *self.sync_only.lock().unwrap() = None;
         self.sync_requested.store(true, std::sync::atomic::Ordering::SeqCst);

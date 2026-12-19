@@ -78,7 +78,9 @@ pub fn spawn_event_thread(tx: UnboundedSender<Msg>) {
                     }
                     for ev in stream {
                         let Ok(ev) = ev else { break };
-                        if tx.unbounded_send(Msg::Event(Box::new(ev))).is_err() {
+                        let quitting = ev == likes_ipc::Event::Quitting;
+                        if tx.unbounded_send(Msg::Event(Box::new(ev))).is_err() || quitting {
+                            // the program was quit: the window closes, do not start it again
                             return;
                         }
                     }

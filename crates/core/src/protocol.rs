@@ -88,6 +88,9 @@ pub enum Event {
     AccountsChanged,
     SettingsChanged,
     Log { level: LogLevel, message: String },
+    /// The user quit the program (tray, `Shutdown`): the window closes too and does
+    /// not start the background service again. Not sent on a restart.
+    Quitting,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

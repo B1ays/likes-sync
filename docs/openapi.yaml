@@ -230,6 +230,7 @@ paths:
         | accounts_changed | null |
         | settings_changed | null |
         | log | LogEvent |
+        | quitting | null (the program is closing; the stream ends next) |
 
         A keep-alive comment comes every 15 seconds. The stream closes on sign-out,
         password change or token revocation. The response carries

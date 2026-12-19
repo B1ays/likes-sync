@@ -300,6 +300,13 @@ impl Shell {
                 });
             }
             Event::Log { level, message } => self.push_log(level, message),
+            // the program was quit from the tray: the window on this computer closes too;
+            // a browser stays on the page and shows the service as stopped
+            Event::Quitting => {
+                if self.caps.local {
+                    cx.quit();
+                }
+            }
         }
     }
 
