@@ -30,6 +30,8 @@ pub struct App {
     /// Restricts the requested sync to one platform (None = all).
     pub sync_only: Mutex<Option<Platform>>,
     pub classifier: Arc<Mutex<Option<Analyzer>>>,
+    /// Last time the models were needed: they are unloaded after a while without work.
+    pub classifier_used: Mutex<std::time::Instant>,
     /// A re-analysis / re-sort pass is running.
     pub resort_running: std::sync::atomic::AtomicBool,
     pub account_errors: Mutex<HashMap<Platform, String>>,
@@ -75,12 +77,18 @@ impl App {
             sync_requested: Default::default(),
             sync_only: Mutex::new(None),
             classifier: Arc::new(Mutex::new(None)),
+            classifier_used: Mutex::new(std::time::Instant::now()),
             resort_running: Default::default(),
             account_errors: Mutex::new(HashMap::new()),
             login_running: Mutex::new(None),
             quit,
             restart,
         }))
+    }
+
+    /// The models are in use: keeps them loaded a while longer.
+    pub fn touch_classifier(&self) {
+        *self.classifier_used.lock().unwrap() = std::time::Instant::now();
     }
 
     pub fn is_server(&self) -> bool {

@@ -196,7 +196,6 @@ fn is_auth_error(e: &anyhow::Error) -> bool {
 
 /// Downloads every pending media item. Returns (stored files, errors).
 pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u64, u64)> {
-    ensure_classifier_ready(app, settings).await;
     let pending = {
         let db = app.db.lock().unwrap();
         for p in Platform::ALL {
@@ -207,6 +206,8 @@ pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u6
     if pending.is_empty() {
         return Ok((0, 0));
     }
+    // the models are loaded only when there is something to analyze
+    ensure_classifier_ready(app, settings).await;
     let total = pending.len() as u64;
     app.update_status(|s| {
         s.phase = SyncPhase::Downloading;
@@ -286,6 +287,7 @@ async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settin
     // "other" and is analyzed later (analyzed_at stays empty)
     let analysis = {
         app.update_status(|s| s.phase = SyncPhase::Classifying);
+        app.touch_classifier();
         let clf = app.classifier.clone();
         let data = bytes.clone();
         let (title, community) = (m.title.clone(), m.community.clone());
@@ -369,25 +371,121 @@ pub fn unique_path(p: PathBuf) -> PathBuf {
     (1..).map(|i| p.with_file_name(format!("{stem} ({i}).{ext}"))).find(|c| !c.exists()).unwrap()
 }
 
-/// Loads the models on first use (downloading them if needed).
-pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
-    // the start-up load and the first sync both get here: one downloads, the other waits
-    static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Serializes preparing and loading: the start-up check and the first sync both
+/// get there, one downloads and the other waits.
+static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// At start: downloads the models if they are missing, without loading them.
+pub async fn prepare_classifier(app: &Arc<App>) {
+    let settings = app.settings();
     let _preparing = PREPARING.lock().await;
     if app.classifier.lock().unwrap().is_some() {
         return;
     }
+    if prepare(app, &settings).await.is_some() {
+        app.update_status(|s| {
+            s.classifier_ready = true;
+            s.classifier_message = None;
+        });
+    }
+}
+
+/// Unloads the models after `idle` without work; they load again when needed.
+/// Loaded, they take 500 MB–1 GB, and between syncs nothing uses them.
+pub async fn unload_idle_classifier(app: Arc<App>, idle: std::time::Duration) {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        let busy = {
+            let st = app.status.lock().unwrap();
+            st.phase != SyncPhase::Idle || st.sorting_total > 0
+        };
+        if busy
+            || app.resort_running.load(std::sync::atomic::Ordering::SeqCst)
+            || app.classifier_used.lock().unwrap().elapsed() < idle
+            || app.classifier.lock().unwrap().is_none()
+        {
+            continue;
+        }
+        let _preparing = PREPARING.lock().await;
+        let clf = app.classifier.clone();
+        // waits for an analysis in progress
+        let dropped = tokio::task::spawn_blocking(move || clf.lock().unwrap().take().is_some()).await.unwrap_or(false);
+        if dropped {
+            tracing::info!("models unloaded after {} s without work", idle.as_secs());
+        }
+    }
+}
+
+/// Loads the models on first use (downloading them if needed).
+pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
+    app.touch_classifier();
+    let _preparing = PREPARING.lock().await;
+    if app.classifier.lock().unwrap().is_some() {
+        return;
+    }
+    let Some((paths, accel)) = prepare(app, settings).await else { return };
+    app.update_status(|s| {
+        if !s.classifier_ready {
+            s.classifier_message = Some("Подготовка автосортировки…".into());
+        }
+    });
+    let custom = settings.classifier.characters.clone();
+    let loaded = tokio::task::spawn_blocking(move || likes_classifier::Analyzer::load(&paths, &custom, &accel)).await;
+    // the journal says it once; later loads (after an idle unload) only go to the log file
+    static ANNOUNCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    match loaded {
+        Ok(Ok(c)) => {
+            let device = match &c.gpu {
+                Some(name) => name.clone(),
+                None => "Процессор".to_string(),
+            };
+            if let Some(e) = &c.gpu_error {
+                app.log(LogLevel::Warn, format!("Видеокарта недоступна, модели работают на процессоре: {e}"));
+            }
+            if ANNOUNCED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                tracing::info!("models loaded · {device}");
+            } else {
+                app.log(LogLevel::Info, format!("Автосортировка готова · {device}"));
+            }
+            *app.classifier.lock().unwrap() = Some(c);
+            app.touch_classifier();
+            app.update_status(|s| {
+                s.classifier_ready = true;
+                s.classifier_message = None;
+                s.classifier_device = Some(device);
+            });
+        }
+        Ok(Err(e)) => {
+            app.update_status(|s| {
+                s.classifier_ready = false;
+                s.classifier_message = Some(format!("Модель не загрузилась: {e:#}"));
+            });
+            app.log(LogLevel::Error, format!("Модель не загрузилась: {e:#}"));
+        }
+        Err(e) => app.log(LogLevel::Error, format!("Classifier task: {e}")),
+    }
+}
+
+/// Downloads what the models need; None when that failed (or the service restarts).
+async fn prepare(app: &Arc<App>, settings: &Settings) -> Option<(likes_classifier::AssetPaths, likes_classifier::Accel)> {
     let dir = match likes_core::paths::models_dir() {
         Ok(d) => d,
-        Err(e) => return app.log(LogLevel::Error, format!("{e:#}")),
+        Err(e) => {
+            app.log(LogLevel::Error, format!("{e:#}"));
+            return None;
+        }
     };
     let app2 = app.clone();
     let progress = move |msg: String| app2.update_status(|s| s.classifier_message = Some(msg));
     let paths = match likes_classifier::ensure_assets(&dir, &progress).await {
         Ok(p) => p,
         Err(e) => {
-            app.update_status(|s| s.classifier_message = Some(format!("Не удалось скачать модели: {e:#}")));
-            return app.log(LogLevel::Error, format!("Не удалось скачать модели: {e:#}"));
+            app.update_status(|s| {
+                s.classifier_ready = false;
+                s.classifier_message = Some(format!("Не удалось скачать модели: {e:#}"));
+            });
+            app.log(LogLevel::Error, format!("Не удалось скачать модели: {e:#}"));
+            return None;
         }
     };
     // DirectML exists on Windows only
@@ -397,7 +495,8 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
                 // the processor-only onnxruntime is already loaded: only a restart can swap it
                 if likes_classifier::loaded_runtime().is_some_and(|p| p != rt.onnxruntime) {
                     app.log(LogLevel::Info, "Включаю ускорение на видеокарте: служба перезапускается");
-                    return (app.restart)();
+                    (app.restart)();
+                    return None;
                 }
                 likes_classifier::Accel::Gpu(rt)
             }
@@ -409,32 +508,12 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
     } else {
         likes_classifier::Accel::Cpu
     };
-    app.update_status(|s| s.classifier_message = Some("Подготовка автосортировки…".into()));
-    let custom = settings.classifier.characters.clone();
-    let loaded = tokio::task::spawn_blocking(move || likes_classifier::Analyzer::load(&paths, &custom, &accel)).await;
-    match loaded {
-        Ok(Ok(c)) => {
-            let device = match &c.gpu {
-                Some(name) => name.clone(),
-                None => "Процессор".to_string(),
-            };
-            if let Some(e) = &c.gpu_error {
-                app.log(LogLevel::Warn, format!("Видеокарта недоступна, модели работают на процессоре: {e}"));
-            }
-            app.log(LogLevel::Info, format!("Автосортировка готова · {device}"));
-            *app.classifier.lock().unwrap() = Some(c);
-            app.update_status(|s| {
-                s.classifier_ready = true;
-                s.classifier_message = None;
-                s.classifier_device = Some(device);
-            });
+    app.update_status(|s| {
+        if s.classifier_ready {
+            s.classifier_message = None;
         }
-        Ok(Err(e)) => {
-            app.update_status(|s| s.classifier_message = Some(format!("Модель не загрузилась: {e:#}")));
-            app.log(LogLevel::Error, format!("Модель не загрузилась: {e:#}"));
-        }
-        Err(e) => app.log(LogLevel::Error, format!("Classifier task: {e}")),
-    }
+    });
+    Some((paths, accel))
 }
 
 /// Drops the loaded models and loads them again with the current settings.

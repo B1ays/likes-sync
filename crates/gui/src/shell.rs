@@ -58,6 +58,8 @@ pub struct Shell {
     /// Phone layout this frame (browser only).
     pub compact: bool,
     pub(crate) main_scroll: ScrollHandle,
+    /// Decoded pictures, with a size limit.
+    images: Entity<crate::images::Images>,
     /// Page shown in the last frame: a new page starts at the top.
     shown_page: Option<Page>,
     _subs: Vec<Subscription>,
@@ -119,6 +121,7 @@ impl Shell {
             caps,
             compact: false,
             main_scroll: ScrollHandle::new(),
+            images: crate::images::Images::new(cx),
             shown_page: None,
             _subs: subs,
         }
@@ -650,6 +653,7 @@ impl Render for Shell {
             .child(div().id("main").size_full().overflow_y_scroll().track_scroll(&self.main_scroll).child(page))
             .child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(&self.main_scroll)));
         let root = div()
+            .image_cache(self.images.clone())
             .size_full()
             .relative()
             .flex()

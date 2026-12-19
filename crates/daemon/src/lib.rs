@@ -25,11 +25,12 @@ pub fn start(app: &Arc<App>) {
     }
     tokio::spawn(scheduler(app.clone()));
     web::apply(app);
-    // load the model in the background so the first sync does not wait for it
+    // download the models if they are missing; they load when there is work
+    // and unload after a few idle minutes
+    tokio::spawn(sync::unload_idle_classifier(app.clone(), Duration::from_secs(180)));
     let app = app.clone();
     tokio::spawn(async move {
-        let settings = app.settings();
-        sync::ensure_classifier_ready(&app, &settings).await;
+        sync::prepare_classifier(&app).await;
         library::spawn(&app, library::Pass::Missing);
     });
 }

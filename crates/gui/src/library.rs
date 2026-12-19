@@ -102,6 +102,10 @@ pub struct Library {
     /// Measured on the last frame, for keeping the details panel in view:
     /// top of the results row in the scrolled content, its height, the panel's height.
     sticky: std::rc::Rc<std::cell::Cell<[f32; 3]>>,
+    /// Measured on the last frame: top of the cards in the scrolled content and their
+    /// height. Cards far from the view are drawn without their picture, so the
+    /// window does not keep every picture of a long list decoded.
+    cards_box: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
     input: Entity<InputState>,
     sort: Entity<SelectState<SearchableVec<SharedString>>>,
     _subs: Vec<Subscription>,
@@ -149,6 +153,7 @@ impl Library {
             loading: false,
             generation: 0,
             sticky: Default::default(),
+            cards_box: Default::default(),
             input,
             sort,
             _subs: subs,
@@ -916,7 +921,39 @@ fn grid<H: Host>(s: &H, p: &Palette, cols: u16, compact: bool, cx: &mut Context<
                 .child(div().font_weight(FontWeight::BOLD).text_color(p.text).child(found)),
         )
         .when(lib.items.is_empty() && !lib.loading, |d| d.child(ui::sub(p, "Ничего не нашлось. Уберите часть фильтров.")))
-        .child(div().grid().grid_cols(cols).gap(px(10.)).children(lib.items.iter().enumerate().map(|(i, m)| card(s, p, i, m, compact, cx))))
+        .child({
+            let near = near_view(s, cols);
+            let cards_box = lib.cards_box.clone();
+            let scroll = s.scroll();
+            div()
+                .relative()
+                .child(
+                    div()
+                        .grid()
+                        .grid_cols(cols)
+                        .gap(px(CARD_GAP))
+                        .children(lib.items.iter().enumerate().map(|(i, m)| card(s, p, i, m, compact, near(i), cx))),
+                )
+                .child(
+                    canvas(
+                        move |b, window, _| {
+                            let Some(h) = scroll else { return };
+                            let top = f32::from(b.origin.y) - f32::from(h.bounds().origin.y) - f32::from(h.offset().y);
+                            let height = f32::from(b.size.height);
+                            let [old_top, old_h] = cards_box.get();
+                            if (old_top - top).abs() > 0.5 || (old_h - height).abs() > 0.5 {
+                                cards_box.set([top, height]);
+                                window.refresh();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+        })
         .when((lib.items.len() as u64) < lib.total, |d| {
             d.child(div().flex().justify_center().child(ui::button(
                 "lib-more",
@@ -929,11 +966,34 @@ fn grid<H: Host>(s: &H, p: &Palette, cols: u16, compact: bool, cx: &mut Context<
         })
 }
 
-fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, cx: &mut Context<H>) -> Stateful<Div> {
+const CARD_GAP: f32 = 10.;
+
+/// Which cards are within a screen of the view, judged from the last frame's
+/// layout; before the first measurement, the first rows.
+fn near_view<H: Host>(s: &H, cols: u16) -> impl Fn(usize) -> bool + use<H> {
+    let cols = cols.max(1) as usize;
+    let n = s.lib().items.len();
+    let rows = n.div_ceil(cols).max(1);
+    let [top, height] = s.lib().cards_box.get();
+    let view = s.scroll().filter(|_| height > 0.).map(|h| {
+        let view_h = f32::from(h.bounds().size.height);
+        let scrolled = -f32::from(h.offset().y);
+        let row_h = (height + CARD_GAP) / rows as f32;
+        let first = ((scrolled - view_h - top) / row_h).floor().max(0.) as usize;
+        let last = ((scrolled + 2. * view_h - top) / row_h).ceil().max(0.) as usize;
+        (first, last)
+    });
+    move |i| match view {
+        Some((first, last)) => (first..=last).contains(&(i / cols)),
+        None => i < cols * 6,
+    }
+}
+
+fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, near: bool, cx: &mut Context<H>) -> Stateful<Div> {
     let selected = !compact && s.lib().selected == Some(m.id);
     let id = m.id;
     let folder = ui::folder_label(s.folders(), m.category.as_deref());
-    let preview = s.preview(m, Thumb::Grid, cx);
+    let preview = if near { s.preview(m, Thumb::Grid, cx) } else { None };
     let chars: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::Character).take(2).collect();
     let general: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::General).take(if chars.is_empty() { 3 } else { 2 }).collect();
     // double click opens the file like the "Открыть" button (phone: one tap opens the file page)

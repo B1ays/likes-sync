@@ -56,15 +56,16 @@ pub fn spawn(app: &Arc<App>, pass: Pass) {
 
 async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
     let settings = app.settings();
+    let targets = app.db.lock().unwrap().analysis_targets(pass == Pass::Missing)?;
+    if targets.is_empty() {
+        return Ok(());
+    }
+    // the models are loaded only when there is something to analyze
     if matches!(pass, Pass::Missing | Pass::All | Pass::Text) {
         ensure_classifier_ready(app, &settings).await;
         if app.classifier.lock().unwrap().is_none() {
             return Ok(());
         }
-    }
-    let targets = app.db.lock().unwrap().analysis_targets(pass == Pass::Missing)?;
-    if targets.is_empty() {
-        return Ok(());
     }
     let total = targets.len() as u64;
     if pass != Pass::Place || total > 50 {
@@ -126,6 +127,7 @@ async fn one(app: &Arc<App>, settings: &Settings, pass: Pass, t: &AnalysisTarget
     let mut folder = t.category.as_deref().and_then(FolderKind::parse);
     match pass {
         Pass::Missing | Pass::All => {
+            app.touch_classifier();
             let clf = app.classifier.clone();
             let (title, community) = (t.title.clone(), t.community.clone());
             let data = bytes.clone();
