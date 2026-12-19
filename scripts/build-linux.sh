@@ -3,7 +3,7 @@
 #
 #   scripts/build-linux.sh [--no-web] [--no-deb] [--no-appimage] [--out DIR]
 #
-#   --no-web       without the library in a browser
+#   --no-web       without the browser client
 #   --no-deb       skip the .deb package
 #   --no-appimage  skip the AppImage
 #   --out DIR      where to put the result (default dist/linux)
@@ -13,7 +13,8 @@
 # tools/ on first use). The browser client is built on Windows by
 # scripts/build-web.ps1 (target/release/web) or taken from WEB_DIR.
 # CARGO_TARGET_DIR defaults to target/linux so a Windows build in the same
-# folder is not disturbed; under WSL point it at the Linux disk for speed.
+# folder is not disturbed; under WSL point it at the Linux disk for speed, and
+# pass --out on the Linux disk too: dpkg-deb rejects the 777 modes of /mnt/c.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

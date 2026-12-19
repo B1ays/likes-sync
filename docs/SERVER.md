@@ -70,9 +70,7 @@ likes-sync server token revoke 1a2b3c4d
 start /wait likes-sync.exe server password
 ```
 
-```powershell
-likes-sync.exe server password | Out-Host
-```
+В PowerShell: `Start-Process likes-sync.exe -ArgumentList "server","password" -Wait -NoNewWindow`.
 
 Журнал сервера в Windows пишется в `%LOCALAPPDATA%\likes-sync\logs`.
 
