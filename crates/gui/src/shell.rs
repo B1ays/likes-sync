@@ -596,7 +596,7 @@ const NAV: [(Page, IconName, &str); 5] = [
 
 /// Icons the browser should fetch before they are needed: it does not redraw
 /// an icon that arrives after the frame that first asked for it.
-pub const PRELOAD_ICONS: [IconName; 25] = [
+pub const PRELOAD_ICONS: [IconName; 26] = [
     IconName::LayoutDashboard,
     IconName::Search,
     IconName::User,
@@ -622,6 +622,7 @@ pub const PRELOAD_ICONS: [IconName; 25] = [
     IconName::EyeOff,
     IconName::Minus,
     IconName::Maximize,
+    IconName::Info,
 ];
 
 impl Render for Shell {

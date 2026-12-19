@@ -98,8 +98,6 @@ pub struct Library {
     pub stale: bool,
     /// Phone layout: the filters sheet is open on this tab.
     pub sheet: Option<usize>,
-    /// Phone layout: the selected file is shown full screen.
-    pub open: bool,
     /// Tags recognised in the search field after Enter, and the text left over;
     /// applied in render, which has the window.
     pending: Option<(Vec<TagRef>, String)>,
@@ -163,7 +161,6 @@ impl Library {
             expanded: [false; 3],
             stale: true,
             sheet: None,
-            open: false,
             pending: None,
             pick: None,
             loading: false,
@@ -467,7 +464,7 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     }
     if compact {
         let page = compact_page(s, p, search_box, window, cx);
-        return keys(s, page, compact, cx).into_any_element();
+        return keys(s, page, cx).into_any_element();
     }
 
     let toolbar = div()
@@ -539,12 +536,12 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         .child(crate::page::header(p, "Библиотека", "Поиск по персонажам, фэндомам и тегам", Vec::new()))
         .child(toolbar)
         .child(body);
-    keys(s, page, false, cx).into_any_element()
+    keys(s, page, cx).into_any_element()
 }
 
 /// Arrows move the selection, Enter opens the selected file. Only while the page
 /// itself has the focus: in the search field the arrows move the cursor.
-fn keys<H: Host>(s: &H, page: Div, compact: bool, cx: &mut Context<H>) -> Div {
+fn keys<H: Host>(s: &H, page: Div, cx: &mut Context<H>) -> Div {
     let focus = s.lib().focus.clone();
     page.track_focus(&focus).on_key_down(cx.listener(move |s: &mut H, e: &KeyDownEvent, window, cx| {
         if !focus.is_focused(window) {
@@ -567,11 +564,7 @@ fn keys<H: Host>(s: &H, page: Div, compact: bool, cx: &mut Context<H>) -> Div {
         if key == "enter" {
             let lib = s.lib();
             let Some(id) = lib.selected.filter(|id| lib.items.iter().any(|m| m.id == *id)) else { return };
-            if compact {
-                s.lib_mut().open = true;
-            } else {
-                crate::viewer::open(s, id, window, cx);
-            }
+            crate::viewer::open(s, id, window, cx);
         } else if !step(s, key, cx) {
             return;
         }
@@ -729,13 +722,6 @@ pub fn overlay<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Co
     if !is_compact(s, window) {
         return None;
     }
-    let lib = s.lib();
-    if lib.open {
-        if let Some(m) = lib.items.iter().find(|m| Some(m.id) == lib.selected).cloned() {
-            return Some(file_page(s, p, &m, window, cx).into_any_element());
-        }
-        s.lib_mut().open = false;
-    }
     let tab = s.lib().sheet?;
     Some(sheet(s, p, tab, cx).into_any_element())
 }
@@ -862,90 +848,7 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, cx: &mut Context<H>) -> Div {
         )
 }
 
-fn file_page<H: Host>(s: &H, p: &Palette, m: &MediaRecord, window: &Window, cx: &mut Context<H>) -> Div {
-    let lib = s.lib();
-    let pos = lib.items.iter().position(|x| x.id == m.id).map(|i| i + 1).unwrap_or(0);
-    let vw = f32::from(window.viewport_size().width);
-    let vh = f32::from(window.viewport_size().height);
-    let img_h = (vw * 1.25).min(vh * 0.55);
-    let preview = s.preview(m, Thumb::Detail, cx);
-    let actions = crate::viewer::page_actions(s, m, cx);
-    let id = m.id;
-    let builtin = s.builtin_viewer();
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .occlude()
-        .bg(p.bg)
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .h(px(56.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .px(px(8.))
-                .bg(p.side)
-                .border_b_1()
-                .border_color(p.border)
-                .child(
-                    div()
-                        .id("m-back")
-                        .h(px(40.))
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .cursor_pointer()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(ui::icon(IconName::ChevronLeft, 20., p.text))
-                        .child("Назад")
-                        .on_click(on(cx, |s: &mut H, _, _| s.lib_mut().open = false)),
-                )
-                .child(div().flex_1())
-                .child(div().pr(px(8.)).text_size(px(13.)).text_color(p.muted).child(format!("{pos} из {}", fmt::num(lib.total)))),
-        )
-        .child(
-            div()
-                .id("m-file")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(
-                    div()
-                        .id("m-picture")
-                        .w_full()
-                        .h(px(img_h))
-                        .flex_none()
-                        .overflow_hidden()
-                        .bg(p.side)
-                        .when(builtin, |d| d.cursor_pointer().on_click(cx.listener(move |s: &mut H, _: &ClickEvent, window, cx| crate::viewer::open(s, id, window, cx))))
-                        // both sides in pixels: with a relative width the image keeps its own
-                        // proportions and gets cut instead of fitted
-                        .when_some(preview, |d, x| d.child(img(x).w(px(vw)).h(px(img_h)).aspect_ratio(vw / img_h).object_fit(ObjectFit::Contain))),
-                )
-                .child(div().px(px(16.)).py(px(14.)).flex().flex_col().gap(px(12.)).children(file_info(s, p, m, 15.))),
-        )
-        .child(
-            div()
-                .flex()
-                .gap(px(8.))
-                .px(px(16.))
-                .pt(px(12.))
-                .pb(px(20.))
-                .border_t_1()
-                .border_color(p.border)
-                .bg(p.bg)
-                .children(actions.into_iter().map(|a| ui::button(a.id, p, Kind::Normal, Some(a.icon), a.label, a.run).flex_1().h(px(40.)).justify_center())),
-        )
-}
-
-/// Name, where the file came from, and its tags (the detail panel and the phone file page).
+/// Name, where the file came from, and its tags (the detail panel).
 fn file_info<H: Host>(s: &H, p: &Palette, m: &MediaRecord, title_size: f32) -> Vec<Div> {
     let name = m
         .path
@@ -1188,10 +1091,10 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
         )
         .on_click(cx.listener(move |s: &mut H, e: &ClickEvent, window, cx| {
             s.lib_mut().selected = Some(id);
-            s.lib_mut().open = compact;
             // the arrows go on from here, also after typing in the search field
             focus.focus(window, cx);
-            if e.click_count() == 2 && !compact {
+            // a phone has no selection to look at: a tap opens the file
+            if compact || e.click_count() == 2 {
                 crate::viewer::open(s, id, window, cx);
             }
             cx.notify();

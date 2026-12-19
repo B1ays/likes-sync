@@ -20,11 +20,17 @@ pub struct Viewer {
     pan: Point<f32>,
     /// Mouse position and shift when a drag began.
     drag: Option<(Point<Pixels>, Point<f32>)>,
+    /// Where the pointer went down, to tell a tap from a drag.
+    press: Option<Point<Pixels>>,
+    /// Phone: the bars hidden by a tap on the picture.
+    bare: bool,
+    /// Phone: the sheet with the file's tags and buttons.
+    info: bool,
 }
 
 impl Viewer {
     pub fn new(id: i64) -> Self {
-        Self { id, zoom: None, pan: point(0., 0.), drag: None }
+        Self { id, zoom: None, pan: point(0., 0.), drag: None, press: None, bare: false, info: false }
     }
 }
 
@@ -59,18 +65,17 @@ impl Geo {
     }
 }
 
-/// Heights of the top and bottom bars; on a phone the bottom one holds the
-/// buttons too, and the tags only when there are any.
-fn bars(compact: bool, tags: bool) -> (f32, f32) {
-    match (compact, tags) {
-        (true, true) => (56., 112.),
+/// Heights of the top and bottom bars; a phone can hide both.
+fn bars(compact: bool, bare: bool) -> (f32, f32) {
+    match (compact, bare) {
+        (true, true) => (0., 0.),
         (true, false) => (56., 68.),
         (false, _) => (60., 84.),
     }
 }
 
-fn geo<H: Host>(s: &H, src: Option<&ImageSource>, compact: bool, tags: bool, window: &Window, cx: &App) -> Geo {
-    let (top, bottom) = bars(compact, tags);
+fn geo<H: Host>(s: &H, src: Option<&ImageSource>, compact: bool, bare: bool, window: &Window, cx: &App) -> Geo {
+    let (top, bottom) = bars(compact, bare);
     let vp = window.viewport_size();
     let pixels = src.and_then(|x| s.image_size(x, cx)).filter(|n| n.width.0 > 0 && n.height.0 > 0);
     let sf = window.scale_factor();
@@ -83,7 +88,8 @@ fn current<H: Host>(s: &mut H, window: &Window, cx: &mut Context<H>) -> Option<G
     let m = s.lib().items.iter().find(|m| m.id == id)?.clone();
     let compact = crate::library::is_compact(s, window);
     let src = s.preview(&m, Thumb::Original, cx);
-    Some(geo(s, src.as_ref(), compact, !m.tags.is_empty(), window, cx))
+    let bare = s.lib().viewer.as_ref().is_some_and(|v| v.bare);
+    Some(geo(s, src.as_ref(), compact, bare, window, cx))
 }
 
 /// Opens a file the way the settings say: here, or in the system's program.
@@ -138,7 +144,8 @@ pub fn go<H: Host>(s: &mut H, delta: isize, cx: &mut Context<H>) {
         return;
     }
     let id = lib.items[j as usize].id;
-    s.lib_mut().viewer = Some(Viewer::new(id));
+    let bare = v.bare;
+    s.lib_mut().viewer = Some(Viewer { bare, ..Viewer::new(id) });
     s.lib_mut().selected = Some(id);
     crate::library::reveal(s, j as usize);
     cx.notify();
@@ -174,7 +181,10 @@ fn zoom_by<H: Host>(s: &mut H, factor: Option<f32>, at: Option<Point<f32>>, g: &
 /// Keys while the viewer is open; false: not a viewer key.
 pub fn key<H: Host>(s: &mut H, key: &str, window: &mut Window, cx: &mut Context<H>) -> bool {
     match key {
-        "escape" => close(s),
+        "escape" => match s.lib_mut().viewer.as_mut() {
+            Some(v) if v.info => v.info = false,
+            _ => close(s),
+        },
         "left" => go(s, -1, cx),
         "right" => go(s, 1, cx),
         "+" | "=" | "-" | "0" => {
@@ -223,10 +233,11 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     let m = s.lib().items[i].clone();
     let compact = crate::library::is_compact(s, window);
     let src = s.preview(&m, Thumb::Original, cx);
-    let g = geo(s, src.as_ref(), compact, !m.tags.is_empty(), window, cx);
+    let bare0 = s.lib().viewer.as_ref().is_some_and(|v| v.bare);
+    let g = geo(s, src.as_ref(), compact, bare0, window, cx);
     let lib = s.lib();
     let v = lib.viewer.as_ref()?;
-    let (zoom, pan, dragging) = (v.zoom, v.pan, v.drag.is_some());
+    let (zoom, pan, dragging, bare, info) = (v.zoom, v.pan, v.drag.is_some(), v.bare && compact, v.info && compact);
     let fit = g.fit();
     let z = zoom.unwrap_or(fit);
     let zoomed = zoom.is_some();
@@ -285,6 +296,9 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
             cx.notify();
         }))
         .on_mouse_down(MouseButton::Left, cx.listener(move |s: &mut H, e: &MouseDownEvent, _, cx| {
+            if let Some(v) = s.lib_mut().viewer.as_mut() {
+                v.press = Some(e.position);
+            }
             if e.click_count == 2 {
                 // double click: fitted <-> 100% (small pictures: 200%) where it was clicked
                 let at = point(f32::from(e.position.x) - g.w / 2., f32::from(e.position.y) - g.top - g.h / 2.);
@@ -310,9 +324,18 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
             v.pan = g.clamp(point(pan0.x + f32::from(d.x), pan0.y + f32::from(d.y)), v.zoom.unwrap_or(1.));
             cx.notify();
         }))
-        .on_mouse_up(MouseButton::Left, cx.listener(|s: &mut H, _: &MouseUpEvent, _, cx| {
+        .on_mouse_up(MouseButton::Left, cx.listener(move |s: &mut H, e: &MouseUpEvent, _, cx| {
             if let Some(v) = s.lib_mut().viewer.as_mut() {
                 v.drag = None;
+                // phone: a tap shows or hides the bars; the second tap of a
+                // double tap undoes the first, so zooming leaves them as they were
+                let tap = v.press.take().is_some_and(|p0| {
+                    let d = e.position - p0;
+                    f32::from(d.x).abs() < 8. && f32::from(d.y).abs() < 8.
+                });
+                if compact && tap && e.click_count <= 2 {
+                    v.bare = !v.bare;
+                }
             }
             cx.notify();
         }))
@@ -426,7 +449,7 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     let has_chips = !chips.is_empty();
     let chip_row = div().h(px(24.)).flex().flex_wrap().gap(px(6.)).overflow_hidden().children(chips);
     let bottom = div()
-        .h(px(bars(compact, has_chips).1))
+        .h(px(bars(false, false).1))
         .flex_none()
         .px(px(if compact { 12. } else { 20. }))
         .py(px(10.))
@@ -439,17 +462,36 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         .border_color(p.border)
         .when(has_chips, |d| d.child(chip_row));
     let bottom = if compact {
-        let actions = s.actions(&m);
-        bottom.child(
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(round_button("viewer-prev", p, IconName::ChevronLeft, 40., cx, |s, _, cx| go(s, -1, cx)))
-                .child(round_button("viewer-next", p, IconName::ChevronRight, 40., cx, |s, _, cx| go(s, 1, cx)))
-                .children(actions.into_iter().map(|a| {
-                    ui::button(SharedString::from(format!("viewer-{}", a.id)), p, Kind::Normal, Some(a.icon), a.label, a.run).flex_1().h(px(40.)).justify_center()
-                })),
-        )
+        div()
+            .h(px(bars(true, false).1))
+            .flex_none()
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .bg(bar)
+            .border_t_1()
+            .border_color(p.border)
+            .child(round_button("viewer-prev", p, IconName::ChevronLeft, 40., cx, |s, _, cx| go(s, -1, cx)).when(!has_prev, |d| d.opacity(0.4)))
+            .child(
+                ui::button(
+                    "viewer-info",
+                    p,
+                    Kind::Normal,
+                    Some(IconName::Info),
+                    "Сведения",
+                    Box::new(cx.listener(|s: &mut H, _: &ClickEvent, _, cx| {
+                        if let Some(v) = s.lib_mut().viewer.as_mut() {
+                            v.info = true;
+                        }
+                        cx.notify();
+                    })),
+                )
+                .flex_1()
+                .h(px(40.))
+                .justify_center(),
+            )
+            .child(round_button("viewer-next", p, IconName::ChevronRight, 40., cx, |s, _, cx| go(s, 1, cx)).when(!has_next, |d| d.opacity(0.4)))
     } else {
         bottom.child(
             div()
@@ -463,6 +505,7 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         )
     };
 
+    let sheet = info.then(|| info_sheet(s, p, &m, g.pixels, bar, cx));
     Some(
         div()
             .id("viewer")
@@ -475,9 +518,10 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
             .bg(backdrop)
             .flex()
             .flex_col()
-            .child(top)
+            .when(!bare, |d| d.child(top))
             .child(stage)
-            .child(bottom)
+            .when(!bare, |d| d.child(bottom))
+            .when_some(sheet, |d, x| d.child(x))
             .into_any_element(),
     )
 }
@@ -531,4 +575,119 @@ fn minimap<H: Host>(s: &H, p: &Palette, m: &MediaRecord, g: &Geo, z: f32, pan: P
                     ),
             ),
     )
+}
+
+/// Phone: the file's tags, where it came from and its buttons, over the picture.
+fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<DevicePixels>>, bar: Hsla, cx: &mut Context<H>) -> Div {
+    fn hide<H: Host>(cx: &mut Context<H>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        cx.listener(|s: &mut H, _: &ClickEvent, _, cx| {
+            if let Some(v) = s.lib_mut().viewer.as_mut() {
+                v.info = false;
+            }
+            cx.stop_propagation();
+            cx.notify();
+        })
+    }
+    let name = m.path.as_deref().map(|x| x.rsplit(['/', '\\']).next().unwrap_or(x).to_string()).unwrap_or_default();
+    let group = |title: &str, kinds: &[TagKind]| {
+        let list: Vec<_> = m.tags.iter().filter(|t| kinds.contains(&t.kind)).take(30).collect();
+        (!list.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(title.to_string()))
+                .child(div().flex().flex_wrap().gap(px(6.)).children(list.into_iter().map(|t| ui::tag_chip(p, t.kind, t.name.clone()))))
+        })
+    };
+    let row = |k: &str, v: String| {
+        div()
+            .flex()
+            .gap(px(12.))
+            .text_size(px(13.))
+            .child(div().w(px(96.)).flex_none().text_color(p.muted).child(k.to_string()))
+            .child(div().flex_1().min_w_0().child(v))
+    };
+    let place = match (&m.community, m.platform) {
+        (Some(c), _) => format!("r/{c}"),
+        (None, likes_core::model::Platform::X) => format!("@{}", m.author),
+        (None, _) => m.platform.title().to_string(),
+    };
+    let mut rows = vec![row("Откуда", format!("{place} · {}", m.source.title()))];
+    if let Some(t) = m.downloaded_at {
+        rows.push(row("Загружено", fmt::short_date(t.with_timezone(&chrono::Local))));
+    }
+    let mut size_ = Vec::new();
+    if let Some(n) = pixels {
+        size_.push(format!("{} × {}", n.width.0, n.height.0));
+    }
+    if let Some(b) = m.size {
+        size_.push(fmt::bytes(b));
+    }
+    if !size_.is_empty() {
+        rows.push(row("Размер", size_.join(" · ")));
+    }
+    rows.push(row("Папка", ui::folder_label(s.folders(), m.category.as_deref()).to_string()));
+    let actions = s.actions(m);
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .child(div().id("viewer-scrim").absolute().top_0().left_0().right_0().bottom_0().bg(hsla(0., 0., 0., 0.45)).on_click(hide(cx)))
+        .child(
+            div()
+                .id("viewer-sheet")
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .max_h(relative(0.8))
+                .overflow_y_scroll()
+                .occlude()
+                .px(px(16.))
+                .pt(px(8.))
+                .pb(px(20.))
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .bg(bar)
+                .border_t_1()
+                .border_color(p.border)
+                .rounded_t(px(16.))
+                .child(div().self_center().w(px(40.)).h(px(4.)).rounded(px(2.)).bg(p.border))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(div().flex_1().min_w_0().truncate().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(name))
+                        .child(
+                            div()
+                                .id("viewer-info-close")
+                                .size(px(40.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(10.))
+                                .border_1()
+                                .border_color(p.border)
+                                .bg(p.surf)
+                                .cursor_pointer()
+                                .child(ui::icon(IconName::Close, 18., p.text))
+                                .on_click(hide(cx)),
+                        ),
+                )
+                .children(group("Персонажи и фэндомы", &[TagKind::Character, TagKind::Fandom]))
+                .children(group("Теги", &[TagKind::General]))
+                .child(div().flex().flex_col().gap(px(8.)).children(rows))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .children(actions.into_iter().map(|a| ui::button(SharedString::from(format!("viewer-{}", a.id)), p, Kind::Normal, Some(a.icon), a.label, a.run).flex_1().h(px(44.)).justify_center())),
+                ),
+        )
 }
