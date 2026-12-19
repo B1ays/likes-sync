@@ -22,6 +22,8 @@ pub enum Thumb {
     Small,
     Grid,
     Detail,
+    /// The file itself, for the viewer.
+    Original,
 }
 
 pub type Then<H, T> = Box<dyn FnOnce(&mut H, Option<T>, &mut Context<H>)>;
@@ -40,6 +42,14 @@ pub trait Host: Sized + 'static {
     fn actions(&self, m: &MediaRecord) -> Vec<Action>;
     /// Width taken by everything beside the grid: sidebar, padding, panels.
     fn reserved_width(&self) -> f32;
+    /// Pictures open in the library's own viewer, not the system's program.
+    fn builtin_viewer(&self) -> bool {
+        true
+    }
+    /// Size in pixels of a picture once it has loaded.
+    fn image_size(&self, _src: &ImageSource, _cx: &App) -> Option<Size<DevicePixels>> {
+        None
+    }
     /// Whether a narrow window gets the phone layout (only the browser has one).
     /// The page's scroll area; with it the details panel stays in view while scrolling.
     fn scroll(&self) -> Option<ScrollHandle> {
@@ -95,7 +105,9 @@ pub struct Library {
     pending: Option<(Vec<TagRef>, String)>,
     /// A suggestion clicked in the search field; applied in render.
     pub pick: Option<TagRef>,
-    loading: bool,
+    pub(crate) loading: bool,
+    /// The picture open in the library's own viewer.
+    pub viewer: Option<crate::viewer::Viewer>,
     /// Bumped by every new search; answers to older ones are dropped, so a
     /// slow reply for one tag cannot overwrite the results for two.
     generation: u64,
@@ -109,7 +121,7 @@ pub struct Library {
     /// Columns of the grid on the last frame, for moving up and down with the arrows.
     cols: std::cell::Cell<u16>,
     /// The page itself: arrows and Enter work while it has the focus (not the search field).
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
     input: Entity<InputState>,
     sort: Entity<SelectState<SearchableVec<SharedString>>>,
     _subs: Vec<Subscription>,
@@ -155,6 +167,7 @@ impl Library {
             pending: None,
             pick: None,
             loading: false,
+            viewer: None,
             generation: 0,
             sticky: Default::default(),
             cards_box: Default::default(),
@@ -534,17 +547,30 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
 fn keys<H: Host>(s: &H, page: Div, compact: bool, cx: &mut Context<H>) -> Div {
     let focus = s.lib().focus.clone();
     page.track_focus(&focus).on_key_down(cx.listener(move |s: &mut H, e: &KeyDownEvent, window, cx| {
-        if !focus.is_focused(window) || e.keystroke.modifiers.modified() {
+        if !focus.is_focused(window) {
             return;
         }
+        let mods = e.keystroke.modifiers;
         let key = e.keystroke.key.as_str();
+        if s.lib().viewer.is_some() {
+            // shift is part of "+" on many layouts
+            if mods.alt || mods.platform || !crate::viewer::key(s, key, window, cx) {
+                return;
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if mods.modified() {
+            return;
+        }
         if key == "enter" {
             let lib = s.lib();
-            let Some(m) = lib.items.iter().find(|m| Some(m.id) == lib.selected).cloned() else { return };
+            let Some(id) = lib.selected.filter(|id| lib.items.iter().any(|m| m.id == *id)) else { return };
             if compact {
                 s.lib_mut().open = true;
-            } else if let Some(a) = s.actions(&m).into_iter().find(|a| a.id == "lib-open") {
-                (a.run)(&ClickEvent::default(), window, cx);
+            } else {
+                crate::viewer::open(s, id, window, cx);
             }
         } else if !step(s, key, cx) {
             return;
@@ -594,7 +620,7 @@ fn step<H: Host>(s: &mut H, key: &str, cx: &mut Context<H>) -> bool {
 }
 
 /// Scrolls the page so the card's row is fully in view, measured from the last frame.
-fn reveal<H: Host>(s: &H, i: usize) {
+pub(crate) fn reveal<H: Host>(s: &H, i: usize) {
     let Some(h) = s.scroll() else { return };
     let lib = s.lib();
     let cols = lib.cols.get().max(1) as usize;
@@ -695,6 +721,11 @@ fn compact_page<H: Host>(s: &mut H, p: &Palette, search_box: Div, window: &Windo
 
 /// Phone layout: the filters sheet or the open file, drawn over the page by the host.
 pub fn overlay<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Context<H>) -> Option<AnyElement> {
+    if s.lib().viewer.is_some()
+        && let Some(v) = crate::viewer::render(s, p, window, cx)
+    {
+        return Some(v);
+    }
     if !is_compact(s, window) {
         return None;
     }
@@ -838,7 +869,9 @@ fn file_page<H: Host>(s: &H, p: &Palette, m: &MediaRecord, window: &Window, cx: 
     let vh = f32::from(window.viewport_size().height);
     let img_h = (vw * 1.25).min(vh * 0.55);
     let preview = s.preview(m, Thumb::Detail, cx);
-    let actions = s.actions(m);
+    let actions = crate::viewer::page_actions(s, m, cx);
+    let id = m.id;
+    let builtin = s.builtin_viewer();
     div()
         .absolute()
         .top_0()
@@ -885,11 +918,13 @@ fn file_page<H: Host>(s: &H, p: &Palette, m: &MediaRecord, window: &Window, cx: 
                 .overflow_y_scroll()
                 .child(
                     div()
+                        .id("m-picture")
                         .w_full()
                         .h(px(img_h))
                         .flex_none()
                         .overflow_hidden()
                         .bg(p.side)
+                        .when(builtin, |d| d.cursor_pointer().on_click(cx.listener(move |s: &mut H, _: &ClickEvent, window, cx| crate::viewer::open(s, id, window, cx))))
                         // both sides in pixels: with a relative width the image keeps its own
                         // proportions and gets cut instead of fitted
                         .when_some(preview, |d, x| d.child(img(x).w(px(vw)).h(px(img_h)).aspect_ratio(vw / img_h).object_fit(ObjectFit::Contain))),
@@ -1100,7 +1135,6 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
     let chars: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::Character).take(2).collect();
     let general: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::General).take(if chars.is_empty() { 3 } else { 2 }).collect();
     // double click opens the file like the "Открыть" button (phone: one tap opens the file page)
-    let open = if compact { None } else { s.actions(m).into_iter().find(|a| a.id == "lib-open").map(|a| a.run) };
     let focus = s.lib().focus.clone();
     div()
         .id(SharedString::from(format!("card-{id}")))
@@ -1157,10 +1191,8 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
             s.lib_mut().open = compact;
             // the arrows go on from here, also after typing in the search field
             focus.focus(window, cx);
-            if e.click_count() == 2
-                && let Some(run) = &open
-            {
-                run(e, window, cx);
+            if e.click_count() == 2 && !compact {
+                crate::viewer::open(s, id, window, cx);
             }
             cx.notify();
         }))
@@ -1173,7 +1205,7 @@ fn detail<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
         return panel.child(ui::sub(p, "Выберите файл, чтобы увидеть подробности"));
     };
     let preview = s.preview(&m, Thumb::Detail, cx);
-    let actions = s.actions(&m);
+    let actions = crate::viewer::page_actions(s, &m, cx);
     panel
         .child(
             div()

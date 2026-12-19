@@ -5,7 +5,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{IconName, IndexPath};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::config::{CustomCharacter, Settings, ThemeChoice};
+use likes_core::config::{CustomCharacter, Settings, ThemeChoice, ViewerChoice};
 use std::rc::Rc;
 
 use likes_core::model::{ApiTokenInfo, FolderKind, WebStatus};
@@ -772,6 +772,29 @@ impl Render for SettingsPage {
             theme_item("Светлая", ThemeChoice::Light, cx),
         ];
 
+        let viewer_item = |label: &str, choice: ViewerChoice, cx: &mut Context<Self>| -> (SharedString, bool, ui::Handler) {
+            (
+                label.to_string().into(),
+                d.viewer == choice,
+                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.draft.viewer = choice;
+                    cx.notify();
+                })),
+            )
+        };
+        let viewer_items = vec![
+            viewer_item("Встроенный просмотрщик", ViewerChoice::Builtin, cx),
+            viewer_item("Системная программа", ViewerChoice::System, cx),
+        ];
+        let viewing = section(&p, "Просмотр").gap(px(12.)).child(
+            field(&p, "Открывать картинки", div().w_full().max_w(px(420.)).child(ui::segmented(&p, "viewer", viewer_items))).child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .child("Двойной клик, Enter и кнопка «Открыть» в библиотеке. В браузере вместо системной программы открывается новая вкладка с оригиналом."),
+            ),
+        );
+
         let compact = self.shell.upgrade().is_some_and(|s| s.read(cx).compact);
         let appearance = section(&p, "Оформление").gap(px(12.)).child(field(&p, "Тема", div().w_full().max_w(px(330.)).child(ui::segmented(&p, "theme", theme_items))));
 
@@ -1005,7 +1028,7 @@ impl Render for SettingsPage {
             .child(
                 super::columns(compact)
                     .gap(px(16.))
-                    .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(appearance).child(sync).child(general).child(tags))
+                    .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(appearance).child(viewing).child(sync).child(general).child(tags))
                     .child(
                         div()
                             .flex_grow(1.15)

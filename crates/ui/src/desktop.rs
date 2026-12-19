@@ -31,6 +31,7 @@ impl Backend for Desktop {
 
     fn preview(&self, m: &MediaRecord, size: Thumb, cx: &mut Context<Shell>) -> Option<ImageSource> {
         let size = match size {
+            Thumb::Original => return Some(ImageSource::from(std::path::PathBuf::from(m.path.as_deref()?))),
             Thumb::Small => thumbs::Size::Small,
             Thumb::Grid => thumbs::Size::Grid,
             Thumb::Detail => thumbs::Size::Detail,

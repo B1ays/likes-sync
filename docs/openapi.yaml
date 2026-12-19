@@ -928,5 +928,10 @@ components:
         x: { $ref: "#/components/schemas/PlatformSettings" }
         classifier: { $ref: "#/components/schemas/ClassifierSettings" }
         theme: { type: string, enum: [system, dark, light], default: system }
+        viewer:
+          type: string
+          enum: [builtin, system]
+          default: builtin
+          description: How the library opens a picture; system means the system's program (a new tab in a browser)
         autostart: { type: boolean, description: Read-only through the API }
         web: { $ref: "#/components/schemas/WebSettings" }

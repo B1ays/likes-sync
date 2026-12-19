@@ -1,0 +1,534 @@
+//! The library's own picture viewer (approved mockup «встроенный просмотрщик»):
+//! the file over the whole window, fitted or zoomed and dragged, with the
+//! neighbours one arrow away.
+
+use gpui_kit::component::IconName;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use likes_core::model::{MediaRecord, TagKind};
+
+use crate::fmt;
+use crate::library::{Action, Host, Thumb};
+use crate::palette::Palette;
+use crate::ui::{self, Kind};
+
+pub struct Viewer {
+    pub id: i64,
+    /// None: fitted to the window; else 1.0 = one picture pixel per screen pixel.
+    zoom: Option<f32>,
+    /// Shift of the picture's centre from the stage's centre, in logical pixels.
+    pan: Point<f32>,
+    /// Mouse position and shift when a drag began.
+    drag: Option<(Point<Pixels>, Point<f32>)>,
+}
+
+impl Viewer {
+    pub fn new(id: i64) -> Self {
+        Self { id, zoom: None, pan: point(0., 0.), drag: None }
+    }
+}
+
+const MAX_ZOOM: f32 = 8.;
+const STEP: f32 = 1.25;
+/// Space around a fitted picture.
+const PAD: f32 = 16.;
+
+/// The stage (between the bars) for the current window, and the picture's size at 100%.
+#[derive(Clone, Copy)]
+struct Geo {
+    top: f32,
+    w: f32,
+    h: f32,
+    /// Logical pixels at 100%, once the picture has loaded.
+    natural: Option<Size<f32>>,
+    /// The same in the file's own pixels.
+    pixels: Option<Size<DevicePixels>>,
+}
+
+impl Geo {
+    /// Zoom that shows the whole picture; small pictures are not enlarged.
+    fn fit(&self) -> f32 {
+        self.natural.map_or(1., |n| ((self.w - 2. * PAD) / n.width).min((self.h - 2. * PAD) / n.height).clamp(0.01, 1.))
+    }
+
+    fn clamp(&self, pan: Point<f32>, z: f32) -> Point<f32> {
+        let Some(n) = self.natural else { return point(0., 0.) };
+        let lx = ((n.width * z - self.w) / 2.).max(0.);
+        let ly = ((n.height * z - self.h) / 2.).max(0.);
+        point(pan.x.clamp(-lx, lx), pan.y.clamp(-ly, ly))
+    }
+}
+
+/// Heights of the top and bottom bars; on a phone the bottom one holds the
+/// buttons too, and the tags only when there are any.
+fn bars(compact: bool, tags: bool) -> (f32, f32) {
+    match (compact, tags) {
+        (true, true) => (56., 112.),
+        (true, false) => (56., 68.),
+        (false, _) => (60., 84.),
+    }
+}
+
+fn geo<H: Host>(s: &H, src: Option<&ImageSource>, compact: bool, tags: bool, window: &Window, cx: &App) -> Geo {
+    let (top, bottom) = bars(compact, tags);
+    let vp = window.viewport_size();
+    let pixels = src.and_then(|x| s.image_size(x, cx)).filter(|n| n.width.0 > 0 && n.height.0 > 0);
+    let sf = window.scale_factor();
+    let natural = pixels.map(|n| size(n.width.0 as f32 / sf, n.height.0 as f32 / sf));
+    Geo { top, w: f32::from(vp.width), h: (f32::from(vp.height) - top - bottom).max(80.), natural, pixels }
+}
+
+fn current<H: Host>(s: &mut H, window: &Window, cx: &mut Context<H>) -> Option<Geo> {
+    let id = s.lib().viewer.as_ref()?.id;
+    let m = s.lib().items.iter().find(|m| m.id == id)?.clone();
+    let compact = crate::library::is_compact(s, window);
+    let src = s.preview(&m, Thumb::Original, cx);
+    Some(geo(s, src.as_ref(), compact, !m.tags.is_empty(), window, cx))
+}
+
+/// Opens a file the way the settings say: here, or in the system's program.
+pub fn open<H: Host>(s: &mut H, id: i64, window: &mut Window, cx: &mut Context<H>) {
+    if s.builtin_viewer() {
+        s.lib_mut().selected = Some(id);
+        s.lib_mut().viewer = Some(Viewer::new(id));
+        // keys go to the library page, which hands them to the viewer
+        s.lib().focus.focus(window, cx);
+        cx.notify();
+        return;
+    }
+    let Some(m) = s.lib().items.iter().find(|m| m.id == id).cloned() else { return };
+    if let Some(a) = s.actions(&m).into_iter().find(|a| a.id == "lib-open") {
+        (a.run)(&ClickEvent::default(), window, cx);
+    }
+}
+
+/// A file's buttons for the library: "Открыть" goes through [open].
+pub fn page_actions<H: Host>(s: &H, m: &MediaRecord, cx: &mut Context<H>) -> Vec<Action> {
+    let builtin = s.builtin_viewer();
+    let id = m.id;
+    s.actions(m)
+        .into_iter()
+        .map(|mut a| {
+            if builtin && a.id == "lib-open" {
+                a.run = Box::new(cx.listener(move |s: &mut H, _: &ClickEvent, window, cx| open(s, id, window, cx)));
+            }
+            a
+        })
+        .collect()
+}
+
+pub fn close<H: Host>(s: &mut H) {
+    s.lib_mut().viewer = None;
+}
+
+/// The next (1) or previous (-1) file; past the loaded ones, loads the next page.
+pub fn go<H: Host>(s: &mut H, delta: isize, cx: &mut Context<H>) {
+    let lib = s.lib();
+    let Some(v) = &lib.viewer else { return };
+    let n = lib.items.len();
+    let Some(i) = lib.items.iter().position(|m| m.id == v.id) else { return };
+    let j = i as isize + delta;
+    if j < 0 {
+        return;
+    }
+    if j as usize >= n {
+        if (n as u64) < lib.total && !lib.loading {
+            crate::library::search(s, true, cx);
+        }
+        return;
+    }
+    let id = lib.items[j as usize].id;
+    s.lib_mut().viewer = Some(Viewer::new(id));
+    s.lib_mut().selected = Some(id);
+    crate::library::reveal(s, j as usize);
+    cx.notify();
+}
+
+/// Zooms by a factor (None: back to fitted) around a point of the stage,
+/// given from its centre (None: the centre).
+fn zoom_by<H: Host>(s: &mut H, factor: Option<f32>, at: Option<Point<f32>>, g: &Geo) {
+    let Some(v) = s.lib_mut().viewer.as_mut() else { return };
+    if g.natural.is_none() {
+        return;
+    }
+    let fit = g.fit();
+    let cur = v.zoom.unwrap_or(fit);
+    let Some(f) = factor else {
+        v.zoom = None;
+        v.pan = point(0., 0.);
+        return;
+    };
+    let new = (cur * f).min(MAX_ZOOM.max(fit));
+    if new <= fit + 0.001 {
+        v.zoom = None;
+        v.pan = point(0., 0.);
+        return;
+    }
+    let a = at.unwrap_or(point(0., 0.));
+    let k = new / cur;
+    let pan = point(a.x - (a.x - v.pan.x) * k, a.y - (a.y - v.pan.y) * k);
+    v.zoom = Some(new);
+    v.pan = g.clamp(pan, new);
+}
+
+/// Keys while the viewer is open; false: not a viewer key.
+pub fn key<H: Host>(s: &mut H, key: &str, window: &mut Window, cx: &mut Context<H>) -> bool {
+    match key {
+        "escape" => close(s),
+        "left" => go(s, -1, cx),
+        "right" => go(s, 1, cx),
+        "+" | "=" | "-" | "0" => {
+            let Some(g) = current(s, window, cx) else { return true };
+            let f = match key {
+                "-" => Some(1. / STEP),
+                "0" => None,
+                _ => Some(STEP),
+            };
+            zoom_by(s, f, None, &g);
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn round_button<H: Host>(id: &'static str, p: &Palette, icon: IconName, size: f32, cx: &mut Context<H>, f: impl Fn(&mut H, &mut Window, &mut Context<H>) + 'static) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(if size > 40. { size / 2. } else { 8. }))
+        .border_1()
+        .border_color(p.border)
+        .bg(p.surf)
+        .cursor_pointer()
+        .hover(|d| d.opacity(0.88))
+        .child(ui::icon(icon, if size > 40. { 22. } else { 16. }, p.text))
+        .on_click(cx.listener(move |s: &mut H, _: &ClickEvent, window, cx| {
+            f(s, window, cx);
+            cx.stop_propagation();
+            cx.notify();
+        }))
+}
+
+/// The viewer over the whole window, or None when it is closed.
+pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Context<H>) -> Option<AnyElement> {
+    let id = s.lib().viewer.as_ref()?.id;
+    let Some(i) = s.lib().items.iter().position(|m| m.id == id) else {
+        close(s);
+        return None;
+    };
+    let m = s.lib().items[i].clone();
+    let compact = crate::library::is_compact(s, window);
+    let src = s.preview(&m, Thumb::Original, cx);
+    let g = geo(s, src.as_ref(), compact, !m.tags.is_empty(), window, cx);
+    let lib = s.lib();
+    let v = lib.viewer.as_ref()?;
+    let (zoom, pan, dragging) = (v.zoom, v.pan, v.drag.is_some());
+    let fit = g.fit();
+    let z = zoom.unwrap_or(fit);
+    let zoomed = zoom.is_some();
+    let n = lib.items.len();
+    let has_prev = i > 0;
+    let has_next = i + 1 < n || (n as u64) < lib.total;
+    let total = lib.total;
+    let dark = p.text.l > 0.5;
+    let backdrop: Hsla = if dark { rgb(0x0C0D10).into() } else { rgb(0xE6E8EC).into() };
+    let bar = if dark { p.bg } else { p.surf };
+
+    // the picture: until the file has loaded, its preview fitted to the stage
+    let fitted = |src: ImageSource, w: f32, h: f32| img(src).w(px(w)).h(px(h)).aspect_ratio(w / h).object_fit(ObjectFit::Contain);
+    let mut layers: Vec<AnyElement> = Vec::new();
+    match (src, g.natural) {
+        (Some(src), Some(nat)) => {
+            let (dw, dh) = (nat.width * z, nat.height * z);
+            layers.push(
+                img(src)
+                    .absolute()
+                    .left(px((g.w - dw) / 2. + pan.x))
+                    .top(px((g.h - dh) / 2. + pan.y))
+                    .w(px(dw))
+                    .h(px(dh))
+                    .into_any_element(),
+            );
+        }
+        (src, _) => {
+            let (w, h) = (g.w - 2. * PAD, g.h - 2. * PAD);
+            if let Some(prev) = s.preview(&m, Thumb::Detail, cx) {
+                layers.push(div().absolute().left(px(PAD)).top(px(PAD)).child(fitted(prev, w, h)).into_any_element());
+            }
+            if let Some(src) = src {
+                layers.push(div().absolute().left(px(PAD)).top(px(PAD)).child(fitted(src, w, h)).into_any_element());
+            }
+        }
+    }
+
+    let stage = div()
+        .id("viewer-stage")
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .overflow_hidden()
+        .when(zoomed, |d| d.cursor(if dragging { CursorStyle::ClosedHand } else { CursorStyle::OpenHand }))
+        .children(layers)
+        .on_scroll(cx.listener(move |s: &mut H, e: &ScrollEvent, _, cx| {
+            let factor = match e.delta {
+                ScrollDelta::Lines(l) if l.y != 0. => STEP.powf(l.y.signum()),
+                ScrollDelta::Pixels(d) if f32::from(d.y) != 0. => 1.0025f32.powf(f32::from(d.y)),
+                _ => return,
+            };
+            let at = point(f32::from(e.position.x) - g.w / 2., f32::from(e.position.y) - g.top - g.h / 2.);
+            zoom_by(s, Some(factor), Some(at), &g);
+            cx.stop_propagation();
+            cx.notify();
+        }))
+        .on_mouse_down(MouseButton::Left, cx.listener(move |s: &mut H, e: &MouseDownEvent, _, cx| {
+            if e.click_count == 2 {
+                // double click: fitted <-> 100% (small pictures: 200%) where it was clicked
+                let at = point(f32::from(e.position.x) - g.w / 2., f32::from(e.position.y) - g.top - g.h / 2.);
+                let target = if fit < 1. { 1. } else { 2. };
+                let f = if s.lib().viewer.as_ref().is_some_and(|v| v.zoom.is_none()) { Some(target / fit) } else { None };
+                zoom_by(s, f, Some(at), &g);
+            } else if let Some(v) = s.lib_mut().viewer.as_mut()
+                && v.zoom.is_some()
+            {
+                v.drag = Some((e.position, v.pan));
+            }
+            cx.notify();
+        }))
+        .on_mouse_move(cx.listener(move |s: &mut H, e: &MouseMoveEvent, _, cx| {
+            let Some(v) = s.lib_mut().viewer.as_mut() else { return };
+            let Some((start, pan0)) = v.drag else { return };
+            if e.pressed_button != Some(MouseButton::Left) {
+                v.drag = None;
+                cx.notify();
+                return;
+            }
+            let d = e.position - start;
+            v.pan = g.clamp(point(pan0.x + f32::from(d.x), pan0.y + f32::from(d.y)), v.zoom.unwrap_or(1.));
+            cx.notify();
+        }))
+        .on_mouse_up(MouseButton::Left, cx.listener(|s: &mut H, _: &MouseUpEvent, _, cx| {
+            if let Some(v) = s.lib_mut().viewer.as_mut() {
+                v.drag = None;
+            }
+            cx.notify();
+        }))
+        .when(!compact && has_prev, |d| d.child(div().absolute().left(px(20.)).top(px(g.h / 2. - 24.)).child(round_button("viewer-prev", p, IconName::ChevronLeft, 48., cx, |s, _, cx| go(s, -1, cx)))))
+        .when(!compact && has_next, |d| d.child(div().absolute().right(px(20.)).top(px(g.h / 2. - 24.)).child(round_button("viewer-next", p, IconName::ChevronRight, 48., cx, |s, _, cx| go(s, 1, cx)))))
+        .when(zoomed && !compact, |d| {
+            d.child(
+                div().absolute().top(px(16.)).left_0().right_0().flex().justify_center().child(
+                    div()
+                        .px(px(12.))
+                        .py(px(6.))
+                        .rounded_full()
+                        .bg(bar)
+                        .border_1()
+                        .border_color(p.border)
+                        .text_size(px(12.))
+                        .text_color(p.muted)
+                        .child("Перетащите, чтобы сдвинуть · двойной клик — вписать"),
+                ),
+            )
+        })
+        .when_some(minimap(s, p, &m, &g, z, pan, bar, compact, cx), |d, mm| d.child(mm));
+
+    let name = m.path.as_deref().map(|x| x.rsplit(['/', '\\']).next().unwrap_or(x).to_string()).unwrap_or_default();
+    let counter = format!("{} из {}", i + 1, fmt::num(total));
+    let close_btn = round_button("viewer-close", p, IconName::Close, 34., cx, |s, _, _| close(s));
+    let title = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(name))
+        .child(div().text_size(px(12.)).text_color(p.muted).child(counter));
+    let actions = s.actions(&m);
+
+    let top = div()
+        .h(px(g.top))
+        .flex_none()
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .bg(bar)
+        .border_b_1()
+        .border_color(p.border)
+        .child(close_btn)
+        .child(title);
+    let top = if compact {
+        top
+    } else {
+        let zoom_label = if zoomed { format!("{}%", (z * 100.).round()) } else { "Масштаб".to_string() };
+        let small = |id: &'static str, icon: IconName, active: bool, cx: &mut Context<H>, f: fn(&mut H, &Geo)| {
+            div()
+                .id(id)
+                .size(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .when(active, |d| d.bg(p.seg))
+                .hover(|d| d.bg(p.seg))
+                .child(ui::icon(icon, 16., p.text))
+                .on_click(cx.listener(move |s: &mut H, _: &ClickEvent, _, cx| {
+                    f(s, &g);
+                    cx.notify();
+                }))
+        };
+        let group = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .p(px(3.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.surf)
+            .child(small("viewer-out", IconName::Minus, false, cx, |s, g| zoom_by(s, Some(1. / STEP), None, g)))
+            .child(div().min_w(px(64.)).flex().justify_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(zoom_label))
+            .child(small("viewer-in", IconName::Plus, false, cx, |s, g| zoom_by(s, Some(STEP), None, g)))
+            .child(div().w(px(1.)).h(px(18.)).bg(p.border))
+            .child(small("viewer-fit", IconName::Maximize, !zoomed, cx, |s, g| zoom_by(s, None, None, g)));
+        top.child(group)
+            .child(div().w(px(1.)).h(px(24.)).bg(p.border))
+            .children(actions.into_iter().map(|a| ui::button(SharedString::from(format!("viewer-{}", a.id)), p, Kind::Normal, Some(a.icon), a.label, a.run)))
+    };
+
+    // tags and where the file came from
+    let mut chips: Vec<_> = Vec::new();
+    for kind in [TagKind::Character, TagKind::Fandom, TagKind::General] {
+        chips.extend(m.tags.iter().filter(|t| t.kind == kind).map(|t| ui::tag_chip(p, t.kind, t.name.clone()).self_center()));
+    }
+    let place = match (&m.community, m.platform) {
+        (Some(c), _) => format!("r/{c}"),
+        (None, likes_core::model::Platform::X) => format!("@{}", m.author),
+        (None, _) => m.platform.title().to_string(),
+    };
+    let mut meta = format!("{place} · {}", m.source.title());
+    if let Some(t) = m.downloaded_at {
+        meta += &format!(" · {}", fmt::short_date(t.with_timezone(&chrono::Local)));
+    }
+    if let Some(px_) = g.pixels {
+        meta += &format!(" · {} × {}", px_.width.0, px_.height.0);
+    }
+    if let Some(b) = m.size {
+        meta += &format!(" · {}", fmt::bytes(b));
+    }
+    meta += &format!(" · Папка: {}", ui::folder_label(s.folders(), m.category.as_deref()));
+    let has_chips = !chips.is_empty();
+    let chip_row = div().h(px(24.)).flex().flex_wrap().gap(px(6.)).overflow_hidden().children(chips);
+    let bottom = div()
+        .h(px(bars(compact, has_chips).1))
+        .flex_none()
+        .px(px(if compact { 12. } else { 20. }))
+        .py(px(10.))
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap(px(10.))
+        .bg(bar)
+        .border_t_1()
+        .border_color(p.border)
+        .when(has_chips, |d| d.child(chip_row));
+    let bottom = if compact {
+        let actions = s.actions(&m);
+        bottom.child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(round_button("viewer-prev", p, IconName::ChevronLeft, 40., cx, |s, _, cx| go(s, -1, cx)))
+                .child(round_button("viewer-next", p, IconName::ChevronRight, 40., cx, |s, _, cx| go(s, 1, cx)))
+                .children(actions.into_iter().map(|a| {
+                    ui::button(SharedString::from(format!("viewer-{}", a.id)), p, Kind::Normal, Some(a.icon), a.label, a.run).flex_1().h(px(40.)).justify_center()
+                })),
+        )
+    } else {
+        bottom.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .child(div().flex_1().min_w_0().truncate().child(meta))
+                .child(div().flex_none().child("← → листать · колесо — масштаб · Esc — закрыть")),
+        )
+    };
+
+    Some(
+        div()
+            .id("viewer")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .occlude()
+            .bg(backdrop)
+            .flex()
+            .flex_col()
+            .child(top)
+            .child(stage)
+            .child(bottom)
+            .into_any_element(),
+    )
+}
+
+/// The whole picture small, with the part in view outlined (zoomed past the stage).
+#[allow(clippy::too_many_arguments)]
+fn minimap<H: Host>(s: &H, p: &Palette, m: &MediaRecord, g: &Geo, z: f32, pan: Point<f32>, bar: Hsla, compact: bool, cx: &mut Context<H>) -> Option<Div> {
+    let nat = g.natural?;
+    let (dw, dh) = (nat.width * z, nat.height * z);
+    if compact || (dw <= g.w && dh <= g.h) {
+        return None;
+    }
+    let src = s.preview(m, Thumb::Detail, cx)?;
+    let (mut mw, mut mh) = (108., 108. * nat.height / nat.width);
+    if mh > 144. {
+        mh = 144.;
+        mw = 144. * nat.width / nat.height;
+    }
+    let vw = (g.w / dw).min(1.) * mw;
+    let vh = (g.h / dh).min(1.) * mh;
+    let cxf = 0.5 - pan.x / dw;
+    let cyf = 0.5 - pan.y / dh;
+    Some(
+        div()
+            .absolute()
+            .right(px(24.))
+            .bottom(px(16.))
+            .p(px(6.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(p.border)
+            .bg(bar)
+            .child(
+                div()
+                    .relative()
+                    .w(px(mw))
+                    .h(px(mh))
+                    .overflow_hidden()
+                    .rounded(px(4.))
+                    .child(img(src).w(px(mw)).h(px(mh)))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(cxf * mw - vw / 2.))
+                            .top(px(cyf * mh - vh / 2.))
+                            .w(px(vw))
+                            .h(px(vh))
+                            .border_2()
+                            .border_color(p.accent)
+                            .rounded(px(3.)),
+                    ),
+            ),
+    )
+}

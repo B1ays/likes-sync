@@ -54,6 +54,15 @@ impl Host for Shell {
     fn compact_ok(&self) -> bool {
         self.caps.compact_ok
     }
+
+    fn builtin_viewer(&self) -> bool {
+        self.settings.viewer == likes_core::config::ViewerChoice::Builtin
+    }
+
+    fn image_size(&self, src: &ImageSource, cx: &App) -> Option<Size<DevicePixels>> {
+        let ImageSource::Resource(r) = src else { return None };
+        self.images.read(cx).size_of(r)
+    }
 }
 
 /// Shows files with exactly this tag (from Storage or a chip elsewhere).

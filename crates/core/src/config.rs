@@ -26,6 +26,9 @@ pub struct Settings {
     pub x: PlatformSettings,
     pub classifier: ClassifierSettings,
     pub theme: ThemeChoice,
+    /// How the library opens a picture: its own viewer or the system's program
+    /// (in a browser: a new tab with the original).
+    pub viewer: ViewerChoice,
     pub autostart: bool,
     /// Experimental: the library in a browser.
     pub web: WebSettings,
@@ -55,6 +58,14 @@ pub enum ThemeChoice {
     Light,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewerChoice {
+    #[default]
+    Builtin,
+    System,
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -71,6 +82,7 @@ impl Default for Settings {
             x: PlatformSettings::default(),
             classifier: ClassifierSettings::default(),
             theme: ThemeChoice::System,
+            viewer: ViewerChoice::Builtin,
             autostart: false,
             web: WebSettings::default(),
         }

@@ -59,7 +59,7 @@ pub struct Shell {
     pub compact: bool,
     pub(crate) main_scroll: ScrollHandle,
     /// Decoded pictures, with a size limit.
-    images: Entity<crate::images::Images>,
+    pub(crate) images: Entity<crate::images::Images>,
     /// Page shown in the last frame: a new page starts at the top.
     shown_page: Option<Page>,
     _subs: Vec<Subscription>,
@@ -596,7 +596,7 @@ const NAV: [(Page, IconName, &str); 5] = [
 
 /// Icons the browser should fetch before they are needed: it does not redraw
 /// an icon that arrives after the frame that first asked for it.
-pub const PRELOAD_ICONS: [IconName; 23] = [
+pub const PRELOAD_ICONS: [IconName; 25] = [
     IconName::LayoutDashboard,
     IconName::Search,
     IconName::User,
@@ -620,6 +620,8 @@ pub const PRELOAD_ICONS: [IconName; 23] = [
     IconName::Settings2,
     IconName::Eye,
     IconName::EyeOff,
+    IconName::Minus,
+    IconName::Maximize,
 ];
 
 impl Render for Shell {

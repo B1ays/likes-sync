@@ -18,6 +18,7 @@ pub struct WebBackend {
 pub fn preview_url(m: &MediaRecord, size: Thumb) -> Option<ImageSource> {
     m.path.as_ref()?;
     let size = match size {
+        Thumb::Original => return Some(SharedString::from(format!("{}/api/v1/media/{}/file", http::origin(), m.id)).into()),
         Thumb::Small => "small",
         Thumb::Grid => "grid",
         Thumb::Detail => "detail",

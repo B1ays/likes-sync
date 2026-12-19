@@ -63,6 +63,18 @@ impl Images {
     }
 }
 
+impl Images {
+    /// Size in pixels of a picture already loaded through this cache.
+    pub fn size_of(&self, resource: &Resource) -> Option<Size<DevicePixels>> {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        resource.hash(&mut h);
+        match self.items.get(&h.finish())?.item.get()? {
+            Ok(image) => Some(image.size(0)),
+            Err(_) => None,
+        }
+    }
+}
+
 fn image_bytes(image: &RenderImage) -> usize {
     (0..image.frame_count()).map(|i| image.as_bytes(i).map_or(0, <[u8]>::len)).sum::<usize>().max(1)
 }
