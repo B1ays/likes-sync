@@ -5173,6 +5173,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "likes-core",
+ "web-time",
 ]
 
 [[package]]

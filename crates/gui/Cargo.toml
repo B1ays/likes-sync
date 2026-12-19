@@ -9,4 +9,6 @@ edition.workspace = true
 likes-core = { workspace = true, default-features = false }
 chrono.workspace = true
 futures.workspace = true
+# std::time::Instant panics in the browser (wasm32-unknown-unknown); this one works in both
+web-time = "1"
 gpui-kit = { version = "1", default-features = false, features = ["gpui-pre", "component", "assets"] }
