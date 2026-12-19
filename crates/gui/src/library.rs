@@ -106,6 +106,10 @@ pub struct Library {
     /// height. Cards far from the view are drawn without their picture, so the
     /// window does not keep every picture of a long list decoded.
     cards_box: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
+    /// Columns of the grid on the last frame, for moving up and down with the arrows.
+    cols: std::cell::Cell<u16>,
+    /// The page itself: arrows and Enter work while it has the focus (not the search field).
+    focus: FocusHandle,
     input: Entity<InputState>,
     sort: Entity<SelectState<SearchableVec<SharedString>>>,
     _subs: Vec<Subscription>,
@@ -154,6 +158,8 @@ impl Library {
             generation: 0,
             sticky: Default::default(),
             cards_box: Default::default(),
+            cols: std::cell::Cell::new(1),
+            focus: cx.focus_handle(),
             input,
             sort,
             _subs: subs,
@@ -442,8 +448,13 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         })
         .collect();
 
+    // keys work as soon as the page opens, unless something else has the focus
+    if window.focused(cx).is_none() {
+        s.lib().focus.focus(window, cx);
+    }
     if compact {
-        return compact_page(s, p, search_box, window, cx).into_any_element();
+        let page = compact_page(s, p, search_box, window, cx);
+        return keys(s, page, compact, cx).into_any_element();
     }
 
     let toolbar = div()
@@ -511,11 +522,102 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
             .size_full(),
         ));
 
-    crate::page::frame()
+    let page = crate::page::frame()
         .child(crate::page::header(p, "Библиотека", "Поиск по персонажам, фэндомам и тегам", Vec::new()))
         .child(toolbar)
-        .child(body)
-        .into_any_element()
+        .child(body);
+    keys(s, page, false, cx).into_any_element()
+}
+
+/// Arrows move the selection, Enter opens the selected file. Only while the page
+/// itself has the focus: in the search field the arrows move the cursor.
+fn keys<H: Host>(s: &H, page: Div, compact: bool, cx: &mut Context<H>) -> Div {
+    let focus = s.lib().focus.clone();
+    page.track_focus(&focus).on_key_down(cx.listener(move |s: &mut H, e: &KeyDownEvent, window, cx| {
+        if !focus.is_focused(window) || e.keystroke.modifiers.modified() {
+            return;
+        }
+        let key = e.keystroke.key.as_str();
+        if key == "enter" {
+            let lib = s.lib();
+            let Some(m) = lib.items.iter().find(|m| Some(m.id) == lib.selected).cloned() else { return };
+            if compact {
+                s.lib_mut().open = true;
+            } else if let Some(a) = s.actions(&m).into_iter().find(|a| a.id == "lib-open") {
+                (a.run)(&ClickEvent::default(), window, cx);
+            }
+        } else if !step(s, key, cx) {
+            return;
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }))
+}
+
+/// Moves the selection by one card (left, right) or one row (up, down) and
+/// scrolls it into view. Going down past the loaded cards loads the next page.
+fn step<H: Host>(s: &mut H, key: &str, cx: &mut Context<H>) -> bool {
+    let lib = s.lib();
+    let n = lib.items.len();
+    let cols = lib.cols.get().max(1) as usize;
+    let delta: isize = match key {
+        "left" => -1,
+        "right" => 1,
+        "up" => -(cols as isize),
+        "down" => cols as isize,
+        _ => return false,
+    };
+    if n == 0 {
+        return true;
+    }
+    let next = match lib.items.iter().position(|m| Some(m.id) == lib.selected) {
+        None => 0,
+        Some(i) => {
+            let j = i as isize + delta;
+            if j < 0 {
+                i
+            } else if j as usize >= n {
+                // last row is short: down goes to the last card; more to load: load it
+                if (n as u64) < lib.total && !lib.loading {
+                    search(s, true, cx);
+                }
+                if delta > 1 { n - 1 } else { i }
+            } else {
+                j as usize
+            }
+        }
+    };
+    let id = s.lib().items[next].id;
+    s.lib_mut().selected = Some(id);
+    reveal(s, next);
+    true
+}
+
+/// Scrolls the page so the card's row is fully in view, measured from the last frame.
+fn reveal<H: Host>(s: &H, i: usize) {
+    let Some(h) = s.scroll() else { return };
+    let lib = s.lib();
+    let cols = lib.cols.get().max(1) as usize;
+    let rows = lib.items.len().div_ceil(cols).max(1);
+    let [top, height] = lib.cards_box.get();
+    if height <= 0. {
+        return;
+    }
+    let row_h = (height + CARD_GAP) / rows as f32;
+    let y0 = top + (i / cols) as f32 * row_h;
+    let y1 = y0 + row_h - CARD_GAP;
+    let view_h = f32::from(h.bounds().size.height);
+    let scrolled = -f32::from(h.offset().y);
+    const PAD: f32 = 16.;
+    let want = if y0 - PAD < scrolled {
+        y0 - PAD
+    } else if y1 + PAD > scrolled + view_h {
+        y1 + PAD - view_h
+    } else {
+        return;
+    };
+    let max = f32::from(h.max_offset().y).max(0.);
+    h.set_offset(point(h.offset().x, px(-want.clamp(0., max))));
 }
 
 /// The phone layout: search, folders, a filters button, two columns of cards.
@@ -922,6 +1024,7 @@ fn grid<H: Host>(s: &H, p: &Palette, cols: u16, compact: bool, cx: &mut Context<
         )
         .when(lib.items.is_empty() && !lib.loading, |d| d.child(ui::sub(p, "Ничего не нашлось. Уберите часть фильтров.")))
         .child({
+            lib.cols.set(cols);
             let near = near_view(s, cols);
             let cards_box = lib.cards_box.clone();
             let scroll = s.scroll();
@@ -998,6 +1101,7 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
     let general: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::General).take(if chars.is_empty() { 3 } else { 2 }).collect();
     // double click opens the file like the "Открыть" button (phone: one tap opens the file page)
     let open = if compact { None } else { s.actions(m).into_iter().find(|a| a.id == "lib-open").map(|a| a.run) };
+    let focus = s.lib().focus.clone();
     div()
         .id(SharedString::from(format!("card-{id}")))
         .min_w_0()
@@ -1051,6 +1155,8 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
         .on_click(cx.listener(move |s: &mut H, e: &ClickEvent, window, cx| {
             s.lib_mut().selected = Some(id);
             s.lib_mut().open = compact;
+            // the arrows go on from here, also after typing in the search field
+            focus.focus(window, cx);
             if e.click_count() == 2
                 && let Some(run) = &open
             {
