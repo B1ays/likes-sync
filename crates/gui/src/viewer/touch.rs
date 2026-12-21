@@ -26,7 +26,15 @@ impl Slide {
         self.released = None;
     }
 
-    pub(super) fn settle(&mut self, offset: f32) {
+    // Buttons start a full width away. A swipe or a reversal already covered
+    // part of that distance, so keep both pictures at their current positions.
+    pub(super) fn transition(&mut self, step: isize, now: Instant) -> Self {
+        let (shift, _) = self.frame(now);
+        let offset = (shift + step as f32).clamp(-1., 1.);
+        Self { offset, released: Some(now), ..Self::default() }
+    }
+
+    fn settle(&mut self, offset: f32) {
         self.offset = offset;
         self.released = Some(Instant::now());
     }
@@ -106,12 +114,7 @@ pub fn handle_touch<H: Host>(
         let offset = v.slide.offset;
         v.slide.settle(offset);
         if let Some(step) = delta.filter(|&d| offset * d as f32 <= 0.) {
-            let id = v.id;
             go(s, step, cx);
-            if let Some(next) = &mut s.lib_mut().viewer && next.id != id {
-                // Rebase on the new image without moving either picture on screen.
-                next.slide.settle(offset + step as f32);
-            }
         }
     }
     cx.notify();
@@ -194,7 +197,7 @@ mod tests {
         let mut slide = Slide::default();
         slide.drag(-90., 360., true);
         assert_eq!(slide.offset, -0.25);
-        slide.settle(slide.offset + 1.);
+        slide = slide.transition(1, Instant::now());
         let start = slide.released.unwrap();
         assert_eq!(slide.frame(start), (0.75, true));
         let halfway = start + std::time::Duration::from_millis(115);
@@ -206,6 +209,21 @@ mod tests {
         slide.settle(slide.offset);
         let end = slide.released.unwrap() + std::time::Duration::from_millis(300);
         assert_eq!(slide.frame(end), (0., false));
+    }
+
+    #[test]
+    fn buttons_slide_in_both_directions_and_reverse_without_jumping() {
+        let start = Instant::now();
+        for step in [-1, 1] {
+            let mut slide = Slide::default().transition(step, start);
+            assert_eq!(slide.frame(start), (step as f32, true));
+            let mid = start + std::time::Duration::from_millis(130);
+            let (shift, running) = slide.frame(mid);
+            assert!(running && (shift - step as f32 * 0.125).abs() < 0.001);
+            let mut reverse = slide.transition(-step, mid);
+            assert_eq!(reverse.frame(mid), (shift - step as f32, true));
+            assert_eq!(slide.frame(start + std::time::Duration::from_millis(270)), (0., false));
+        }
     }
 
     #[test]

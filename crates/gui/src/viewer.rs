@@ -146,16 +146,6 @@ pub fn close<H: Host>(s: &mut H) {
     s.lib_mut().viewer = None;
 }
 
-/// Complete a swipe that reached the end of the loaded page before the next page arrived.
-pub(crate) fn advance_loaded<H: Host>(s: &mut H, cx: &mut Context<H>) {
-    let Some(v) = &mut s.lib_mut().viewer else { return };
-    let (shift, _) = v.slide.frame(web_time::Instant::now());
-    go(s, 1, cx);
-    if let Some(next) = &mut s.lib_mut().viewer {
-        next.slide.settle(1. + shift);
-    }
-}
-
 /// The next (1) or previous (-1) file; past the loaded ones, loads the next page.
 pub fn go<H: Host>(s: &mut H, delta: isize, cx: &mut Context<H>) {
     let lib = s.lib();
@@ -179,9 +169,11 @@ pub fn go<H: Host>(s: &mut H, delta: isize, cx: &mut Context<H>) {
         return;
     }
     let id = lib.items[j as usize].id;
-    let bare = v.bare;
-    s.lib_mut().viewer = Some(Viewer { bare, ..Viewer::new(id) });
-    s.lib_mut().selected = Some(id);
+    let lib = s.lib_mut();
+    let Some(v) = &mut lib.viewer else { return };
+    let slide = v.slide.transition(delta, web_time::Instant::now());
+    *v = Viewer { bare: v.bare, slide, ..Viewer::new(id) };
+    lib.selected = Some(id);
     crate::library::reveal(s, j as usize);
     cx.notify();
 }
@@ -337,7 +329,7 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     let backdrop: Hsla = if dark { rgb(0x0C0D10).into() } else { rgb(0xE6E8EC).into() };
     let bar = if dark { p.bg } else { p.surf };
 
-    let offset = if compact && !zoomed { shift * g.w } else { 0. };
+    let offset = if zoomed { 0. } else { shift * g.w };
     let mut layers = picture(s, &m, src, &g, z, pan, offset, cx);
     if offset != 0. {
         let step = if offset < 0. { 1 } else { -1 };
