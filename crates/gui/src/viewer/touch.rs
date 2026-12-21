@@ -219,8 +219,8 @@ mod tests {
         slide.drag(-90., 360., true, 100.);
         slide.settle(100.);
         assert_eq!(slide.offset, -0.25);
-        slide = slide.transition(1, Instant::now());
         let start = slide.released.unwrap();
+        slide = slide.transition(1, start);
         assert_eq!(slide.frame(start), (0.75, true));
         let halfway = start + std::time::Duration::from_millis(150);
         let (offset, running) = slide.frame(halfway);
