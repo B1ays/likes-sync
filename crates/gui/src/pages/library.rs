@@ -69,10 +69,46 @@ impl Host for Shell {
     }
 }
 
+/// Start the visible file first. The next and previous files reuse the same cache.
+fn viewer_indices(index: usize, len: usize) -> impl Iterator<Item = usize> {
+    [0, 1, -1].into_iter().filter_map(move |step| index.checked_add_signed(step).filter(|&j| j < len))
+}
+
+pub(crate) fn preload_viewer(s: &Shell, window: &mut Window, cx: &mut Context<Shell>) {
+    let active = s.lib.viewer.as_ref().filter(|_| s.compact && s.page == crate::shell::Page::Library);
+    let index = active.and_then(|v| s.lib.items.iter().position(|m| m.id == v.id));
+    if index.is_none() && !s.images.read(cx).has_viewer_images() {
+        return;
+    }
+    let sources: Vec<_> = index.into_iter()
+        .flat_map(|i| viewer_indices(i, s.lib.items.len()))
+        .filter_map(|j| match s.preview(&s.lib.items[j], Thumb::Original, cx)? {
+            ImageSource::Resource(r) => Some(r),
+            _ => None,
+        })
+        .collect();
+    s.images.update(cx, |images, cx| images.preload_viewer(&sources, window, cx));
+}
+
 /// Shows files with exactly this tag (from Storage or a chip elsewhere).
 pub fn show_tag(s: &mut Shell, kind: TagKind, name: String, cx: &mut Context<Shell>) {
     s.lib.filters = vec![TagRef { kind, name }];
     s.lib.folder = None;
     s.page = crate::shell::Page::Library;
     crate::library::search(s, false, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::viewer_indices;
+
+    #[test]
+    fn preload_only_immediate_neighbors_without_wrapping() {
+        let indices = |i, n| viewer_indices(i, n).collect::<Vec<_>>();
+        assert_eq!(indices(0, 1), [0]);
+        assert_eq!(indices(0, 60), [0, 1]);
+        assert_eq!(indices(15, 60), [15, 16, 14]);
+        assert_eq!(indices(59, 60), [59, 58]);
+        assert_eq!(indices(59, 120), [59, 60, 58]);
+    }
 }

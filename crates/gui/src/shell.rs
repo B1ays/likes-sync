@@ -652,6 +652,7 @@ impl Render for Shell {
                 page.clone().into_any_element()
             }
         };
+        crate::pages::library::preload_viewer(self, window, cx);
         let overlay = if self.page == Page::Library { crate::library::overlay(self, &p, window, cx) } else { None };
         // the scrollbar is a sibling of the scrolled area, so it stays in place
         let main = div()

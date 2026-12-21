@@ -22,6 +22,8 @@ const IN_USE: Duration = Duration::from_secs(2);
 pub struct Images {
     items: HashMap<u64, Entry>,
     bytes: usize,
+    /// Currently displayed original and its immediate swipe neighbours.
+    viewer_keys: Vec<u64>,
 }
 
 struct Entry {
@@ -33,7 +35,7 @@ struct Entry {
 
 impl Images {
     pub fn new(cx: &mut App) -> Entity<Self> {
-        let e = cx.new(|_| Self { items: HashMap::new(), bytes: 0 });
+        let e = cx.new(|_| Self { items: HashMap::new(), bytes: 0, viewer_keys: Vec::new() });
         cx.observe_release(&e, |images, cx| {
             for (_, entry) in images.items.drain() {
                 if let Some(Ok(image)) = entry.item.get() {
@@ -47,7 +49,9 @@ impl Images {
 
     fn evict(&mut self, now: Instant, window: &mut Window, cx: &mut App) {
         let mut old: Vec<(Instant, u64)> =
-            self.items.iter().filter(|(_, e)| e.bytes > 0 && now.duration_since(e.used) > IN_USE).map(|(k, e)| (e.used, *k)).collect();
+            self.items.iter()
+                .filter(|(k, e)| e.bytes > 0 && now.duration_since(e.used) > IN_USE && !self.viewer_keys.contains(k))
+                .map(|(k, e)| (e.used, *k)).collect();
         old.sort_unstable();
         for (_, key) in old {
             if self.bytes <= AFTER_EVICTION {
@@ -64,15 +68,44 @@ impl Images {
 }
 
 impl Images {
+    pub fn has_viewer_images(&self) -> bool {
+        !self.viewer_keys.is_empty()
+    }
+
+    /// Use the same decoded images as img(), without painting offscreen elements.
+    pub fn preload_viewer(&mut self, sources: &[Resource], window: &mut Window, cx: &mut App) {
+        let keys: Vec<_> = sources.iter().map(resource_key).collect();
+        if self.viewer_keys != keys {
+            for key in &self.viewer_keys {
+                if keys.contains(key) {
+                    continue;
+                }
+                // Drop abandoned loads, including ones completed between frames
+                // whose decoded bytes have not yet been counted by load().
+                if self.items.get(key).is_some_and(|entry| entry.bytes == 0) {
+                    self.items.remove(key);
+                }
+            }
+            self.viewer_keys = keys;
+        }
+        for resource in sources {
+            let _ = self.load(resource, window, cx);
+        }
+    }
+
     /// Size in pixels of a picture already loaded through this cache.
     pub fn size_of(&self, resource: &Resource) -> Option<Size<DevicePixels>> {
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        resource.hash(&mut h);
-        match self.items.get(&h.finish())?.item.get()? {
+        match self.items.get(&resource_key(resource))?.item.get()? {
             Ok(image) => Some(image.size(0)),
             Err(_) => None,
         }
     }
+}
+
+fn resource_key(resource: &Resource) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    resource.hash(&mut h);
+    h.finish()
 }
 
 fn image_bytes(image: &RenderImage) -> usize {
@@ -81,9 +114,7 @@ fn image_bytes(image: &RenderImage) -> usize {
 
 impl ImageCache for Images {
     fn load(&mut self, resource: &Resource, window: &mut Window, cx: &mut App) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        resource.hash(&mut h);
-        let key = h.finish();
+        let key = resource_key(resource);
         let now = Instant::now();
         let entry = self.items.entry(key).or_insert_with(|| Entry { item: ImageCacheItem::new(resource, cx), used: now, bytes: 0 });
         entry.used = now;

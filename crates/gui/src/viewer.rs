@@ -32,13 +32,14 @@ pub struct Viewer {
     touch: touch::Gesture,
     slide: touch::Slide,
     pub(crate) waiting_for_next: bool,
+    requested_page: bool,
 }
 
 impl Viewer {
     pub fn new(id: i64) -> Self {
         Self {
             id, zoom: None, pan: point(0., 0.), drag: None, press: None, bare: false, info: false,
-            touch: Default::default(), slide: Default::default(), waiting_for_next: false,
+            touch: Default::default(), slide: Default::default(), waiting_for_next: false, requested_page: false,
         }
     }
 }
@@ -282,7 +283,11 @@ fn picture<H: Host>(
         }
         (src, _) => {
             let (w, h) = (g.w - 2. * PAD, g.h - 2. * PAD);
-            if let Some(prev) = s.preview(m, Thumb::Detail, cx) {
+            // A fast swipe can outrun the original. Reuse an already decoded
+            // grid image immediately, without requesting another preview.
+            let cached = s.compact_ok().then(|| s.preview(m, Thumb::Grid, cx)).flatten()
+                .filter(|grid| s.image_size(grid, cx).is_some());
+            if let Some(prev) = cached.or_else(|| s.preview(m, Thumb::Detail, cx)) {
                 layers.push(div().absolute().left(px(x + PAD)).top(px(PAD)).child(fitted(prev, w, h)).into_any_element());
             }
             if let Some(src) = src {
@@ -302,6 +307,15 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     };
     let m = s.lib().items[i].clone();
     let compact = crate::library::is_compact(s, window);
+    // Fetch the next page of metadata before the last swipe. Do not retry
+    // a failed speculative request on every render.
+    let lib = s.lib();
+    if compact && i + 2 >= lib.items.len() && (lib.items.len() as u64) < lib.total
+        && !lib.loading && !lib.viewer.as_ref()?.requested_page
+    {
+        s.lib_mut().viewer.as_mut()?.requested_page = true;
+        crate::library::search(s, true, cx);
+    }
     let src = s.preview(&m, Thumb::Original, cx);
     let bare0 = s.lib().viewer.as_ref().is_some_and(|v| v.bare);
     let g = geo(s, src.as_ref(), compact, bare0, window, cx);
