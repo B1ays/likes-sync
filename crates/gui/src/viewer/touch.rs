@@ -10,14 +10,14 @@ pub(super) struct Slide {
     origin: f32,
     released: Option<Instant>,
     last_move_ms: Option<f64>,
-    // Viewport widths per second, positive to the right.
-    velocity: f32,
+    // Viewport widths per second, positive to the right. None for button presses.
+    velocity: Option<f32>,
 }
 
 impl Slide {
     fn grab(&mut self, now: Instant, ms: f64) {
         let (offset, _) = self.frame(now);
-        *self = Self { origin: offset, offset, last_move_ms: Some(ms), ..Self::default() };
+        *self = Self { origin: offset, offset, last_move_ms: Some(ms), velocity: Some(0.), ..Self::default() };
     }
 
     fn drag(&mut self, dx: f32, width: f32, has_neighbor: bool, ms: f64) {
@@ -29,7 +29,8 @@ impl Slide {
             let dt = (ms - last) as f32;
             if dt > 0. {
                 let speed = (self.offset - previous) * 1000. / dt;
-                self.velocity += (speed - self.velocity) * (1. - (-dt / 35.).exp());
+                let velocity = self.velocity.get_or_insert(0.);
+                *velocity += (speed - *velocity) * (1. - (-dt / 35.).exp());
             }
         }
     }
@@ -39,12 +40,13 @@ impl Slide {
     pub(super) fn transition(&mut self, step: isize, now: Instant) -> Self {
         let (shift, _) = self.frame(now);
         let offset = (shift + step as f32).clamp(-1., 1.);
-        Self { offset, velocity: self.velocity, released: Some(now), ..Self::default() }
+        let velocity = self.last_move_ms.and(self.velocity);
+        Self { offset, velocity, released: Some(now), ..Self::default() }
     }
 
     fn settle(&mut self, ms: f64) {
-        if let Some(last) = self.last_move_ms.take() {
-            self.velocity *= (-((ms - last).max(0.) as f32) / 45.).exp();
+        if let (Some(last), Some(speed)) = (self.last_move_ms, &mut self.velocity) {
+            *speed *= (-((ms - last).max(0.) as f32) / 45.).exp();
         }
         self.released = Some(Instant::now());
     }
@@ -61,9 +63,9 @@ impl Slide {
             *self = Self::default();
             return (0., false);
         }
-        // Cubic Hermite: carry the release velocity into the slide and stop
-        // at the destination with zero speed. Bound the tangent to avoid overshoot.
-        let slope = (-self.velocity * duration / self.offset).clamp(0., 2.5);
+        // A Hermite tangent of 1.5 starts with zero acceleration and then
+        // decelerates. Even a held swipe moves immediately. Buttons start at rest.
+        let slope = self.velocity.map_or(0., |speed| (-speed * duration / self.offset).clamp(1.5, 2.5));
         let position = self.offset * (1. - t).powi(2) * (1. + (2. - slope) * t);
         (position, true)
     }
@@ -247,30 +249,42 @@ mod tests {
     }
 
     #[test]
-    fn slow_release_and_buttons_do_not_jump_on_the_first_frame() {
-        let start = Instant::now();
-        let mut slide = Slide::default();
-        slide.grab(start, 0.);
-        slide.drag(-120., 360., true, 80.);
-        slide.settle(300.); // paused before lifting the finger
-        let mut next = slide.transition(1, Instant::now());
-        let t = next.released.unwrap();
-        for animation in [&mut next, &mut Slide::default().transition(1, t)] {
-            let first = animation.frame(t).0;
-            let second = animation.frame(t + std::time::Duration::from_millis(17)).0;
-            assert!(second < first && first - second < 0.015);
+    fn held_swipes_move_immediately_and_only_slow_down() {
+        for (dx, step) in [(-120., 1), (120., -1), (-36., 0), (36., 0)] {
+            let mut slide = Slide::default();
+            slide.grab(Instant::now(), 0.);
+            slide.drag(dx, 360., true, 80.);
+            slide.settle(600.);
+            let start = slide.released.unwrap();
+            if step != 0 {
+                slide = slide.transition(step, start);
+            }
+            let mut previous = slide.offset.abs();
+            let mut last_distance = f32::INFINITY;
+            for frame in 1..=22 {
+                let time = start + std::time::Duration::from_millis(frame * 16);
+                let x = slide.frame(time).0.abs();
+                let distance = previous - x;
+                if frame == 1 {
+                    assert!(distance > previous * 0.06);
+                }
+                assert!(distance >= 0. && distance <= last_distance + 0.00001);
+                last_distance = distance;
+                previous = x;
+            }
+            assert_eq!(previous, 0.);
         }
     }
 
     #[test]
     fn release_velocity_is_continuous_and_fast_flicks_never_overshoot() {
         let start = Instant::now();
-        for speed in [-1.0_f32, -40., 1., 40.] {
-            let mut slide = Slide { offset: -0.75 * speed.signum(), velocity: speed, released: Some(start), ..Default::default() };
+        for speed in [-5.0_f32, -40., 5., 40.] {
+            let mut slide = Slide { offset: -0.75 * speed.signum(), velocity: Some(speed), released: Some(start), ..Default::default() };
             let mut prev = slide.offset;
             for ms in 1..=310 {
                 let x = slide.frame(start + std::time::Duration::from_millis(ms)).0;
-                if ms == 1 && speed.abs() == 1. {
+                if ms == 1 && speed.abs() == 5. {
                     assert!(((x - prev) * 1000. - speed).abs() < 0.03);
                 }
                 assert!(x.abs() <= prev.abs() && x * prev >= 0.);
