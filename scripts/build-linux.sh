@@ -35,7 +35,7 @@ VERSION="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' C
 [ -n "$VERSION" ] || { echo "workspace version not found in Cargo.toml" >&2; exit 1; }
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target/linux}"
 WEB_DIR="${WEB_DIR:-$ROOT/target/release/web}"
-if [ "$WEB" = 1 ] && [ ! -f "$WEB_DIR/pkg/likes_web_bg.wasm" ]; then
+if [ "$WEB" = 1 ] && ! compgen -G "$WEB_DIR/pkg/likes_web_bg*.wasm" >/dev/null; then
     echo "browser client not found in $WEB_DIR: build it with scripts/build-web.ps1, set WEB_DIR, or pass --no-web" >&2
     exit 1
 fi

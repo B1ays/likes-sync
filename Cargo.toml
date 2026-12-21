@@ -39,3 +39,10 @@ windows = "0.101"
 [profile.release]
 lto = "thin"
 codegen-units = 4
+
+[profile.web-release]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

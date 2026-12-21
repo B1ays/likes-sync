@@ -127,24 +127,19 @@ impl Render for Root {
     }
 }
 
-#[wasm_bindgen(start)]
-pub fn start() {
+#[wasm_bindgen]
+pub fn start(fonts: js_sys::Array) {
+    let fonts: Vec<Cow<'static, [u8]>> = fonts.iter()
+        .map(|buffer| Cow::Owned(js_sys::Uint8Array::new(&buffer).to_vec()))
+        .collect();
     gpui_kit::platform::web_init();
     let platform = std::rc::Rc::new(gpui_platform_web::WebPlatform::new(false));
     let http = std::sync::Arc::new(platform.fetch_http_client());
     let assets = gpui_kit::assets::Assets::new(http::origin());
-    Application::with_platform(platform).with_http_client(http).with_assets(assets).run(|cx| {
+    Application::with_platform(platform).with_http_client(http).with_assets(assets).run(move |cx| {
         // the browser has no system fonts: Inter for the text, DejaVu Sans as
         // the fallback GPUI looks for
-        cx.text_system()
-            .add_fonts(vec![
-                Cow::Borrowed(include_bytes!("../fonts/Inter-Regular.ttf").as_slice()),
-                Cow::Borrowed(include_bytes!("../fonts/Inter-Medium.ttf").as_slice()),
-                Cow::Borrowed(include_bytes!("../fonts/Inter-SemiBold.ttf").as_slice()),
-                Cow::Borrowed(include_bytes!("../fonts/Inter-Bold.ttf").as_slice()),
-                Cow::Borrowed(include_bytes!("../fonts/DejaVuSans.ttf").as_slice()),
-            ])
-            .expect("embedded fonts");
+        cx.text_system().add_fonts(fonts).expect("web fonts");
         gpui_kit::init(cx);
         let mode = if http::prefers_dark() { ThemeMode::Dark } else { ThemeMode::Light };
         Theme::change(mode, None, cx);

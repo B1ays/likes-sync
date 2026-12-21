@@ -3,7 +3,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\build-portable.ps1 [-NoWeb] [-NoZip] [-Out <dir>]
 #
-#   -NoWeb  skip the library in a browser (no wasm32 target needed, ~32 MB smaller)
+#   -NoWeb  skip the library in a browser (no wasm32 target or Node.js needed)
 #   -NoZip  only the folder, no archive
 #   -Out    where to put the result (default .\dist)
 #
@@ -49,7 +49,7 @@ foreach ($exe in @("likes-sync.exe")) {
 }
 if (-not $NoWeb) {
     $web = Join-Path $release "web"
-    if (-not (Test-Path (Join-Path $web "pkg\likes_web_bg.wasm"))) { throw "browser client not built" }
+    if (-not (Test-Path (Join-Path $web "pkg\likes_web_bg*.wasm"))) { throw "browser client not built" }
     Copy-Item -Recurse $web (Join-Path $dir "web")
 }
 

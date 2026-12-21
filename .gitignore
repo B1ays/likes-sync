@@ -2,3 +2,4 @@
 *.onnx
 /dist
 /tools
+/scripts/wasm/node_modules

@@ -379,7 +379,10 @@ pub fn router(app: &Arc<App>, files: PathBuf) -> Router {
 }
 
 fn make_router(ctx: Ctx) -> Router {
-    let files = tower_http::services::ServeDir::new(&ctx.files).append_index_html_on_directories(true);
+    let files = tower_http::services::ServeDir::new(&ctx.files)
+        .append_index_html_on_directories(true)
+        .precompressed_gzip()
+        .precompressed_br();
     // the sign-in page is plain HTML (crates/web/static/login), open to everyone
     let login_page = tower_http::services::ServeDir::new(ctx.files.join("login")).append_index_html_on_directories(true);
     let v1 = Router::new()
@@ -470,8 +473,16 @@ async fn guard(State(ctx): State<Ctx>, req: Request, next: Next) -> Response {
     if !host_allowed(host, &ctx.listen) {
         return (StatusCode::MISDIRECTED_REQUEST, "unknown host").into_response();
     }
-    let api = req.uri().path().starts_with("/api/");
+    let path = req.uri().path();
+    let api = path.starts_with("/api/");
+    let versioned = path.strip_prefix("/pkg/").is_some_and(|name| {
+        let Some((stem, ext)) = name.rsplit_once('.') else { return false };
+        let Some((base, hash)) = stem.rsplit_once('.') else { return false };
+        matches!(ext, "wasm" | "js" | "ttf") && !base.contains('/')
+            && hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+    });
     let mut res = next.run(req).await;
+    let immutable = versioned && matches!(res.status(), StatusCode::OK | StatusCode::NOT_MODIFIED | StatusCode::PARTIAL_CONTENT);
     let h = res.headers_mut();
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     h.insert("x-frame-options", HeaderValue::from_static("DENY"));
@@ -480,9 +491,13 @@ async fn guard(State(ctx): State<Ctx>, req: Request, next: Next) -> Response {
         "content-security-policy",
         HeaderValue::from_static("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; frame-ancestors 'none'; form-action 'self'"),
     );
-    // the client's files have no version in their names: check for a newer copy each time
+    // Never cache redirects to login or private API responses as application assets.
+    if immutable {
+        h.append(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    }
     if !h.contains_key(header::CACHE_CONTROL) {
-        h.insert(header::CACHE_CONTROL, HeaderValue::from_static(if api { "no-store" } else { "no-cache" }));
+        let policy = if api { "no-store" } else if immutable { "private, max-age=31536000, immutable" } else { "no-cache" };
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static(policy));
     }
     res
 }

@@ -3,7 +3,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\build-web.ps1 [-Profile release|debug]
 #
-# Needs the wasm32-unknown-unknown target (rustup target add wasm32-unknown-unknown).
+# Needs Node.js 18+, npm and the wasm32-unknown-unknown Rust target.
 # wasm-bindgen-cli of the version in Cargo.lock is installed into .\tools on first use.
 
 param([ValidateSet("release", "debug")][string]$Profile = "release")
@@ -12,7 +12,20 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 $args_ = @("build", "-p", "likes-web", "--target", "wasm32-unknown-unknown")
-if ($Profile -eq "release") { $args_ += "--release" }
+$cargoProfile = $Profile
+$bindFlags = @()
+if ($Profile -eq "release") {
+    $cargoProfile = "web-release"
+    $args_ += @("--profile", $cargoProfile)
+    $bindFlags = @("--remove-name-section", "--remove-producers-section")
+    if (-not $env:WASM_OPT -and -not (Test-Path "scripts/wasm/node_modules/binaryen/bin/wasm-opt")) {
+        Push-Location scripts/wasm
+        try {
+            & npm.cmd ci --ignore-scripts --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw "Binaryen installation failed" }
+        } finally { Pop-Location }
+    }
+}
 & cargo @args_
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
@@ -28,12 +41,14 @@ if ($have -ne $ver) {
     if ($LASTEXITCODE -ne 0) { throw "cargo install wasm-bindgen-cli failed" }
 }
 
-$out = Join-Path $root "target\$Profile\web"
-if (Test-Path $out) { Remove-Item -Recurse -Force $out }
-New-Item -ItemType Directory -Force $out | Out-Null
-& $bindgen --target web --no-typescript --out-dir (Join-Path $out "pkg") "target\wasm32-unknown-unknown\$Profile\likes_web.wasm"
+$dest = Join-Path $root "target\$Profile\web"
+$out = Join-Path $root "target\$Profile\web-build-$PID"
+New-Item -ItemType Directory $out | Out-Null
+& $bindgen --target web --no-typescript @bindFlags --out-dir (Join-Path $out "pkg") "target\wasm32-unknown-unknown\$cargoProfile\likes_web.wasm"
 if ($LASTEXITCODE -ne 0) { throw "wasm-bindgen failed" }
 Copy-Item -Recurse crates\web\static\* $out
+& node scripts/wasm/pack.mjs $out $Profile
+if ($LASTEXITCODE -ne 0) { throw "Web packaging failed" }
 
 # icons the components draw, from the gpui-kit-assets crate
 $meta = & cargo metadata --format-version 1 --filter-platform wasm32-unknown-unknown | ConvertFrom-Json
@@ -42,4 +57,10 @@ if (-not $assets) { throw "gpui-kit-assets not found" }
 $icons = Join-Path (Split-Path -Parent $assets.manifest_path) "assets\icons"
 New-Item -ItemType Directory -Force (Join-Path $out "assets") | Out-Null
 Copy-Item -Recurse $icons (Join-Path $out "assets\icons")
-Write-Host "web client: $out"
+if (Test-Path -LiteralPath $dest) {
+    $old = Get-Item -LiteralPath $dest
+    if ($old.LinkType -or $old.FullName -ne $dest) { throw "Unexpected web directory: $dest" }
+    Remove-Item -LiteralPath $dest -Recurse -Force
+}
+Move-Item -LiteralPath $out -Destination $dest
+Write-Host "web client: $dest"

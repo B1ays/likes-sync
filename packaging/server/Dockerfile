@@ -7,7 +7,7 @@ FROM rust:1-trixie AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends pkg-config cmake clang libdbus-1-dev \
     libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libwayland-dev \
-    libfontconfig-dev libfreetype-dev \
+    libfontconfig-dev libfreetype-dev nodejs npm \
  && rm -rf /var/lib/apt/lists/*
 RUN rustup target add wasm32-unknown-unknown
 WORKDIR /src

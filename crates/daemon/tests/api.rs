@@ -79,6 +79,47 @@ async fn api_flow() {
     let session = cookie.split(';').next().unwrap().to_string();
     let me = [("cookie", session.as_str())];
 
+    // Only successful versioned assets are immutable. Login redirects and
+    // the entry point must be revalidated after deployment.
+    let pkg = dir.join("web/pkg");
+    std::fs::create_dir_all(&pkg).unwrap();
+    let name = "likes_web_bg.0123456789abcdef.wasm";
+    let asset = format!("/pkg/{name}");
+    for (suffix, bytes) in [("", "original"), (".gz", "gzip"), (".br", "br")] {
+        std::fs::write(pkg.join(format!("{name}{suffix}")), bytes).unwrap();
+    }
+    std::fs::write(dir.join("web/main.js"), "init()").unwrap();
+    for (path, signed_in, encoding, expected) in [
+        (asset.as_str(), true, "gzip", "gzip"),
+        (asset.as_str(), true, "br", "br"),
+        (asset.as_str(), true, "identity", "original"),
+        (asset.as_str(), false, "gzip", ""),
+        ("/main.js", true, "identity", "init()"),
+    ] {
+        let mut req = Request::builder().uri(path).header(header::HOST, c.host).header(header::ACCEPT_ENCODING, encoding);
+        if signed_in {
+            req = req.header(header::COOKIE, &session);
+        }
+        let mut req = req.body(Body::empty()).unwrap();
+        req.extensions_mut().insert(ConnectInfo(c.peer));
+        let res = c.router.clone().oneshot(req).await.unwrap();
+        let headers = res.headers();
+        if signed_in && path == asset {
+            assert_eq!(headers[header::CACHE_CONTROL], "private, max-age=31536000, immutable");
+            assert_eq!(headers[header::CONTENT_TYPE], "application/wasm");
+            assert!(headers.get_all(header::VARY).iter().any(|v| v.as_bytes().eq_ignore_ascii_case(b"accept-encoding")));
+            assert_eq!(headers.get(header::CONTENT_ENCODING).map(|h| h.to_str().unwrap()).unwrap_or("identity"), encoding);
+        } else {
+            assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+        }
+        if signed_in {
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(axum::body::to_bytes(res.into_body(), 100).await.unwrap(), expected);
+        } else {
+            assert!(res.status().is_redirection());
+        }
+    }
+
     let (s, _, status) = c.send("GET", "/api/v1/status", &me, None).await;
     assert_eq!(s, StatusCode::OK);
     assert!(status["web"]["running"].is_boolean());
