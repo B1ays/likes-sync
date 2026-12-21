@@ -224,7 +224,9 @@ pub fn search<H: Host>(s: &mut H, more: bool, cx: &mut Context<H>) {
                 return;
             }
             lib.loading = false;
+            let advance = lib.viewer.as_mut().is_some_and(|v| std::mem::take(&mut v.waiting_for_next));
             if let Some(res) = res {
+                let added = more && !res.items.is_empty();
                 lib.total = res.total;
                 if more {
                     lib.items.extend(res.items);
@@ -233,6 +235,9 @@ pub fn search<H: Host>(s: &mut H, more: bool, cx: &mut Context<H>) {
                 }
                 if !lib.items.iter().any(|m| Some(m.id) == lib.selected) {
                     lib.selected = lib.items.first().map(|m| m.id);
+                }
+                if advance && added {
+                    crate::viewer::go(s, 1, cx);
                 }
             }
             cx.notify();

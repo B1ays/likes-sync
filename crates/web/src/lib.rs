@@ -15,10 +15,42 @@ use gpui_kit::*;
 use likes_core::config::Settings;
 use likes_gui::backend::Caps;
 use likes_gui::palette::Palette;
-use likes_gui::shell::Shell;
+use likes_gui::shell::{Page, Shell};
+use likes_gui::viewer::{FingerEvent, handle_touch};
 use wasm_bindgen::prelude::*;
 
 use backend::WebBackend;
+
+// GPUI 0.3 translates the first touch into mouse/scroll input and ignores
+// additional fingers. Capture viewer pointers before that translation.
+fn install_viewer_input(shell: WeakEntity<Shell>, mut cx: AsyncWindowContext) {
+    let Some(browser) = web_sys::window() else { return };
+    let listener = Closure::<dyn FnMut(web_sys::PointerEvent)>::new(move |e: web_sys::PointerEvent| {
+        if e.pointer_type() != "touch" {
+            return;
+        }
+        let phase = match e.type_().as_str() {
+            "pointerdown" => FingerEvent::Down,
+            "pointermove" => FingerEvent::Move,
+            "pointerup" => FingerEvent::Up,
+            _ => FingerEvent::Cancel,
+        };
+        let pos = point(e.client_x() as f32, e.client_y() as f32);
+        let handled = shell.update_in(&mut cx, |s, window, cx| {
+            s.page == Page::Library && handle_touch(s, phase, e.pointer_id(), pos, e.time_stamp(), window, cx)
+        });
+        if handled.unwrap_or(false) {
+            e.prevent_default();
+            e.stop_propagation();
+        }
+    });
+    for event in ["pointerdown", "pointermove", "pointerup", "pointercancel"] {
+        browser.add_event_listener_with_callback_and_bool(event, listener.as_ref().unchecked_ref(), true)
+            .expect("register viewer touch input");
+    }
+    // Installed once for the lifetime of the browser page.
+    listener.forget();
+}
 
 enum View {
     Loading,
@@ -37,6 +69,7 @@ impl Root {
             let info = http::get::<http::Info>("/api/v1/info").await;
             // the settings come first: pages must never save over them with defaults.
             let probe = http::fetch("GET", "/api/v1/settings", None).await;
+            let input_cx = cx.clone();
             let _ = this.update_in(cx, |root, window, cx| {
                 root.view = match (info, probe) {
                     (_, Ok((401, _))) => {
@@ -47,7 +80,9 @@ impl Root {
                         Ok(settings) => {
                             let caps = Caps { local: false, server: info.mode == "server", windows: info.os == "windows", font: "Inter", compact_ok: true };
                             let backend = Rc::new(WebBackend { caps });
-                            View::Full(cx.new(|cx| Shell::new(backend, settings, window, cx)))
+                            let shell = cx.new(|cx| Shell::new(backend, settings, window, cx));
+                            install_viewer_input(shell.downgrade(), input_cx);
+                            View::Full(shell)
                         }
                         Err(_) => View::Failed("Программа ответила непонятно. Обновите страницу"),
                     },

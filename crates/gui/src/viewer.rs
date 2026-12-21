@@ -12,6 +12,9 @@ use crate::library::{Action, Host, Thumb};
 use crate::palette::Palette;
 use crate::ui::{self, Kind};
 
+mod touch;
+pub use touch::{FingerEvent, handle_touch};
+
 pub struct Viewer {
     pub id: i64,
     /// None: fitted to the window; else 1.0 = one picture pixel per screen pixel.
@@ -26,11 +29,16 @@ pub struct Viewer {
     bare: bool,
     /// Phone: the sheet with the file's tags and buttons.
     info: bool,
+    touch: touch::Gesture,
+    pub(crate) waiting_for_next: bool,
 }
 
 impl Viewer {
     pub fn new(id: i64) -> Self {
-        Self { id, zoom: None, pan: point(0., 0.), drag: None, press: None, bare: false, info: false }
+        Self {
+            id, zoom: None, pan: point(0., 0.), drag: None, press: None, bare: false, info: false,
+            touch: Default::default(), waiting_for_next: false,
+        }
     }
 }
 
@@ -147,8 +155,14 @@ pub fn go<H: Host>(s: &mut H, delta: isize, cx: &mut Context<H>) {
         return;
     }
     if j as usize >= n {
-        if (n as u64) < lib.total && !lib.loading {
-            crate::library::search(s, true, cx);
+        if (n as u64) < lib.total {
+            let loading = lib.loading;
+            if let Some(v) = &mut s.lib_mut().viewer {
+                v.waiting_for_next = true;
+            }
+            if !loading {
+                crate::library::search(s, true, cx);
+            }
         }
         return;
     }
@@ -164,6 +178,11 @@ pub fn go<H: Host>(s: &mut H, delta: isize, cx: &mut Context<H>) {
 /// given from its centre (None: the centre).
 fn zoom_by<H: Host>(s: &mut H, factor: Option<f32>, at: Option<Point<f32>>, g: &Geo) {
     let Some(v) = s.lib_mut().viewer.as_mut() else { return };
+    let anchor = at.unwrap_or(point(0., 0.));
+    transform(v, factor, anchor, anchor, g);
+}
+
+fn transform(v: &mut Viewer, factor: Option<f32>, from: Point<f32>, to: Point<f32>, g: &Geo) {
     if g.natural.is_none() {
         return;
     }
@@ -180,9 +199,8 @@ fn zoom_by<H: Host>(s: &mut H, factor: Option<f32>, at: Option<Point<f32>>, g: &
         v.pan = point(0., 0.);
         return;
     }
-    let a = at.unwrap_or(point(0., 0.));
     let k = new / cur;
-    let pan = point(a.x - (a.x - v.pan.x) * k, a.y - (a.y - v.pan.y) * k);
+    let pan = to - (from - v.pan) * k;
     v.zoom = Some(new);
     v.pan = g.clamp(pan, new);
 }
