@@ -37,11 +37,70 @@ rand = "0.10"
 windows = "0.101"
 
 [profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+
+# Optimize preview generation and PNG compression in the standard desktop build.
+[profile.release.package]
+image = { opt-level = 3 }
+png = { opt-level = 3 }
+zune-jpeg = { opt-level = 3 }
+likes-core = { opt-level = 3 }
+fdeflate = { opt-level = 3 }
+flate2 = { opt-level = 3 }
+zlib-rs = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+crc32fast = { opt-level = 3 }
+adler2 = { opt-level = 3 }
+simd-adler32 = { opt-level = 3 }
+
+# Keep the previous profile name usable for existing build commands.
+[profile.desktop-png]
+inherits = "release"
+
+# Independent release defaults keep desktop package overrides out of WASM and benchmarks.
+[profile.desktop-baseline]
+inherits = "dev"
+opt-level = 3
+debug = false
+debug-assertions = false
+overflow-checks = false
+incremental = false
 lto = "thin"
 codegen-units = 4
 
+[profile.desktop-speed]
+inherits = "desktop-baseline"
+lto = "fat"
+codegen-units = 1
+
+[profile.desktop-small]
+inherits = "desktop-speed"
+opt-level = "s"
+
+[profile.desktop-balanced]
+inherits = "desktop-small"
+
+[profile.desktop-balanced.package.image]
+opt-level = 3
+
+[profile.desktop-balanced.package.png]
+opt-level = 3
+
+[profile.desktop-balanced.package.zune-jpeg]
+opt-level = 3
+
+[profile.desktop-balanced.package.likes-core]
+opt-level = 3
+
+[profile.desktop-min]
+inherits = "desktop-speed"
+opt-level = "z"
+panic = "abort"
+
 [profile.web-release]
-inherits = "release"
+inherits = "desktop-baseline"
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
