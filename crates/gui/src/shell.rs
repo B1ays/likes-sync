@@ -555,8 +555,9 @@ impl Shell {
     }
 
     /// Phone layout: the sections as tabs at the bottom.
-    fn tab_bar(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tab_bar(&self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.nav_page();
+        let label_size = (f32::from(window.viewport_size().width) / 33.).clamp(9., 11.);
         div()
             .h(px(60.))
             .flex_none()
@@ -568,15 +569,14 @@ impl Shell {
                 let fg = if page == current { p.accent_text } else { p.muted };
                 div()
                     .id(SharedString::from(format!("tab-{label}")))
-                    .flex_1()
-                    .min_w_0()
+                    .flex_grow(1.)
                     .flex()
                     .flex_col()
                     .items_center()
                     .justify_center()
                     .gap(px(3.))
                     .cursor_pointer()
-                    .text_size(px(11.))
+                    .text_size(px(label_size))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(fg)
                     .child(ui::icon(ic, 20., fg))
@@ -673,7 +673,7 @@ impl Render for Shell {
             .text_size(px(14.))
             .font_family(self.caps.font);
         let root = if self.compact {
-            root.flex_col().child(self.top_bar(&p, cx)).child(main).child(self.tab_bar(&p, cx))
+            root.flex_col().child(self.top_bar(&p, cx)).child(main).child(self.tab_bar(&p, window, cx))
         } else {
             root.child(self.sidebar(&p, cx)).child(main)
         };

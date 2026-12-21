@@ -155,11 +155,14 @@ pub fn kpi(p: &Palette, label: &str, value: String, note: impl IntoElement) -> D
 
 /// Small rounded label used for characters, fandoms and tags.
 pub fn chip(text: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> Div {
+    chip_body(text, fg, bg).truncate()
+}
+
+fn chip_body(text: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> Div {
     div()
         .flex_none()
         .self_start()
         .max_w_full()
-        .truncate()
         .text_size(px(11.5))
         .font_weight(FontWeight::MEDIUM)
         .px(px(7.))
@@ -172,11 +175,15 @@ pub fn chip(text: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> Div {
 
 /// Chip colored by what the tag is.
 pub fn tag_chip(p: &Palette, kind: likes_core::model::TagKind, name: impl Into<SharedString>) -> Div {
+    wrapping_tag_chip(p, kind, name).truncate()
+}
+
+pub fn wrapping_tag_chip(p: &Palette, kind: likes_core::model::TagKind, name: impl Into<SharedString>) -> Div {
     use likes_core::model::TagKind;
     match kind {
-        TagKind::Character => chip(name, p.accent_text, p.accent_soft),
-        TagKind::Fandom => chip(name, p.warn, p.warn_bg),
-        TagKind::General => chip(name, p.muted, p.seg),
+        TagKind::Character => chip_body(name, p.accent_text, p.accent_soft),
+        TagKind::Fandom => chip_body(name, p.warn, p.warn_bg),
+        TagKind::General => chip_body(name, p.muted, p.seg),
     }
 }
 

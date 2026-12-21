@@ -91,7 +91,8 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
         if let Some(sorting) = st.as_ref().filter(|s| s.sorting_total > 0) {
             t = format!("Разбор файлов: {} из {}", fmt::num(sorting.sorting_done), fmt::num(sorting.sorting_total));
         } else if let Some(d) = device.filter(|d| d != "Процессор") {
-            t += &format!(" · {d}");
+            t.push_str(if s.compact { "\n" } else { " · " });
+            t.push_str(&d);
         }
         (true, t)
     };
@@ -105,15 +106,21 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
         .child(
             div()
                 .flex()
+                .flex_wrap()
+                .gap_y(px(4.))
                 .items_center()
                 .justify_between()
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
+                        .min_w_0()
+                        .max_w_full()
                         .items_center()
-                        .gap(px(10.))
+                        .gap_x(px(10.))
+                        .gap_y(px(4.))
                         .child(ui::tag(tag, p.accent_text, p.accent_soft))
-                        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(line)),
+                        .child(div().min_w_0().max_w_full().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(line)),
                 )
                 .when_some(frac, |d, f| d.child(ui::sub(p, format!("{}%", (f * 100.).round() as u32)))),
         )
@@ -132,16 +139,20 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
                     "Автосортировка",
                     div()
                         .flex()
-                        .items_center()
+                        .items_start()
+                        .min_w_0()
+                        .max_w_full()
                         .gap(px(6.))
-                        .when(ok, |d| d.child(ui::icon(IconName::Check, 14., p.ok)))
-                        .child(sort_text),
+                        .when(ok, |d| d.child(div().flex_none().mt(px(2.)).child(ui::icon(IconName::Check, 14., p.ok))))
+                        .child(div().min_w_0().whitespace_normal().child(sort_text)),
                 )),
         )
 }
 
 fn fact(p: &Palette, label: &str, value: Div) -> Div {
     div()
+        .max_w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap(px(3.))
@@ -197,6 +208,9 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
             div()
                 .flex()
                 .justify_between()
+                .flex_wrap()
+                .gap_x(px(10.))
+                .gap_y(px(4.))
                 .items_center()
                 .child(ui::h2("Последние загрузки"))
                 .child(ui::link("all-files", p, "Открыть библиотеку", Shell::go(cx, Page::Library))),
@@ -209,6 +223,16 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .and_then(|x| std::path::Path::new(x).file_name())
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| format!("{}_{}_{}", m.platform.as_str(), m.author, m.post_id));
+            // Prefer a line break before the post ID, keeping the suffix and extension together.
+            let split = name.rfind(&format!("_{}_", m.post_id)).map_or(0, |i| i + 1);
+            let (prefix, suffix) = name.split_at(split);
+            let filename = div()
+                .flex()
+                .flex_wrap()
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .when(!prefix.is_empty(), |d| d.child(div().max_w_full().child(prefix.to_owned())))
+                .child(div().max_w_full().child(suffix.to_owned()));
             let when = m.downloaded_at.map(fmt::ago).unwrap_or_default();
             let thumb_bg = p.thumbs[i % p.thumbs.len()];
             let preview = m.path.as_deref().filter(|_| m.status == MediaStatus::Done).and_then(|_| s.backend.clone().preview(&m, crate::library::Thumb::Small, cx));
@@ -228,37 +252,43 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 Some(c) => format!("r/{c}"),
                 None => m.platform.title().to_string(),
             };
-            let meta = format!("{place} · {} · {when}", m.source.title());
+            let mut meta = format!("{place} · {}", m.source.title());
+            if !when.is_empty() {
+                meta.push_str(&format!(" · {when}"));
+            }
             let chips: Vec<_> = m
                 .tags
                 .iter()
                 .filter(|t| t.kind == likes_core::model::TagKind::Character)
                 .take(2)
                 .chain(m.tags.iter().filter(|t| t.kind == likes_core::model::TagKind::General).take(2))
-                .map(|t| ui::tag_chip(p, t.kind, t.name.clone()))
+                .map(|t| ui::wrapping_tag_chip(p, t.kind, t.name.clone()))
                 .collect();
             ui::row_divider(p)
                 .flex()
-                .items_center()
+                .items_start()
                 .gap(px(12.))
-                .py(px(6.))
+                .pt(px(10.))
                 .child(thumb)
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(5.))
+                        .child(filename)
                         .child(
                             div()
                                 .flex()
+                                .flex_wrap()
                                 .gap(px(6.))
-                                .items_baseline()
-                                .min_w_0()
-                                .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(name))
-                                .child(div().min_w_0().truncate().text_size(px(12.)).text_color(p.muted).child(meta)),
+                                .items_center()
+                                .child(badge.max_w_full())
+                                .child(div().min_w_0().max_w_full().text_size(px(12.)).text_color(p.muted).child(meta)),
                         )
-                        .when(!chips.is_empty(), |d| d.child(div().flex().gap(px(4.)).mt(px(3.)).overflow_hidden().children(chips))),
+                        .when(!chips.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(4.)).children(chips))),
                 )
-                .child(badge)
         }))
 }
 
