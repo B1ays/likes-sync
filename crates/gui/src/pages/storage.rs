@@ -58,18 +58,24 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
         .child(chart(&st.by_day, p))
         .child(
             super::columns(s.compact)
-                .child(categories(&st.by_category, &s.settings.classifier.folders, p).flex_grow(1.2).flex_shrink(1.).flex_basis(relative(0.)).min_w_0())
-                .child(sources(&st.by_source, p).flex_1().min_w_0()),
+                .child(
+                    categories(&st.by_category, &s.settings.classifier.folders, p, s.compact)
+                        .flex_grow(1.2)
+                        .flex_shrink(1.)
+                        .flex_basis(relative(0.))
+                        .min_w_0(),
+                )
+                .child(sources(&st.by_source, p, s.compact).flex_1().min_w_0()),
         )
         .child(
             super::columns(s.compact)
-                .child(characters(&s.top_characters, p, cx).flex_grow(1.2).flex_shrink(1.).flex_basis(relative(0.)).min_w_0())
+                .child(characters(&s.top_characters, p, s.compact, cx).flex_grow(1.2).flex_shrink(1.).flex_basis(relative(0.)).min_w_0())
                 .child(cloud(&s.top_tags, p, cx).flex_1().min_w_0()),
         )
 }
 
-fn characters(list: &[TagCount], p: &Palette, cx: &mut Context<Shell>) -> Div {
-    let half = list.len().div_ceil(2);
+fn characters(list: &[TagCount], p: &Palette, compact: bool, cx: &mut Context<Shell>) -> Div {
+    let half = if compact { list.len() } else { list.len().div_ceil(2) };
     let col = |items: &[TagCount], off: usize, cx: &mut Context<Shell>| {
         div().flex_1().min_w_0().flex().flex_col().children(items.iter().enumerate().map(|(i, t)| {
             let name = t.name.clone();
@@ -77,11 +83,12 @@ fn characters(list: &[TagCount], p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .id(SharedString::from(format!("top-char-{}", off + i)))
                 .flex()
                 .justify_between()
+                .gap(px(8.))
                 .py(px(6.))
                 .text_size(px(13.))
                 .cursor_pointer()
-                .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(t.name.clone()))
-                .child(div().text_color(p.muted).child(fmt::num(t.files)))
+                .child(div().min_w_0().when(!compact, |d| d.truncate()).font_weight(FontWeight::MEDIUM).child(t.name.clone()))
+                .child(div().flex_none().text_color(p.muted).child(fmt::num(t.files)))
                 .on_click(Shell::on(cx, move |s, _, cx| library::show_tag(s, TagKind::Character, name.clone(), cx)))
         }))
     };
@@ -93,6 +100,9 @@ fn characters(list: &[TagCount], p: &Palette, cx: &mut Context<Shell>) -> Div {
         .child(
             div()
                 .flex()
+                .flex_wrap()
+                .gap_x(px(8.))
+                .gap_y(px(4.))
                 .justify_between()
                 .items_center()
                 .mb(px(6.))
@@ -100,7 +110,7 @@ fn characters(list: &[TagCount], p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .child(ui::link("chars-all", p, "Все в библиотеке", Shell::go(cx, Page::Library)).text_size(px(12.))),
         )
         .when(list.is_empty(), |d| d.child(ui::sub(p, "Пока не найдены").py(px(6.))))
-        .child(div().flex().gap(px(20.)).child(col(&list[..half], 0, cx)).child(col(&list[half..], half, cx)))
+        .child(div().flex().gap(px(20.)).child(col(&list[..half], 0, cx)).when(!compact, |d| d.child(col(&list[half..], half, cx))))
 }
 
 fn cloud(list: &[TagCount], p: &Palette, cx: &mut Context<Shell>) -> Div {
@@ -114,6 +124,9 @@ fn cloud(list: &[TagCount], p: &Palette, cx: &mut Context<Shell>) -> Div {
         .child(
             div()
                 .flex()
+                .flex_wrap()
+                .gap_x(px(8.))
+                .gap_y(px(4.))
                 .justify_between()
                 .items_center()
                 .child(ui::h2("Частые теги"))
@@ -132,6 +145,8 @@ fn cloud(list: &[TagCount], p: &Palette, cx: &mut Context<Shell>) -> Div {
             let name = t.name.clone();
             div()
                 .id(SharedString::from(format!("cloud-{i}")))
+                .max_w_full()
+                .min_w_0()
                 .text_size(px(size))
                 .font_weight(weight)
                 .text_color(color)
@@ -164,6 +179,9 @@ fn chart(by_day: &[likes_core::model::CountBytes], p: &Palette) -> Div {
         .child(
             div()
                 .flex()
+                .flex_wrap()
+                .gap_x(px(8.))
+                .gap_y(px(4.))
                 .justify_between()
                 .items_end()
                 .child(ui::h2("Загрузки за 30 дней"))
@@ -209,14 +227,33 @@ fn table_head(p: &Palette, first: &str, bar: bool) -> Div {
         .child(div().w(px(72.)).flex().justify_end().child("Объём"))
 }
 
-fn table_row(p: &Palette, name: String, share: Option<f32>, files: u64, bytes: u64) -> Div {
+fn table_row(p: &Palette, name: String, share: Option<f32>, files: u64, bytes: u64, compact: bool) -> Div {
+    if compact {
+        return ui::row_divider(p)
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .py(px(8.))
+            .text_size(px(13.))
+            .child(div().font_weight(FontWeight::MEDIUM).child(name))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .justify_between()
+                    .child(fmt::files(files))
+                    .child(div().text_color(p.muted).child(fmt::bytes(bytes))),
+            )
+            .when_some(share, |d, f| d.child(ui::progress(p, f).h(px(6.))));
+    }
     ui::row_divider(p)
         .flex()
         .items_center()
         .gap(px(12.))
         .py(px(6.))
         .text_size(px(13.))
-        .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name))
+        .child(div().flex_1().min_w_0().when(!compact, |d| d.truncate()).font_weight(FontWeight::MEDIUM).child(name))
         .when_some(share, |d, f| {
             d.child(
                 div()
@@ -231,7 +268,7 @@ fn table_row(p: &Palette, name: String, share: Option<f32>, files: u64, bytes: u
         .child(div().w(px(72.)).flex().justify_end().text_color(p.muted).child(fmt::bytes(bytes)))
 }
 
-fn categories(rows: &[likes_core::model::CountBytes], folders: &likes_core::config::FolderNames, p: &Palette) -> Div {
+fn categories(rows: &[likes_core::model::CountBytes], folders: &likes_core::config::FolderNames, p: &Palette, compact: bool) -> Div {
     let max = rows.iter().map(|r| r.files).max().unwrap_or(1).max(1) as f32;
     ui::card(p)
         .px(px(18.))
@@ -239,22 +276,22 @@ fn categories(rows: &[likes_core::model::CountBytes], folders: &likes_core::conf
         .flex()
         .flex_col()
         .child(ui::h2("По папкам").mb(px(6.)))
-        .child(table_head(p, "Папка", true))
+        .when(!compact, |d| d.child(table_head(p, "Папка", true)))
         .when(rows.is_empty(), |d| d.child(ui::sub(p, "Пока пусто").py(px(6.))))
         .children(rows.iter().map(|r| {
             let name = likes_core::model::FolderKind::parse(&r.key).map(|f| folders.get(f).to_string()).unwrap_or_else(|| r.key.clone());
-            table_row(p, name, Some(r.files as f32 / max), r.files, r.bytes)
+            table_row(p, name, Some(r.files as f32 / max), r.files, r.bytes, compact)
         }))
 }
 
-fn sources(rows: &[likes_core::model::CountBytes], p: &Palette) -> Div {
+fn sources(rows: &[likes_core::model::CountBytes], p: &Palette, compact: bool) -> Div {
     ui::card(p)
         .px(px(18.))
         .py(px(14.))
         .flex()
         .flex_col()
         .child(ui::h2("По источникам").mb(px(6.)))
-        .child(table_head(p, "Источник", false))
+        .when(!compact, |d| d.child(table_head(p, "Источник", false)))
         .children(Source::ALL.iter().map(|src| {
             let r = rows.iter().find(|r| r.key == src.as_str());
             table_row(
@@ -263,6 +300,7 @@ fn sources(rows: &[likes_core::model::CountBytes], p: &Palette) -> Div {
                 None,
                 r.map(|r| r.files).unwrap_or(0),
                 r.map(|r| r.bytes).unwrap_or(0),
+                compact,
             )
         }))
 }

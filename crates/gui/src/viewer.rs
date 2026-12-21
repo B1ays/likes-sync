@@ -666,7 +666,13 @@ fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<
                 .flex_col()
                 .gap(px(8.))
                 .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(title.to_string()))
-                .child(div().flex().flex_wrap().gap(px(6.)).children(list.into_iter().map(|t| ui::tag_chip(p, t.kind, t.name.clone()))))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(6.))
+                        .children(list.into_iter().map(|t| ui::wrapping_tag_chip(p, t.kind, t.name.clone()))),
+                )
         })
     };
     let row = |k: &str, v: String| {
@@ -731,7 +737,7 @@ fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<
                         .flex()
                         .items_center()
                         .gap(px(12.))
-                        .child(div().flex_1().min_w_0().truncate().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(name))
+                        .child(div().flex_1().min_w_0().whitespace_normal().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(name))
                         .child(
                             div()
                                 .id("viewer-info-close")
@@ -752,12 +758,12 @@ fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<
                 .children(group("Персонажи и фэндомы", &[TagKind::Character, TagKind::Fandom]))
                 .children(group("Теги", &[TagKind::General]))
                 .child(div().flex().flex_col().gap(px(8.)).children(rows))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .children(actions.into_iter().map(|a| ui::button(SharedString::from(format!("viewer-{}", a.id)), p, Kind::Normal, Some(a.icon), a.label, a.run).flex_1().h(px(44.)).justify_center())),
-                ),
+                .child(div().flex().flex_wrap().gap(px(8.)).children(actions.into_iter().map(|a| {
+                    ui::button(SharedString::from(format!("viewer-{}", a.id)), p, Kind::Normal, Some(a.icon), a.label, a.run)
+                        .flex_grow(1.)
+                        .h(px(44.))
+                        .justify_center()
+                }))),
         )
 }
 

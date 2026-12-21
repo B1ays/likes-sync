@@ -61,8 +61,10 @@ pub fn status_line(s: &Shell, pl: Platform, p: &Palette) -> Div {
         .gap(px(6.))
         .text_size(px(13.))
         .text_color(color)
-        .child(div().size(px(8.)).rounded_full().bg(dot))
-        .child(text)
+        .min_w_0()
+        .max_w_full()
+        .child(div().size(px(8.)).flex_none().rounded_full().bg(dot))
+        .child(div().flex_1().min_w_0().whitespace_normal().child(text))
 }
 
 pub fn last_download_text(s: &Shell, pl: Platform) -> String {

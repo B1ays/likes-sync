@@ -663,9 +663,12 @@ fn compact_page<H: Host>(s: &mut H, p: &Palette, search_box: Div, window: &Windo
         let on_now = s.lib().folder == f;
         div()
             .id(SharedString::from(format!("m-folder-{i}")))
-            .flex_none()
-            .h(px(32.))
-            .px(px(14.))
+            .flex_grow(1.)
+            .min_w_0()
+            .max_w_full()
+            .min_h(px(32.))
+            .px(px(8.))
+            .justify_center()
             .flex()
             .items_center()
             .rounded(px(6.))
@@ -683,33 +686,41 @@ fn compact_page<H: Host>(s: &mut H, p: &Palette, search_box: Div, window: &Windo
     let strip = div()
         .id("m-folders")
         .flex_none()
-        .overflow_x_scroll()
+        .w_full()
         .rounded(px(8.))
         .bg(p.seg)
-        .child(div().flex().p(px(3.)).gap(px(2.)).children(folders));
+        .child(div().flex().flex_wrap().p(px(3.)).gap(px(2.)).children(folders));
 
     let n = s.lib().filters.len() + s.lib().platforms.len();
-    let filters = ui::button("m-filters", p, Kind::Normal, Some(IconName::Settings2), "Фильтры", on(cx, |s: &mut H, _, _| s.lib_mut().sheet = Some(0)))
-        .flex_1()
-        .h(px(40.))
-        .justify_center()
-        .when(n > 0, |d| {
-            d.child(
-                div()
-                    .min_w(px(18.))
-                    .h(px(18.))
-                    .px(px(5.))
-                    .rounded_full()
-                    .bg(p.accent)
-                    .text_color(p.on_accent)
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::BOLD)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(n.to_string()),
-            )
-        });
+    let filters = ui::button(
+        "m-filters",
+        p,
+        Kind::Normal,
+        Some(IconName::Settings2),
+        "Фильтры",
+        on(cx, |s: &mut H, _, _| s.lib_mut().sheet = Some(0)),
+    )
+    .px(px(9.))
+    .gap(px(5.))
+    .h(px(40.))
+    .justify_center()
+    .when(n > 0, |d| {
+        d.child(
+            div()
+                .min_w(px(18.))
+                .h(px(18.))
+                .px(px(5.))
+                .rounded_full()
+                .bg(p.accent)
+                .text_color(p.on_accent)
+                .text_size(px(11.))
+                .font_weight(FontWeight::BOLD)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(n.to_string()),
+        )
+    });
     let w = f32::from(window.viewport_size().width) - 32.;
     let cols = ((w + 10.) / 180.).floor().clamp(2., 4.) as u16;
     div()
@@ -722,7 +733,7 @@ fn compact_page<H: Host>(s: &mut H, p: &Palette, search_box: Div, window: &Windo
         // flex_1 widens it in the desktop toolbar; in this column it would grow tall
         .child(search_box.flex_none())
         .child(strip)
-        .child(div().flex().gap(px(8.)).child(filters).child(div().flex_1().min_w_0().child(Select::new(&s.lib().sort))))
+        .child(div().flex().gap(px(8.)).items_center().flex_wrap().child(filters).child(div().flex_1().min_w(px(152.)).child(Select::new(&s.lib().sort))))
         .child(grid(s, p, cols, true, cx))
 }
 
@@ -747,12 +758,8 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, cx: &mut Context<H>) -> Div {
         .enumerate()
         .map(|(i, t)| (SharedString::from(t), i == tab, on(cx, move |s: &mut H, _, _| s.lib_mut().sheet = Some(i))))
         .collect();
-    let rows = if tab == 0 {
-        platform_rows(s, p, true, cx)
-    } else {
-        tag_rows(s, p, tab - 1, 150, true, cx)
-    };
-    let found = format!("Показать {} {}", fmt::num(lib.total), fmt::plural(lib.total, ["файл", "файла", "файлов"]));
+    let rows = if tab == 0 { platform_rows(s, p, true, cx) } else { tag_rows(s, p, tab - 1, 150, true, cx) };
+    let found = format!("Показать ({})", fmt::num(lib.total));
     div()
         .absolute()
         .top_0()
@@ -805,7 +812,7 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, cx: &mut Context<H>) -> Div {
                                 .on_click(on(cx, |s: &mut H, _, _| s.lib_mut().sheet = None)),
                         ),
                 )
-                .child(div().id("m-tabs").mx(px(16.)).overflow_x_scroll().child(ui::segmented(p, "m-tab", tabs).min_w(px(344.))))
+                .child(div().id("m-tabs").mx(px(16.)).flex_none().child(ui::segmented(p, "m-tab", tabs).grid().grid_cols(2)))
                 .child(
                     div()
                         .id("m-sheet-list")
@@ -900,11 +907,20 @@ fn facet_row(p: &Palette, compact: bool, id: String, label: String, checked: boo
         .flex()
         .items_center()
         .cursor_pointer()
-        .when(compact, |d| d.h(px(44.)).flex_none().gap(px(12.)).text_size(px(15.)))
+        .when(compact, |d| d.min_h(px(44.)).py(px(6.)).flex_none().gap(px(12.)).text_size(px(15.)))
         .when(!compact, |d| d.py(px(3.)).gap(px(8.)).text_size(px(13.)))
         .child(ui::check_box(p, checked).when(compact, |d| d.size(px(20.)).rounded(px(5.))))
-        .child(div().flex_1().min_w_0().truncate().when(checked, |d| d.font_weight(FontWeight::SEMIBOLD)).child(label))
-        .when_some(files, |d, n| d.child(div().text_size(px(if compact { 13. } else { 12. })).text_color(p.muted).child(fmt::num(n))))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .when(!compact, |d| d.truncate())
+                .when(checked, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .child(label),
+        )
+        .when_some(files, |d, n| {
+            d.child(div().flex_none().text_size(px(if compact { 13. } else { 12. })).text_color(p.muted).child(fmt::num(n)))
+        })
         .on_click(click)
 }
 
@@ -1098,21 +1114,24 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
                 .overflow_hidden()
                 .bg(p.thumbs[i % p.thumbs.len()])
                 .when_some(preview, |d, path| d.child(img(path).size_full().object_fit(ObjectFit::Cover)))
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(6.))
-                        .left(px(6.))
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .px(px(7.))
-                        .py(px(1.))
-                        .rounded_full()
-                        .bg(p.surf)
-                        .text_color(p.text)
-                        .child(folder),
-                ),
+                .when(!compact, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(6.))
+                            .left(px(6.))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .px(px(7.))
+                            .py(px(1.))
+                            .rounded_full()
+                            .bg(p.surf)
+                            .text_color(p.text)
+                            .child(folder.clone()),
+                    )
+                }),
         )
+        .when(compact, |d| d.child(div().px(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(folder)))
         .child(
             div()
                 .flex()
@@ -1121,10 +1140,13 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
                 .content_start()
                 .gap(px(4.))
                 .px(px(2.))
-                .overflow_hidden()
-                .h(px(42.))
-                .children(chars.into_iter().map(|t| ui::tag_chip(p, t.kind, t.name.clone())))
-                .children(general.into_iter().map(|t| ui::tag_chip(p, t.kind, t.name.clone()))),
+                .when(!compact, |d| d.overflow_hidden().h(px(42.)))
+                .children(
+                    chars
+                        .into_iter()
+                        .chain(general)
+                        .map(|t| ui::wrapping_tag_chip(p, t.kind, t.name.clone()).when(!compact, |d| d.truncate())),
+                ),
         )
         .on_click(cx.listener(move |s: &mut H, e: &ClickEvent, window, cx| {
             s.lib_mut().selected = Some(id);

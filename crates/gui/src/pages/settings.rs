@@ -26,10 +26,10 @@ const INTERVALS: [(u32, &str); 7] = [
     (0, "Только вручную"),
 ];
 const INITIAL: [(u32, &str); 5] = [
-    (100, "Последние 100 постов каждой ленты"),
-    (500, "Последние 500 постов каждой ленты"),
-    (2000, "Последние 2000 постов каждой ленты"),
-    (5000, "Последние 5000 постов каждой ленты"),
+    (100, "Последние 100 постов"),
+    (500, "Последние 500 постов"),
+    (2000, "Последние 2000 постов"),
+    (5000, "Последние 5000 постов"),
     (0, "Все посты"),
 ];
 const PARALLEL: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
@@ -498,14 +498,13 @@ impl SettingsPage {
     }
 
     /// Tokens for scripts and other programs that use the web API.
-    fn tokens_section(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
-        let mut card = section(p, "Токены для скриптов").gap(px(10.)).child(
-            div()
-                .text_size(px(12.))
-                .text_color(p.muted)
-                .line_height(relative(1.5))
-                .child("Для программ, которые работают с API программы: заголовок Authorization: Bearer и токен. Токен с правом только на чтение не может запускать синхронизацию и менять настройки"),
-        );
+    fn tokens_section(&self, p: &Palette, compact: bool, cx: &mut Context<Self>) -> Div {
+        let mut card =
+            section(p, "Токены для скриптов").gap(px(10.)).child(
+                div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(
+                    "Для программ, которые работают с API программы: заголовок Authorization: Bearer и токен. Токен с правом только на чтение не может запускать синхронизацию и менять настройки",
+                ),
+            );
         if let Some(token) = &self.new_token {
             let t = token.clone();
             card = card.child(
@@ -519,18 +518,31 @@ impl SettingsPage {
                     .flex_col()
                     .gap(px(8.))
                     .child(div().text_size(px(12.)).text_color(p.ok).child("Токен создан. Скопируйте его сейчас: потом его не показать"))
-                    .child(div().text_size(px(13.)).font_family("monospace").overflow_hidden().child(token.clone()))
+                    .child(div().text_size(px(13.)).font_family("monospace").whitespace_normal().child(token.clone()))
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .gap(px(8.))
-                            .child(ui::button("token-copy", p, Kind::Normal, Some(IconName::Copy), "Копировать", Box::new(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(t.clone()))
-                            })))
-                            .child(ui::button("token-done", p, Kind::Normal, None, "Готово", Self::on(cx, |this, _, cx| {
-                                this.new_token = None;
-                                cx.notify();
-                            }))),
+                            .child(ui::button(
+                                "token-copy",
+                                p,
+                                Kind::Normal,
+                                Some(IconName::Copy),
+                                "Копировать",
+                                Box::new(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(t.clone()))),
+                            ))
+                            .child(ui::button(
+                                "token-done",
+                                p,
+                                Kind::Normal,
+                                None,
+                                "Готово",
+                                Self::on(cx, |this, _, cx| {
+                                    this.new_token = None;
+                                    cx.notify();
+                                }),
+                            )),
                     ),
             );
         }
@@ -543,30 +555,35 @@ impl SettingsPage {
             ui::row_divider(p)
                 .pt(px(10.))
                 .flex()
-                .items_center()
+                .when(compact, |d| d.flex_col())
+                .when(!compact, |d| d.items_center())
                 .gap(px(10.))
                 .child(
                     div()
-                        .flex_1()
+                        .when(!compact, |d| d.flex_1())
                         .min_w_0()
                         .child(
                             div()
                                 .flex()
                                 .items_center()
+                                .flex_wrap()
                                 .gap(px(8.))
-                                .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(t.name.clone()))
+                                .child(div().max_w_full().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(t.name.clone()))
                                 .when(t.read_only, |d| d.child(ui::tag("только чтение", p.muted, p.read_only))),
                         )
                         .child(div().text_size(px(12.)).text_color(p.muted).child(format!("создан {} · {used}", crate::fmt::when(t.created)))),
                 )
-                .child(ui::button(
-                    SharedString::from(format!("token-revoke-{}", t.id)),
-                    p,
-                    Kind::Danger,
-                    None,
-                    "Отозвать",
-                    Self::on(cx, move |this, _, cx| this.revoke_token(id.clone(), cx)),
-                ))
+                .child(
+                    ui::button(
+                        SharedString::from(format!("token-revoke-{}", t.id)),
+                        p,
+                        Kind::Danger,
+                        None,
+                        "Отозвать",
+                        Self::on(cx, move |this, _, cx| this.revoke_token(id.clone(), cx)),
+                    )
+                    .when(compact, |d| d.self_start()),
+                )
         }));
         card.child(
             ui::row_divider(p)
@@ -574,14 +591,21 @@ impl SettingsPage {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(div().flex().gap(px(8.)).child(div().flex_1().min_w_0().child(Input::new(&self.token_name))).child(ui::button(
-                    "token-create",
-                    p,
-                    Kind::Normal,
-                    Some(IconName::Plus),
-                    "Создать",
-                    Self::on(cx, |this, window, cx| this.create_token(window, cx)),
-                )))
+                .child(
+                    div()
+                        .flex()
+                        .when(compact, |d| d.flex_col())
+                        .gap(px(8.))
+                        .child(div().when(!compact, |d| d.flex_1()).min_w_0().child(Input::new(&self.token_name)))
+                        .child(ui::button(
+                            "token-create",
+                            p,
+                            Kind::Normal,
+                            Some(IconName::Plus),
+                            "Создать",
+                            Self::on(cx, |this, window, cx| this.create_token(window, cx)),
+                        )),
+                )
                 .child(
                     div()
                         .flex()
@@ -782,9 +806,10 @@ impl Render for SettingsPage {
                 })),
             )
         };
+        let compact = self.shell.upgrade().is_some_and(|s| s.read(cx).compact);
         let viewer_items = vec![
-            viewer_item("Встроенный просмотрщик", ViewerChoice::Builtin, cx),
-            viewer_item("Системная программа", ViewerChoice::System, cx),
+            viewer_item(if compact { "Встроенный" } else { "Встроенный просмотрщик" }, ViewerChoice::Builtin, cx),
+            viewer_item(if compact && !self.caps.local { "Новая вкладка" } else if compact { "Системный" } else { "Системная программа" }, ViewerChoice::System, cx),
         ];
         let viewing = section(&p, "Просмотр").gap(px(12.)).child(
             field(&p, "Открывать картинки", div().w_full().max_w(px(420.)).child(ui::segmented(&p, "viewer", viewer_items))).child(
@@ -795,8 +820,9 @@ impl Render for SettingsPage {
             ),
         );
 
-        let compact = self.shell.upgrade().is_some_and(|s| s.read(cx).compact);
-        let appearance = section(&p, "Оформление").gap(px(12.)).child(field(&p, "Тема", div().w_full().max_w(px(330.)).child(ui::segmented(&p, "theme", theme_items))));
+        let appearance = section(&p, "Оформление")
+            .gap(px(12.))
+            .child(field(&p, "Тема", div().w_full().max_w(px(330.)).child(ui::segmented(&p, "theme", theme_items))));
 
         let sync = section(&p, "Синхронизация")
             .child(
@@ -811,8 +837,9 @@ impl Render for SettingsPage {
                 field(&p, "Пауза между загрузками", Select::new(&self.delay))
                     .child(div().text_size(px(12.)).text_color(p.muted).child("Ждать перед каждым файлом. Помогает, если сервис ограничивает частоту запросов")),
             )
-            .child(field(&p, "При первой синхронизации загрузить", Select::new(&self.initial)));
+            .child(field(&p, "При первой синхронизации из каждой ленты", Select::new(&self.initial)));
 
+        let root_path = self.root.read(cx).value();
         let general = section(&p, "Общие")
             .child(field(
                 &p,
@@ -824,7 +851,9 @@ impl Render for SettingsPage {
                     .when(self.caps.local, |d| {
                         d.child(ui::button("browse", &p, Kind::Normal, None, "Обзор…", Self::on(cx, |this, window, cx| this.browse(window, cx))))
                     }),
-            ))
+            ).when(compact && root_path.chars().count() > 22, |field| {
+                field.child(div().text_size(px(12.)).text_color(p.muted).whitespace_normal().child(root_path.to_string()))
+            }))
             .when(self.caps.local, |g| g.child(
                 div()
                     .flex()
@@ -923,11 +952,11 @@ impl Render for SettingsPage {
                 let hint = FOLDER_HINTS.iter().find(|h| h.0 == *k).map(|h| h.1).unwrap_or("");
                 ui::row_divider(&p)
                     .flex()
-                    .items_center()
-                    .gap(px(12.))
+                    .when(compact, |d| d.flex_col().gap(px(4.)))
+                    .when(!compact, |d| d.items_center().gap(px(12.)))
                     .pt(px(8.))
-                    .child(div().w(px(130.)).flex_none().child(Input::new(input)))
-                    .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(p.muted).child(hint))
+                    .child(div().when(!compact, |d| d.w(px(130.))).flex_none().child(Input::new(input)))
+                    .child(div().when(!compact, |d| d.flex_1()).min_w_0().text_size(px(12.)).text_color(p.muted).child(hint))
             }))
             .child(div().pt(px(4.)).flex().child(ui::button(
                 "reclassify-all",
@@ -943,17 +972,26 @@ impl Render for SettingsPage {
                 },
             )));
 
+        let char_field = |title: &str, input: &Entity<InputState>| {
+            if compact {
+                field(&p, title, Input::new(input))
+            } else {
+                div().flex_1().min_w_0().child(Input::new(input))
+            }
+        };
         let char_rows = self.chars.iter().enumerate().map(|(i, r)| {
             div()
                 .flex()
-                .items_center()
+                .when(compact, |d| d.flex_col().border_t_1().border_color(p.divider).pt(px(8.)))
+                .when(!compact, |d| d.items_center())
                 .gap(px(8.))
-                .child(div().flex_1().min_w_0().child(Input::new(&r.name)))
-                .child(div().flex_1().min_w_0().child(Input::new(&r.fandom)))
-                .child(div().flex_1().min_w_0().child(Input::new(&r.aliases)))
+                .child(char_field("Имя", &r.name))
+                .child(char_field("Фэндом", &r.fandom))
+                .child(char_field("Другие написания", &r.aliases))
                 .child(
                     div()
                         .id(SharedString::from(format!("char-rm-{i}")))
+                        .when(compact, |d| d.self_end())
                         .cursor_pointer()
                         .p(px(4.))
                         .child(ui::icon(IconName::Close, 13., p.muted))
@@ -977,6 +1015,8 @@ impl Render for SettingsPage {
                 div()
                     .flex()
                     .items_center()
+                    .flex_wrap()
+                    .gap(px(8.))
                     .justify_between()
                     .child(ui::h2("Персонажи по тексту поста"))
                     .child(ui::button(
@@ -991,11 +1031,22 @@ impl Render for SettingsPage {
                         }),
                     )),
             )
-            .child(div().text_size(px(12.)).text_color(p.muted).child(
-                "Для новых персонажей, которых программа не узнаёт по картинке. Если имя есть в названии поста или хэштегах, персонаж добавится в теги",
-            ))
-            .when(!self.chars.is_empty(), |d| {
-                d.child(div().flex().gap(px(8.)).child(col_head("Имя")).child(col_head("Фэндом")).child(col_head("Другие написания")).child(div().w(px(21.))))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .child("Для новых персонажей, которых программа не узнаёт по картинке. Если имя есть в названии поста или хэштегах, персонаж добавится в теги"),
+            )
+            .when(!compact && !self.chars.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(col_head("Имя"))
+                        .child(col_head("Фэндом"))
+                        .child(col_head("Другие написания"))
+                        .child(div().w(px(21.))),
+                )
             })
             .children(char_rows)
             .child(div().text_size(px(12.)).text_color(p.muted).child(
@@ -1011,7 +1062,7 @@ impl Render for SettingsPage {
             // a desktop's web server opened in a browser: it is not switched off from there
             self.password_section(&p, cx)
         };
-        let tokens = self.tokens_section(&p, cx);
+        let tokens = self.tokens_section(&p, compact, cx);
 
         let header_actions = vec![
             ui::button("cancel", &p, Kind::Normal, None, "Отменить", Self::on(cx, |this, _, cx| this.cancel(cx)))
