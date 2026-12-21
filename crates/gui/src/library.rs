@@ -9,7 +9,7 @@ use gpui_kit::*;
 use std::collections::HashMap;
 
 use likes_core::config::FolderNames;
-use likes_core::model::{FolderKind, MediaQuery, MediaRecord, SearchResult, TagCount, TagKind, TagRef};
+use likes_core::model::{FolderKind, MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind, TagRef};
 
 use crate::fmt;
 use crate::palette::Palette;
@@ -79,7 +79,7 @@ pub fn is_compact<H: Host>(s: &H, window: &Window) -> bool {
 
 const KINDS: [TagKind; 3] = [TagKind::Character, TagKind::Fandom, TagKind::General];
 const PAGE: usize = 60;
-const SORTS: [&str; 3] = ["Сначала новые", "Сначала старые", "По сервису"];
+const SORTS: [&str; 2] = ["Сначала новые", "Сначала старые"];
 /// Folders offered in the filter, as in the mockup.
 const FOLDERS: [Option<FolderKind>; 5] =
     [None, Some(FolderKind::Art), Some(FolderKind::Comics), Some(FolderKind::Memes), Some(FolderKind::Photos)];
@@ -88,7 +88,7 @@ pub struct Library {
     pub filters: Vec<TagRef>,
     pub folder: Option<FolderKind>,
     pub oldest_first: bool,
-    group_by_platform: bool,
+    platform: Option<Platform>,
     pub items: Vec<MediaRecord>,
     pub total: u64,
     pub selected: Option<i64>,
@@ -148,7 +148,6 @@ impl Library {
             cx.subscribe(&sort, |s: &mut H, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
                 let SelectEvent::Confirm(Some(v)) = ev else { return };
                 s.lib_mut().oldest_first = v.as_ref() == SORTS[1];
-                s.lib_mut().group_by_platform = v.as_ref() == SORTS[2];
                 search(s, false, cx);
             }),
         ];
@@ -156,7 +155,7 @@ impl Library {
             filters: Vec::new(),
             folder: None,
             oldest_first: false,
-            group_by_platform: false,
+            platform: None,
             items: Vec::new(),
             total: 0,
             selected: None,
@@ -205,10 +204,9 @@ pub fn search<H: Host>(s: &mut H, more: bool, cx: &mut Context<H>) {
         tags: lib.filters.clone(),
         folder: lib.folder,
         oldest_first: lib.oldest_first,
-        group_by_platform: lib.group_by_platform,
+        platform: lib.platform,
         limit: PAGE,
         offset: if more { lib.items.len() } else { 0 },
-        ..Default::default()
     };
     s.search(
         query,
@@ -712,6 +710,7 @@ fn compact_page<H: Host>(s: &mut H, p: &Palette, search_box: Div, window: &Windo
         // flex_1 widens it in the desktop toolbar; in this column it would grow tall
         .child(search_box.flex_none())
         .child(strip)
+        .child(platform_filter(s, p, cx))
         .child(div().flex().gap(px(8.)).child(filters).child(div().flex_1().min_w_0().child(Select::new(&s.lib().sort))))
         .child(grid(s, p, cols, true, cx))
 }
@@ -896,9 +895,26 @@ fn file_info<H: Host>(s: &H, p: &Palette, m: &MediaRecord, title_size: f32) -> V
     out
 }
 
+fn platform_filter<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
+    let items = std::iter::once(None)
+        .chain(Platform::ALL.into_iter().map(Some))
+        .map(|platform| {
+            let label = platform.map_or("Все", Platform::title);
+            let handler = on(cx, move |s: &mut H, _, cx| {
+                s.lib_mut().platform = platform;
+                search(s, false, cx);
+            });
+            (label.into(), s.lib().platform == platform, handler)
+        })
+        .collect();
+    div().flex().flex_col().gap(px(4.)).child(ui::lbl(p, "Сервис")).child(ui::segmented(p, "lib-platform", items))
+}
+
 fn facets<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
     let titles = ["Персонажи", "Фэндомы", "Теги"];
-    ui::card(p).w(px(210.)).flex_none().px(px(16.)).py(px(14.)).flex().flex_col().gap(px(4.)).children(KINDS.into_iter().enumerate().map(|(i, kind)| {
+    ui::card(p).w(px(210.)).flex_none().px(px(16.)).py(px(14.)).flex().flex_col().gap(px(4.))
+        .child(platform_filter(s, p, cx).mb(px(10.)))
+        .children(KINDS.into_iter().enumerate().map(|(i, kind)| {
         let lib = s.lib();
         let list = &lib.facets[i];
         let shown = if lib.expanded[i] { 50 } else { 6 };
