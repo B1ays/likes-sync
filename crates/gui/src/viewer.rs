@@ -52,9 +52,18 @@ struct Geo {
 }
 
 impl Geo {
-    /// Zoom that shows the whole picture; small pictures are not enlarged.
+    /// Fit the whole picture inside the padded stage, including on high-DPI screens.
     fn fit(&self) -> f32 {
-        self.natural.map_or(1., |n| ((self.w - 2. * PAD) / n.width).min((self.h - 2. * PAD) / n.height).clamp(0.01, 1.))
+        self.natural.map_or(1., |n| {
+            let w = (self.w - 2. * PAD).max(1.);
+            let h = (self.h - 2. * PAD).max(1.);
+            (w / n.width).min(h / n.height)
+        })
+    }
+
+    fn double_tap_zoom(&self) -> f32 {
+        let fit = self.fit();
+        if fit < 1. { 1. } else { fit * 2. }
     }
 
     fn clamp(&self, pan: Point<f32>, z: f32) -> Point<f32> {
@@ -165,8 +174,8 @@ fn zoom_by<H: Host>(s: &mut H, factor: Option<f32>, at: Option<Point<f32>>, g: &
         v.pan = point(0., 0.);
         return;
     };
-    let new = (cur * f).min(MAX_ZOOM.max(fit));
-    if new <= fit + 0.001 {
+    let new = (cur * f).min(MAX_ZOOM.max(fit * 2.));
+    if new <= fit * 1.0001 {
         v.zoom = None;
         v.pan = point(0., 0.);
         return;
@@ -300,9 +309,9 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                 v.press = Some(e.position);
             }
             if e.click_count == 2 {
-                // double click: fitted <-> 100% (small pictures: 200%) where it was clicked
+                // Toggle between fit and actual pixels, or double the fitted size if already enlarged.
                 let at = point(f32::from(e.position.x) - g.w / 2., f32::from(e.position.y) - g.top - g.h / 2.);
-                let target = if fit < 1. { 1. } else { 2. };
+                let target = g.double_tap_zoom();
                 let f = if s.lib().viewer.as_ref().is_some_and(|v| v.zoom.is_none()) { Some(target / fit) } else { None };
                 zoom_by(s, f, Some(at), &g);
             } else if let Some(v) = s.lib_mut().viewer.as_mut()
@@ -690,4 +699,31 @@ fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<
                         .children(actions.into_iter().map(|a| ui::button(SharedString::from(format!("viewer-{}", a.id)), p, Kind::Normal, Some(a.icon), a.label, a.run).flex_1().h(px(44.)).justify_center())),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Geo, PAD, Size, size};
+
+    fn stage(w: f32, h: f32, image: Size<f32>) -> Geo {
+        Geo { w, h, top: 0., natural: Some(image), pixels: None }
+    }
+
+    #[test]
+    fn phone_fits_small_portrait_to_width_and_can_zoom_further() {
+        let image = size(466. / 3., 658. / 3.);
+        let g = stage(375., 530., image);
+        assert!((image.width * g.fit() - 343.).abs() < 0.001);
+        assert!(image.height * g.fit() <= g.h - 2. * PAD);
+        assert_eq!(g.double_tap_zoom(), 2. * g.fit());
+    }
+
+    #[test]
+    fn wide_window_fits_by_height_and_large_files_still_shrink() {
+        let g = stage(1200., 832., size(200., 400.));
+        assert_eq!(g.fit(), 2.);
+        let large = stage(1200., 832., size(1600., 3200.));
+        assert_eq!(large.fit(), 0.25);
+        assert_eq!(large.double_tap_zoom(), 1.);
+    }
 }
