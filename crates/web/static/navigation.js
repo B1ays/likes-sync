@@ -13,6 +13,16 @@ function entry(page, layer, value, y, parent) {
 }
 
 window.installNavigation = change => {
+    // GPUI keeps its IME textarea focused even outside text fields. Android
+    // Chrome pins its toolbars while the focused element is editable, even
+    // with inputmode=none. Keep focus for shortcuts and follow GPUI's IME mode.
+    const ime = document.querySelector("body > textarea[inputmode]");
+    if (ime) {
+        const syncEditable = () => { ime.readOnly = ime.inputMode === "none"; };
+        syncEditable();
+        ime.addEventListener("focus", syncEditable);
+        new MutationObserver(syncEditable).observe(ime, { attributeFilter: ["inputmode"] });
+    }
     history.scrollRestoration = "manual";
     function restore(state) {
         current = state;

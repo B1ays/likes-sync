@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 
 const source = readFileSync(new URL("../../crates/web/static/navigation.js", import.meta.url), "utf8");
 
-function browser() {
+function browser(ime = null) {
     const listeners = {};
     const entries = [null];
     let index = 0;
@@ -20,7 +20,11 @@ function browser() {
     const changes = [];
     const window = {
         crypto: webcrypto, history, scrollY: 0,
-        document: { documentElement: {
+        MutationObserver: class {
+            constructor(callback) { this.callback = callback; }
+            observe(target) { target.modeChanged = this.callback; }
+        },
+        document: { querySelector: () => ime, documentElement: {
             classList: { toggle(_, active) { window.locked = active; } },
             style: { setProperty(_, value) { window.range = value; } },
         } },
@@ -33,6 +37,18 @@ function browser() {
     const paint = (page, layer = "", value = "", y = 0) => window.navigationFrame(page, layer, value, y, 600);
     return { window, history, changes, paint, scroll: listeners.scroll };
 }
+
+test("the focused mobile IME is only editable while GPUI requests text input", () => {
+    const ime = { inputMode: "none", addEventListener(name, fn) { this[name] = fn; } };
+    browser(ime);
+    assert.equal(ime.readOnly, true);
+    ime.inputMode = "text";
+    ime.focus();
+    assert.equal(ime.readOnly, false);
+    ime.inputMode = "none";
+    ime.modeChanged();
+    assert.equal(ime.readOnly, true);
+});
 
 test("native scrolling restores each page independently without a scroll feedback loop", () => {
     const { window, history, changes, paint, scroll } = browser();
