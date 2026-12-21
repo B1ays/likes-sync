@@ -1,4 +1,5 @@
 import init, { start } from "./pkg/likes_web.js";
+import "./navigation.js";
 
 // Keep the full character sets and cache fonts independently of application updates.
 const fonts = [

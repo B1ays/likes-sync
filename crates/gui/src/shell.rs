@@ -58,6 +58,8 @@ pub struct Shell {
     /// Phone layout this frame (browser only).
     pub compact: bool,
     pub(crate) main_scroll: ScrollHandle,
+    #[cfg(target_family = "wasm")]
+    pub browser_frame: Option<Rc<dyn Fn(&Shell, f32, f32)>>,
     /// Decoded pictures, with a size limit.
     pub(crate) images: Entity<crate::images::Images>,
     /// Page shown in the last frame: a new page starts at the top.
@@ -121,6 +123,8 @@ impl Shell {
             caps,
             compact: false,
             main_scroll: ScrollHandle::new(),
+            #[cfg(target_family = "wasm")]
+            browser_frame: None,
             images: crate::images::Images::new(cx),
             shown_page: None,
             _subs: subs,
@@ -374,6 +378,13 @@ impl Shell {
 
     pub fn go(cx: &mut Context<Self>, page: Page) -> Handler {
         Self::on(cx, move |this, _, _| this.page = page)
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub fn browser_scroll(&mut self, y: f32) {
+        // A history traversal already supplied the new page's initial offset.
+        self.shown_page = Some(self.page);
+        self.main_scroll.set_offset(point(px(0.), px(-y)));
     }
 
     pub fn open_storage(&self) {
@@ -662,8 +673,26 @@ impl Render for Shell {
             .min_w_0()
             .min_h_0()
             .h_full()
-            .child(div().id("main").size_full().overflow_y_scroll().track_scroll(&self.main_scroll).child(page))
-            .child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(&self.main_scroll)));
+            .child(div().id("main").size_full()
+                .when(cfg!(target_family = "wasm"), |d| d.overflow_hidden())
+                .when(!cfg!(target_family = "wasm"), |d| d.overflow_y_scroll())
+                .track_scroll(&self.main_scroll).child(page))
+            .when(!cfg!(target_family = "wasm"), |d| {
+                d.child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(&self.main_scroll)))
+            });
+        #[cfg(target_family = "wasm")]
+        let main = {
+            let shell = cx.entity().downgrade();
+            // Read the final scroll range after layout, including asynchronous images.
+            main.child(canvas(|_, _, _| (), move |_, _, _, cx| {
+                if let Some(entity) = shell.upgrade() {
+                    let s = entity.read(cx);
+                    if let Some(frame) = &s.browser_frame {
+                        frame(s, -f32::from(s.main_scroll.offset().y), f32::from(s.main_scroll.max_offset().y));
+                    }
+                }
+            }).absolute().size_full())
+        };
         let root = div()
             .image_cache(self.images.clone())
             .size_full()

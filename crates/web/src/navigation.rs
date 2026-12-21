@@ -1,0 +1,88 @@
+//! Browser navigation is driven by the rendered shell, including keyboard actions.
+use std::rc::Rc;
+
+use gpui_kit::{App, AsyncWindowContext, Entity};
+use likes_core::model::Platform;
+use likes_gui::shell::{Page, Shell};
+use likes_gui::viewer::Viewer;
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = window, js_name = installNavigation)]
+    fn install_navigation(change: &js_sys::Function);
+    #[wasm_bindgen(js_namespace = window, js_name = navigationFrame)]
+    fn frame(page: &str, layer: &str, value: &str, y: f32, max: f32);
+}
+
+fn route(page: Page) -> &'static str {
+    match page {
+        Page::Overview => "overview",
+        Page::Library => "library",
+        Page::Accounts => "accounts",
+        Page::Service(platform) => platform.as_str(),
+        Page::Storage => "storage",
+        Page::Settings => "settings",
+    }
+}
+
+fn publish(s: &Shell, y: f32, max: f32) {
+    let page = route(s.page);
+    if s.page == Page::Library {
+        if let Some(v) = &s.lib.viewer {
+            return frame(page, if v.info && s.compact { "info" } else { "viewer" }, &v.id.to_string(), y, max);
+        }
+        if s.compact && let Some(tab) = s.lib.sheet {
+            return frame(page, "filters", &tab.to_string(), y, max);
+        }
+    }
+    frame(page, "", "", y, max);
+}
+
+fn restore(s: &mut Shell, page: &str, layer: &str, value: &str) {
+    s.page = match page {
+        "library" => Page::Library,
+        "accounts" => Page::Accounts,
+        "storage" => Page::Storage,
+        "settings" => Page::Settings,
+        _ => Platform::parse(page).map(Page::Service).unwrap_or(Page::Overview),
+    };
+    s.lib.sheet = None;
+    if s.page == Page::Library {
+        if layer == "filters" && s.compact {
+            s.lib.sheet = value.parse().ok().filter(|&i| i < 4);
+        }
+        if matches!(layer, "viewer" | "info")
+            && let Ok(id) = value.parse()
+            && s.lib.items.iter().any(|m| m.id == id)
+        {
+            s.lib.selected = Some(id);
+            if s.lib.viewer.as_ref().is_none_or(|v| v.id != id) {
+                s.lib.viewer = Some(Viewer::new(id));
+            }
+            if let Some(v) = &mut s.lib.viewer {
+                v.info = layer == "info" && s.compact;
+            }
+            return;
+        }
+    }
+    s.lib.viewer = None;
+}
+
+pub fn install(entity: &Entity<Shell>, mut window: AsyncWindowContext, cx: &mut App) {
+    entity.update(cx, |s, _| s.browser_frame = Some(Rc::new(publish)));
+    let shell = entity.downgrade();
+    let change = Closure::<dyn FnMut(String, String, String, f32)>::new(
+        move |page: String, layer: String, value: String, y: f32| {
+            let _ = shell.update_in(&mut window, |s, _, cx| {
+                if !page.is_empty() {
+                    restore(s, &page, &layer, &value);
+                }
+                s.browser_scroll(y);
+                cx.notify();
+            });
+        },
+    );
+    install_navigation(change.as_ref().unchecked_ref());
+    change.forget();
+}

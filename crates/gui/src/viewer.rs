@@ -28,7 +28,7 @@ pub struct Viewer {
     /// Phone: the bars hidden by a tap on the picture.
     bare: bool,
     /// Phone: the sheet with the file's tags and buttons.
-    info: bool,
+    pub info: bool,
     touch: touch::Gesture,
     slide: touch::Slide,
     pub(crate) waiting_for_next: bool,

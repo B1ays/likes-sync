@@ -6,6 +6,7 @@
 mod backend;
 mod events;
 mod http;
+mod navigation;
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -81,6 +82,7 @@ impl Root {
                             let caps = Caps { local: false, server: info.mode == "server", windows: info.os == "windows", font: "Inter", compact_ok: true };
                             let backend = Rc::new(WebBackend { caps });
                             let shell = cx.new(|cx| Shell::new(backend, settings, window, cx));
+                            navigation::install(&shell, input_cx.clone(), cx);
                             install_viewer_input(shell.downgrade(), input_cx);
                             View::Full(shell)
                         }

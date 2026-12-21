@@ -1,0 +1,83 @@
+// The canvas stays viewport-sized. The document supplies the native scroll
+// range, including the space occupied by GPUI's fixed header and navigation.
+const root = document.documentElement;
+const positions = new Map();
+let current;
+let restoring = false;
+let closing = false;
+let range = 0;
+let lastY = 0;
+
+function entry(page, layer, value, y, parent) {
+    return { likesSync: 1, key: crypto.getRandomValues(new Uint32Array(2)).join("-"), page, layer, value, y, parent };
+}
+
+window.installNavigation = change => {
+    history.scrollRestoration = "manual";
+    function restore(state) {
+        current = state;
+        closing = false;
+        restoring = true;
+        change(state.page, state.layer, state.value, positions.get(state.key) ?? state.y);
+    }
+    window.addEventListener("popstate", event => {
+        if (event.state?.likesSync === 1) restore(event.state);
+    });
+    if (history.state?.likesSync === 1) {
+        const state = history.state;
+        queueMicrotask(() => restore(state));
+        current = state;
+        closing = true;
+    }
+    window.addEventListener("scroll", () => {
+        if (!current || current.layer || closing || restoring) return;
+        const y = Math.max(0, Math.min(scrollY, range));
+        if (Math.abs(y - lastY) < 0.5) return;
+        lastY = y;
+        positions.set(current.key, y);
+        change("", "", "", y);
+    }, { passive: true });
+
+    // GPUI normally cancels wheel events. Leave them to the document except
+    // when an overlay owns scrolling or zooming.
+    window.addEventListener("wheel", event => {
+        if (!current?.layer && event.target instanceof HTMLCanvasElement) event.stopPropagation();
+    }, { capture: true, passive: true });
+};
+
+window.navigationFrame = (page, layer, value, y, max) => {
+    if (closing) return;
+    if (!current) {
+        current = entry(page, layer, value, y, null);
+        history.replaceState(current, "");
+    } else if (restoring || (page === current.page && layer === current.layer)) {
+        // Swiping and switching filter tabs update the same history entry.
+        if (page !== current.page || layer !== current.layer || value !== current.value) {
+            current = { ...current, page, layer, value };
+            history.replaceState(current, "");
+        }
+    } else if (current.parent === page + "/" + layer) {
+        // Consume the same entry for the in-app close button and browser Back.
+        closing = true;
+        history.back();
+        return;
+    } else {
+        current.y = lastY;
+        history.replaceState(current, "");
+        const parent = layer || (current.page === "accounts" && !["overview", "library", "storage", "settings"].includes(page))
+            ? current.page + "/" + current.layer : null;
+        current = entry(page, layer, value, y, parent);
+        history.pushState(current, "");
+    }
+    restoring = false;
+    root.classList.toggle("overlay", !!layer);
+    if (range !== max) {
+        range = max;
+        root.style.setProperty("--scroll-range", Math.ceil(max) + "px");
+    }
+    // Only write back for app-initiated changes (navigation, keyboard, layout).
+    // Writing on every paint would interrupt the browser's inertial scrolling.
+    if (Math.abs(lastY - y) >= 0.5) window.scrollTo(0, y);
+    lastY = y;
+    positions.set(current.key, y);
+};

@@ -1,2 +1,7 @@
-html, body { margin: 0; height: 100%; overflow: hidden; background: #15171C; }
+html, body { margin: 0; height: 100%; background: #15171C; }
+html { overflow-anchor: none; }
+body { height: calc(100% + var(--scroll-range, 0px)); }
+body > canvas { position: fixed; inset: 0; }
+html:not(.overlay) body > canvas { touch-action: pan-y !important; }
+html.overlay { overflow: hidden; }
 @media (prefers-color-scheme: light) { html, body { background: #FBFBFC; } }
