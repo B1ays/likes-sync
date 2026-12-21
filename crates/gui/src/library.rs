@@ -79,7 +79,7 @@ pub fn is_compact<H: Host>(s: &H, window: &Window) -> bool {
 
 const KINDS: [TagKind; 3] = [TagKind::Character, TagKind::Fandom, TagKind::General];
 const PAGE: usize = 60;
-const SORTS: [&str; 2] = ["Сначала новые", "Сначала старые"];
+const SORTS: [&str; 3] = ["Сначала новые", "Сначала старые", "По сервису"];
 /// Folders offered in the filter, as in the mockup.
 const FOLDERS: [Option<FolderKind>; 5] =
     [None, Some(FolderKind::Art), Some(FolderKind::Comics), Some(FolderKind::Memes), Some(FolderKind::Photos)];
@@ -88,6 +88,7 @@ pub struct Library {
     pub filters: Vec<TagRef>,
     pub folder: Option<FolderKind>,
     pub oldest_first: bool,
+    group_by_platform: bool,
     pub items: Vec<MediaRecord>,
     pub total: u64,
     pub selected: Option<i64>,
@@ -147,6 +148,7 @@ impl Library {
             cx.subscribe(&sort, |s: &mut H, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
                 let SelectEvent::Confirm(Some(v)) = ev else { return };
                 s.lib_mut().oldest_first = v.as_ref() == SORTS[1];
+                s.lib_mut().group_by_platform = v.as_ref() == SORTS[2];
                 search(s, false, cx);
             }),
         ];
@@ -154,6 +156,7 @@ impl Library {
             filters: Vec::new(),
             folder: None,
             oldest_first: false,
+            group_by_platform: false,
             items: Vec::new(),
             total: 0,
             selected: None,
@@ -202,6 +205,7 @@ pub fn search<H: Host>(s: &mut H, more: bool, cx: &mut Context<H>) {
         tags: lib.filters.clone(),
         folder: lib.folder,
         oldest_first: lib.oldest_first,
+        group_by_platform: lib.group_by_platform,
         limit: PAGE,
         offset: if more { lib.items.len() } else { 0 },
         ..Default::default()

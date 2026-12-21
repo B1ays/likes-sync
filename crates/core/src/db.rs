@@ -544,11 +544,12 @@ impl Db {
             rusqlite::params_from_iter(args.iter()),
             |r| r.get(0),
         )?;
+        let platform_order = if q.group_by_platform { "m.platform ASC, " } else { "" };
         let order = if q.oldest_first { "ASC" } else { "DESC" };
         args.push((q.limit.clamp(1, 500) as i64).into());
         args.push((q.offset as i64).into());
         let mut st = self.conn.prepare(&format!(
-            "{MEDIA_SELECT} WHERE {cond} ORDER BY COALESCE(m.downloaded_at, '') {order}, m.id {order} LIMIT ?{} OFFSET ?{}",
+            "{MEDIA_SELECT} WHERE {cond} ORDER BY {platform_order}COALESCE(m.downloaded_at, '') {order}, m.id {order} LIMIT ?{} OFFSET ?{}",
             args.len() - 1,
             args.len()
         ))?;
@@ -786,6 +787,24 @@ mod tests {
 
     fn tag(kind: TagKind, key: &str, name: &str, score: f32) -> NewTag {
         NewTag { kind, key: key.into(), name: name.into(), fandom: None, score, source: TagSource::Model }
+    }
+
+    #[test]
+    fn search_by_platform_across_pages() {
+        let mut db = Db::open_in_memory().unwrap();
+        for (name, source) in [("a", Source::RedditSaved), ("b", Source::RedditUpvoted), ("c", Source::XLikes)] {
+            let mut p = post(name, &[name]);
+            p.platform = source.platform();
+            db.upsert_post(&p, source).unwrap();
+            let id = db.pending_media(1).unwrap()[0].id;
+            db.mark_done(id, name, &format!("C:/x/{name}.jpg"), 10, Some("art"), None).unwrap();
+        }
+        let mut q = MediaQuery { group_by_platform: true, limit: 2, ..Default::default() };
+        let first = db.search(&q).unwrap();
+        assert_eq!(first.total, 3);
+        assert_eq!(first.items.iter().map(|m| m.post_id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+        q.offset = 2;
+        assert_eq!(db.search(&q).unwrap().items[0].post_id, "c");
     }
 
     #[test]

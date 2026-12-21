@@ -423,6 +423,7 @@ pub struct MediaQuery {
     pub tags: Vec<TagRef>,
     pub folder: Option<FolderKind>,
     pub platform: Option<Platform>,
+    pub group_by_platform: bool,
     pub oldest_first: bool,
     pub limit: usize,
     pub offset: usize,
@@ -430,7 +431,7 @@ pub struct MediaQuery {
 
 impl Default for MediaQuery {
     fn default() -> Self {
-        Self { tags: Vec::new(), folder: None, platform: None, oldest_first: false, limit: 60, offset: 0 }
+        Self { tags: Vec::new(), folder: None, platform: None, group_by_platform: false, oldest_first: false, limit: 60, offset: 0 }
     }
 }
 
