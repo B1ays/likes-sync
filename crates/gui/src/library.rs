@@ -75,7 +75,13 @@ const COMPACT_BELOW: f32 = 700.;
 const STICKY_GAP: f32 = 16.;
 
 pub fn is_compact<H: Host>(s: &H, window: &Window) -> bool {
-    s.compact_ok() && f32::from(window.viewport_size().width) < COMPACT_BELOW
+    s.compact_ok() && (f32::from(window.viewport_size().width) < COMPACT_BELOW || phone_landscape(window))
+}
+
+pub(crate) fn phone_landscape(window: &Window) -> bool {
+    let viewport = window.viewport_size();
+    let (w, h) = (f32::from(viewport.width), f32::from(viewport.height));
+    w > h && h <= 500. && w <= 1024.
 }
 
 const KINDS: [TagKind; 3] = [TagKind::Character, TagKind::Fandom, TagKind::General];
@@ -748,10 +754,12 @@ pub fn overlay<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Co
         return None;
     }
     let tab = s.lib().sheet?;
-    Some(sheet(s, p, tab, cx).into_any_element())
+    Some(sheet(s, p, tab, window, cx).into_any_element())
 }
 
-fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, cx: &mut Context<H>) -> Div {
+fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Context<H>) -> Div {
+    let landscape = phone_landscape(window);
+    let wide = f32::from(window.viewport_size().width) >= 500.;
     let lib = s.lib();
     let tabs = FACET_TITLES
         .into_iter()
@@ -784,7 +792,7 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, cx: &mut Context<H>) -> Div {
                 .left_0()
                 .right_0()
                 .bottom_0()
-                .h(relative(0.78))
+                .h(relative(if landscape { 1. } else { 0.78 }))
                 .occlude()
                 .bg(p.surf)
                 .rounded_t(px(16.))
@@ -812,7 +820,7 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, cx: &mut Context<H>) -> Div {
                                 .on_click(on(cx, |s: &mut H, _, _| s.lib_mut().sheet = None)),
                         ),
                 )
-                .child(div().id("m-tabs").mx(px(16.)).flex_none().child(ui::segmented(p, "m-tab", tabs).grid().grid_cols(2)))
+                .child(div().id("m-tabs").mx(px(16.)).flex_none().child(ui::segmented(p, "m-tab", tabs).grid().grid_cols(if wide { 4 } else { 2 })))
                 .child(
                     div()
                         .id("m-sheet-list")
@@ -831,8 +839,8 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, cx: &mut Context<H>) -> Div {
                         .flex()
                         .gap(px(8.))
                         .px(px(16.))
-                        .pt(px(12.))
-                        .pb(px(20.))
+                        .pt(px(if landscape { 6. } else { 12. }))
+                        .pb(px(if landscape { 6. } else { 20. }))
                         .border_t_1()
                         .border_color(p.border)
                         .child(

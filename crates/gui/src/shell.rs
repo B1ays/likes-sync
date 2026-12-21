@@ -558,8 +558,9 @@ impl Shell {
     fn tab_bar(&self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.nav_page();
         let label_size = (f32::from(window.viewport_size().width) / 33.).clamp(9., 11.);
+        let horizontal = crate::library::phone_landscape(window) && f32::from(window.viewport_size().width) >= 520.;
         div()
-            .h(px(60.))
+            .h(px(if horizontal { 44. } else { 60. }))
             .flex_none()
             .flex()
             .bg(p.side)
@@ -571,7 +572,7 @@ impl Shell {
                     .id(SharedString::from(format!("tab-{label}")))
                     .flex_grow(1.)
                     .flex()
-                    .flex_col()
+                    .when(!horizontal, |d| d.flex_col())
                     .items_center()
                     .justify_center()
                     .gap(px(3.))
