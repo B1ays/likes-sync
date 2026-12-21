@@ -889,7 +889,7 @@ impl Render for SettingsPage {
         let gpu_note = match (&device, cls.gpu) {
             (Some(dev), true) if dev != "Процессор" => format!("Сейчас: {dev} — разбор примерно в 8 раз быстрее"),
             (_, true) => "Видеокарта сейчас не используется, разбор идёт на процессоре".to_string(),
-            (_, false) => "Разбор примерно в 8 раз быстрее. При первом включении скачивается около 215 МБ".to_string(),
+            (_, false) => "Для ускорения нужен DirectML. Его можно скачать в разделе «Компоненты»".to_string(),
         };
         let tags = section(&p, "Теги")
             .child(
@@ -1089,6 +1089,7 @@ impl Render for SettingsPage {
                             .flex()
                             .flex_col()
                             .gap(px(16.))
+                            .child(crate::components::settings(&p, self.shell.clone(), self.caps.windows, cx))
                             .child(sorting)
                             .child(characters)
                             .child(web)

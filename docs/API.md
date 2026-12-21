@@ -88,6 +88,7 @@
 |---|---|---|
 | `POST /api/v1/sync` | пусто или `{"platform": "reddit"\|"x"}` | 204, синхронизация запущена |
 | `POST /api/v1/media/retry-failed` | — | 204, повторить неудачные загрузки |
+| `POST /api/v1/components/download` | `{"component":"clip"}` или `{}` | 204, скачать один компонент (`clip`, `tagger`, `runtime`, `direct_ml`) или все недостающие для текущих настроек. Состояние доступно в `components` ответа `/api/v1/status` и событий `status` |
 | `POST /api/v1/library/reclassify` | — | 204, заново разобрать и разложить все файлы |
 | `POST /api/v1/search` | `MediaQuery` | `{"total", "items": [MediaRecord]}` |
 | `GET /api/v1/tags?kind=character&limit=100` | — | `[{"kind", "name", "files"}]`; `kind`: `character`, `fandom`, `general` или нет |

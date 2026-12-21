@@ -4,6 +4,7 @@
 
 pub mod accounts;
 pub mod app;
+mod components;
 pub mod autostart;
 pub mod handler;
 pub mod library;
@@ -25,14 +26,9 @@ pub fn start(app: &Arc<App>) {
     }
     tokio::spawn(scheduler(app.clone()));
     web::apply(app);
-    // download the models if they are missing; they load when there is work
-    // and unload after a few idle minutes
+    // Desktop installation waits for an explicit choice in the shared UI.
     tokio::spawn(sync::unload_idle_classifier(app.clone(), Duration::from_secs(180)));
-    let app = app.clone();
-    tokio::spawn(async move {
-        sync::prepare_classifier(&app).await;
-        library::spawn(&app, library::Pass::Missing);
-    });
+    components::initialize(app);
 }
 
 async fn ipc_server(app: Arc<App>) {

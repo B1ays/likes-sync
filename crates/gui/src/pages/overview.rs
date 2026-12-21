@@ -37,6 +37,13 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
 
     super::frame_for(s.compact)
         .child(super::header(p, "Обзор", "Состояние синхронизации и последние загрузки", actions))
+        .children(s.status.as_ref().and_then(|st| st.components.as_ref()).and_then(|state| {
+            let block = crate::components::progress(p, state).or_else(|| {
+                state.error.as_ref().map(|message| ui::sub(p, message.clone()).text_color(p.danger))
+            })?;
+            Some(ui::card(p).p(px(16.)).flex().flex_col().gap(px(8.)).child(block)
+                .child(div().flex().child(ui::link("components-settings", p, "Компоненты в настройках", Shell::go(cx, Page::Settings)))))
+        }))
         .child(status_card(s, p))
         .child(kpis(s, p, cx))
         .child(

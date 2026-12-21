@@ -306,6 +306,25 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/v1/components/download:
+    post:
+      tags: [sync]
+      summary: Install a component or all missing components required by current settings
+      description: Follow installation progress in DaemonStatus.components via status or events.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                component:
+                  oneOf: [{ $ref: "#/components/schemas/Component" }, { type: "null" }]
+      responses:
+        "204": { description: Queued or already installed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/v1/library/reclassify:
     post:
       tags: [sync]
@@ -685,6 +704,28 @@ components:
         password_set: { type: boolean }
         error: { type: [string, "null"] }
 
+    Component:
+      type: string
+      enum: [clip, tagger, runtime, direct_ml]
+
+    ComponentStatus:
+      type: object
+      required: [installed, gpu_required]
+      properties:
+        installed:
+          type: array
+          items: { $ref: "#/components/schemas/Component" }
+        gpu_required: { type: boolean }
+        error: { type: [string, "null"] }
+        download:
+          type: [object, "null"]
+          required: [component, file, done]
+          properties:
+            component: { $ref: "#/components/schemas/Component" }
+            file: { type: string, description: File name or current installation step }
+            done: { type: integer, description: Bytes received for this file }
+            total: { type: [integer, "null"], description: File size in bytes when known }
+
     DaemonStatus:
       type: object
       required: [version, phase, progress_done, progress_total, classifier_ready]
@@ -699,6 +740,7 @@ components:
           oneOf: [{ $ref: "#/components/schemas/DateTime" }, { type: "null" }]
         next_sync:
           oneOf: [{ $ref: "#/components/schemas/DateTime" }, { type: "null" }]
+        components: { $ref: "#/components/schemas/ComponentStatus" }
         classifier_ready: { type: boolean }
         classifier_message: { type: [string, "null"] }
         classifier_device:

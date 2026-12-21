@@ -8,6 +8,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use likes_core::model::{Component, ComponentDownload};
 use anyhow::{Context, Result, bail};
 use futures::StreamExt;
 use sha2::{Digest, Sha256};
@@ -110,17 +111,26 @@ impl GpuRuntime {
 
 /// Downloads the DirectML runtime (about 215 MB of packages, 36 MB kept).
 pub async fn ensure_gpu_runtime(models: &Path, progress: impl Fn(String)) -> Result<GpuRuntime> {
+    ensure_component(models, Component::DirectMl, |d| progress(format!("{}: {} bytes", d.file, d.done))).await?;
+    Ok(GpuRuntime::in_dir(models))
+}
+
+fn client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder().user_agent("likes-sync").read_timeout(std::time::Duration::from_secs(60)).build()?)
+}
+
+async fn install_gpu(models: &Path, progress: &impl Fn(&str, u64, Option<u64>)) -> Result<()> {
     let rt = GpuRuntime::in_dir(models);
     let dir = models.join(DML_DIR);
     tokio::fs::create_dir_all(&dir).await?;
-    let http = reqwest::Client::builder().user_agent("likes-sync").build()?;
+    let http = client()?;
     for (p, dest) in [(&DML_LIB, &rt.directml), (&DML_ORT, &rt.onnxruntime)] {
-        if dest.exists() {
+        if present(dest) {
             continue;
         }
         let pkg = dir.join(format!("{}.nupkg", p.file));
-        download(&http, p.url, &pkg, p.sha256, &progress).await?;
-        progress("Подготовка ускорения на видеокарте…".into());
+        download(&http, p.url, &pkg, p.sha256, progress).await?;
+        progress("Распаковка DirectML", 0, None);
         let (pk, d, inner, sha) = (pkg.clone(), dest.clone(), p.inner, p.file_sha256);
         tokio::task::spawn_blocking(move || -> Result<()> {
             extract(&pk, inner, &d)?;
@@ -134,7 +144,7 @@ pub async fn ensure_gpu_runtime(models: &Path, progress: impl Fn(String)) -> Res
         .await??;
         tokio::fs::remove_file(&pkg).await.ok();
     }
-    Ok(rt)
+    Ok(())
 }
 
 fn sha256_file(p: &Path) -> Result<String> {
@@ -166,57 +176,94 @@ impl AssetPaths {
     }
 
     pub fn all_present(&self) -> bool {
-        [&self.vision, &self.text, &self.tokenizer, &self.tagger, &self.tagger_tags, &self.onnxruntime].iter().all(|p| p.exists())
+        [&self.vision, &self.text, &self.tokenizer, &self.tagger, &self.tagger_tags, &self.onnxruntime].iter().all(|p| present(p))
     }
 }
 
 /// Downloads missing files into `dir`. `progress` receives human readable status lines.
 pub async fn ensure_assets(dir: &Path, progress: impl Fn(String)) -> Result<AssetPaths> {
-    tokio::fs::create_dir_all(dir).await?;
-    let paths = AssetPaths::in_dir(dir);
-    let http = reqwest::Client::builder().user_agent("likes-sync").build()?;
+    for component in [Component::Clip, Component::Tagger, Component::Runtime] {
+        ensure_component(dir, component, |d| progress(format!("{}: {} bytes", d.file, d.done))).await?;
+    }
+    Ok(AssetPaths::in_dir(dir))
+}
 
-    for a in [&VISION, &TEXT, &TOKENIZER, &TAGGER_TAGS, &TAGGER] {
+fn present(path: &Path) -> bool {
+    path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
+fn model_files(component: Component) -> &'static [Asset] {
+    match component {
+        Component::Clip => &[VISION, TEXT, TOKENIZER],
+        Component::Tagger => &[TAGGER_TAGS, TAGGER],
+        _ => &[],
+    }
+}
+
+pub fn installed(dir: &Path, component: Component) -> bool {
+    match component {
+        Component::DirectMl => {
+            let rt = GpuRuntime::in_dir(dir);
+            present(&rt.directml) && present(&rt.onnxruntime)
+        }
+        Component::Runtime => present(&dir.join(ORT_DLL)),
+        _ => model_files(component).iter().all(|a| present(&dir.join(a.file))),
+    }
+}
+
+pub async fn ensure_component(dir: &Path, component: Component, report: impl Fn(ComponentDownload)) -> Result<()> {
+    if installed(dir, component) {
+        return Ok(());
+    }
+    let progress = |file: &str, done, total| report(ComponentDownload { component, file: file.into(), done, total });
+    if component == Component::DirectMl {
+        return install_gpu(dir, &progress).await;
+    }
+    tokio::fs::create_dir_all(dir).await?;
+    let http = client()?;
+    for a in model_files(component) {
         let dest = dir.join(a.file);
-        if !dest.exists() {
+        if !present(&dest) {
             download(&http, &format!("{}/{}", a.base, a.url), &dest, a.sha256, &progress).await?;
         }
     }
-
-    if !paths.onnxruntime.exists() {
+    if component == Component::Runtime {
         let zip_path = dir.join(if ORT_ZIP.ends_with(".tgz") { "onnxruntime.tgz" } else { "onnxruntime.zip" });
         download(&http, ORT_ZIP, &zip_path, ORT_ZIP_SHA256, &progress).await?;
-        progress("Подготовка модели автосортировки…".into());
-        let dll = paths.onnxruntime.clone();
+        progress("Распаковка ONNX Runtime", 0, None);
+        let dll = dir.join(ORT_DLL);
         let zp = zip_path.clone();
         tokio::task::spawn_blocking(move || extract(&zp, ORT_DLL_IN_ZIP, &dll)).await??;
         tokio::fs::remove_file(&zip_path).await.ok();
     }
-    Ok(paths)
+    Ok(())
 }
 
-async fn download(http: &reqwest::Client, url: &str, dest: &Path, sha256: &str, progress: &impl Fn(String)) -> Result<()> {
+async fn download(http: &reqwest::Client, url: &str, dest: &Path, sha256: &str, progress: &impl Fn(&str, u64, Option<u64>)) -> Result<()> {
     let name = dest.file_name().unwrap().to_string_lossy().to_string();
+    progress(&name, 0, None);
     let resp = http.get(url).send().await?.error_for_status().with_context(|| format!("download {url}"))?;
-    let total = resp.content_length().unwrap_or(0);
+    let total = resp.content_length().filter(|n| *n > 0);
+    progress(&name, 0, total);
     let part = dest.with_extension("part");
     let mut file = tokio::fs::File::create(&part).await?;
     let mut hasher = Sha256::new();
     let mut done = 0u64;
-    let mut last_report = 0u64;
+    let mut last_report = std::time::Instant::now();
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk?;
         hasher.update(&chunk);
         file.write_all(&chunk).await?;
         done += chunk.len() as u64;
-        if done - last_report > 8 << 20 || done == total {
-            last_report = done;
-            progress(format!("Загрузка модели автосортировки: {} из {} МБ", done >> 20, total >> 20));
+        if last_report.elapsed().as_millis() >= 200 || Some(done) == total {
+            last_report = std::time::Instant::now();
+            progress(&name, done, total);
         }
     }
     file.flush().await?;
     drop(file);
+    anyhow::ensure!(done > 0, "empty download: {name}");
     let got = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
     if !sha256.is_empty() && got != sha256 {
         tokio::fs::remove_file(&part).await.ok();
@@ -259,4 +306,70 @@ fn from_tgz(path: &Path, inner: &str) -> Result<Vec<u8>> {
 #[cfg(not(unix))]
 fn from_tgz(_: &Path, _: &str) -> Result<Vec<u8>> {
     anyhow::bail!(".tgz archives are used on Linux only")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn component_requires_all_files_and_ignores_partial_downloads() {
+        let dir = std::env::temp_dir().join(format!("likes-assets-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let paths = AssetPaths::in_dir(&dir);
+        fs::write(&paths.text, [1]).unwrap();
+        fs::write(&paths.vision, [1]).unwrap();
+        fs::write(paths.tokenizer.with_extension("part"), [1]).unwrap();
+        assert!(!installed(&dir, Component::Clip));
+        fs::write(&paths.tokenizer, [1]).unwrap();
+        assert!(installed(&dir, Component::Clip));
+        fs::write(&paths.tagger, [1]).unwrap();
+        assert!(!installed(&dir, Component::Tagger));
+        fs::write(&paths.tagger_tags, [1]).unwrap();
+        assert!(installed(&dir, Component::Tagger));
+        fs::write(&paths.onnxruntime, []).unwrap();
+        assert!(!installed(&dir, Component::Runtime));
+        fs::write(&paths.onnxruntime, [1]).unwrap();
+        assert!(paths.all_present());
+        let gpu = GpuRuntime::in_dir(&dir);
+        fs::create_dir(gpu.directml.parent().unwrap()).unwrap();
+        fs::write(gpu.directml, [1]).unwrap();
+        assert!(!installed(&dir, Component::DirectMl));
+        fs::write(gpu.onnxruntime, [1]).unwrap();
+        assert!(installed(&dir, Component::DirectMl));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn report_progress_and_publish_only_verified_files() {
+        use std::sync::Mutex;
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                socket.read(&mut [0; 1024]).await.unwrap();
+                socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc").await.unwrap();
+            }
+        });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let dir = std::env::temp_dir().join(format!("likes-transfer-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let dest = dir.join("test.onnx");
+        let reports = Mutex::new(Vec::new());
+        let report = |name: &str, done, total| {
+            assert_eq!(name, "test.onnx");
+            reports.lock().unwrap().push((done, total));
+        };
+        assert!(download(&http, &url, &dest, "bad", &report).await.is_err());
+        assert!(!dest.exists() && !dest.with_extension("part").exists());
+        let valid: String = Sha256::digest(b"abc").iter().map(|b| format!("{b:02x}")).collect();
+        download(&http, &url, &dest, &valid, &report).await.unwrap();
+        server.await.unwrap();
+        assert_eq!(fs::read(dest).unwrap(), b"abc");
+        assert_eq!(reports.lock().unwrap().last(), Some(&(3, Some(3))));
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

@@ -28,6 +28,9 @@ fn route(page: Page) -> &'static str {
 
 fn publish(s: &Shell, y: f32, max: f32) {
     let page = route(s.page);
+    if s.component_dialog {
+        return frame(page, "components", "", y, max);
+    }
     if s.page == Page::Library {
         if let Some(v) = &s.lib.viewer {
             return frame(page, if v.info && s.compact { "info" } else { "viewer" }, &v.id.to_string(), y, max);
@@ -40,6 +43,8 @@ fn publish(s: &Shell, y: f32, max: f32) {
 }
 
 fn restore(s: &mut Shell, page: &str, layer: &str, value: &str) {
+    s.component_dialog = layer == "components" && s.status.as_ref().and_then(|st| st.components.as_ref())
+        .is_some_and(|c| c.missing().next().is_some());
     s.page = match page {
         "library" => Page::Library,
         "accounts" => Page::Accounts,

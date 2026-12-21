@@ -1,6 +1,7 @@
 //! The interface shared by the desktop window and the browser client.
 
 pub mod backend;
+mod components;
 pub mod fmt;
 pub mod images;
 pub mod viewer;

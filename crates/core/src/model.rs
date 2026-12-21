@@ -147,8 +147,45 @@ pub enum SyncPhase {
     Classifying,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Component {
+    Clip,
+    Tagger,
+    Runtime,
+    DirectMl,
+}
+
+impl Component {
+    pub const ALL: [Self; 4] = [Self::Clip, Self::Tagger, Self::Runtime, Self::DirectMl];
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ComponentStatus {
+    pub installed: Vec<Component>,
+    pub gpu_required: bool,
+    pub download: Option<ComponentDownload>,
+    pub error: Option<String>,
+}
+
+impl ComponentStatus {
+    pub fn missing(&self) -> impl Iterator<Item = Component> + '_ {
+        Component::ALL.into_iter().filter(|c| (*c != Component::DirectMl || self.gpu_required) && !self.installed.contains(c))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ComponentDownload {
+    pub component: Component,
+    pub file: String,
+    pub done: u64,
+    pub total: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DaemonStatus {
+    #[serde(default)]
+    pub components: Option<ComponentStatus>,
     pub version: String,
     pub phase: SyncPhase,
     pub current_source: Option<Source>,

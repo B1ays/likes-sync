@@ -13,7 +13,8 @@ impl Handler for IpcHandler {
         let app = &self.0;
         match req {
             Request::Ping => Response::Pong { version: env!("CARGO_PKG_VERSION").into() },
-            Request::Status => Response::Status(app.status()),
+            Request::Status => Response::Status(crate::components::status(app)),
+            Request::DownloadComponents { component } => crate::components::start(app, component),
             Request::SyncNow => {
                 app.request_sync();
                 Response::Ok
@@ -125,6 +126,10 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
         }
     }
     if nc.gpu != oc.gpu {
+        crate::components::refresh(app);
+        if app.is_server() && nc.gpu {
+            crate::components::start(app, None);
+        }
         let app = app.clone();
         tokio::spawn(async move { crate::sync::reload_classifier(&app).await });
     }

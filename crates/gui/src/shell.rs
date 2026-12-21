@@ -38,6 +38,7 @@ pub struct Shell {
     pub page: Page,
     pub connected: bool,
     pub status: Option<DaemonStatus>,
+    pub component_dialog: bool,
     pub accounts: Vec<AccountStatus>,
     pub stats: Option<StorageStats>,
     pub recent: Vec<MediaRecord>,
@@ -107,6 +108,7 @@ impl Shell {
             page: Page::Overview,
             connected: false,
             status: None,
+            component_dialog: false,
             accounts: Vec::new(),
             stats: None,
             recent: Vec::new(),
@@ -192,11 +194,7 @@ impl Shell {
     }
 
     fn refresh_all(&mut self, cx: &mut Context<Self>) {
-        self.request(Request::Status, cx, |s, r, _| {
-            if let Response::Status(st) = r {
-                s.status = Some(st);
-            }
-        });
+        self.refresh_components(cx);
         self.refresh_accounts(cx);
         self.refresh_stats(cx);
         self.refresh_recent(cx);
@@ -279,7 +277,7 @@ impl Shell {
 
     fn on_event(&mut self, ev: Event, cx: &mut Context<Self>) {
         match ev {
-            Event::Status(st) => self.status = Some(st),
+            Event::Status(st) => self.set_status(st, cx),
             Event::MediaSaved(m) => {
                 self.recent.insert(0, m);
                 self.recent.truncate(8);
@@ -643,6 +641,9 @@ impl Render for Shell {
             crate::pages::service::login_with_link(self, window, cx);
         }
         if self.shown_page != Some(self.page) {
+            if self.page == Page::Settings {
+                self.refresh_components(cx);
+            }
             self.shown_page = Some(self.page);
             self.main_scroll.set_offset(point(px(0.), px(0.)));
         }
@@ -707,7 +708,7 @@ impl Render for Shell {
         } else {
             root.child(self.sidebar(&p, cx)).child(main)
         };
-        root.children(overlay).when(!self.caps.local, |d| {
+        root.children(overlay).children(crate::components::dialog(self, &p, cx)).when(!self.caps.local, |d| {
             d.child(
                 div()
                     .absolute()

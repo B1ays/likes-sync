@@ -76,13 +76,19 @@ both, with nginx and Caddy examples (it is in Russian).
 
 ### First start
 
-On first start the program downloads:
+The desktop app offers to download missing components at startup. Choose
+**Скачать** (Download) or **Позже** (Later). You can download individual
+components or retry under **Настройки → Компоненты** (Settings → Components).
+The overview and settings show progress while you use the app. A headless
+server downloads missing components automatically.
+
+Approximate downloads include
 
 - the models, about 520 MB from HuggingFace;
 - ONNX Runtime, about 10 MB from GitHub;
-- about 215 MB more from nuget.org for video card acceleration, only when it is on.
+- about 215 MB more from nuget.org for optional GPU acceleration on Windows.
 
-Every download is checked against its sha256.
+The installer checks SHA-256 for the models, tag list and runtime packages.
 
 ## Usage
 

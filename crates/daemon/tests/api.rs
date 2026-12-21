@@ -211,6 +211,40 @@ async fn api_flow() {
     let here = Client { router, host: "127.0.0.1:8790", peer: ([127, 0, 0, 1], 40001).into() };
     assert_eq!(here.send("GET", "/api/v1/settings", &me, None).await.0, StatusCode::OK);
 
+    // A desktop waits for approval. A regular file in place of the model
+    // directory forces a deterministic failure without contacting the network.
+    let models = likes_core::paths::models_dir().unwrap();
+    std::fs::write(&models, b"blocked").unwrap();
+    likes_daemon::sync::ensure_classifier_ready(&desktop, &desktop.settings()).await;
+    let status = phone.send("GET", "/api/v1/status", &me, None).await.2;
+    assert_eq!(status["components"]["installed"], json!([]));
+    assert!(status["components"]["download"].is_null());
+    assert!(status["components"]["error"].is_null());
+    let download = "/api/v1/components/download";
+    assert_eq!(phone.send("POST", download, &me, Some(json!({"component":"unknown"}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(phone.send("POST", download, &me, Some(json!({"component":"clip"}))).await.0, StatusCode::NO_CONTENT);
+    let initial = desktop.status().components.unwrap().download.unwrap();
+    assert_eq!(initial.component, likes_core::model::Component::Clip);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while desktop.status().components.unwrap().download.is_some() {
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    assert!(desktop.status().components.unwrap().error.is_some());
+
+    // A manual offline installation is detected by the next status request.
+    std::fs::remove_file(&models).unwrap();
+    std::fs::create_dir(&models).unwrap();
+    let paths = likes_classifier::AssetPaths::in_dir(&models);
+    for path in [paths.text, paths.vision, paths.tokenizer] {
+        std::fs::write(path, b"fixture").unwrap();
+    }
+    let status = phone.send("GET", "/api/v1/status", &me, None).await.2;
+    assert_eq!(status["components"]["installed"], json!(["clip"]));
+    assert!(status["components"]["error"].is_null());
+    assert_eq!(phone.send("POST", download, &me, Some(json!({"component":"clip"}))).await.0, StatusCode::NO_CONTENT);
+    assert!(desktop.status().components.unwrap().download.is_none());
+
     drop((c, phone, here));
     drop(desktop);
     drop(app);

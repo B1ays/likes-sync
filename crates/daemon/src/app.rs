@@ -52,6 +52,7 @@ impl App {
         db.set_tag_threshold(settings.classifier.tag_threshold);
         let last_sync = db.last_finished_run().ok().flatten();
         let (events, _) = broadcast::channel(256);
+        let components = crate::components::inventory(settings.classifier.gpu);
         Ok(Arc::new(Self {
             mode,
             settings: Mutex::new(settings),
@@ -66,6 +67,7 @@ impl App {
                 progress_total: 0,
                 last_sync,
                 next_sync: None,
+                components: Some(components),
                 classifier_ready: false,
                 classifier_message: None,
                 classifier_device: None,

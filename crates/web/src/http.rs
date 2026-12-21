@@ -149,6 +149,7 @@ pub async fn call(req: Request) -> Result<Response, String> {
             Response::Ok
         }
         Request::RetryFailed => post_ok("/api/v1/media/retry-failed", None).await?,
+        Request::DownloadComponents { component } => post_ok("/api/v1/components/download", Some(json!({ "component": component }))).await?,
         Request::Reclassify => post_ok("/api/v1/library/reclassify", None).await?,
         Request::Search { query } => {
             let body = serde_json::to_string(&query).map_err(|e| e.to_string())?;

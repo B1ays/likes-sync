@@ -371,24 +371,8 @@ pub fn unique_path(p: PathBuf) -> PathBuf {
     (1..).map(|i| p.with_file_name(format!("{stem} ({i}).{ext}"))).find(|c| !c.exists()).unwrap()
 }
 
-/// Serializes preparing and loading: the start-up check and the first sync both
-/// get there, one downloads and the other waits.
-static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// At start: downloads the models if they are missing, without loading them.
-pub async fn prepare_classifier(app: &Arc<App>) {
-    let settings = app.settings();
-    let _preparing = PREPARING.lock().await;
-    if app.classifier.lock().unwrap().is_some() {
-        return;
-    }
-    if prepare(app, &settings).await.is_some() {
-        app.update_status(|s| {
-            s.classifier_ready = true;
-            s.classifier_message = None;
-        });
-    }
-}
+/// Serialize model installation, loading and idle unloading.
+pub(crate) static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Unloads the models after `idle` without work; they load again when needed.
 /// Loaded, they take 500 MB–1 GB, and between syncs nothing uses them.
@@ -416,14 +400,14 @@ pub async fn unload_idle_classifier(app: Arc<App>, idle: std::time::Duration) {
     }
 }
 
-/// Loads the models on first use (downloading them if needed).
+/// Loads installed models on first use. Only the component manager starts downloads.
 pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
     app.touch_classifier();
     let _preparing = PREPARING.lock().await;
     if app.classifier.lock().unwrap().is_some() {
         return;
     }
-    let Some((paths, accel)) = prepare(app, settings).await else { return };
+    let Some((paths, accel)) = prepare(app, settings) else { return };
     app.update_status(|s| {
         if !s.classifier_ready {
             s.classifier_message = Some("Подготовка автосортировки…".into());
@@ -466,8 +450,7 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
     }
 }
 
-/// Downloads what the models need; None when that failed (or the service restarts).
-async fn prepare(app: &Arc<App>, settings: &Settings) -> Option<(likes_classifier::AssetPaths, likes_classifier::Accel)> {
+fn prepare(app: &Arc<App>, settings: &Settings) -> Option<(likes_classifier::AssetPaths, likes_classifier::Accel)> {
     let dir = match likes_core::paths::models_dir() {
         Ok(d) => d,
         Err(e) => {
@@ -475,44 +458,22 @@ async fn prepare(app: &Arc<App>, settings: &Settings) -> Option<(likes_classifie
             return None;
         }
     };
-    let app2 = app.clone();
-    let progress = move |msg: String| app2.update_status(|s| s.classifier_message = Some(msg));
-    let paths = match likes_classifier::ensure_assets(&dir, &progress).await {
-        Ok(p) => p,
-        Err(e) => {
-            app.update_status(|s| {
-                s.classifier_ready = false;
-                s.classifier_message = Some(format!("Не удалось скачать модели: {e:#}"));
-            });
-            app.log(LogLevel::Error, format!("Не удалось скачать модели: {e:#}"));
+    let paths = likes_classifier::AssetPaths::in_dir(&dir);
+    if !paths.all_present() {
+        crate::components::refresh(app);
+        return None;
+    }
+    let accel = if cfg!(windows) && settings.classifier.gpu && likes_classifier::assets::installed(&dir, Component::DirectMl) {
+        let rt = likes_classifier::GpuRuntime::in_dir(&dir);
+        if likes_classifier::loaded_runtime().is_some_and(|p| p != rt.onnxruntime) {
+            app.log(LogLevel::Info, "Включаю ускорение на видеокарте: служба перезапускается");
+            (app.restart)();
             return None;
         }
-    };
-    // DirectML exists on Windows only
-    let accel = if settings.classifier.gpu && cfg!(windows) {
-        match likes_classifier::ensure_gpu_runtime(&dir, &progress).await {
-            Ok(rt) => {
-                // the processor-only onnxruntime is already loaded: only a restart can swap it
-                if likes_classifier::loaded_runtime().is_some_and(|p| p != rt.onnxruntime) {
-                    app.log(LogLevel::Info, "Включаю ускорение на видеокарте: служба перезапускается");
-                    (app.restart)();
-                    return None;
-                }
-                likes_classifier::Accel::Gpu(rt)
-            }
-            Err(e) => {
-                app.log(LogLevel::Error, format!("Не удалось скачать ускорение для видеокарты: {e:#}"));
-                likes_classifier::Accel::Cpu
-            }
-        }
+        likes_classifier::Accel::Gpu(rt)
     } else {
         likes_classifier::Accel::Cpu
     };
-    app.update_status(|s| {
-        if s.classifier_ready {
-            s.classifier_message = None;
-        }
-    });
     Some((paths, accel))
 }
 

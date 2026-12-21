@@ -1,0 +1,164 @@
+//! Installation is owned by the daemon, shared by IPC and browser clients.
+use std::sync::Arc;
+
+use likes_classifier::assets;
+use likes_core::model::{Component, ComponentDownload, ComponentStatus, DaemonStatus};
+use likes_ipc::{LogLevel, Response};
+
+use crate::{App, library, sync};
+
+pub fn inventory(gpu: bool) -> ComponentStatus {
+    let mut state = ComponentStatus {
+        gpu_required: cfg!(windows) && gpu,
+        ..Default::default()
+    };
+    match likes_core::paths::models_dir() {
+        Ok(dir) => {
+            state.installed = Component::ALL
+                .into_iter()
+                .filter(|&c| (cfg!(windows) || c != Component::DirectMl) && assets::installed(&dir, c))
+                .collect();
+        }
+        Err(e) => state.error = Some(e.to_string()),
+    }
+    state
+}
+
+fn base_ready(state: &ComponentStatus) -> bool {
+    !state.missing().any(|c| c != Component::DirectMl)
+}
+
+pub fn refresh(app: &App) {
+    let mut state = inventory(app.settings().classifier.gpu);
+    app.update_status(|s| {
+        if let Some(old) = &s.components {
+            if old.download.is_some() {
+                return;
+            }
+            if old.installed == state.installed && old.gpu_required == state.gpu_required {
+                state.error = old.error.clone().or(state.error);
+            }
+        }
+        if base_ready(&state) && s.components.as_ref().is_some_and(|old| !base_ready(old)) {
+            s.classifier_ready = true;
+            s.classifier_message = None;
+        } else if !base_ready(&state) {
+            s.classifier_ready = false;
+            s.classifier_message = Some("Нужны компоненты для анализа изображений".into());
+        }
+        s.components = Some(state);
+    });
+}
+
+pub fn status(app: &App) -> DaemonStatus {
+    let mut s = app.status();
+    if let Some(state) = &s.components
+        && state.download.is_none()
+    {
+        let fresh = inventory(app.settings().classifier.gpu);
+        if state.installed != fresh.installed || state.gpu_required != fresh.gpu_required {
+            refresh(app);
+            s = app.status();
+        }
+    }
+    s
+}
+
+pub fn initialize(app: &Arc<App>) {
+    refresh(app);
+    let state = app.status().components.unwrap();
+    if app.is_server() && state.missing().next().is_some() {
+        start(app, None);
+    } else if base_ready(&state) {
+        app.update_status(|s| s.classifier_ready = true);
+        library::spawn(app, library::Pass::Missing);
+    }
+}
+
+fn pending(component: Component) -> ComponentDownload {
+    ComponentDownload {
+        component,
+        file: "Подключение…".into(),
+        done: 0,
+        total: None,
+    }
+}
+
+pub fn start(app: &Arc<App>, requested: Option<Component>) -> Response {
+    if !cfg!(windows) && requested == Some(Component::DirectMl) {
+        return Response::error("DirectML доступен только в Windows");
+    }
+    let mut state = inventory(app.settings().classifier.gpu);
+    let queue: Vec<_> = match requested {
+        Some(c) if state.installed.contains(&c) => Vec::new(),
+        Some(c) => vec![c],
+        None => state.missing().collect(),
+    };
+    let Some(&first) = queue.first() else {
+        refresh(app);
+        return Response::Ok;
+    };
+    // Reserve the entire queue before spawning, even for simultaneous clients.
+    let mut claimed = false;
+    app.update_status(|s| {
+        if s.components.as_ref().is_some_and(|c| c.download.is_some()) {
+            return;
+        }
+        state.download = Some(pending(first));
+        s.components = Some(state);
+        claimed = true;
+    });
+    if claimed {
+        let app = app.clone();
+        tokio::spawn(async move { install(&app, queue).await });
+        Response::Ok
+    } else {
+        Response::error("Установка компонентов уже выполняется")
+    }
+}
+
+async fn install(app: &Arc<App>, queue: Vec<Component>) {
+    let guard = sync::PREPARING.lock().await;
+    let mut error = None;
+    for &component in &queue {
+        let mut state = inventory(app.settings().classifier.gpu);
+        state.download = Some(pending(component));
+        app.update_status(|s| s.components = Some(state));
+        let result = match likes_core::paths::models_dir() {
+            Ok(dir) => {
+                assets::ensure_component(&dir, component, |progress| {
+                    app.update_status(|s| {
+                        if let Some(state) = &mut s.components {
+                            state.download = Some(progress);
+                        }
+                    });
+                })
+                .await
+            }
+            Err(e) => Err(e),
+        };
+        if let Err(e) = result {
+            app.log(LogLevel::Error, format!("Установка компонентов: {e:#}"));
+            error = Some("Не удалось установить компонент. Проверьте подключение и свободное место, затем повторите загрузку.".into());
+            break;
+        }
+    }
+    let mut state = inventory(app.settings().classifier.gpu);
+    state.error = error.or(state.error);
+    let ready = base_ready(&state);
+    let activate_gpu = state.gpu_required && queue.contains(&Component::DirectMl) && state.installed.contains(&Component::DirectMl);
+    app.update_status(|s| {
+        s.components = Some(state);
+        s.classifier_ready = ready;
+        if ready {
+            s.classifier_message = None;
+        }
+    });
+    drop(guard);
+    if ready {
+        if activate_gpu && likes_classifier::loaded_runtime().is_some() {
+            sync::reload_classifier(app).await;
+        }
+        library::spawn(app, library::Pass::Missing);
+    }
+}

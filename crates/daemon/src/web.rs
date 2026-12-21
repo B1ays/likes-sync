@@ -412,6 +412,7 @@ fn make_router(ctx: Ctx) -> Router {
         .route("/media/{id}", get(media_one))
         .route("/media/{id}/preview/{size}", get(preview_file))
         .route("/media/{id}/file", get(original_file))
+        .route("/components/download", post(download_components))
         .route("/library/reclassify", post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Reclassify).await }))
         .route("/search", post(search))
         .route("/tags", get(tags))
@@ -839,6 +840,18 @@ fn body_or_default<T: serde::de::DeserializeOwned + Default>(body: &Bytes) -> Re
 #[derive(Deserialize, Default)]
 struct SyncBody {
     platform: Option<Platform>,
+}
+
+#[derive(Deserialize, Default)]
+struct DownloadBody {
+    component: Option<likes_core::model::Component>,
+}
+
+async fn download_components(State(ctx): State<Ctx>, body: Bytes) -> Response {
+    match body_or_default::<DownloadBody>(&body) {
+        Ok(DownloadBody { component }) => call(&ctx, IpcRequest::DownloadComponents { component }).await,
+        Err(r) => r,
+    }
 }
 
 async fn sync_now(State(ctx): State<Ctx>, body: Bytes) -> Response {
