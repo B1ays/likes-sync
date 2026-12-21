@@ -422,7 +422,10 @@ pub struct MediaQuery {
     /// Every tag must match.
     pub tags: Vec<TagRef>,
     pub folder: Option<FolderKind>,
+    /// Single-service filter used by older clients.
     pub platform: Option<Platform>,
+    /// Match any selected service. An empty list leaves the service unrestricted.
+    pub platforms: Vec<Platform>,
     pub oldest_first: bool,
     pub limit: usize,
     pub offset: usize,
@@ -430,7 +433,10 @@ pub struct MediaQuery {
 
 impl Default for MediaQuery {
     fn default() -> Self {
-        Self { tags: Vec::new(), folder: None, platform: None, oldest_first: false, limit: 60, offset: 0 }
+        Self {
+            tags: Vec::new(), folder: None, platform: None, platforms: Vec::new(),
+            oldest_first: false, limit: 60, offset: 0,
+        }
     }
 }
 

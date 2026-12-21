@@ -535,9 +535,11 @@ impl Db {
             args.push(f.key().to_string().into());
             cond += &format!(" AND m.category = ?{}", args.len());
         }
-        if let Some(p) = q.platform {
-            args.push(p.as_str().to_string().into());
-            cond += &format!(" AND m.platform = ?{}", args.len());
+        let platforms = if q.platforms.is_empty() { q.platform.as_slice() } else { &q.platforms };
+        if !platforms.is_empty() {
+            let params = vec!["?"; platforms.len()].join(", ");
+            cond += &format!(" AND m.platform IN ({params})");
+            args.extend(platforms.iter().map(|p| rusqlite::types::Value::from(p.as_str().to_owned())));
         }
         let total: i64 = self.conn.query_row(
             &format!("SELECT COUNT(*) FROM media m WHERE {cond}"),
@@ -797,19 +799,34 @@ mod tests {
             db.upsert_post(&p, source).unwrap();
             let id = db.pending_media(1).unwrap()[0].id;
             db.mark_done(id, name, &format!("C:/x/{name}.jpg"), 10, Some("art"), None).unwrap();
+            if name == "b" {
+                db.update_file(id, "C:/x/m/b.jpg", "memes").unwrap();
+            }
         }
-        let mut q = MediaQuery { platform: Some(Platform::Reddit), ..Default::default() };
+        let mut q = MediaQuery { platforms: vec![Platform::Reddit], ..Default::default() };
         let reddit = db.search(&q).unwrap();
         assert_eq!(reddit.total, 2);
         assert_eq!(reddit.items.iter().map(|m| m.post_id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
         q.oldest_first = true;
         assert_eq!(db.search(&q).unwrap().items[0].post_id, "a");
-        q.platform = Some(Platform::X);
+        q.platforms = vec![Platform::X];
         let x = db.search(&q).unwrap();
         assert_eq!(x.total, 1);
         assert_eq!(x.items[0].post_id, "c");
-        q.platform = None;
+        q.platforms.push(Platform::Reddit);
+        q.limit = 1;
+        q.offset = 2;
+        let both = db.search(&q).unwrap();
+        assert_eq!(both.total, 3);
+        assert_eq!(both.items[0].post_id, "c");
+        q.offset = 0;
+        q.folder = Some(FolderKind::Art);
+        assert_eq!(db.search(&q).unwrap().total, 2);
+        q.folder = None;
+        q.platforms.clear();
         assert_eq!(db.search(&q).unwrap().total, 3);
+        q.platform = Some(Platform::Reddit);
+        assert_eq!(db.search(&q).unwrap().total, 2);
     }
 
     #[test]

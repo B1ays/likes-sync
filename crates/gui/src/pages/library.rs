@@ -2,7 +2,7 @@
 
 use gpui_kit::*;
 use likes_core::config::FolderNames;
-use likes_core::model::{MediaQuery, MediaRecord, SearchResult, TagCount, TagKind, TagRef};
+use likes_core::model::{MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind, TagRef};
 use likes_core::protocol::{Request, Response};
 
 use crate::library::{Action, Host, Then, Thumb};
@@ -20,6 +20,10 @@ impl Host for Shell {
 
     fn folders(&self) -> &FolderNames {
         &self.settings.classifier.folders
+    }
+
+    fn platform_files(&self, platform: Platform) -> Option<u64> {
+        self.stats.as_ref()?.by_platform.iter().find(|row| row.platform == platform).map(|row| row.files)
     }
 
     fn search(&mut self, query: MediaQuery, cx: &mut Context<Self>, then: Then<Self, SearchResult>) {

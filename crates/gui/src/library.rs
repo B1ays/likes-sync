@@ -33,6 +33,7 @@ pub trait Host: Sized + 'static {
     fn lib(&self) -> &Library;
     fn lib_mut(&mut self) -> &mut Library;
     fn folders(&self) -> &FolderNames;
+    fn platform_files(&self, platform: Platform) -> Option<u64>;
     /// Runs the search; `then` gets None when it failed.
     fn search(&mut self, query: MediaQuery, cx: &mut Context<Self>, then: Then<Self, SearchResult>);
     fn top_tags(&mut self, kind: TagKind, limit: usize, cx: &mut Context<Self>, then: Then<Self, Vec<TagCount>>);
@@ -78,6 +79,7 @@ pub fn is_compact<H: Host>(s: &H, window: &Window) -> bool {
 }
 
 const KINDS: [TagKind; 3] = [TagKind::Character, TagKind::Fandom, TagKind::General];
+const FACET_TITLES: [&str; 4] = ["Сервисы", "Персонажи", "Фэндомы", "Теги"];
 const PAGE: usize = 60;
 const SORTS: [&str; 2] = ["Сначала новые", "Сначала старые"];
 /// Folders offered in the filter, as in the mockup.
@@ -88,7 +90,7 @@ pub struct Library {
     pub filters: Vec<TagRef>,
     pub folder: Option<FolderKind>,
     pub oldest_first: bool,
-    platform: Option<Platform>,
+    platforms: Vec<Platform>,
     pub items: Vec<MediaRecord>,
     pub total: u64,
     pub selected: Option<i64>,
@@ -155,7 +157,7 @@ impl Library {
             filters: Vec::new(),
             folder: None,
             oldest_first: false,
-            platform: None,
+            platforms: Vec::new(),
             items: Vec::new(),
             total: 0,
             selected: None,
@@ -204,7 +206,12 @@ pub fn search<H: Host>(s: &mut H, more: bool, cx: &mut Context<H>) {
         tags: lib.filters.clone(),
         folder: lib.folder,
         oldest_first: lib.oldest_first,
-        platform: lib.platform,
+        // Keep single selections compatible with an already running older daemon.
+        platform: match lib.platforms.as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        },
+        platforms: lib.platforms.clone(),
         limit: PAGE,
         offset: if more { lib.items.len() } else { 0 },
     };
@@ -676,7 +683,7 @@ fn compact_page<H: Host>(s: &mut H, p: &Palette, search_box: Div, window: &Windo
         .bg(p.seg)
         .child(div().flex().p(px(3.)).gap(px(2.)).children(folders));
 
-    let n = s.lib().filters.len();
+    let n = s.lib().filters.len() + s.lib().platforms.len();
     let filters = ui::button("m-filters", p, Kind::Normal, Some(IconName::Settings2), "Фильтры", on(cx, |s: &mut H, _, _| s.lib_mut().sheet = Some(0)))
         .flex_1()
         .h(px(40.))
@@ -710,7 +717,6 @@ fn compact_page<H: Host>(s: &mut H, p: &Palette, search_box: Div, window: &Windo
         // flex_1 widens it in the desktop toolbar; in this column it would grow tall
         .child(search_box.flex_none())
         .child(strip)
-        .child(platform_filter(s, p, cx))
         .child(div().flex().gap(px(8.)).child(filters).child(div().flex_1().min_w_0().child(Select::new(&s.lib().sort))))
         .child(grid(s, p, cols, true, cx))
 }
@@ -731,29 +737,16 @@ pub fn overlay<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Co
 
 fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, cx: &mut Context<H>) -> Div {
     let lib = s.lib();
-    let kind = KINDS[tab.min(2)];
-    let tabs = ["Персонажи", "Фэндомы", "Теги"]
+    let tabs = FACET_TITLES
         .into_iter()
         .enumerate()
         .map(|(i, t)| (SharedString::from(t), i == tab, on(cx, move |s: &mut H, _, _| s.lib_mut().sheet = Some(i))))
         .collect();
-    let rows = lib.facets[tab.min(2)].iter().take(150).map(|t| {
-        let r = TagRef { kind, name: t.name.clone() };
-        let checked = lib.has(&r);
-        div()
-            .id(SharedString::from(format!("m-facet-{}-{}", kind.as_str(), t.name)))
-            .h(px(44.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .cursor_pointer()
-            .child(ui::check_box(p, checked).size(px(20.)).rounded(px(5.)))
-            .child(div().flex_1().min_w_0().truncate().text_size(px(15.)).when(checked, |d| d.font_weight(FontWeight::SEMIBOLD)).child(t.name.clone()))
-            .child(div().text_size(px(13.)).text_color(p.muted).child(fmt::num(t.files)))
-            .on_click(on(cx, move |s: &mut H, _, cx| toggle(s, r.clone(), cx)))
-    });
-    let rows: Vec<_> = rows.collect();
+    let rows = if tab == 0 {
+        platform_rows(s, p, true, cx)
+    } else {
+        tag_rows(s, p, tab - 1, 150, true, cx)
+    };
     let found = format!("Показать {} {}", fmt::num(lib.total), fmt::plural(lib.total, ["файл", "файла", "файлов"]));
     div()
         .absolute()
@@ -807,7 +800,7 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, cx: &mut Context<H>) -> Div {
                                 .on_click(on(cx, |s: &mut H, _, _| s.lib_mut().sheet = None)),
                         ),
                 )
-                .child(div().px(px(16.)).child(ui::segmented(p, "m-tab", tabs)))
+                .child(div().id("m-tabs").mx(px(16.)).overflow_x_scroll().child(ui::segmented(p, "m-tab", tabs).min_w(px(344.))))
                 .child(
                     div()
                         .id("m-sheet-list")
@@ -818,7 +811,7 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, cx: &mut Context<H>) -> Div {
                         .py(px(6.))
                         .flex()
                         .flex_col()
-                        .when(lib.facets[tab.min(2)].is_empty(), |d| d.child(ui::sub(p, "Пока нет").pt(px(12.))))
+                        .when(rows.is_empty(), |d| d.child(ui::sub(p, "Пока нет").pt(px(12.))))
                         .children(rows),
                 )
                 .child(
@@ -833,6 +826,7 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, cx: &mut Context<H>) -> Div {
                         .child(
                             ui::button("m-reset", p, Kind::Normal, None, "Сбросить", on(cx, |s: &mut H, _, cx| {
                                 s.lib_mut().filters.clear();
+                                s.lib_mut().platforms.clear();
                                 search(s, false, cx);
                             }))
                             .flex_1()
@@ -895,52 +889,61 @@ fn file_info<H: Host>(s: &H, p: &Palette, m: &MediaRecord, title_size: f32) -> V
     out
 }
 
-fn platform_filter<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
-    let items = std::iter::once(None)
-        .chain(Platform::ALL.into_iter().map(Some))
-        .map(|platform| {
-            let label = platform.map_or("Все", Platform::title);
-            let handler = on(cx, move |s: &mut H, _, cx| {
-                s.lib_mut().platform = platform;
-                search(s, false, cx);
-            });
-            (label.into(), s.lib().platform == platform, handler)
-        })
-        .collect();
-    div().flex().flex_col().gap(px(4.)).child(ui::lbl(p, "Сервис")).child(ui::segmented(p, "lib-platform", items))
+fn facet_row(p: &Palette, compact: bool, id: String, label: String, checked: bool, files: Option<u64>, click: ui::Handler) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(id))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .when(compact, |d| d.h(px(44.)).flex_none().gap(px(12.)).text_size(px(15.)))
+        .when(!compact, |d| d.py(px(3.)).gap(px(8.)).text_size(px(13.)))
+        .child(ui::check_box(p, checked).when(compact, |d| d.size(px(20.)).rounded(px(5.))))
+        .child(div().flex_1().min_w_0().truncate().when(checked, |d| d.font_weight(FontWeight::SEMIBOLD)).child(label))
+        .when_some(files, |d, n| d.child(div().text_size(px(if compact { 13. } else { 12. })).text_color(p.muted).child(fmt::num(n))))
+        .on_click(click)
+}
+
+fn platform_rows<H: Host>(s: &H, p: &Palette, compact: bool, cx: &mut Context<H>) -> Vec<Stateful<Div>> {
+    Platform::ALL.into_iter().map(|platform| {
+        let checked = s.lib().platforms.contains(&platform);
+        let click = on(cx, move |s: &mut H, _, cx| {
+            let selected = &mut s.lib_mut().platforms;
+            if let Some(i) = selected.iter().position(|&item| item == platform) {
+                selected.remove(i);
+            } else {
+                selected.push(platform);
+            }
+            search(s, false, cx);
+        });
+        facet_row(p, compact, format!("facet-platform-{}", platform.as_str()), platform.title().into(), checked, s.platform_files(platform), click)
+    }).collect()
+}
+
+fn tag_rows<H: Host>(s: &H, p: &Palette, i: usize, limit: usize, compact: bool, cx: &mut Context<H>) -> Vec<Stateful<Div>> {
+    let kind = KINDS[i];
+    s.lib().facets[i].iter().take(limit).map(|t| {
+        let r = TagRef { kind, name: t.name.clone() };
+        let checked = s.lib().has(&r);
+        let click = on(cx, move |s: &mut H, _, cx| toggle(s, r.clone(), cx));
+        facet_row(p, compact, format!("facet-{}-{}", kind.as_str(), t.name), t.name.clone(), checked, Some(t.files), click)
+    }).collect()
 }
 
 fn facets<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
-    let titles = ["Персонажи", "Фэндомы", "Теги"];
-    ui::card(p).w(px(210.)).flex_none().px(px(16.)).py(px(14.)).flex().flex_col().gap(px(4.))
-        .child(platform_filter(s, p, cx).mb(px(10.)))
-        .children(KINDS.into_iter().enumerate().map(|(i, kind)| {
+    let services = div().flex().flex_col().gap(px(2.))
+        .child(ui::lbl(p, FACET_TITLES[0]).mb(px(4.)))
+        .children(platform_rows(s, p, false, cx));
+    let tags = s.lib().facets.iter().enumerate().map(|(i, list)| {
         let lib = s.lib();
-        let list = &lib.facets[i];
         let shown = if lib.expanded[i] { 50 } else { 6 };
         div()
             .flex()
             .flex_col()
             .gap(px(2.))
-            .when(i > 0, |d| d.mt(px(10.)))
-            .child(ui::lbl(p, titles[i]).mb(px(4.)))
+            .mt(px(10.))
+            .child(ui::lbl(p, FACET_TITLES[i + 1]).mb(px(4.)))
             .when(list.is_empty(), |d| d.child(ui::sub(p, "Пока нет").text_size(px(12.))))
-            .children(list.iter().take(shown).map(|t| {
-                let r = TagRef { kind, name: t.name.clone() };
-                let checked = lib.has(&r);
-                div()
-                    .id(SharedString::from(format!("facet-{}-{}", kind.as_str(), t.name)))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .py(px(3.))
-                    .cursor_pointer()
-                    .text_size(px(13.))
-                    .child(ui::check_box(p, checked))
-                    .child(div().flex_1().min_w_0().truncate().when(checked, |d| d.font_weight(FontWeight::SEMIBOLD)).child(t.name.clone()))
-                    .child(div().text_size(px(12.)).text_color(p.muted).child(fmt::num(t.files)))
-                    .on_click(on(cx, move |s: &mut H, _, cx| toggle(s, r.clone(), cx)))
-            }))
+            .children(tag_rows(s, p, i, shown, false, cx))
             .when(list.len() > 6, |d| {
                 let label = if lib.expanded[i] { "Свернуть" } else { "Показать все" };
                 d.child(
@@ -951,7 +954,10 @@ fn facets<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
                     ),
                 )
             })
-    }))
+    });
+    ui::card(p).w(px(210.)).flex_none().px(px(16.)).py(px(14.)).flex().flex_col().gap(px(4.))
+        .child(services)
+        .children(tags)
 }
 
 /// Cards about 170–230 px wide, however wide the window is.
