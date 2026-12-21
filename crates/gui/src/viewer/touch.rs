@@ -1,6 +1,47 @@
 //! Touch gestures on the picture only. Buttons and sheets keep GPUI's normal input.
 use super::{Geo, Host, Viewer, current, go, transform};
 use gpui_kit::{Context, Point, Window, point};
+use web_time::Instant;
+
+/// Displacement in viewport widths. On release the remaining distance eases to zero.
+#[derive(Default)]
+pub(super) struct Slide {
+    offset: f32,
+    origin: f32,
+    released: Option<Instant>,
+}
+
+impl Slide {
+    fn grab(&mut self, now: Instant) {
+        let (offset, _) = self.frame(now);
+        self.origin = offset;
+        self.offset = offset;
+        self.released = None;
+    }
+
+    fn drag(&mut self, dx: f32, width: f32, has_neighbor: bool) {
+        let fraction = dx / width.max(1.);
+        let travel = if has_neighbor { fraction } else { fraction * 0.18 };
+        self.offset = (self.origin + travel).clamp(-1., 1.);
+        self.released = None;
+    }
+
+    pub(super) fn settle(&mut self, offset: f32) {
+        self.offset = offset;
+        self.released = Some(Instant::now());
+    }
+
+    pub(super) fn frame(&mut self, now: Instant) -> (f32, bool) {
+        let Some(start) = self.released else { return (self.offset, false) };
+        let duration = 0.14 + 0.12 * self.offset.abs();
+        let remaining = 1. - now.duration_since(start).as_secs_f32() / duration;
+        if remaining <= 0. || self.offset == 0. {
+            *self = Self::default();
+            return (0., false);
+        }
+        (self.offset * remaining.powi(3), true)
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum FingerEvent {
@@ -34,13 +75,44 @@ pub fn handle_touch<H: Host>(
     if phase != FingerEvent::Down && !v.touch.fingers.iter().any(|f| f.0 == id) {
         return false;
     }
+    let active_id = v.id;
     let Some(g) = current(s, window, cx) else { return false };
     if phase == FingerEvent::Down && (pos.y < g.top || pos.y >= g.top + g.h) {
         return false;
     }
+    let lib = s.lib();
+    let Some(i) = lib.items.iter().position(|m| m.id == active_id) else { return false };
+    let has_next = i + 1 < lib.items.len();
+    let fetch_more = !has_next && (lib.items.len() as u64) < lib.total && !lib.loading;
     let Some(v) = &mut s.lib_mut().viewer else { return false };
-    if let Some(delta) = gesture(v, &g, phase, id, pos, ms) {
-        go(s, delta, cx);
+    let delta = gesture(v, &g, phase, id, pos, ms);
+    if phase == FingerEvent::Down {
+        v.waiting_for_next = false;
+        if v.touch.fingers.len() == 1 {
+            v.slide.grab(Instant::now());
+        } else {
+            v.slide = Slide::default();
+        }
+    } else if phase == FingerEvent::Move && v.zoom.is_none() && v.touch.moved
+        && let Some(start) = v.touch.start
+    {
+        let d = pos - start;
+        let dx = if d.x.abs() > d.y.abs() || v.slide.offset != 0. { d.x } else { 0. };
+        v.slide.drag(dx, g.w, if dx < 0. { has_next } else { i > 0 });
+        if dx < 0. && fetch_more {
+            crate::library::search(s, true, cx);
+        }
+    } else if matches!(phase, FingerEvent::Up | FingerEvent::Cancel) {
+        let offset = v.slide.offset;
+        v.slide.settle(offset);
+        if let Some(step) = delta.filter(|&d| offset * d as f32 <= 0.) {
+            let id = v.id;
+            go(s, step, cx);
+            if let Some(next) = &mut s.lib_mut().viewer && next.id != id {
+                // Rebase on the new image without moving either picture on screen.
+                next.slide.settle(offset + step as f32);
+            }
+        }
     }
     cx.notify();
     true
@@ -115,6 +187,35 @@ mod tests {
 
     fn stage() -> Geo {
         Geo { w: 360., h: 532., top: 56., natural: Some(size(328., 500.)), pixels: None }
+    }
+
+    #[test]
+    fn swipe_keeps_both_frames_in_place_on_release_and_eases_to_rest() {
+        let mut slide = Slide::default();
+        slide.drag(-90., 360., true);
+        assert_eq!(slide.offset, -0.25);
+        slide.settle(slide.offset + 1.);
+        let start = slide.released.unwrap();
+        assert_eq!(slide.frame(start), (0.75, true));
+        let halfway = start + std::time::Duration::from_millis(115);
+        let (offset, running) = slide.frame(halfway);
+        assert!(running && offset > 0. && offset < 0.375);
+        slide.grab(halfway);
+        slide.drag(-36., 360., true);
+        assert!((slide.offset - (offset - 0.1)).abs() < 0.001);
+        slide.settle(slide.offset);
+        let end = slide.released.unwrap() + std::time::Duration::from_millis(300);
+        assert_eq!(slide.frame(end), (0., false));
+    }
+
+    #[test]
+    fn gallery_edge_resists_drag_and_returns_to_center() {
+        let mut slide = Slide::default();
+        slide.drag(180., 360., false);
+        assert!(slide.offset > 0. && slide.offset < 0.1);
+        slide.settle(slide.offset);
+        let end = slide.released.unwrap() + std::time::Duration::from_millis(300);
+        assert_eq!(slide.frame(end), (0., false));
     }
 
     #[test]

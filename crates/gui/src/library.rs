@@ -237,7 +237,7 @@ pub fn search<H: Host>(s: &mut H, more: bool, cx: &mut Context<H>) {
                     lib.selected = lib.items.first().map(|m| m.id);
                 }
                 if advance && added {
-                    crate::viewer::go(s, 1, cx);
+                    crate::viewer::advance_loaded(s, cx);
                 }
             }
             cx.notify();

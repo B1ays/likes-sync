@@ -30,6 +30,7 @@ pub struct Viewer {
     /// Phone: the sheet with the file's tags and buttons.
     info: bool,
     touch: touch::Gesture,
+    slide: touch::Slide,
     pub(crate) waiting_for_next: bool,
 }
 
@@ -37,7 +38,7 @@ impl Viewer {
     pub fn new(id: i64) -> Self {
         Self {
             id, zoom: None, pan: point(0., 0.), drag: None, press: None, bare: false, info: false,
-            touch: Default::default(), waiting_for_next: false,
+            touch: Default::default(), slide: Default::default(), waiting_for_next: false,
         }
     }
 }
@@ -142,6 +143,16 @@ pub fn page_actions<H: Host>(s: &H, m: &MediaRecord, cx: &mut Context<H>) -> Vec
 
 pub fn close<H: Host>(s: &mut H) {
     s.lib_mut().viewer = None;
+}
+
+/// Complete a swipe that reached the end of the loaded page before the next page arrived.
+pub(crate) fn advance_loaded<H: Host>(s: &mut H, cx: &mut Context<H>) {
+    let Some(v) = &mut s.lib_mut().viewer else { return };
+    let (shift, _) = v.slide.frame(web_time::Instant::now());
+    go(s, 1, cx);
+    if let Some(next) = &mut s.lib_mut().viewer {
+        next.slide.settle(1. + shift);
+    }
 }
 
 /// The next (1) or previous (-1) file; past the loaded ones, loads the next page.
@@ -250,6 +261,38 @@ fn round_button<H: Host>(id: &'static str, p: &Palette, icon: IconName, size: f3
         }))
 }
 
+/// Both slides use identical geometry, including while the original is loading.
+fn picture<H: Host>(
+    s: &H, m: &MediaRecord, src: Option<ImageSource>, g: &Geo, z: f32, pan: Point<f32>, x: f32, cx: &mut Context<H>,
+) -> Vec<AnyElement> {
+    let fitted = |src: ImageSource, w: f32, h: f32| img(src).w(px(w)).h(px(h)).aspect_ratio(w / h).object_fit(ObjectFit::Contain);
+    let mut layers: Vec<AnyElement> = Vec::new();
+    match (src, g.natural) {
+        (Some(src), Some(nat)) => {
+            let (dw, dh) = (nat.width * z, nat.height * z);
+            layers.push(
+                img(src)
+                    .absolute()
+                    .left(px(x + (g.w - dw) / 2. + pan.x))
+                    .top(px((g.h - dh) / 2. + pan.y))
+                    .w(px(dw))
+                    .h(px(dh))
+                    .into_any_element(),
+            );
+        }
+        (src, _) => {
+            let (w, h) = (g.w - 2. * PAD, g.h - 2. * PAD);
+            if let Some(prev) = s.preview(m, Thumb::Detail, cx) {
+                layers.push(div().absolute().left(px(x + PAD)).top(px(PAD)).child(fitted(prev, w, h)).into_any_element());
+            }
+            if let Some(src) = src {
+                layers.push(div().absolute().left(px(x + PAD)).top(px(PAD)).child(fitted(src, w, h)).into_any_element());
+            }
+        }
+    }
+    layers
+}
+
 /// The viewer over the whole window, or None when it is closed.
 pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Context<H>) -> Option<AnyElement> {
     let id = s.lib().viewer.as_ref()?.id;
@@ -262,6 +305,10 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     let src = s.preview(&m, Thumb::Original, cx);
     let bare0 = s.lib().viewer.as_ref().is_some_and(|v| v.bare);
     let g = geo(s, src.as_ref(), compact, bare0, window, cx);
+    let (shift, animating) = s.lib_mut().viewer.as_mut()?.slide.frame(web_time::Instant::now());
+    if animating {
+        window.request_animation_frame();
+    }
     let lib = s.lib();
     let v = lib.viewer.as_ref()?;
     let (zoom, pan, dragging, bare, info) = (v.zoom, v.pan, v.drag.is_some(), v.bare && compact, v.info && compact);
@@ -276,30 +323,15 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     let backdrop: Hsla = if dark { rgb(0x0C0D10).into() } else { rgb(0xE6E8EC).into() };
     let bar = if dark { p.bg } else { p.surf };
 
-    // the picture: until the file has loaded, its preview fitted to the stage
-    let fitted = |src: ImageSource, w: f32, h: f32| img(src).w(px(w)).h(px(h)).aspect_ratio(w / h).object_fit(ObjectFit::Contain);
-    let mut layers: Vec<AnyElement> = Vec::new();
-    match (src, g.natural) {
-        (Some(src), Some(nat)) => {
-            let (dw, dh) = (nat.width * z, nat.height * z);
-            layers.push(
-                img(src)
-                    .absolute()
-                    .left(px((g.w - dw) / 2. + pan.x))
-                    .top(px((g.h - dh) / 2. + pan.y))
-                    .w(px(dw))
-                    .h(px(dh))
-                    .into_any_element(),
-            );
-        }
-        (src, _) => {
-            let (w, h) = (g.w - 2. * PAD, g.h - 2. * PAD);
-            if let Some(prev) = s.preview(&m, Thumb::Detail, cx) {
-                layers.push(div().absolute().left(px(PAD)).top(px(PAD)).child(fitted(prev, w, h)).into_any_element());
-            }
-            if let Some(src) = src {
-                layers.push(div().absolute().left(px(PAD)).top(px(PAD)).child(fitted(src, w, h)).into_any_element());
-            }
+    let offset = if compact && !zoomed { shift * g.w } else { 0. };
+    let mut layers = picture(s, &m, src, &g, z, pan, offset, cx);
+    if offset != 0. {
+        let step = if offset < 0. { 1 } else { -1 };
+        if let Some(other) = i.checked_add_signed(step).and_then(|j| s.lib().items.get(j)) {
+            let source = s.preview(other, Thumb::Original, cx);
+            let bounds = geo(s, source.as_ref(), compact, bare, window, cx);
+            let x = offset + step as f32 * g.w;
+            layers.extend(picture(s, other, source, &bounds, bounds.fit(), point(0., 0.), x, cx));
         }
     }
 
