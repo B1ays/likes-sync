@@ -36,6 +36,10 @@ pub struct Viewer {
 }
 
 impl Viewer {
+    pub(crate) fn sliding(&self) -> bool {
+        self.slide.moving()
+    }
+
     pub fn new(id: i64) -> Self {
         Self {
             id, zoom: None, pan: point(0., 0.), drag: None, press: None, bare: false, info: false,

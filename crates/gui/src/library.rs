@@ -997,15 +997,21 @@ fn grid<H: Host>(s: &H, p: &Palette, cols: u16, compact: bool, cx: &mut Context<
             let near = near_view(s, cols);
             let cards_box = lib.cards_box.clone();
             let scroll = s.scroll();
+            // The opaque viewer covers the entire grid. Keep its scroll extent
+            // without rebuilding every card on each animation frame.
+            let height = cards_box.get()[1];
+            let sliding = height > 0. && lib.viewer.as_ref().is_some_and(|v| v.sliding());
             div()
                 .relative()
-                .child(
+                .child(if sliding {
+                    div().h(px(height))
+                } else {
                     div()
                         .grid()
                         .grid_cols(cols)
                         .gap(px(CARD_GAP))
-                        .children(lib.items.iter().enumerate().map(|(i, m)| card(s, p, i, m, compact, near(i), cx))),
-                )
+                        .children(lib.items.iter().enumerate().map(|(i, m)| card(s, p, i, m, compact, near(i), cx)))
+                })
                 .child(
                     canvas(
                         move |b, window, _| {

@@ -9,21 +9,29 @@ pub(super) struct Slide {
     offset: f32,
     origin: f32,
     released: Option<Instant>,
+    last_move_ms: Option<f64>,
+    // Viewport widths per second, positive to the right.
+    velocity: f32,
 }
 
 impl Slide {
-    fn grab(&mut self, now: Instant) {
+    fn grab(&mut self, now: Instant, ms: f64) {
         let (offset, _) = self.frame(now);
-        self.origin = offset;
-        self.offset = offset;
-        self.released = None;
+        *self = Self { origin: offset, offset, last_move_ms: Some(ms), ..Self::default() };
     }
 
-    fn drag(&mut self, dx: f32, width: f32, has_neighbor: bool) {
+    fn drag(&mut self, dx: f32, width: f32, has_neighbor: bool, ms: f64) {
         let fraction = dx / width.max(1.);
         let travel = if has_neighbor { fraction } else { fraction * 0.18 };
+        let previous = self.offset;
         self.offset = (self.origin + travel).clamp(-1., 1.);
-        self.released = None;
+        if let Some(last) = self.last_move_ms.replace(ms) {
+            let dt = (ms - last) as f32;
+            if dt > 0. {
+                let speed = (self.offset - previous) * 1000. / dt;
+                self.velocity += (speed - self.velocity) * (1. - (-dt / 35.).exp());
+            }
+        }
     }
 
     // Buttons start a full width away. A swipe or a reversal already covered
@@ -31,23 +39,33 @@ impl Slide {
     pub(super) fn transition(&mut self, step: isize, now: Instant) -> Self {
         let (shift, _) = self.frame(now);
         let offset = (shift + step as f32).clamp(-1., 1.);
-        Self { offset, released: Some(now), ..Self::default() }
+        Self { offset, velocity: self.velocity, released: Some(now), ..Self::default() }
     }
 
-    fn settle(&mut self, offset: f32) {
-        self.offset = offset;
+    fn settle(&mut self, ms: f64) {
+        if let Some(last) = self.last_move_ms.take() {
+            self.velocity *= (-((ms - last).max(0.) as f32) / 45.).exp();
+        }
         self.released = Some(Instant::now());
+    }
+
+    pub(super) fn moving(&self) -> bool {
+        self.offset != 0.
     }
 
     pub(super) fn frame(&mut self, now: Instant) -> (f32, bool) {
         let Some(start) = self.released else { return (self.offset, false) };
-        let duration = 0.14 + 0.12 * self.offset.abs();
-        let remaining = 1. - now.duration_since(start).as_secs_f32() / duration;
-        if remaining <= 0. || self.offset == 0. {
+        let duration = 0.18 + 0.16 * self.offset.abs();
+        let t = now.duration_since(start).as_secs_f32() / duration;
+        if t >= 1. || self.offset == 0. {
             *self = Self::default();
             return (0., false);
         }
-        (self.offset * remaining.powi(3), true)
+        // Cubic Hermite: carry the release velocity into the slide and stop
+        // at the destination with zero speed. Bound the tangent to avoid overshoot.
+        let slope = (-self.velocity * duration / self.offset).clamp(0., 2.5);
+        let position = self.offset * (1. - t).powi(2) * (1. + (2. - slope) * t);
+        (position, true)
     }
 }
 
@@ -97,7 +115,7 @@ pub fn handle_touch<H: Host>(
     if phase == FingerEvent::Down {
         v.waiting_for_next = false;
         if v.touch.fingers.len() == 1 {
-            v.slide.grab(Instant::now());
+            v.slide.grab(Instant::now(), ms);
         } else {
             v.slide = Slide::default();
         }
@@ -106,13 +124,13 @@ pub fn handle_touch<H: Host>(
     {
         let d = pos - start;
         let dx = if d.x.abs() > d.y.abs() || v.slide.offset != 0. { d.x } else { 0. };
-        v.slide.drag(dx, g.w, if dx < 0. { has_next } else { i > 0 });
+        v.slide.drag(dx, g.w, if dx < 0. { has_next } else { i > 0 }, ms);
         if dx < 0. && fetch_more {
             crate::library::search(s, true, cx);
         }
     } else if matches!(phase, FingerEvent::Up | FingerEvent::Cancel) {
         let offset = v.slide.offset;
-        v.slide.settle(offset);
+        v.slide.settle(ms);
         if let Some(step) = delta.filter(|&d| offset * d as f32 <= 0.) {
             go(s, step, cx);
         }
@@ -195,18 +213,20 @@ mod tests {
     #[test]
     fn swipe_keeps_both_frames_in_place_on_release_and_eases_to_rest() {
         let mut slide = Slide::default();
-        slide.drag(-90., 360., true);
+        slide.grab(Instant::now(), 0.);
+        slide.drag(-90., 360., true, 100.);
+        slide.settle(100.);
         assert_eq!(slide.offset, -0.25);
         slide = slide.transition(1, Instant::now());
         let start = slide.released.unwrap();
         assert_eq!(slide.frame(start), (0.75, true));
-        let halfway = start + std::time::Duration::from_millis(115);
+        let halfway = start + std::time::Duration::from_millis(150);
         let (offset, running) = slide.frame(halfway);
         assert!(running && offset > 0. && offset < 0.375);
-        slide.grab(halfway);
-        slide.drag(-36., 360., true);
+        slide.grab(halfway, 250.);
+        slide.drag(-36., 360., true, 275.);
         assert!((slide.offset - (offset - 0.1)).abs() < 0.001);
-        slide.settle(slide.offset);
+        slide.settle(275.);
         let end = slide.released.unwrap() + std::time::Duration::from_millis(300);
         assert_eq!(slide.frame(end), (0., false));
     }
@@ -217,21 +237,55 @@ mod tests {
         for step in [-1, 1] {
             let mut slide = Slide::default().transition(step, start);
             assert_eq!(slide.frame(start), (step as f32, true));
-            let mid = start + std::time::Duration::from_millis(130);
+            let mid = start + std::time::Duration::from_millis(170);
             let (shift, running) = slide.frame(mid);
-            assert!(running && (shift - step as f32 * 0.125).abs() < 0.001);
+            assert!(running && (shift - step as f32 * 0.5).abs() < 0.001);
             let mut reverse = slide.transition(-step, mid);
             assert_eq!(reverse.frame(mid), (shift - step as f32, true));
-            assert_eq!(slide.frame(start + std::time::Duration::from_millis(270)), (0., false));
+            assert_eq!(slide.frame(start + std::time::Duration::from_millis(350)), (0., false));
+        }
+    }
+
+    #[test]
+    fn slow_release_and_buttons_do_not_jump_on_the_first_frame() {
+        let start = Instant::now();
+        let mut slide = Slide::default();
+        slide.grab(start, 0.);
+        slide.drag(-120., 360., true, 80.);
+        slide.settle(300.); // paused before lifting the finger
+        let mut next = slide.transition(1, Instant::now());
+        let t = next.released.unwrap();
+        for animation in [&mut next, &mut Slide::default().transition(1, t)] {
+            let first = animation.frame(t).0;
+            let second = animation.frame(t + std::time::Duration::from_millis(17)).0;
+            assert!(second < first && first - second < 0.015);
+        }
+    }
+
+    #[test]
+    fn release_velocity_is_continuous_and_fast_flicks_never_overshoot() {
+        let start = Instant::now();
+        for speed in [-1.0_f32, -40., 1., 40.] {
+            let mut slide = Slide { offset: -0.75 * speed.signum(), velocity: speed, released: Some(start), ..Default::default() };
+            let mut prev = slide.offset;
+            for ms in 1..=310 {
+                let x = slide.frame(start + std::time::Duration::from_millis(ms)).0;
+                if ms == 1 && speed.abs() == 1. {
+                    assert!(((x - prev) * 1000. - speed).abs() < 0.03);
+                }
+                assert!(x.abs() <= prev.abs() && x * prev >= 0.);
+                prev = x;
+            }
+            assert_eq!(prev, 0.);
         }
     }
 
     #[test]
     fn gallery_edge_resists_drag_and_returns_to_center() {
         let mut slide = Slide::default();
-        slide.drag(180., 360., false);
+        slide.drag(180., 360., false, 100.);
         assert!(slide.offset > 0. && slide.offset < 0.1);
-        slide.settle(slide.offset);
+        slide.settle(100.);
         let end = slide.released.unwrap() + std::time::Duration::from_millis(300);
         assert_eq!(slide.frame(end), (0., false));
     }
