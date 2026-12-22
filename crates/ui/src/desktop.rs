@@ -9,7 +9,7 @@ use likes_gui::backend::{Backend, Caps, Msg, Reply};
 use likes_gui::library::{Action, Thumb};
 use likes_gui::shell::Shell;
 
-use crate::{bridge, thumbs, ui};
+use crate::{bridge, clipboard, thumbs, ui};
 
 #[derive(Default)]
 pub struct Desktop {
@@ -59,6 +59,18 @@ impl Backend for Desktop {
 
     fn open_url(&self, url: &str) {
         ui::open_file(url);
+    }
+
+    fn copy_picture(&self, m: &MediaRecord, cx: &mut App) -> Task<Result<(), String>> {
+        let Some(path) = m.path.clone() else { return Task::ready(Err("Файл ещё не скачан".into())) };
+        let ticket = clipboard::next();
+        cx.background_executor().spawn(async move { clipboard::copy_picture(&path, ticket) })
+    }
+
+    fn copy_text(&self, text: &str, cx: &mut App) -> Result<(), String> {
+        clipboard::next();
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+        Ok(())
     }
 
     fn sidebar_collapsed(&self) -> bool {

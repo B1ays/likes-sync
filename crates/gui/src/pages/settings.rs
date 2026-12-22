@@ -530,7 +530,9 @@ impl SettingsPage {
                                 Kind::Normal,
                                 Some(IconName::Copy),
                                 "Копировать",
-                                Box::new(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(t.clone()))),
+                                Self::on(cx, move |this, _, cx| {
+                                    let _ = this.shell.update(cx, |s, cx| s.copy_text(&t, "Токен скопирован", cx));
+                                }),
                             ))
                             .child(ui::button(
                                 "token-done",

@@ -8,6 +8,7 @@
 
 mod background;
 mod bridge;
+mod clipboard;
 mod console;
 mod desktop;
 mod server;

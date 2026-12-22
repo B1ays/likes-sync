@@ -9,7 +9,7 @@ use likes_gui::backend::{Backend, Caps, Msg, Reply};
 use likes_gui::library::{self, Action, Thumb};
 use likes_gui::shell::Shell;
 
-use crate::{events, http};
+use crate::{clipboard, events, http};
 
 /// localStorage key, present while the sidebar is collapsed.
 const SIDEBAR: &str = "sidebar-collapsed";
@@ -61,6 +61,18 @@ impl Backend for WebBackend {
 
     fn open_url(&self, url: &str) {
         http::open_tab(url);
+    }
+
+    fn copy_picture(&self, m: &MediaRecord, cx: &mut App) -> Task<Result<(), String>> {
+        // started before returning: the browser allows it only inside the key press
+        match clipboard::copy_picture(format!("/api/v1/media/{}/file", m.id)) {
+            Ok(done) => cx.spawn(async move |_| done.await),
+            Err(e) => Task::ready(Err(e)),
+        }
+    }
+
+    fn copy_text(&self, text: &str, _: &mut App) -> Result<(), String> {
+        clipboard::copy_text(text)
     }
 
     fn change_password(&self, current: String, new: String, cx: &mut App) -> Task<Result<(), String>> {

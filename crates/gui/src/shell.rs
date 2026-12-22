@@ -33,6 +33,13 @@ pub struct LogLine {
     pub text: String,
 }
 
+struct Notice {
+    /// Tells messages apart: each fades in and leaves on its own time.
+    id: u64,
+    text: SharedString,
+    error: bool,
+}
+
 /// Publishes the page, layer and scroll position to the browser's history.
 #[cfg(target_family = "wasm")]
 pub type BrowserFrame = Rc<dyn Fn(&Shell, f32, f32)>;
@@ -64,6 +71,9 @@ pub struct Shell {
     /// The navigation shows only icons; remembered by this window or browser.
     pub(crate) sidebar_collapsed: bool,
     pub(crate) sidebar_hover: Option<crate::sidebar::Spot>,
+    /// A short message over the page.
+    notice: Option<Notice>,
+    notices: u64,
     pub(crate) main_scroll: ScrollHandle,
     #[cfg(target_family = "wasm")]
     pub browser_frame: Option<BrowserFrame>,
@@ -133,6 +143,8 @@ impl Shell {
             compact: false,
             sidebar_collapsed,
             sidebar_hover: None,
+            notice: None,
+            notices: 0,
             main_scroll: ScrollHandle::new(),
             #[cfg(target_family = "wasm")]
             browser_frame: None,
@@ -324,6 +336,69 @@ impl Shell {
     pub fn push_log(&mut self, level: LogLevel, text: String) {
         self.journal.push_front(LogLine { at: Utc::now(), level, text });
         self.journal.truncate(60);
+    }
+
+    /// Copies text and shows `done`, or why it did not work.
+    pub fn copy_text(&mut self, text: &str, done: &'static str, cx: &mut Context<Self>) {
+        let r = self.backend.clone().copy_text(text, cx);
+        self.notify_copied(r, done, cx);
+    }
+
+    pub(crate) fn notify_copied(&mut self, r: Result<(), String>, done: &'static str, cx: &mut Context<Self>) {
+        self.notices += 1;
+        let id = self.notices;
+        let error = r.is_err();
+        self.notice = Some(Notice { id, text: r.err().map_or(done.into(), Into::into), error });
+        cx.spawn(async move |this, cx| {
+            let ms = if error { 6000 } else { 2200 };
+            cx.background_executor().timer(std::time::Duration::from_millis(ms)).await;
+            let _ = this.update(cx, |s, cx| {
+                if s.notice.as_ref().is_some_and(|n| n.id == id) {
+                    s.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn notice(&self, p: &Palette) -> Option<impl IntoElement + use<>> {
+        let n = self.notice.as_ref()?;
+        let (icon, color) = if n.error { (IconName::TriangleAlert, p.danger) } else { (IconName::Check, p.ok) };
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                // above the phone's tab bar and the viewer's buttons
+                .bottom(px(84.))
+                .px(px(16.))
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .max_w(px(460.))
+                        .px(px(14.))
+                        .py(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(p.surf)
+                        .shadow_md()
+                        .text_size(px(13.))
+                        .child(ui::icon(icon, 16., color))
+                        .child(div().min_w_0().child(n.text.clone())),
+                )
+                .with_animation(
+                    ElementId::NamedInteger("notice".into(), n.id),
+                    Animation::new(std::time::Duration::from_millis(140)),
+                    |d, t| d.opacity(t),
+                ),
+        )
     }
 
     fn set_settings(&mut self, st: Settings, cx: &mut Context<Self>) {
@@ -596,7 +671,7 @@ impl Render for Shell {
         } else {
             root.child(self.sidebar(&p, cx)).child(main).children(self.sidebar_tip(&p))
         };
-        root.children(overlay).children(crate::components::dialog(self, &p, cx)).when(!self.caps.local, |d| {
+        root.children(overlay).children(crate::components::dialog(self, &p, cx)).children(self.notice(&p)).when(!self.caps.local, |d| {
             d.child(
                 div()
                     .absolute()

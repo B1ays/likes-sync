@@ -45,6 +45,9 @@ pub trait Backend {
     /// Buttons under a file in the library.
     fn actions(&self, m: &MediaRecord) -> Vec<Action>;
     fn open_url(&self, url: &str);
+    /// Puts the original picture on the clipboard.
+    fn copy_picture(&self, m: &MediaRecord, cx: &mut App) -> Task<Result<(), String>>;
+    fn copy_text(&self, text: &str, cx: &mut App) -> Result<(), String>;
     /// Opens the downloads folder (only where `Caps::local`).
     fn open_folder(&self, _path: &str) {}
     /// Changes the password for the browser, checking the current one; everyone

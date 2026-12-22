@@ -19,11 +19,12 @@ futures.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 gpui-kit = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
 open = "5"
 rpassword = "7"
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Console"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_Memory"] }
 likes-login = { path = "../login" }
 tao = "0.38"
 tray-icon = "0.28"

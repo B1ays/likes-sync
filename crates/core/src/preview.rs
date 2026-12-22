@@ -43,6 +43,15 @@ fn cache_dir() -> Result<PathBuf> {
     Ok(crate::paths::data_dir()?.join("cache").join("previews"))
 }
 
+/// The picture in full size, turned the way the camera held it.
+pub fn decode(src: &Path) -> Result<DynamicImage> {
+    let mut decoder = ImageReader::open(src)?.with_guessed_format()?.into_decoder()?;
+    let orientation = decoder.orientation()?;
+    let mut img = DynamicImage::from_decoder(decoder)?;
+    img.apply_orientation(orientation);
+    Ok(img)
+}
+
 /// Makes the preview (or finds it from an earlier run) and returns its path.
 pub fn make(src: &Path, size: Size) -> Result<PathBuf> {
     let meta = std::fs::metadata(src).context("source")?;
@@ -62,11 +71,7 @@ pub fn make(src: &Path, size: Size) -> Result<PathBuf> {
         }
     }
 
-    let mut decoder = ImageReader::open(src)?.with_guessed_format()?.into_decoder()?;
-    let orientation = decoder.orientation()?;
-    let mut img = DynamicImage::from_decoder(decoder)?;
-    img.apply_orientation(orientation);
-    let img = scale(img, size.bounds());
+    let img = scale(decode(src)?, size.bounds());
 
     std::fs::create_dir_all(&dir)?;
     let (out, tmp) = if img.color().has_alpha() {

@@ -50,6 +50,22 @@ impl Host for Shell {
         self.backend.open_url(url);
     }
 
+    fn copy_picture(&mut self, m: &MediaRecord, cx: &mut Context<Self>) {
+        let task = self.backend.clone().copy_picture(m, cx);
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |s, cx| s.notify_copied(r, "Изображение скопировано", cx));
+        })
+        .detach();
+    }
+
+    fn copy_link(&mut self, m: &MediaRecord, cx: &mut Context<Self>) {
+        match crate::library::post_url(m) {
+            Some(url) => self.copy_text(&url, "Ссылка на пост скопирована", cx),
+            None => self.notify_copied(Err("У этого файла нет ссылки на пост".into()), "", cx),
+        }
+    }
+
     fn show_copy(&mut self, id: i64, cx: &mut Context<Self>, then: Then<Self, MediaRecord>) {
         self.request(Request::ShowCopy { id }, cx, move |s, r, cx| {
             then(s, if let Response::Media(mut m) = r { m.pop() } else { None }, cx)

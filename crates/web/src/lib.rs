@@ -4,6 +4,7 @@
 #![cfg(target_family = "wasm")]
 
 mod backend;
+mod clipboard;
 mod events;
 mod http;
 mod navigation;

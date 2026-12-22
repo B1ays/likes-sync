@@ -43,6 +43,10 @@ pub trait Host: Sized + 'static {
     /// Buttons under the file details (open, show in folder, post).
     fn actions(&self, m: &MediaRecord) -> Vec<Action>;
     fn open_url(&self, url: &str);
+    /// Copies the original picture and says so.
+    fn copy_picture(&mut self, m: &MediaRecord, cx: &mut Context<Self>);
+    /// Copies the address of the post the picture came from.
+    fn copy_link(&mut self, m: &MediaRecord, cx: &mut Context<Self>);
     /// Shows this copy of a picture instead of the current one; `then` gets its record.
     fn show_copy(&mut self, id: i64, cx: &mut Context<Self>, then: Then<Self, MediaRecord>);
     /// Gives every copy of a picture its own card; `then` gets None when it failed.
@@ -606,8 +610,9 @@ fn sticky_panel(panel: Div, shift: f32, row_h: f32, height: std::rc::Rc<std::cel
     )
 }
 
-/// Arrows move the selection, Enter opens the selected file. Only while the page
-/// itself has the focus: in the search field the arrows move the cursor.
+/// Arrows move the selection, Enter opens the selected file, Ctrl+C copies it and
+/// Ctrl+Shift+C the link to its post. Only while the page itself has the focus: in
+/// the search field the same keys work on the text.
 fn keys<H: Host>(s: &H, page: Div, cx: &mut Context<H>) -> Div {
     let focus = s.lib().focus.clone();
     page.track_focus(&focus).on_key_down(cx.listener(move |s: &mut H, e: &KeyDownEvent, window, cx| {
@@ -616,6 +621,17 @@ fn keys<H: Host>(s: &H, page: Div, cx: &mut Context<H>) -> Div {
         }
         let mods = e.keystroke.modifiers;
         let key = e.keystroke.key.as_str();
+        // the browser names the key by its letter in the current layout: Cyrillic "с" too
+        if matches!(key, "c" | "с") && mods.secondary(cx) && !mods.alt {
+            let lib = s.lib();
+            let id = lib.viewer.as_ref().map(|v| v.id).or(lib.selected);
+            let Some(m) = lib.items.iter().find(|m| Some(m.id) == id).cloned() else { return };
+            if !e.is_held {
+                if mods.shift { s.copy_link(&m, cx) } else { s.copy_picture(&m, cx) }
+            }
+            cx.stop_propagation();
+            return;
+        }
         if s.lib().viewer.is_some() {
             // shift is part of "+" on many layouts
             if mods.alt || mods.platform || !crate::viewer::key(s, key, window, cx) {

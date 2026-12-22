@@ -393,7 +393,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
                                 Kind::Normal,
                                 Some(IconName::Copy),
                                 "Копировать",
-                                Shell::on(cx, move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(pl.oauth_redirect_uri().to_string()))),
+                                Shell::on(cx, move |s, _, cx| s.copy_text(pl.oauth_redirect_uri(), "Адрес скопирован", cx)),
                             )),
                     ),
             );

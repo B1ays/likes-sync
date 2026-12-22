@@ -125,8 +125,15 @@ settings.
 |---|---|---|
 | Arrows | move the selection | ← → previous and next picture |
 | Enter | open the selected file | |
+| Ctrl+C | copy the selected picture | copy the open picture |
+| Ctrl+Shift+C | copy the link to the post | copy the link to the post |
 | `+` `-` `0` | | zoom in, zoom out, reset |
 | Esc | | close |
+
+The original is copied. On Windows it pastes both as a picture and as a file into a
+folder; in a browser, only as a picture. The browser needs HTTPS or the address
+`127.0.0.1` for that; links copy without them. The program's window on Linux copies only
+links for now.
 
 The sidebar collapses to icons: point at the app icon and click the button that
 replaces it. Each window and browser remembers its own choice.
