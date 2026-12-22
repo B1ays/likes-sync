@@ -25,7 +25,7 @@ struct Target {
 
 fn target(p: Platform) -> anyhow::Result<Target> {
     Ok(match p {
-        Platform::Tumblr => anyhow::bail!("Tumblr requires OAuth"),
+        Platform::Tumblr | Platform::Bluesky => anyhow::bail!("{} does not sign in through a window", p.title()),
         Platform::Reddit => Target {
             login_url: "https://www.reddit.com/login/",
             cookie_urls: &["https://www.reddit.com/"],

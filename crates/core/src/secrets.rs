@@ -25,6 +25,9 @@ pub struct Credential {
     pub refresh_token: Option<String>,
     /// Unix seconds.
     pub expires_at: Option<i64>,
+    /// Bluesky: the account's permanent id (DID) and the server that hosts it.
+    pub account_id: Option<String>,
+    pub service: Option<String>,
     /// Session cookies (name -> value).
     pub cookies: BTreeMap<String, String>,
 }

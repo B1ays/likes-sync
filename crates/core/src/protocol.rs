@@ -29,6 +29,8 @@ pub enum Request {
     /// Sign in with session cookies copied from a browser (servers without a
     /// screen); checked with the service before they are kept.
     SignInWithCookies { platform: Platform, cookies: std::collections::BTreeMap<String, String> },
+    /// Bluesky: exchange an app password for a session. The password is not kept.
+    SignInWithAppPassword { platform: Platform, identifier: String, password: String },
     Stats,
     RecentMedia { limit: usize },
     RecentRuns { limit: usize },

@@ -144,6 +144,11 @@ pub async fn call(req: Request) -> Result<Response, String> {
             send("PUT", &account(platform, "/cookies"), Some(json!({ "cookies": cookies }).to_string())).await?;
             Response::Ok
         }
+        Request::SignInWithAppPassword { platform, identifier, password } => {
+            let body = json!({ "identifier": identifier, "password": password });
+            send("PUT", &account(platform, "/app-password"), Some(body.to_string())).await?;
+            Response::Ok
+        }
         Request::Stats => Response::Stats(get("/api/v1/stats").await?),
         Request::RecentMedia { limit } => Response::Media(get(&format!("/api/v1/media/recent?limit={limit}")).await?),
         Request::RecentRuns { limit } => Response::Runs(get(&format!("/api/v1/runs?limit={limit}")).await?),

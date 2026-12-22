@@ -4,6 +4,7 @@ use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::config::Settings;
+use likes_core::links::{NOT_APP_PASSWORD, is_bluesky_app_password};
 use likes_core::model::{AuthMode, Platform, Source};
 use likes_core::protocol::Request;
 
@@ -20,6 +21,10 @@ pub struct ServiceInputs {
     tumblr_link: Option<String>,
     tumblr_busy: bool,
     tumblr_error: Option<String>,
+    bluesky_name: Entity<InputState>,
+    bluesky_password: Entity<InputState>,
+    bluesky_busy: bool,
+    bluesky_error: Option<String>,
     client_id: Vec<(Platform, Entity<InputState>)>,
     /// Reddit one-time sign-in link from an email.
     magic_link: Entity<InputState>,
@@ -37,7 +42,7 @@ pub struct ServiceInputs {
 fn required_cookies(pl: Platform) -> &'static [&'static str] {
     match pl {
         Platform::Reddit => &["reddit_session"],
-        Platform::Tumblr => &[],
+        Platform::Tumblr | Platform::Bluesky => &[],
         Platform::X => &["auth_token", "ct0"],
     }
 }
@@ -46,6 +51,7 @@ fn site(pl: Platform) -> &'static str {
     match pl {
         Platform::Reddit => "reddit.com",
         Platform::Tumblr => "tumblr.com",
+        Platform::Bluesky => "bsky.app",
         Platform::X => "x.com",
     }
 }
@@ -96,7 +102,19 @@ impl ServiceInputs {
         }
         let tumblr_secret = cx.new(|cx| InputState::new(window, cx).placeholder("Secret Key").masked(true));
         let tumblr_callback = cx.new(|cx| InputState::new(window, cx).placeholder("http://localhost:65010/callback?…").masked(true));
-        Self { tumblr_callback, tumblr_link: None, tumblr_busy: false, tumblr_error: None,
+        let bluesky_name = cx.new(|cx| InputState::new(window, cx).placeholder("name.bsky.social"));
+        let bluesky_password = cx.new(|cx| InputState::new(window, cx).placeholder("xxxx-xxxx-xxxx-xxxx").masked(true));
+        for input in [&bluesky_name, &bluesky_password] {
+            subs.push(cx.subscribe_in(input, window, |shell: &mut Shell, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => {
+                    bluesky_sign_in(shell, window, cx);
+                    cx.notify();
+                }
+                InputEvent::Change if shell.service_inputs.bluesky_error.take().is_some() => cx.notify(),
+                _ => {}
+            }));
+        }
+        Self { bluesky_name, bluesky_password, bluesky_busy: false, bluesky_error: None, tumblr_callback, tumblr_link: None, tumblr_busy: false, tumblr_error: None,
             tumblr_secret, client_id, magic_link, link_error: None, cookies, cookies_open: false, cookie_result: None, _subs: subs }
     }
 
@@ -151,7 +169,7 @@ fn feeds_phrase(pl: Platform) -> &'static str {
     match pl {
         Platform::Reddit => "голосов и сохранённых постов",
         Platform::Tumblr => "лайков",
-        Platform::X => "лайков и закладок",
+        Platform::X | Platform::Bluesky => "лайков и закладок",
     }
 }
 
@@ -159,6 +177,7 @@ fn nsfw_note(pl: Platform) -> &'static str {
     match pl {
         Platform::Reddit => "Посты с отметкой NSFW",
         Platform::Tumblr => "Посты с отметкой для взрослых",
+        Platform::Bluesky => "Посты с меткой для взрослых",
         Platform::X => "Твиты, отмеченные как чувствительный контент",
     }
 }
@@ -169,6 +188,7 @@ fn mode_note(pl: Platform, mode: AuthMode) -> &'static str {
         (Platform::X, AuthMode::Cookie) => "Вход в окне X, как в браузере. Подходит для большинства пользователей.",
         (Platform::Reddit, AuthMode::OAuth) => "Нужно ваше приложение Reddit с типом «installed app». Вход откроется в браузере.",
         (Platform::Tumblr, _) => "Зарегистрируйте приложение на www.tumblr.com/oauth/apps и укажите адрес возврата OAuth 2. Введите ключи и нажмите «Войти».",
+        (Platform::Bluesky, _) => "Вход по имени пользователя и паролю приложения. Основной пароль от аккаунта не нужен, а доступ можно отозвать в любой момент.",
         (Platform::X, AuthMode::OAuth) => "Нужен ваш аккаунт разработчика X с платным тарифом. Вход откроется в браузере.",
     }
 }
@@ -212,7 +232,8 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
     let window_login = s.caps.local;
 
     let actions: Vec<AnyElement> = match conn {
-        Conn::Disconnected if !window_login => vec![],
+        // Bluesky signs in with the form below, here and in a browser alike
+        Conn::Disconnected if !window_login || pl == Platform::Bluesky => vec![],
         Conn::Disconnected => vec![ui::button("login", p, Kind::Primary, None, "Войти", login(cx)).into_any_element()],
         _ => vec![
             ui::button(
@@ -249,7 +270,9 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
             .items_center()
             .gap(px(12.))
             .child(ui::icon(IconName::TriangleAlert, 18., p.warn))
-            .child(div().flex_1().min_w_0().text_size(px(13.)).child(if window_login {
+            .child(div().flex_1().min_w_0().text_size(px(13.)).child(if pl == Platform::Bluesky {
+                "Срок доступа к Bluesky истёк. Введите пароль приложения в разделе «Подключение», чтобы продолжить загрузку.".to_string()
+            } else if window_login {
                 format!("Срок доступа к {} истёк. Войдите снова, чтобы продолжить загрузку {}.", pl.title(), feeds_phrase(pl))
             } else if pl == Platform::Tumblr && s.caps.server {
                 "Срок доступа истёк. Подключите Tumblr снова в разделе «Подключение».".to_string()
@@ -258,7 +281,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
             } else {
                 format!("Срок доступа к {} истёк. Вставьте новые cookie, чтобы продолжить загрузку {}.", pl.title(), feeds_phrase(pl))
             }))
-            .when(window_login, |d| d.child(ui::button("relogin", p, Kind::Primary, None, "Войти снова", login(cx))))
+            .when(window_login && pl != Platform::Bluesky, |d| d.child(ui::button("relogin", p, Kind::Primary, None, "Войти снова", login(cx))))
     });
 
     let set_mode = move |mode: AuthMode, cx: &mut Context<Shell>| {
@@ -273,7 +296,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
     };
     let mut conn_card = section(p, "Подключение")
         .gap(px(12.))
-        .when(pl != Platform::Tumblr, |d| d.child(
+        .when(!matches!(pl, Platform::Tumblr | Platform::Bluesky), |d| d.child(
             div().w_full().max_w(px(320.)).child(ui::segmented(
                 p,
                 &format!("mode-{}", pl.as_str()),
@@ -283,7 +306,13 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
                 ],
             )),
         ))
-        .child(div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(if pl == Platform::Tumblr && matches!(conn, Conn::Connected(_)) {
+        .child(div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(if pl == Platform::Bluesky {
+            if matches!(conn, Conn::Connected(_)) {
+                "Bluesky подключён через официальный API. Доступ обновляется автоматически."
+            } else {
+                mode_note(pl, ps.mode)
+            }
+        } else if pl == Platform::Tumblr && matches!(conn, Conn::Connected(_)) {
             "Tumblr подключён через официальный API. Доступ обновляется автоматически."
         } else if s.caps.server && pl == Platform::Tumblr {
             "В настройках приложения Tumblr укажите адрес возврата OAuth 2 http://localhost:65010/callback. Входите через HTTPS или локальное подключение."
@@ -300,6 +329,9 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
         }));
     if pl == Platform::Tumblr && s.caps.server && !matches!(conn, Conn::Connected(_)) {
         conn_card = conn_card.child(tumblr_form(s, p, cx));
+    }
+    if pl == Platform::Bluesky && !matches!(conn, Conn::Connected(_)) {
+        conn_card = conn_card.child(bluesky_form(s, p, cx));
     }
     if ps.mode == AuthMode::Cookie {
         conn_card = conn_card.child(cookie_form(s, pl, p, cx));
@@ -326,7 +358,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
                 )),
         );
     }
-    if ps.mode == AuthMode::OAuth && (pl != Platform::Tumblr || window_login && !matches!(conn, Conn::Connected(_))) {
+    if ps.mode == AuthMode::OAuth && pl != Platform::Bluesky && (pl != Platform::Tumblr || window_login && !matches!(conn, Conn::Connected(_))) {
         let input = s.service_inputs.input(pl);
         conn_card = conn_card
             .child(div().flex().flex_col().gap(px(6.)).child(ui::lbl(p, if pl == Platform::Tumblr { "OAuth Consumer Key" } else { "Client ID приложения" })).child(Input::new(&input)))
@@ -450,6 +482,67 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
                 .gap(px(16.))
                 .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(conn_card).child(feeds))
                 .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(params).child(stats)),
+        )
+}
+
+/// Checks the input here, so an account's main password never leaves this form.
+fn bluesky_sign_in(s: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
+    let form = &mut s.service_inputs;
+    if form.bluesky_busy {
+        return;
+    }
+    let identifier = form.bluesky_name.read(cx).value().trim().to_string();
+    let password = form.bluesky_password.read(cx).value().trim().to_string();
+    if identifier.is_empty() {
+        form.bluesky_error = Some("Введите имя пользователя, например name.bsky.social".into());
+        return;
+    }
+    if !is_bluesky_app_password(&password) {
+        form.bluesky_error = Some(if password.is_empty() { "Введите пароль приложения".into() } else { NOT_APP_PASSWORD.into() });
+        return;
+    }
+    form.bluesky_password.update(cx, |i, cx| i.set_value("", window, cx));
+    form.bluesky_busy = true;
+    form.bluesky_error = None;
+    s.try_request(Request::SignInWithAppPassword { platform: Platform::Bluesky, identifier, password }, cx, |s, r, cx| {
+        s.service_inputs.bluesky_busy = false;
+        s.service_inputs.bluesky_error = r.err();
+        s.refresh_accounts(cx);
+    });
+}
+
+fn bluesky_form(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
+    let form = &s.service_inputs;
+    let block = div().flex().flex_col().min_w_0().gap(px(12.));
+    if form.bluesky_busy {
+        return block.child(ui::sub(p, "Подключение к Bluesky…"));
+    }
+    let (note, color) = match &form.bluesky_error {
+        Some(e) => (e.clone(), p.danger),
+        None => (
+            "Создайте пароль в Bluesky: Настройки → Конфиденциальность и безопасность → Пароли приложений. Likes Sync его не сохраняет.".into(),
+            p.muted,
+        ),
+    };
+    let field = |label: &str, input: Input| div().flex().flex_col().gap(px(6.)).child(ui::lbl(p, label.to_string())).child(input);
+    block
+        .child(field("Имя пользователя", Input::new(&form.bluesky_name)))
+        .child(field("Пароль приложения", Input::new(&form.bluesky_password).mask_toggle()))
+        .child(div().text_size(px(12.)).line_height(relative(1.5)).text_color(color).child(note))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(ui::button("bluesky-login", p, Kind::Primary, None, "Войти", Shell::on(cx, bluesky_sign_in)))
+                .child(ui::button(
+                    "bluesky-create",
+                    p,
+                    Kind::Normal,
+                    None,
+                    "Создать пароль в Bluesky",
+                    Shell::on(cx, |s, _, _| s.backend.open_url("https://bsky.app/settings/app-passwords")),
+                )),
         )
 }
 

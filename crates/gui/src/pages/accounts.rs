@@ -12,10 +12,11 @@ use crate::ui;
 /// The service's logo (Simple Icons, white on transparent), as a vector image.
 fn logo(pl: Platform) -> Arc<Image> {
     thread_local! {
-        static LOGOS: [Arc<Image>; 3] = [
+        static LOGOS: [Arc<Image>; 4] = [
             include_bytes!("../../assets/brands/reddit.svg").as_slice(),
             include_bytes!("../../assets/brands/tumblr.svg").as_slice(),
             include_bytes!("../../assets/brands/x.svg").as_slice(),
+            include_bytes!("../../assets/brands/bluesky.svg").as_slice(),
         ]
         .map(|svg| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec())));
     }
@@ -23,6 +24,7 @@ fn logo(pl: Platform) -> Arc<Image> {
         Platform::Reddit => 0,
         Platform::Tumblr => 1,
         Platform::X => 2,
+        Platform::Bluesky => 3,
     };
     LOGOS.with(|l| l[i].clone())
 }
@@ -33,6 +35,7 @@ pub fn badge(pl: Platform, size: f32) -> Div {
         Platform::Reddit => (rgb(0xFF4500), 0.62),
         Platform::Tumblr => (rgb(0x36465D), 0.56),
         Platform::X => (rgb(0x000000), 0.5),
+        Platform::Bluesky => (rgb(0x1185FE), 0.58),
     };
     let glyph = size * scale;
     div()
@@ -59,7 +62,7 @@ pub fn connection(s: &Shell, pl: Platform) -> Conn {
         Some(a) if a.connected && a.last_error.is_some() => Conn::NeedsLogin,
         Some(a) if a.connected => Conn::Connected(match (&a.username, pl) {
             (Some(u), Platform::Reddit) => format!("u/{u}"),
-            (Some(u), Platform::X | Platform::Tumblr) => format!("@{u}"),
+            (Some(u), Platform::X | Platform::Tumblr | Platform::Bluesky) => format!("@{u}"),
             (None, _) => String::new(),
         }),
         _ => Conn::Disconnected,
@@ -151,8 +154,8 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
         })
         .collect();
 
-    // 3 columns grid, one on a phone
-    let per_row = if s.compact { 1 } else { 3 };
+    // two columns, one on a phone
+    let per_row = if s.compact { 1 } else { 2 };
     let mut rows = Vec::new();
     let mut it = cards.into_iter().peekable();
     while it.peek().is_some() {

@@ -478,6 +478,27 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/v1/accounts/bluesky/app-password:
+    put:
+      tags: [accounts]
+      summary: Sign in to Bluesky with an app password
+      description: Checked with Bluesky first. The password is not stored; an account's main password is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier, password]
+              properties:
+                identifier: { type: string, example: name.bsky.social }
+                password: { type: string, writeOnly: true, pattern: "^[a-z0-9]{4}(-[a-z0-9]{4}){3}$" }
+      responses:
+        "204": { description: Signed in }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/v1/accounts/tumblr/oauth/start:
     post:
       tags: [accounts]
@@ -690,10 +711,10 @@ components:
 
     Platform:
       type: string
-      enum: [reddit, x, tumblr]
+      enum: [reddit, x, tumblr, bluesky]
     Source:
       type: string
-      enum: [reddit_upvoted, reddit_saved, x_likes, x_bookmarks, tumblr_likes]
+      enum: [reddit_upvoted, reddit_saved, x_likes, x_bookmarks, tumblr_likes, bluesky_likes, bluesky_bookmarks]
     AuthMode:
       type: string
       enum: [cookie, o_auth]
@@ -964,6 +985,8 @@ components:
         x_likes: { type: boolean, default: true }
         x_bookmarks: { type: boolean, default: true }
         tumblr_likes: { type: boolean, default: true }
+        bluesky_likes: { type: boolean, default: true }
+        bluesky_bookmarks: { type: boolean, default: true }
 
     PlatformSettings:
       type: object
@@ -1028,6 +1051,7 @@ components:
         reddit: { $ref: "#/components/schemas/PlatformSettings" }
         x: { $ref: "#/components/schemas/PlatformSettings" }
         tumblr: { $ref: "#/components/schemas/PlatformSettings", description: "OAuth only. Desktop confirmation or manual callback in server mode." }
+        bluesky: { $ref: "#/components/schemas/PlatformSettings", description: "App password only; mode is always o_auth." }
         classifier: { $ref: "#/components/schemas/ClassifierSettings" }
         theme: { type: string, enum: [system, dark, light], default: system }
         viewer:

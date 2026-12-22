@@ -25,6 +25,7 @@ pub struct Settings {
     pub reddit: PlatformSettings,
     pub x: PlatformSettings,
     pub tumblr: PlatformSettings,
+    pub bluesky: PlatformSettings,
     pub classifier: ClassifierSettings,
     pub theme: ThemeChoice,
     /// How the library opens a picture: its own viewer or the system's program
@@ -82,6 +83,7 @@ impl Default for Settings {
             reddit: PlatformSettings::default(),
             x: PlatformSettings::default(),
             tumblr: PlatformSettings { mode: AuthMode::OAuth, ..Default::default() },
+            bluesky: PlatformSettings { mode: AuthMode::OAuth, ..Default::default() },
             classifier: ClassifierSettings::default(),
             theme: ThemeChoice::System,
             viewer: ViewerChoice::Builtin,
@@ -99,11 +101,21 @@ pub struct SourceToggles {
     pub x_likes: bool,
     pub x_bookmarks: bool,
     pub tumblr_likes: bool,
+    pub bluesky_likes: bool,
+    pub bluesky_bookmarks: bool,
 }
 
 impl Default for SourceToggles {
     fn default() -> Self {
-        Self { reddit_upvoted: true, reddit_saved: true, x_likes: true, x_bookmarks: true, tumblr_likes: true }
+        Self {
+            reddit_upvoted: true,
+            reddit_saved: true,
+            x_likes: true,
+            x_bookmarks: true,
+            tumblr_likes: true,
+            bluesky_likes: true,
+            bluesky_bookmarks: true,
+        }
     }
 }
 
@@ -115,6 +127,8 @@ impl SourceToggles {
             Source::XLikes => self.x_likes,
             Source::XBookmarks => self.x_bookmarks,
             Source::TumblrLikes => self.tumblr_likes,
+            Source::BlueskyLikes => self.bluesky_likes,
+            Source::BlueskyBookmarks => self.bluesky_bookmarks,
         }
     }
 
@@ -125,6 +139,8 @@ impl SourceToggles {
             Source::XLikes => self.x_likes = v,
             Source::XBookmarks => self.x_bookmarks = v,
             Source::TumblrLikes => self.tumblr_likes = v,
+            Source::BlueskyLikes => self.bluesky_likes = v,
+            Source::BlueskyBookmarks => self.bluesky_bookmarks = v,
         }
     }
 }
@@ -235,6 +251,7 @@ impl Settings {
             Platform::Reddit => &self.reddit,
             Platform::X => &self.x,
             Platform::Tumblr => &self.tumblr,
+            Platform::Bluesky => &self.bluesky,
         }
     }
 
@@ -243,6 +260,7 @@ impl Settings {
             Platform::Reddit => &mut self.reddit,
             Platform::X => &mut self.x,
             Platform::Tumblr => &mut self.tumblr,
+            Platform::Bluesky => &mut self.bluesky,
         }
     }
 
@@ -280,6 +298,7 @@ impl Settings {
     /// Sanitize values coming from the UI.
     pub fn normalized(mut self) -> Self {
         self.tumblr.mode = AuthMode::OAuth;
+        self.bluesky.mode = AuthMode::OAuth;
         self.max_parallel_downloads = self.max_parallel_downloads.clamp(1, 16);
         self.download_delay_ms = self.download_delay_ms.min(60_000);
         let c = &mut self.classifier;
@@ -331,10 +350,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn existing_settings_gain_tumblr_without_changing_other_feeds() {
+    fn existing_settings_gain_new_services_without_changing_other_feeds() {
         let mut settings: Settings = toml::from_str("[sources]\nx_likes = false").unwrap();
         assert_eq!(settings.platform(Platform::Tumblr).mode, AuthMode::OAuth);
         assert!(settings.sources.enabled(Source::TumblrLikes));
+        assert_eq!(settings.platform(Platform::Bluesky).mode, AuthMode::OAuth);
+        assert!(settings.sources.enabled(Source::BlueskyLikes) && settings.sources.enabled(Source::BlueskyBookmarks));
         assert!(!settings.sources.enabled(Source::XLikes));
         settings.sources.set(Source::TumblrLikes, false);
         assert!(!settings.sources.enabled(Source::TumblrLikes));

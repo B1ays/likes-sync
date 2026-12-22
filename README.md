@@ -2,14 +2,15 @@
 
 **English** · [Русский](README.ru.md)
 
-Likes Sync downloads the pictures from posts you liked or saved on Reddit, X and Tumblr and
-sorts them into folders with tags: characters, fandoms, what is in the picture. It runs
+Likes Sync downloads the pictures from posts you liked or saved on Reddit, X, Tumblr and
+Bluesky and sorts them into folders with tags: characters, fandoms, what is in the picture. It runs
 on Windows and Linux: as a regular windowed program, in the background with a tray
 icon, or on a headless server with a web interface.
 
 ## Features
 
-- **Sources:** Reddit (Upvoted, Saved), X (Likes, Bookmarks) and Tumblr (Likes).
+- **Sources:** Reddit (Upvoted, Saved), X (Likes, Bookmarks), Tumblr (Likes) and
+  Bluesky (Likes, Bookmarks).
 - **Sync** on a schedule and on demand. Repeats and duplicates are not downloaded.
   The delay between downloads and the number of parallel downloads can be set.
 - **Local sorting**, no cloud:
@@ -122,6 +123,14 @@ copy the entire callback URL (even if localhost fails to load), then paste it
 and the Secret Key into the original tab and click **Подключить Tumblr**.
 Use HTTPS or a local connection. The link expires after ten minutes.
 
+### Bluesky
+
+Create an app password in Bluesky: Settings → Privacy and security →
+[App passwords](https://bsky.app/settings/app-passwords). Open **Аккаунты → Bluesky**
+and enter your handle and that password. It works the same in the window and in the web
+interface, also on a headless server. The password is not stored, and you can revoke it
+in Bluesky at any time. The program refuses your main account password.
+
 ### Web server on a desktop
 
 Settings → «Веб-сервер» (Web server): set a password and turn it on. By default it
@@ -189,7 +198,7 @@ cargo test --workspace --exclude likes-web
 | `crates/gui` | interface pages shared by the window and the browser |
 | `crates/web` | the web interface: the same pages built for WebAssembly |
 | `crates/core` | data model, settings, SQLite database, secrets, previews, XMP |
-| `crates/providers` | Reddit and X (site and API), Tumblr (API) |
+| `crates/providers` | Reddit and X (site and API), Tumblr and Bluesky (API) |
 | `crates/classifier` | WD Tagger and CLIP on ONNX Runtime |
 | `crates/ipc` | protocol between the window and the background part (named pipe / Unix socket) |
 | `crates/login` | the sign-in window (WebView2 / WebKitGTK); on Linux the separate `likes-login` |

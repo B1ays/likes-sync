@@ -42,6 +42,12 @@ impl Handler for IpcHandler {
                 Ok(_) => Response::Ok,
                 Err(e) => Response::error(format!("{e:#}")),
             },
+            Request::SignInWithAppPassword { platform, identifier, password } => {
+                match accounts::sign_in_with_app_password(app, platform, &identifier, &password).await {
+                    Ok(()) => Response::Ok,
+                    Err(e) => Response::error(format!("{e:#}")),
+                }
+            }
             Request::Stats => {
                 let root = app.settings().storage_root.to_string_lossy().to_string();
                 match app.db.lock().unwrap().stats(&root) {

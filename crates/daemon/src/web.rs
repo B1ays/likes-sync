@@ -404,6 +404,7 @@ fn make_router(ctx: Ctx) -> Router {
         .route("/accounts/tumblr/oauth/finish", post(tumblr_finish))
         .route("/accounts/{platform}/login", post(start_login))
         .route("/accounts/{platform}/cookies", axum::routing::put(put_cookies))
+        .route("/accounts/{platform}/app-password", axum::routing::put(put_app_password))
         .route("/stats", get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Stats).await }))
         .route("/runs", get(|State(c): State<Ctx>, Query(q): Query<LimitQuery>| async move {
             call(&c, IpcRequest::RecentRuns { limit: q.limit.unwrap_or(20) }).await
@@ -972,6 +973,16 @@ async fn put_cookies(State(ctx): State<Ctx>, Path(platform): Path<Platform>, Jso
     let mut cookies = b.cookie_header.as_deref().map(parse_cookie_header).unwrap_or_default();
     cookies.extend(b.cookies);
     call(&ctx, IpcRequest::SignInWithCookies { platform, cookies }).await
+}
+
+#[derive(Deserialize)]
+struct AppPasswordBody {
+    identifier: String,
+    password: String,
+}
+
+async fn put_app_password(State(ctx): State<Ctx>, Path(platform): Path<Platform>, Json(b): Json<AppPasswordBody>) -> Response {
+    call(&ctx, IpcRequest::SignInWithAppPassword { platform, identifier: b.identifier, password: b.password }).await
 }
 
 #[derive(Deserialize)]

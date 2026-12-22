@@ -1,4 +1,4 @@
-//! Sign-in links the user pastes into the app.
+//! Sign-in links and passwords the user pastes into the app.
 
 /// Validates a Reddit one-time sign-in link ("magic link") from a Reddit email
 /// and returns it normalized to www.reddit.com. Anything that is not an https
@@ -21,9 +21,27 @@ pub fn reddit_magic_link(input: &str) -> Option<String> {
     Some(format!("https://www.reddit.com/{path}"))
 }
 
+/// Bluesky app passwords look like abcd-efgh-ijkl-mnop. Anything else is most
+/// likely the account's main password, which this program must not take.
+pub fn is_bluesky_app_password(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.len() == 4 && parts.iter().all(|p| p.len() == 4 && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
+}
+
+/// What to say when it is not one.
+pub const NOT_APP_PASSWORD: &str = "Нужен пароль приложения вида xxxx-xxxx-xxxx-xxxx, а не пароль от аккаунта";
+
 #[cfg(test)]
 mod tests {
-    use super::reddit_magic_link;
+    use super::{is_bluesky_app_password, reddit_magic_link};
+
+    #[test]
+    fn app_passwords() {
+        assert!(is_bluesky_app_password("abcd-ef12-ijkl-mnop"));
+        for bad in ["", "hunter2", "abcd-efgh-ijkl", "ABCD-efgh-ijkl-mnop", "abcd-efgh-ijkl-mnopq"] {
+            assert!(!is_bluesky_app_password(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn accepts_reddit_links_only() {

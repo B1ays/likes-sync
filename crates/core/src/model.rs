@@ -7,6 +7,7 @@ pub enum Platform {
     Reddit,
     X,
     Tumblr,
+    Bluesky,
 }
 
 impl Platform {
@@ -14,17 +15,18 @@ impl Platform {
     pub fn oauth_redirect_uri(self) -> &'static str {
         match self {
             Platform::Tumblr => "http://localhost:65010/callback",
-            Platform::Reddit | Platform::X => "http://127.0.0.1:65010/callback",
+            Platform::Reddit | Platform::X | Platform::Bluesky => "http://127.0.0.1:65010/callback",
         }
     }
 
-    pub const ALL: [Platform; 3] = [Platform::Reddit, Platform::X, Platform::Tumblr];
+    pub const ALL: [Platform; 4] = [Platform::Reddit, Platform::X, Platform::Tumblr, Platform::Bluesky];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Platform::Reddit => "reddit",
             Platform::X => "x",
             Platform::Tumblr => "tumblr",
+            Platform::Bluesky => "bluesky",
         }
     }
 
@@ -33,6 +35,7 @@ impl Platform {
             "reddit" => Some(Platform::Reddit),
             "x" => Some(Platform::X),
             "tumblr" => Some(Platform::Tumblr),
+            "bluesky" => Some(Platform::Bluesky),
             _ => None,
         }
     }
@@ -42,6 +45,7 @@ impl Platform {
             Platform::Reddit => "Reddit",
             Platform::X => "X",
             Platform::Tumblr => "Tumblr",
+            Platform::Bluesky => "Bluesky",
         }
     }
 
@@ -50,6 +54,7 @@ impl Platform {
             Platform::Reddit => &[Source::RedditUpvoted, Source::RedditSaved],
             Platform::X => &[Source::XLikes, Source::XBookmarks],
             Platform::Tumblr => &[Source::TumblrLikes],
+            Platform::Bluesky => &[Source::BlueskyLikes, Source::BlueskyBookmarks],
         }
     }
 }
@@ -63,15 +68,19 @@ pub enum Source {
     XLikes,
     XBookmarks,
     TumblrLikes,
+    BlueskyLikes,
+    BlueskyBookmarks,
 }
 
 impl Source {
-    pub const ALL: [Source; 5] = [
+    pub const ALL: [Source; 7] = [
         Source::RedditUpvoted,
         Source::RedditSaved,
         Source::XLikes,
         Source::XBookmarks,
         Source::TumblrLikes,
+        Source::BlueskyLikes,
+        Source::BlueskyBookmarks,
     ];
 
     pub fn platform(self) -> Platform {
@@ -79,6 +88,7 @@ impl Source {
             Source::RedditUpvoted | Source::RedditSaved => Platform::Reddit,
             Source::XLikes | Source::XBookmarks => Platform::X,
             Source::TumblrLikes => Platform::Tumblr,
+            Source::BlueskyLikes | Source::BlueskyBookmarks => Platform::Bluesky,
         }
     }
 
@@ -89,6 +99,8 @@ impl Source {
             Source::XLikes => "x_likes",
             Source::XBookmarks => "x_bookmarks",
             Source::TumblrLikes => "tumblr_likes",
+            Source::BlueskyLikes => "bluesky_likes",
+            Source::BlueskyBookmarks => "bluesky_bookmarks",
         }
     }
 
@@ -103,6 +115,8 @@ impl Source {
             Source::XLikes => "Likes",
             Source::XBookmarks => "Bookmarks",
             Source::TumblrLikes => "Likes",
+            Source::BlueskyLikes => "Likes",
+            Source::BlueskyBookmarks => "Bookmarks",
         }
     }
 }
@@ -110,7 +124,7 @@ impl Source {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthMode {
-    /// Official API with an OAuth token.
+    /// Official API with a token (OAuth; Bluesky: an app password).
     OAuth,
     /// Browser session cookies captured from a WebView2 login.
     #[default]

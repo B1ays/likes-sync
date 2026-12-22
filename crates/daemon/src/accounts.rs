@@ -15,6 +15,9 @@ use crate::app::App;
 /// Starts an interactive login in the background. `link` is a Reddit one-time
 /// sign-in link; it is a credential, so it is never logged.
 pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>, tumblr: Option<(String, String)>) -> Result<()> {
+    if platform == Platform::Bluesky {
+        bail!("вход в Bluesky идёт по паролю приложения (PUT /api/v1/accounts/bluesky/app-password)");
+    }
     if platform == Platform::Tumblr && app.is_server() {
         bail!("на сервере вход в Tumblr идёт по ссылке: POST /api/v1/accounts/tumblr/oauth/start, затем …/oauth/finish с адресом возврата");
     }
@@ -93,7 +96,7 @@ pub fn required_cookies(platform: Platform) -> &'static [&'static str] {
     match platform {
         Platform::Reddit => &["reddit_session"],
         Platform::X => &["auth_token", "ct0"],
-        Platform::Tumblr => &[],
+        Platform::Tumblr | Platform::Bluesky => &[],
     }
 }
 
@@ -102,6 +105,9 @@ pub fn required_cookies(platform: Platform) -> &'static [&'static str] {
 pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: BTreeMap<String, String>) -> Result<String> {
     if platform == Platform::Tumblr {
         bail!("Tumblr поддерживает только OAuth в настольном приложении");
+    }
+    if platform == Platform::Bluesky {
+        bail!("Bluesky не принимает cookie: войдите с паролем приложения");
     }
     if app.settings().platform(platform).mode != AuthMode::Cookie {
         bail!("вставка cookie работает в режиме «Вход через сайт»: переключите его в настройках {}", platform.title());
@@ -128,6 +134,19 @@ pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: B
     app.set_account_error(platform, None);
     app.log(LogLevel::Info, format!("{}: вход выполнен ({name})", platform.title()));
     Ok(name)
+}
+
+/// Signs in to Bluesky. Neither the name nor the password is logged; only the
+/// session tokens are stored.
+pub async fn sign_in_with_app_password(app: &Arc<App>, platform: Platform, identifier: &str, password: &str) -> Result<()> {
+    if platform != Platform::Bluesky {
+        bail!("вход с паролем приложения есть только у Bluesky");
+    }
+    let cred = likes_providers::bluesky::sign_in(identifier, password).await?;
+    let name = finish(app, platform, AuthMode::OAuth, cred).await?;
+    app.set_account_error(platform, None);
+    app.log(LogLevel::Info, format!("{}: вход выполнен ({name})", platform.title()));
+    Ok(())
 }
 
 /// The sign-in window: `likes-sync --login` on Windows; on Linux the separate

@@ -1,5 +1,6 @@
 //! Fetching liked/saved posts from social networks.
 
+pub mod bluesky;
 mod error;
 mod http;
 pub mod oauth;
@@ -36,6 +37,8 @@ pub trait Provider: Send + Sync {
 /// Builds the provider for a platform/mode from a stored credential.
 pub fn build(platform: Platform, mode: AuthMode, cred: Credential) -> anyhow::Result<Arc<dyn Provider>> {
     Ok(match (platform, mode) {
+        (Platform::Bluesky, AuthMode::OAuth) => Arc::new(bluesky::Bluesky::new(cred)?),
+        (Platform::Bluesky, AuthMode::Cookie) => anyhow::bail!("Bluesky requires an app password"),
         (Platform::Tumblr, AuthMode::OAuth) => Arc::new(tumblr::Tumblr::new(cred)?),
         (Platform::Tumblr, AuthMode::Cookie) => anyhow::bail!("Tumblr requires OAuth"),
         (Platform::Reddit, AuthMode::Cookie) => Arc::new(reddit::RedditClient::cookie(cred)?),

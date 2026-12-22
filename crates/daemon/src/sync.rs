@@ -281,7 +281,7 @@ async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settin
         return Ok(false);
     }
     pacer.wait().await;
-    let bytes = http.get(&m.url).send().await?.error_for_status()?.bytes().await?;
+    let bytes = download(http, &m).await?;
     let hash = blake3::hash(&bytes).to_hex().to_string();
     let existing = app.db.lock().unwrap().find_by_hash(&hash)?;
     if let Some(existing) = existing {
@@ -356,6 +356,22 @@ async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settin
         app.emit(Event::MediaSaved(r));
     }
     Ok(true)
+}
+
+/// Bluesky's feed links to recompressed pictures: take the uploaded file when it
+/// is served, the linked one otherwise.
+async fn download(http: &reqwest::Client, m: &PendingMedia) -> Result<axum::body::Bytes> {
+    let get = async |url: &str| anyhow::Ok(http.get(url).send().await?.error_for_status()?.bytes().await?);
+    if m.platform == Platform::Bluesky
+        && let Some(url) = likes_providers::bluesky::original_url(&m.url)
+    {
+        match get(&url).await {
+            Ok(b) if sniff_ext(&b).is_some() => return Ok(b),
+            Ok(_) => tracing::debug!("media {}: the original is not a known image", m.id),
+            Err(e) => tracing::debug!("media {}: no original: {e:#}", m.id),
+        }
+    }
+    get(&m.url).await
 }
 
 pub fn sniff_ext(b: &[u8]) -> Option<&'static str> {

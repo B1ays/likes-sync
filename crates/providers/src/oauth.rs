@@ -64,6 +64,7 @@ fn build_login(platform: Platform, client_id: &str, state: String) -> Result<Pen
                 ("state", &state),
             ],
         )?,
+        Platform::Bluesky => bail!("Bluesky signs in with an app password"),
         Platform::X => url::Url::parse_with_params(
             "https://x.com/i/oauth2/authorize",
             &[
@@ -130,6 +131,7 @@ async fn token_request(platform: Platform, client_id: &str, secret: Option<&str>
             f.push(("client_secret", secret.context("Tumblr Secret Key required")?));
             http.post("https://api.tumblr.com/v2/oauth2/token").form(&f)
         }
+        Platform::Bluesky => bail!("Bluesky signs in with an app password"),
         Platform::X => {
             let mut f = form.to_vec();
             f.push(("client_id", client_id));
@@ -174,6 +176,9 @@ pub fn needs_refresh(c: &Credential) -> bool {
 }
 
 pub async fn refresh(platform: Platform, client_id: &str, c: &Credential) -> Result<Credential> {
+    if platform == Platform::Bluesky {
+        return crate::bluesky::refresh(c).await;
+    }
     let rt = c.refresh_token.clone().context("no refresh token; log in again")?;
     let t = token_request(
         platform,

@@ -182,6 +182,19 @@ async fn api_flow() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert!(e["error"].as_str().unwrap().contains("cookie"), "{e}");
 
+    // Bluesky: a wrong kind of password is refused before any request, and never echoed
+    let path = "/api/v1/accounts/bluesky/app-password";
+    let main = Some(json!({ "identifier": "name.bsky.social", "password": "my-main-password" }));
+    assert_eq!(c.send("PUT", path, &[], main.clone()).await.0, StatusCode::UNAUTHORIZED);
+    let (s, _, e) = c.send("PUT", path, &me, main.clone()).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(e["error"].as_str().unwrap().contains("пароль приложения") && !e.to_string().contains("my-main"), "{e}");
+    assert_eq!(c.send("PUT", "/api/v1/accounts/x/app-password", &me, main).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(c.send("POST", "/api/v1/accounts/bluesky/login", &me, None).await.0, StatusCode::BAD_REQUEST);
+    let (_, _, accounts) = c.send("GET", "/api/v1/accounts", &me, None).await;
+    let bluesky = accounts.as_array().unwrap().iter().find(|a| a["platform"] == "bluesky").unwrap();
+    assert_eq!((bluesky["mode"].as_str(), bluesky["connected"].as_bool()), (Some("o_auth"), Some(false)));
+
     // tokens: shown once, hashed, read-only ones cannot change anything
     let (s, _, made) = c.send("POST", "/api/v1/tokens", &me, Some(json!({ "name": "backup", "read_only": true }))).await;
     assert_eq!(s, StatusCode::CREATED);

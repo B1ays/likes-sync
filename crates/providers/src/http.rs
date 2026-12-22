@@ -31,8 +31,8 @@ pub async fn check(resp: Response) -> Result<Response> {
                 .get("retry-after")
                 .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
                 .or_else(|| {
-                    // X: absolute unix time; Reddit: seconds remaining (float)
-                    let reset = h.get("x-rate-limit-reset")?.to_str().ok()?.parse::<i64>().ok()?;
+                    // X, Bluesky: absolute unix time; Reddit: seconds remaining (float)
+                    let reset = h.get("x-rate-limit-reset").or_else(|| h.get("ratelimit-reset"))?.to_str().ok()?.parse::<i64>().ok()?;
                     Some((reset - now).max(1) as u64)
                 })
                 .or_else(|| h.get("x-ratelimit-reset")?.to_str().ok()?.parse::<f64>().ok().map(|s| s as u64))
