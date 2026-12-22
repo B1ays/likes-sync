@@ -152,7 +152,9 @@ async fn api_flow() {
     let other = [("cookie", second.split(';').next().unwrap())];
     assert_eq!(c.send("POST", finish, &other, payload.clone()).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(c.send("POST", start, &me, keys.clone()).await.0, StatusCode::OK);
-    let (s, _, err) = c.send("POST", finish, &me, payload.clone()).await;
+    // a wrong state fails before any request to Tumblr
+    let wrong = Some(json!({"callback_url": callback.replace(&state, "server-other"), "client_secret": "example-secret"}));
+    let (s, _, err) = c.send("POST", finish, &me, wrong).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert!(!err.to_string().contains("example-secret") && !err.to_string().contains("test-code"));
 

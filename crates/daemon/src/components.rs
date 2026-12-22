@@ -110,15 +110,28 @@ pub fn start(app: &Arc<App>, requested: Option<Component>) -> Response {
     });
     if claimed {
         let app = app.clone();
-        tokio::spawn(async move { install(&app, queue).await });
+        let task = tokio::spawn({
+            let app = app.clone();
+            async move { install(&app, queue).await }
+        });
+        // A panic must not leave the download reserved until restart.
+        tokio::spawn(async move {
+            if task.await.is_err() {
+                let mut state = inventory(app.settings().classifier.gpu);
+                state.error = Some("Установка компонентов прервалась. Повторите загрузку.".into());
+                app.update_status(|s| s.components = Some(state));
+            }
+        });
         Response::Ok
     } else {
         Response::error("Установка компонентов уже выполняется")
     }
 }
 
+// Files are published by an atomic rename and the loader checks that a whole
+// set is present, so the transfer runs without blocking sync or sorting.
 async fn install(app: &Arc<App>, queue: Vec<Component>) {
-    let guard = sync::PREPARING.lock().await;
+    let was_ready = base_ready(&inventory(app.settings().classifier.gpu));
     let mut error = None;
     for &component in &queue {
         let mut state = inventory(app.settings().classifier.gpu);
@@ -149,14 +162,18 @@ async fn install(app: &Arc<App>, queue: Vec<Component>) {
     let activate_gpu = state.gpu_required && queue.contains(&Component::DirectMl) && state.installed.contains(&Component::DirectMl);
     app.update_status(|s| {
         s.components = Some(state);
-        s.classifier_ready = ready;
-        if ready {
+        // Only a change in the installed set changes readiness: a model load
+        // error stays until the models load.
+        if !ready {
+            s.classifier_ready = false;
+        } else if !was_ready {
+            s.classifier_ready = true;
             s.classifier_message = None;
         }
     });
-    drop(guard);
     if ready {
-        if activate_gpu && likes_classifier::loaded_runtime().is_some() {
+        // A running sync keeps its models; the next load picks up the GPU.
+        if activate_gpu && likes_classifier::loaded_runtime().is_some() && app.idle() {
             sync::reload_classifier(app).await;
         }
         library::spawn(app, library::Pass::Missing);

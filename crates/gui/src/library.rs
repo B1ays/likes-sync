@@ -97,7 +97,7 @@ pub struct Library {
     pub filters: Vec<TagRef>,
     pub folder: Option<FolderKind>,
     pub oldest_first: bool,
-    platforms: Vec<Platform>,
+    pub(crate) platforms: Vec<Platform>,
     pub items: Vec<MediaRecord>,
     pub total: u64,
     pub selected: Option<i64>,
@@ -239,6 +239,9 @@ pub fn search<H: Host>(s: &mut H, more: bool, cx: &mut Context<H>) {
             let advance = lib.viewer.as_mut().is_some_and(|v| std::mem::take(&mut v.waiting_for_next));
             if let Some(res) = res {
                 let added = more && !res.items.is_empty();
+                if added && let Some(v) = lib.viewer.as_mut() {
+                    v.requested_page = false;
+                }
                 lib.total = res.total;
                 if more {
                     lib.items.extend(res.items);

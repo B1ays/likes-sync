@@ -34,6 +34,10 @@ pub struct LogLine {
     pub text: String,
 }
 
+/// Publishes the page, layer and scroll position to the browser's history.
+#[cfg(target_family = "wasm")]
+pub type BrowserFrame = Rc<dyn Fn(&Shell, f32, f32)>;
+
 pub struct Shell {
     pub page: Page,
     pub connected: bool,
@@ -60,7 +64,7 @@ pub struct Shell {
     pub compact: bool,
     pub(crate) main_scroll: ScrollHandle,
     #[cfg(target_family = "wasm")]
-    pub browser_frame: Option<Rc<dyn Fn(&Shell, f32, f32)>>,
+    pub browser_frame: Option<BrowserFrame>,
     /// Decoded pictures, with a size limit.
     pub(crate) images: Entity<crate::images::Images>,
     /// Page shown in the last frame: a new page starts at the top.

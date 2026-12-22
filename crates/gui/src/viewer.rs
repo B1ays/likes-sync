@@ -32,7 +32,8 @@ pub struct Viewer {
     touch: touch::Gesture,
     slide: touch::Slide,
     pub(crate) waiting_for_next: bool,
-    requested_page: bool,
+    /// A next page was requested for this viewer; cleared when one arrives.
+    pub(crate) requested_page: bool,
 }
 
 impl Viewer {
@@ -259,6 +260,7 @@ fn round_button<H: Host>(id: &'static str, p: &Palette, icon: IconName, size: f3
 }
 
 /// Both slides use identical geometry, including while the original is loading.
+#[allow(clippy::too_many_arguments)]
 fn picture<H: Host>(
     s: &H, m: &MediaRecord, src: Option<ImageSource>, g: &Geo, z: f32, pan: Point<f32>, x: f32, cx: &mut Context<H>,
 ) -> Vec<AnyElement> {

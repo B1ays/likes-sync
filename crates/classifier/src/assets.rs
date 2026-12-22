@@ -350,7 +350,7 @@ mod tests {
         let server = tokio::spawn(async move {
             for _ in 0..2 {
                 let (mut socket, _) = listener.accept().await.unwrap();
-                socket.read(&mut [0; 1024]).await.unwrap();
+                let _ = socket.read(&mut [0; 1024]).await.unwrap();
                 socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc").await.unwrap();
             }
         });

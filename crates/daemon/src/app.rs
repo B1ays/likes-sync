@@ -95,6 +95,14 @@ impl App {
         *self.classifier_used.lock().unwrap() = std::time::Instant::now();
     }
 
+    /// No sync, sorting or re-sorting in progress.
+    pub fn idle(&self) -> bool {
+        let st = self.status.lock().unwrap();
+        st.phase == likes_core::model::SyncPhase::Idle
+            && st.sorting_total == 0
+            && !self.resort_running.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn is_server(&self) -> bool {
         matches!(self.mode, Mode::Server(_))
     }

@@ -119,8 +119,15 @@ async fn provider_for(app: &App, settings: &Settings, platform: Platform) -> Res
     let ps = settings.platform(platform);
     let Some(mut cred) = app.secrets.get(platform, ps.mode)? else { return Ok(None) };
     if ps.mode == AuthMode::OAuth && oauth::needs_refresh(&cred) {
-        cred = oauth::refresh(platform, &ps.client_id, &cred).await.context("refresh OAuth token")?;
-        app.secrets.set(platform, ps.mode, cred.clone())?;
+        // A refresh token works once (Tumblr): concurrent syncs must not both spend it.
+        static REFRESHING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _refreshing = REFRESHING.lock().await;
+        let Some(current) = app.secrets.get(platform, ps.mode)? else { return Ok(None) };
+        cred = current;
+        if oauth::needs_refresh(&cred) {
+            cred = oauth::refresh(platform, &ps.client_id, &cred).await.context("refresh OAuth token")?;
+            app.secrets.set(platform, ps.mode, cred.clone())?;
+        }
     }
     Ok(Some(likes_providers::build(platform, ps.mode, cred)?))
 }
@@ -403,6 +410,9 @@ pub async fn unload_idle_classifier(app: Arc<App>, idle: std::time::Duration) {
 /// Loads installed models on first use. Only the component manager starts downloads.
 pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
     app.touch_classifier();
+    if app.classifier.lock().unwrap().is_some() {
+        return;
+    }
     let _preparing = PREPARING.lock().await;
     if app.classifier.lock().unwrap().is_some() {
         return;

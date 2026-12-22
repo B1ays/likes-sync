@@ -96,6 +96,23 @@ pub fn handle_touch<H: Host>(
     s: &mut H, phase: FingerEvent, id: i32, pos: Point<f32>, ms: f64,
     window: &Window, cx: &mut Context<H>,
 ) -> bool {
+    let handled = track(s, phase, id, pos, ms, window, cx);
+    // A lifted finger is forgotten even when the gesture was ignored (the
+    // layout changed or the file left the list), or later taps act as pinches.
+    if !handled
+        && matches!(phase, FingerEvent::Up | FingerEvent::Cancel)
+        && let Some(v) = &mut s.lib_mut().viewer
+        && v.touch.fingers.iter().any(|f| f.0 == id)
+    {
+        v.touch = Gesture::default();
+    }
+    handled
+}
+
+fn track<H: Host>(
+    s: &mut H, phase: FingerEvent, id: i32, pos: Point<f32>, ms: f64,
+    window: &Window, cx: &mut Context<H>,
+) -> bool {
     let Some(v) = &s.lib().viewer else { return false };
     if v.info || !crate::library::is_compact(s, window) {
         return false;
@@ -111,7 +128,8 @@ pub fn handle_touch<H: Host>(
     let lib = s.lib();
     let Some(i) = lib.items.iter().position(|m| m.id == active_id) else { return false };
     let has_next = i + 1 < lib.items.len();
-    let fetch_more = !has_next && (lib.items.len() as u64) < lib.total && !lib.loading;
+    let fetch_more = !has_next && (lib.items.len() as u64) < lib.total && !lib.loading
+        && !lib.viewer.as_ref().is_some_and(|v| v.requested_page);
     let Some(v) = &mut s.lib_mut().viewer else { return false };
     let delta = gesture(v, &g, phase, id, pos, ms);
     if phase == FingerEvent::Down {
@@ -128,6 +146,7 @@ pub fn handle_touch<H: Host>(
         let dx = if d.x.abs() > d.y.abs() || v.slide.offset != 0. { d.x } else { 0. };
         v.slide.drag(dx, g.w, if dx < 0. { has_next } else { i > 0 }, ms);
         if dx < 0. && fetch_more {
+            v.requested_page = true;
             crate::library::search(s, true, cx);
         }
     } else if matches!(phase, FingerEvent::Up | FingerEvent::Cancel) {

@@ -133,11 +133,17 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
     }
     if nc.gpu != oc.gpu {
         crate::components::refresh(app);
+        let gpu_missing = nc.gpu
+            && crate::components::inventory(true).missing().any(|c| c == likes_core::model::Component::DirectMl);
         if app.is_server() && nc.gpu {
             crate::components::start(app, None);
         }
-        let app = app.clone();
-        tokio::spawn(async move { crate::sync::reload_classifier(&app).await });
+        // Without DirectML a reload would only drop working CPU models; the
+        // installer reloads them once it is in place.
+        if !gpu_missing {
+            let app = app.clone();
+            tokio::spawn(async move { crate::sync::reload_classifier(&app).await });
+        }
     }
     if nc.characters != oc.characters {
         let clf = app.classifier.clone();
