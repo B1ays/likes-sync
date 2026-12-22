@@ -42,7 +42,7 @@ struct Notice {
 
 /// Publishes the page, layer and scroll position to the browser's history.
 #[cfg(target_family = "wasm")]
-pub type BrowserFrame = Rc<dyn Fn(&Shell, f32, f32)>;
+pub type BrowserFrame = Rc<dyn Fn(&Shell, f32, f32, &Window, &App)>;
 
 pub struct Shell {
     pub page: Page,
@@ -363,8 +363,9 @@ impl Shell {
         cx.notify();
     }
 
-    fn notice(&self, p: &Palette) -> Option<impl IntoElement + use<>> {
+    fn notice(&self, p: &Palette, window: &Window) -> Option<impl IntoElement + use<>> {
         let n = self.notice.as_ref()?;
+        let covered = covered_bottom(window);
         let (icon, color) = if n.error { (IconName::TriangleAlert, p.danger) } else { (IconName::Check, p.ok) };
         Some(
             div()
@@ -372,7 +373,7 @@ impl Shell {
                 .left_0()
                 .right_0()
                 // above the phone's tab bar and the viewer's buttons
-                .bottom(px(84.))
+                .bottom(px(84.) + covered)
                 .px(px(16.))
                 .flex()
                 .justify_center()
@@ -479,7 +480,7 @@ impl Shell {
     }
 
     /// The section highlighted in the navigation.
-    pub(crate) fn nav_page(&self) -> Page {
+    pub fn nav_page(&self) -> Page {
         match self.page {
             Page::Service(_) => Page::Accounts,
             other => other,
@@ -525,13 +526,13 @@ impl Shell {
             })
     }
 
-    /// Phone layout: the sections as tabs at the bottom.
+    /// Phone layout: the sections as tabs at the bottom. A browser shows its own copy
+    /// of these tabs over them (see TabBar), except under a dialog or the viewer.
     fn tab_bar(&self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.nav_page();
-        let label_size = (f32::from(window.viewport_size().width) / 33.).clamp(9., 11.);
-        let horizontal = crate::library::phone_landscape(window) && f32::from(window.viewport_size().width) >= 520.;
+        let TabBar { height, horizontal, label_size } = TabBar::new(window);
         div()
-            .h(px(if horizontal { 44. } else { 60. }))
+            .h(px(height))
             .flex_none()
             .flex()
             .bg(p.side)
@@ -558,7 +559,29 @@ impl Shell {
     }
 }
 
-pub(crate) const NAV: [(Page, IconName, &str); 5] = [
+/// Height at the bottom of the page under a phone's address bar or keyboard.
+fn covered_bottom(window: &Window) -> Pixels {
+    (window.viewport_size().height - window.visual_viewport_bounds().bottom()).max(px(0.))
+}
+
+/// How the phone's tabs are laid out. The browser client draws the same tabs as a
+/// page element, which a phone moves together with its address bar.
+#[derive(Clone, Copy, PartialEq)]
+pub struct TabBar {
+    pub height: f32,
+    pub horizontal: bool,
+    pub label_size: f32,
+}
+
+impl TabBar {
+    pub fn new(window: &Window) -> Self {
+        let width = f32::from(window.viewport_size().width);
+        let horizontal = crate::library::phone_landscape(window) && width >= 520.;
+        Self { height: if horizontal { 44. } else { 60. }, horizontal, label_size: (width / 33.).clamp(9., 11.) }
+    }
+}
+
+pub const NAV: [(Page, IconName, &str); 5] = [
     (Page::Overview, IconName::LayoutDashboard, "Обзор"),
     (Page::Library, IconName::Search, "Библиотека"),
     (Page::Accounts, IconName::User, "Аккаунты"),
@@ -640,7 +663,9 @@ impl Render for Shell {
             .child(div().id("main").size_full()
                 .when(cfg!(target_family = "wasm"), |d| d.overflow_hidden())
                 .when(!cfg!(target_family = "wasm"), |d| d.overflow_y_scroll())
-                .track_scroll(&self.main_scroll).child(page))
+                .track_scroll(&self.main_scroll).child(page)
+                // the end of the page can be scrolled out from under the address bar
+                .when(self.compact, |d| d.child(div().h(covered_bottom(window)))))
             .when(!cfg!(target_family = "wasm"), |d| {
                 d.child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(&self.main_scroll)))
             });
@@ -648,11 +673,11 @@ impl Render for Shell {
         let main = {
             let shell = cx.entity().downgrade();
             // Read the final scroll range after layout, including asynchronous images.
-            main.child(canvas(|_, _, _| (), move |_, _, _, cx| {
+            main.child(canvas(|_, _, _| (), move |_, _, window, cx| {
                 if let Some(entity) = shell.upgrade() {
                     let s = entity.read(cx);
                     if let Some(frame) = &s.browser_frame {
-                        frame(s, -f32::from(s.main_scroll.offset().y), f32::from(s.main_scroll.max_offset().y));
+                        frame(s, -f32::from(s.main_scroll.offset().y), f32::from(s.main_scroll.max_offset().y), window, cx);
                     }
                 }
             }).absolute().size_full())
@@ -667,11 +692,19 @@ impl Render for Shell {
             .text_size(px(14.))
             .font_family(self.caps.font);
         let root = if self.compact {
-            root.flex_col().child(self.top_bar(&p, cx)).child(main).child(self.tab_bar(&p, window, cx))
+            // on its side a phone keeps the canvas at the old height while the address bar
+            // slides away: tabs drawn here would show next to the browser's own
+            let bar = TabBar::new(window);
+            let tabs = if cfg!(target_family = "wasm") && bar.horizontal && overlay.is_none() && !self.component_dialog {
+                div().h(px(bar.height)).flex_none().into_any_element()
+            } else {
+                self.tab_bar(&p, window, cx).into_any_element()
+            };
+            root.flex_col().child(self.top_bar(&p, cx)).child(main).child(tabs)
         } else {
             root.child(self.sidebar(&p, cx)).child(main).children(self.sidebar_tip(&p))
         };
-        root.children(overlay).children(crate::components::dialog(self, &p, cx)).children(self.notice(&p)).when(!self.caps.local, |d| {
+        root.children(overlay).children(crate::components::dialog(self, &p, cx)).children(self.notice(&p, window)).when(!self.caps.local, |d| {
             d.child(
                 div()
                     .absolute()

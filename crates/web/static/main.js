@@ -24,6 +24,8 @@ async function loadFont(url) {
 
 try {
     const [, buffers] = await Promise.all([init(), Promise.all(fonts.map(loadFont))]);
+    // the tabs on a phone are a page element, not a part of the canvas
+    document.fonts.add(new FontFace("Inter", buffers[1], { weight: "500" }));
     start(buffers);
 } catch (error) {
     console.error(error);

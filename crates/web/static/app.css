@@ -4,4 +4,22 @@ body { height: calc(100% + var(--scroll-range, 0px)); }
 body > canvas { position: fixed; inset: 0; }
 html:not(.overlay) body > canvas { touch-action: pan-y !important; }
 html.overlay { overflow: hidden; }
+/* Phone: the canvas also fills the space the address bar leaves when it slides away,
+   and the page's own tabs stay at the visible bottom. Dialogs, filters and the
+   viewer cover the tabs, so there the canvas has exactly the visible height. So it
+   does on a phone on its side, which is told from a tablet by the canvas height. */
+@supports (height: 100lvh) {
+  html.tabs-tall body { height: calc(100lvh + var(--scroll-range, 0px)); }
+  html.tabs-tall:not(.overlay) body > canvas { min-height: 100lvh; }
+}
+#tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1; display: flex; box-sizing: border-box; border-top: 1px solid; }
+html.overlay #tabs { display: none; }
+#tabs button {
+  flex: 1 0 auto; margin: 0; padding: 0; border: 0; background: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  font: 500 1em/1.618 Inter, sans-serif; cursor: pointer; user-select: none; -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+#tabs.horizontal button { flex-direction: row; }
+#tabs i { flex: none; width: 20px; height: 20px; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
 @media (prefers-color-scheme: light) { html, body { background: #FBFBFC; } }

@@ -22,7 +22,50 @@ function entry(page, layer, value, y, parent) {
     return { likesSync: 1, key: crypto.getRandomValues(new Uint32Array(2)).join("-"), page, layer, value, y, parent };
 }
 
-window.installNavigation = change => {
+// The phone's tabs. A phone slides its address bar away smoothly but tells the page
+// its new height only at the end, so tabs drawn on the canvas would lag behind.
+// The browser itself moves an element fixed to the bottom.
+let openTab;
+let tabs;
+
+window.showTabs = spec => {
+    if (!spec) {
+        root.classList.toggle("tabs-tall", false);
+        tabs?.remove();
+        tabs = undefined;
+        return;
+    }
+    const { height, horizontal, labelSize, background, border, color, active, items } = JSON.parse(spec);
+    if (!tabs) {
+        tabs = document.createElement("nav");
+        tabs.id = "tabs";
+        tabs.setAttribute("aria-label", "Разделы");
+        // GPUI reads keys from its own field: a tap here must not take the focus.
+        tabs.addEventListener("mousedown", event => event.preventDefault());
+        items.forEach((item, i) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            const icon = document.createElement("i");
+            icon.style.setProperty("--icon", `url("${item.icon}")`);
+            button.append(icon, item.label);
+            button.addEventListener("click", () => openTab(i));
+            tabs.append(button);
+        });
+        document.body.append(tabs);
+    }
+    root.classList.toggle("tabs-tall", !horizontal);
+    tabs.className = horizontal ? "horizontal" : "";
+    Object.assign(tabs.style, { height: height + "px", fontSize: labelSize + "px", background, borderColor: border });
+    items.forEach((item, i) => {
+        const button = tabs.children[i];
+        button.style.color = item.current ? active : color;
+        if (item.current) button.setAttribute("aria-current", "page");
+        else button.removeAttribute("aria-current");
+    });
+};
+
+window.installNavigation = (change, open) => {
+    openTab = open;
     // GPUI keeps its IME textarea focused even outside text fields. Android
     // Chrome pins its toolbars while the focused element is editable, even
     // with inputmode=none. Keep focus for shortcuts and follow GPUI's IME mode.

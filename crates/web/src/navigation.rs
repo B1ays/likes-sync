@@ -1,20 +1,25 @@
 //! Browser navigation is driven by the rendered shell, including keyboard actions.
+use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::{App, AsyncWindowContext, Entity};
+use gpui_kit::component::{ActiveTheme as _, IconNamed as _};
+use gpui_kit::{App, AsyncWindowContext, Entity, Hsla, Rgba, Window};
 use likes_core::model::Platform;
-use likes_gui::shell::{Page, Shell};
+use likes_gui::palette::Palette;
+use likes_gui::shell::{NAV, Page, Shell, TabBar};
 use likes_gui::viewer::Viewer;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_namespace = window, js_name = installNavigation)]
-    fn install_navigation(change: &js_sys::Function);
+    fn install_navigation(change: &js_sys::Function, open: &js_sys::Function);
     #[wasm_bindgen(js_namespace = window, js_name = navigationFrame)]
     fn frame(page: &str, layer: &str, value: &str, y: f32, max: f32);
     #[wasm_bindgen(js_namespace = window, js_name = libraryFacets)]
     fn library_facets(x: f32, y: f32, width: f32, height: f32, offset: f32, max: f32);
+    #[wasm_bindgen(js_namespace = window, js_name = showTabs)]
+    fn show_tabs(spec: &str);
 }
 
 fn route(page: Page) -> &'static str {
@@ -50,6 +55,41 @@ fn publish(s: &Shell, y: f32, max: f32) {
     frame(page, "", "", y, max);
 }
 
+/// What the page's own tabs look like.
+#[derive(Clone, Copy, PartialEq)]
+struct Tabs {
+    bar: TabBar,
+    current: Page,
+    dark: bool,
+}
+
+fn css(color: Hsla) -> String {
+    let c = Rgba::from(color);
+    let byte = |v: f32| (v * 255.).round() as u8;
+    format!("rgb({} {} {})", byte(c.r), byte(c.g), byte(c.b))
+}
+
+/// The tabs as JSON for navigation.js; empty where there are none.
+fn tabs_spec(tabs: Option<Tabs>) -> String {
+    let Some(Tabs { bar, current, dark }) = tabs else { return String::new() };
+    let p = Palette::for_dark(dark);
+    let items: Vec<_> = NAV
+        .into_iter()
+        .map(|(page, icon, label)| serde_json::json!({ "label": label, "icon": format!("/assets/{}", icon.path()), "current": page == current }))
+        .collect();
+    serde_json::json!({
+        "height": bar.height,
+        "horizontal": bar.horizontal,
+        "labelSize": bar.label_size,
+        "background": css(p.side),
+        "border": css(p.border),
+        "color": css(p.muted),
+        "active": css(p.accent_text),
+        "items": items,
+    })
+    .to_string()
+}
+
 fn restore(s: &mut Shell, page: &str, layer: &str, value: &str) {
     s.component_dialog = layer == "components" && s.status.as_ref().and_then(|st| st.components.as_ref())
         .is_some_and(|c| c.missing().next().is_some());
@@ -83,7 +123,25 @@ fn restore(s: &mut Shell, page: &str, layer: &str, value: &str) {
 }
 
 pub fn install(entity: &Entity<Shell>, mut window: AsyncWindowContext, cx: &mut App) {
-    entity.update(cx, |s, _| s.browser_frame = Some(Rc::new(publish)));
+    let shown = Cell::new(None::<Tabs>);
+    let frame = move |s: &Shell, y: f32, max: f32, window: &Window, cx: &App| {
+        let tabs = s.compact.then(|| Tabs { bar: TabBar::new(window), current: s.nav_page(), dark: cx.theme().is_dark() });
+        if shown.replace(tabs) != tabs {
+            show_tabs(&tabs_spec(tabs));
+        }
+        publish(s, y, max);
+    };
+    entity.update(cx, |s, _| s.browser_frame = Some(Rc::new(frame)));
+    let shell = entity.downgrade();
+    let mut open_window = window.clone();
+    let open = Closure::<dyn FnMut(usize)>::new(move |tab: usize| {
+        let _ = shell.update_in(&mut open_window, |s, _, cx| {
+            if let Some((page, ..)) = NAV.get(tab) {
+                s.page = *page;
+                cx.notify();
+            }
+        });
+    });
     let shell = entity.downgrade();
     let change = Closure::<dyn FnMut(String, String, String, f32)>::new(
         move |page: String, layer: String, value: String, y: f32| {
@@ -96,6 +154,7 @@ pub fn install(entity: &Entity<Shell>, mut window: AsyncWindowContext, cx: &mut 
             });
         },
     );
-    install_navigation(change.as_ref().unchecked_ref());
+    install_navigation(change.as_ref().unchecked_ref(), open.as_ref().unchecked_ref());
     change.forget();
+    open.forget();
 }
