@@ -962,7 +962,10 @@ fn facet_row(p: &Palette, compact: bool, id: String, label: String, checked: boo
 }
 
 fn platform_rows<H: Host>(s: &H, p: &Palette, compact: bool, cx: &mut Context<H>) -> Vec<Stateful<Div>> {
-    Platform::ALL.into_iter().map(|platform| {
+    // A service with no files filters nothing; a ticked one stays so it can be unticked.
+    Platform::ALL.into_iter().filter(|&platform| {
+        s.lib().platforms.contains(&platform) || s.platform_files(platform) != Some(0)
+    }).map(|platform| {
         let checked = s.lib().platforms.contains(&platform);
         let click = on(cx, move |s: &mut H, _, cx| {
             let selected = &mut s.lib_mut().platforms;
@@ -988,9 +991,11 @@ fn tag_rows<H: Host>(s: &H, p: &Palette, i: usize, limit: usize, compact: bool, 
 }
 
 fn facets<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
+    let rows = platform_rows(s, p, false, cx);
     let services = div().flex().flex_col().gap(px(2.))
         .child(ui::lbl(p, FACET_TITLES[0]).mb(px(4.)))
-        .children(platform_rows(s, p, false, cx));
+        .when(rows.is_empty(), |d| d.child(ui::sub(p, "Пока нет").text_size(px(12.))))
+        .children(rows);
     let tags = s.lib().facets.iter().enumerate().map(|(i, list)| {
         let lib = s.lib();
         let shown = if lib.expanded[i] { 50 } else { 6 };
