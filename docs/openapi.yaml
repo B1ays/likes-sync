@@ -66,7 +66,7 @@ paths:
       summary: Sign in with the password
       description: |
         Sets the `ls_session` cookie (HttpOnly, SameSite=Strict, Secure over HTTPS) for
-        30 days. After 5 wrong passwords from one address, sign-in for it is closed
+        30 days; the sign-in outlives a restart of the program. After 5 wrong passwords from one address, sign-in for it is closed
         for a minute (429). Behind a proxy the address comes from X-Forwarded-For,
         only from trusted proxies.
       security: []
@@ -697,7 +697,11 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     TooManyAttempts:
-      description: Too many wrong passwords from this address; try again in a minute
+      description: Too many wrong passwords from this address; try again after Retry-After seconds
+      headers:
+        Retry-After:
+          schema: { type: integer }
+          description: Seconds until the next attempt is accepted
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

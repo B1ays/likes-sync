@@ -52,13 +52,27 @@ struct Vault {
     web_password: Option<String>,
     #[serde(default)]
     api_tokens: Vec<ApiToken>,
+    #[serde(default)]
+    web_sessions: Vec<WebSession>,
 }
+
+/// A browser signed in with the password. Only a hash of its cookie is kept.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WebSession {
+    /// Hex BLAKE3 of the cookie.
+    pub hash: String,
+    pub until: chrono::DateTime<chrono::Utc>,
+}
+
+/// The oldest sign-ins end when there are more than this.
+const MAX_WEB_SESSIONS: usize = 100;
 
 /// What the web server checks requests against.
 #[derive(Debug, Clone, Default)]
 pub struct WebAuth {
     pub password_hash: Option<String>,
     pub tokens: Vec<ApiToken>,
+    pub sessions: Vec<WebSession>,
 }
 
 pub struct SecretStore {
@@ -112,6 +126,16 @@ impl SecretStore {
         Ok(serde_json::from_slice(&plain)?)
     }
 
+    /// Changes the file; one change at a time, so that none is lost.
+    fn update<T>(&self, change: impl FnOnce(&mut Vault) -> T) -> Result<T> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut v = self.load()?;
+        let out = change(&mut v);
+        self.store(&v)?;
+        Ok(out)
+    }
+
     fn store(&self, vault: &Vault) -> Result<()> {
         let plain = serde_json::to_vec(vault)?;
         let enc = self.protect(&plain).context("encrypt secrets")?;
@@ -143,31 +167,52 @@ impl SecretStore {
     }
 
     pub fn set(&self, p: Platform, m: AuthMode, c: Credential) -> Result<()> {
-        let mut v = self.load()?;
-        v.entries.insert(key(p, m), c);
-        self.store(&v)
+        self.update(|v| {
+            v.entries.insert(key(p, m), c);
+        })
     }
 
     pub fn remove(&self, p: Platform, m: AuthMode) -> Result<()> {
-        let mut v = self.load()?;
-        v.entries.remove(&key(p, m));
-        self.store(&v)
+        self.update(|v| {
+            v.entries.remove(&key(p, m));
+        })
     }
 
     pub fn web_password_hash(&self) -> Result<Option<String>> {
         Ok(self.load()?.web_password)
     }
 
+    /// Also signs every browser out.
     pub fn set_web_password_hash(&self, hash: Option<String>) -> Result<()> {
-        let mut v = self.load()?;
-        v.web_password = hash;
-        self.store(&v)
+        self.update(|v| {
+            v.web_password = hash;
+            v.web_sessions.clear();
+        })
     }
 
-    /// The password hash and the API tokens, in one read.
+    /// False when the password is no longer the one the browser signed in with.
+    pub fn add_web_session(&self, s: WebSession, password_hash: &str) -> Result<bool> {
+        self.update(|v| {
+            if v.web_password.as_deref() != Some(password_hash) {
+                return false;
+            }
+            let now = chrono::Utc::now();
+            v.web_sessions.retain(|s| s.until > now);
+            v.web_sessions.push(s);
+            let extra = v.web_sessions.len().saturating_sub(MAX_WEB_SESSIONS);
+            v.web_sessions.drain(..extra);
+            true
+        })
+    }
+
+    pub fn remove_web_session(&self, hash: &str) -> Result<()> {
+        self.update(|v| v.web_sessions.retain(|s| s.hash != hash))
+    }
+
+    /// The password hash, the API tokens and the signed-in browsers, in one read.
     pub fn web_auth(&self) -> Result<WebAuth> {
         let v = self.load()?;
-        Ok(WebAuth { password_hash: v.web_password, tokens: v.api_tokens })
+        Ok(WebAuth { password_hash: v.web_password, tokens: v.api_tokens, sessions: v.web_sessions })
     }
 
     pub fn api_tokens(&self) -> Result<Vec<ApiToken>> {
@@ -175,21 +220,16 @@ impl SecretStore {
     }
 
     pub fn add_api_token(&self, t: ApiToken) -> Result<()> {
-        let mut v = self.load()?;
-        v.api_tokens.push(t);
-        self.store(&v)
+        self.update(|v| v.api_tokens.push(t))
     }
 
     /// False when there is no token with this id.
     pub fn remove_api_token(&self, id: &str) -> Result<bool> {
-        let mut v = self.load()?;
-        let before = v.api_tokens.len();
-        v.api_tokens.retain(|t| t.id != id);
-        if v.api_tokens.len() == before {
-            return Ok(false);
-        }
-        self.store(&v)?;
-        Ok(true)
+        self.update(|v| {
+            let before = v.api_tokens.len();
+            v.api_tokens.retain(|t| t.id != id);
+            v.api_tokens.len() != before
+        })
     }
 }
 
@@ -385,6 +425,33 @@ mod tests {
         assert!(!String::from_utf8_lossy(&raw).contains("auth_token"));
         s.remove(Platform::X, AuthMode::Cookie).unwrap();
         assert!(s.get(Platform::X, AuthMode::Cookie).unwrap().is_none());
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn web_sessions_survive_a_restart_but_not_a_new_password() {
+        let path = std::env::temp_dir().join(format!("likes-secrets-web-{}.bin", std::process::id()));
+        #[cfg(windows)]
+        let store = || SecretStore::new(&path);
+        #[cfg(unix)]
+        let store = || SecretStore::with_key(&path, Some([7; 32]));
+        let session = |hash: &str, days| WebSession { hash: hash.into(), until: chrono::Utc::now() + chrono::Duration::days(days) };
+        let hashes = || store().web_auth().unwrap().sessions.into_iter().map(|s| s.hash).collect::<Vec<_>>();
+        store().set_web_password_hash(Some("p1".into())).unwrap();
+        assert!(!store().add_web_session(session("late", 1), "p0").unwrap());
+        assert!(store().add_web_session(session("old", -1), "p1").unwrap());
+        assert!(store().add_web_session(session("a", 1), "p1").unwrap());
+        assert!(store().add_web_session(session("b", 1), "p1").unwrap());
+        assert_eq!(hashes(), ["a", "b"], "expired ones are dropped");
+        store().remove_web_session("a").unwrap();
+        assert_eq!(hashes(), ["b"]);
+        for i in 0..MAX_WEB_SESSIONS {
+            store().add_web_session(session(&i.to_string(), 1), "p1").unwrap();
+        }
+        assert_eq!(hashes().len(), MAX_WEB_SESSIONS);
+        assert!(!hashes().contains(&"b".to_string()));
+        store().set_web_password_hash(Some("p2".into())).unwrap();
+        assert!(hashes().is_empty());
         std::fs::remove_file(path).ok();
     }
 

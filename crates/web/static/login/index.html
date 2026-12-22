@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Вход — Likes Sync</title>
+<meta name="theme-color" content="#FDEBE1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1B161B" media="(prefers-color-scheme: dark)">
+<title>Вход в Likes Sync</title>
 <link rel="icon" href="/login/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/login/icon-180.png">
 <link rel="stylesheet" href="/login/login.css">
@@ -12,18 +14,22 @@
 </head>
 <body>
 <main class="card">
-<div class="brand"><img class="logo" src="/login/icon.svg" alt=""><div class="name">Likes Sync</div></div>
-<div>
-<h1>Библиотека</h1>
-<p class="sub">Введите пароль, заданный в настройках программы</p>
-</div>
+<h1>Вход в Likes Sync</h1>
 <form id="form" novalidate>
-<label class="field"><span class="lbl">Пароль</span>
-<input id="password" class="inp" type="password" name="password" autocomplete="current-password" required autofocus></label>
-<div id="error" class="error" role="alert" hidden></div>
-<button id="submit" class="btn primary" type="submit">Войти</button>
+<label for="password">Пароль</label>
+<div class="field">
+<input id="password" type="password" name="password" autocomplete="current-password" aria-describedby="error" required autofocus>
+<button id="reveal" class="reveal" type="button" aria-label="Показать пароль" aria-pressed="false">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/></svg>
+</button>
+</div>
+<div id="error" class="error" role="alert"></div>
+<button id="submit" class="submit" type="submit">Войти</button>
 </form>
-<p class="note">Вход запоминается на этом устройстве на 30 дней. После 5 неверных попыток вход недоступен минуту</p>
+<details>
+<summary>Забыли пароль?</summary>
+<p>Задайте новый в программе на компьютере: «Настройки», раздел «Веб-сервер». На сервере выполните команду <code>likes-sync server password</code></p>
+</details>
 </main>
 </body>
 </html>

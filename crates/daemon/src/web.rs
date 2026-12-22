@@ -35,7 +35,7 @@ use futures::Stream;
 use likes_core::config::{FolderNames, Settings, WebSettings};
 use likes_core::model::{ApiTokenInfo, MediaQuery, MediaRecord, Platform, SearchResult, TagKind};
 use likes_core::preview;
-use likes_core::secrets::{ApiToken, WebAuth};
+use likes_core::secrets::{ApiToken, WebAuth, WebSession};
 use likes_ipc::{Event, Handler, Request as IpcRequest, Response as IpcResponse};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -177,19 +177,16 @@ struct Running {
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 
-struct Session {
-    tumblr: Option<(Instant, likes_providers::oauth::PendingLogin)>,
-    until: Instant,
-    /// The password it was given for: a new password ends it.
-    password: blake3::Hash,
-}
+/// Tumblr sign-ins under way: until when, and what the callback must match.
+type PendingTumblr = (Instant, likes_providers::oauth::PendingLogin);
 
-static SESSIONS: LazyLock<Mutex<HashMap<String, Session>>> = LazyLock::new(Default::default);
+/// By session. The sessions themselves are in secrets.bin, to outlive a restart.
+static TUMBLR: LazyLock<Mutex<HashMap<String, PendingTumblr>>> = LazyLock::new(Default::default);
 static FAILURES: LazyLock<Mutex<HashMap<IpAddr, (u32, Instant)>>> = LazyLock::new(Default::default);
 static LAST_USED: LazyLock<Mutex<HashMap<String, DateTime<Utc>>>> = LazyLock::new(Default::default);
 
 type Stamp = Option<(u64, Option<std::time::SystemTime>)>;
-/// The password hash and tokens, read again when secrets.bin changes (also when
+/// The password hash, tokens and sessions, read again when secrets.bin changes (also when
 /// likes-server's commands change it from another process).
 static AUTH: Mutex<Option<(Stamp, Arc<WebAuth>)>> = Mutex::new(None);
 
@@ -292,7 +289,6 @@ fn verify_password(hash: &str, password: &str) -> bool {
 pub fn set_password(app: &Arc<App>, password: Option<String>) -> Result<()> {
     let hash = password.as_deref().map(hash_password).transpose()?;
     app.secrets.set_web_password_hash(hash)?;
-    SESSIONS.lock().unwrap().clear();
     forget_auth();
     apply(app);
     Ok(())
@@ -593,11 +589,16 @@ fn secure(l: &Listen, peer: IpAddr, headers: &HeaderMap) -> bool {
 
 #[derive(Debug, Clone)]
 enum Access {
-    /// Signed in with the password; holds the session id.
+    /// Signed in with the password; holds the hash of the session's cookie.
     Session(String),
     Token { id: String, read_only: bool },
 }
 
+fn session_hash(cookie: &str) -> String {
+    blake3::hash(cookie.as_bytes()).to_hex().to_string()
+}
+
+/// The hash of the session cookie.
 fn session_of(headers: &HeaderMap) -> Option<String> {
     headers
         .get_all(header::COOKIE)
@@ -606,17 +607,13 @@ fn session_of(headers: &HeaderMap) -> Option<String> {
         .flat_map(|v| v.split(';'))
         .filter_map(|c| c.trim().split_once('='))
         .find(|(k, _)| *k == COOKIE)
-        .map(|(_, v)| v.to_string())
+        .map(|(_, v)| session_hash(v))
 }
 
 fn session_valid(app: &App, id: &str) -> bool {
     let auth = auth_of(app);
-    let Some(hash) = &auth.password_hash else { return false };
-    let current = blake3::hash(hash.as_bytes());
-    let mut sessions = SESSIONS.lock().unwrap();
-    let now = Instant::now();
-    sessions.retain(|_, s| s.until > now && s.password == current);
-    sessions.contains_key(id)
+    let now = Utc::now();
+    auth.password_hash.is_some() && auth.sessions.iter().any(|s| s.hash == id && s.until > now)
 }
 
 fn token_access(app: &App, token: &str) -> Option<Access> {
@@ -687,7 +684,10 @@ fn locked_out(ip: IpAddr) -> Option<Response> {
     let f = FAILURES.lock().unwrap();
     match f.get(&ip) {
         Some((n, at)) if *n >= MAX_FAILURES && at.elapsed() < LOCKOUT => {
-            Some(error(StatusCode::TOO_MANY_REQUESTS, "Слишком много попыток. Подождите минуту."))
+            let mut res = error(StatusCode::TOO_MANY_REQUESTS, "Слишком много попыток. Подождите минуту.");
+            let left = LOCKOUT.saturating_sub(at.elapsed()).as_secs() + 1;
+            res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(left));
+            Some(res)
         }
         _ => None,
     }
@@ -717,16 +717,26 @@ async fn login(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo<SocketAddr
     if let Some(r) = locked_out(ip) {
         return r;
     }
-    if !check_password(&ctx, form.password).await {
-        count_failure(ip);
-        return error(StatusCode::UNAUTHORIZED, "Неверный пароль");
-    }
-    FAILURES.lock().unwrap().remove(&ip);
     let Some(hash) = auth_of(&ctx.app).password_hash.clone() else {
         return error(StatusCode::UNAUTHORIZED, "Неверный пароль");
     };
+    if !check_password(&ctx, form.password).await {
+        count_failure(ip);
+        // the last allowed attempt says at once how long to wait
+        return locked_out(ip).unwrap_or_else(|| error(StatusCode::UNAUTHORIZED, "Неверный пароль"));
+    }
+    FAILURES.lock().unwrap().remove(&ip);
     let id: String = (0..32).map(|_| format!("{:02x}", rand::random::<u8>())).collect();
-    SESSIONS.lock().unwrap().insert(id.clone(), Session { tumblr: None, until: Instant::now() + SESSION_TTL, password: blake3::hash(hash.as_bytes()) });
+    let session = WebSession { hash: session_hash(&id), until: Utc::now() + SESSION_TTL };
+    match ctx.app.secrets.add_web_session(session, &hash) {
+        Ok(true) => forget_auth(),
+        // the password was changed meanwhile
+        Ok(false) => return error(StatusCode::UNAUTHORIZED, "Неверный пароль"),
+        Err(e) => {
+            tracing::error!("web: cannot save the session: {e:#}");
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "Не удалось сохранить вход");
+        }
+    }
     let secure = if secure(&ctx.listen, peer.ip(), &headers) { "; Secure" } else { "" };
     let cookie = format!("{COOKIE}={id}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}{secure}", SESSION_TTL.as_secs());
     let mut res = StatusCode::NO_CONTENT.into_response();
@@ -734,9 +744,14 @@ async fn login(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo<SocketAddr
     res
 }
 
-async fn logout(Extension(access): Extension<Access>) -> Response {
+async fn logout(State(ctx): State<Ctx>, Extension(access): Extension<Access>) -> Response {
     if let Access::Session(id) = access {
-        SESSIONS.lock().unwrap().remove(&id);
+        TUMBLR.lock().unwrap().remove(&id);
+        if let Err(e) = ctx.app.secrets.remove_web_session(&id) {
+            tracing::error!("web: cannot end the session: {e:#}");
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "Не удалось выйти");
+        }
+        forget_auth();
     }
     let mut res = StatusCode::NO_CONTENT.into_response();
     res.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_static("ls_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"));
@@ -900,24 +915,24 @@ async fn tumblr_start(
     let login = likes_providers::oauth::begin_tumblr_server(key)
         .map_err(|_| error(StatusCode::BAD_REQUEST, "Не удалось создать ссылку Tumblr"))?;
     let result = Json(json!({ "url": login.url })).into_response();
-    let mut sessions = SESSIONS.lock().unwrap();
-    let session = sessions.get_mut(&id).ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Войдите снова"))?;
-    session.tumblr = Some((Instant::now() + Duration::from_secs(600), login));
+    let now = Instant::now();
+    let mut pending = TUMBLR.lock().unwrap();
+    pending.retain(|_, (until, _)| *until > now);
+    pending.insert(id, (now + Duration::from_secs(600), login));
     Ok(result)
 }
 
-impl Session {
-    // Consume a valid callback before any network I/O, even if the exchange fails.
-    fn take_tumblr(&mut self, raw: &str) -> Result<(likes_providers::oauth::PendingLogin, String), &'static str> {
-        let expired = "Попытка входа завершена или истекла. Начните заново";
-        let Some((until, login)) = &self.tumblr else { return Err(expired) };
-        if *until <= Instant::now() {
-            self.tumblr = None;
-            return Err(expired);
-        }
-        let code = likes_providers::oauth::tumblr_callback(login, raw)?;
-        Ok((self.tumblr.take().unwrap().1, code))
+/// Consumes a valid callback before any network I/O, even if the exchange fails.
+fn take_tumblr(pending: &mut HashMap<String, PendingTumblr>, id: &str, raw: &str) -> Result<(likes_providers::oauth::PendingLogin, String), &'static str> {
+    let expired = "Попытка входа завершена или истекла. Начните заново";
+    let (until, login) = pending.get(id).ok_or(expired)?;
+    if *until <= Instant::now() {
+        pending.remove(id);
+        return Err(expired);
     }
+    let code = likes_providers::oauth::tumblr_callback(login, raw)?;
+    let (_, login) = pending.remove(id).ok_or(expired)?;
+    Ok((login, code))
 }
 
 async fn tumblr_finish(
@@ -928,9 +943,7 @@ async fn tumblr_finish(
     if secret.is_empty() || secret.len() > 512 {
         return Err(error(StatusCode::BAD_REQUEST, "Введите Secret Key"));
     }
-    let (login, code) = SESSIONS.lock().unwrap().get_mut(&id)
-        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Войдите снова"))?
-        .take_tumblr(&body.callback_url).map_err(|msg| error(StatusCode::BAD_REQUEST, msg))?;
+    let (login, code) = take_tumblr(&mut TUMBLR.lock().unwrap(), &id, &body.callback_url).map_err(|msg| error(StatusCode::BAD_REQUEST, msg))?;
     let cred = likes_providers::oauth::exchange_code(&login, &code, Some(secret.to_owned())).await
         .map_err(|_| error(StatusCode::BAD_REQUEST, "Не удалось получить токен Tumblr. Проверьте ключи и начните заново"))?;
     if !session_valid(&ctx.app, &id) {
@@ -1154,16 +1167,17 @@ mod tests {
     #[test]
     fn manual_tumblr_login_is_scoped_expiring_and_single_use() {
         let now = Instant::now();
-        let mut session = Session { password: blake3::hash(b"test"), until: now + SESSION_TTL, tumblr: None };
+        let mut pending = HashMap::new();
         let login = likes_providers::oauth::begin_tumblr_server("cid").unwrap();
         let url = format!("{}?code=ok&state={}", Platform::Tumblr.oauth_redirect_uri(), login.state);
-        assert!(session.take_tumblr(&url).is_err());
-        session.tumblr = Some((now, login.clone()));
-        assert!(session.take_tumblr(&url).is_err());
-        session.tumblr = Some((now + Duration::from_secs(60), login));
-        assert!(session.take_tumblr(&format!("{url}wrong")).is_err());
-        assert_eq!(session.take_tumblr(&url).unwrap().1, "ok");
-        assert!(session.take_tumblr(&url).is_err());
+        assert!(take_tumblr(&mut pending, "a", &url).is_err());
+        pending.insert("a".to_string(), (now, login.clone()));
+        assert!(take_tumblr(&mut pending, "a", &url).is_err());
+        pending.insert("a".to_string(), (now + Duration::from_secs(60), login));
+        assert!(take_tumblr(&mut pending, "b", &url).is_err());
+        assert!(take_tumblr(&mut pending, "a", &format!("{url}wrong")).is_err());
+        assert_eq!(take_tumblr(&mut pending, "a", &url).unwrap().1, "ok");
+        assert!(take_tumblr(&mut pending, "a", &url).is_err());
     }
 
     fn local(lan: bool) -> Listen {
@@ -1254,7 +1268,7 @@ mod tests {
     #[test]
     fn cookie() {
         let h = headers(&[("cookie", "a=1; ls_session=abc; b=2")]);
-        assert_eq!(session_of(&h).as_deref(), Some("abc"));
+        assert_eq!(session_of(&h), Some(session_hash("abc")));
         let c = parse_cookie_header("Cookie: auth_token=abc; ct0=def ; empty=");
         assert_eq!(c.get("auth_token").map(String::as_str), Some("abc"));
         assert_eq!(c.get("ct0").map(String::as_str), Some("def"));
