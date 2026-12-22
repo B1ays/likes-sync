@@ -2,19 +2,39 @@ use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::model::Platform;
+use std::sync::Arc;
 
 use crate::fmt;
 use crate::palette::Palette;
 use crate::shell::{Page, Shell};
 use crate::ui;
 
+/// The service's logo (Simple Icons, white on transparent), as a vector image.
+fn logo(pl: Platform) -> Arc<Image> {
+    thread_local! {
+        static LOGOS: [Arc<Image>; 3] = [
+            include_bytes!("../../assets/brands/reddit.svg").as_slice(),
+            include_bytes!("../../assets/brands/tumblr.svg").as_slice(),
+            include_bytes!("../../assets/brands/x.svg").as_slice(),
+        ]
+        .map(|svg| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec())));
+    }
+    let i = match pl {
+        Platform::Reddit => 0,
+        Platform::Tumblr => 1,
+        Platform::X => 2,
+    };
+    LOGOS.with(|l| l[i].clone())
+}
+
 /// Visual identity of a service; new networks only need an entry here.
 pub fn badge(pl: Platform, size: f32) -> Div {
-    let (bg, letter) = match pl {
-        Platform::Reddit => (rgb(0xD4501E), "R"),
-        Platform::Tumblr => (rgb(0x36465D), "t"),
-        Platform::X => (rgb(0x16181C), "X"),
+    let (bg, scale) = match pl {
+        Platform::Reddit => (rgb(0xFF4500), 0.62),
+        Platform::Tumblr => (rgb(0x36465D), 0.56),
+        Platform::X => (rgb(0x000000), 0.5),
     };
+    let glyph = size * scale;
     div()
         .size(px(size))
         .flex_none()
@@ -25,10 +45,7 @@ pub fn badge(pl: Platform, size: f32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .text_color(white())
-        .text_size(px(size * 0.44))
-        .font_weight(FontWeight::BOLD)
-        .child(letter)
+        .child(img(logo(pl)).size(px(glyph)).flex_none())
 }
 
 pub enum Conn {
