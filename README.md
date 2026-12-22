@@ -11,8 +11,9 @@ icon, or on a headless server with a web interface.
 
 - **Sources:** Reddit (Upvoted, Saved), X (Likes, Bookmarks), Tumblr (Likes) and
   Bluesky (Likes, Bookmarks).
-- **Sync** on a schedule and on demand. Repeats and duplicates are not downloaded.
-  The delay between downloads and the number of parallel downloads can be set.
+- **Sync** on a schedule and on demand. Posts already fetched are skipped, and
+  identical files are stored once. The delay between downloads and the number of
+  parallel downloads can be set.
 - **Local sorting**, no cloud:
   - [WD Tagger v3](https://huggingface.co/SmilingWolf/wd-vit-tagger-v3) finds
     characters, fandoms and tags;
@@ -21,8 +22,10 @@ icon, or on a headless server with a web interface.
   - The models run on [ONNX Runtime](https://github.com/microsoft/onnxruntime).
   - On Windows the analysis can use the video card (DirectML).
 - **Tags in files (XMP):** they show up in Explorer's "Tags" field and in search.
-- **Library:** search by several tags, filters by folder and service, a viewer, and
-  opening a file in the system viewer.
+- **Library:** search by several tags, filters by folder and service, arrow keys, and a
+  built-in viewer with zoom. It follows the order of your likes, newest or oldest first.
+- **Copies on one card:** the same picture from several posts, even resized or
+  recompressed, is one card that lists every source.
 - **Account sign-in**, either:
   - through the site (a browser window, a Reddit one-time link, or pasted cookies);
   - through the official API (OAuth, with your own app).
@@ -53,7 +56,9 @@ The background part does the syncing. You can close the window and the work goes
 1. Download `LikesSync-<version>-win-x64.zip` and unpack it anywhere.
 2. Run `likes-sync.exe`. Nothing gets installed.
 
-It needs Windows 10/11 x64 and WebView2 (built into Windows 11).
+It needs Windows 10/11 x64, WebView2 (built into Windows 11) and the
+[Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe), which is
+usually installed already.
 
 ### Linux
 
@@ -65,7 +70,7 @@ are three builds:
 - `likes-sync_<version>_amd64.deb`: `sudo apt install ./likes-sync_*.deb`.
 - `LikesSync-<version>-x86_64.AppImage`.
 
-Required packages: `libdbus-1-3 libxcb1 libxkbcommon0 libxkbcommon-x11-0`. The sign-in
+Required packages: `libdbus-1-3 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libvulkan1`. The sign-in
 window for Reddit and X also needs `libwebkit2gtk-4.1-0 libgtk-3-0t64`. Without them
 you can sign in by pasting cookies. The tray icon shows up in desktops with
 StatusNotifierItem (KDE, GNOME with the AppIndicator extension, and others).
@@ -94,20 +99,42 @@ The installer checks SHA-256 for the models, tag list and runtime packages.
 
 ## Usage
 
-1. **Аккаунты** (Accounts) → Reddit or X → sign in. You can sign in through the site,
-   or through the official API if you have your own app (client_id).
+1. **Аккаунты** (Accounts) → choose a service → sign in. Reddit and X work through the
+   site, or through the official API if you have your own app (client_id). See below for
+   [Tumblr](#tumblr) and [Bluesky](#bluesky).
 2. **Обзор** (Overview) → «Синхронизировать сейчас» (Sync now). After that the
    schedule from the settings takes over (hourly by default).
 3. **Библиотека** (Library): search by characters, fandoms and tags. Double-click a
-   file to open it in the system viewer.
+   file, or tap it on a phone, to open it.
 4. **Настройки** (Settings) cover:
    - the schedule, download folder and sources;
    - folder names, the tag threshold and your own characters;
-   - video card acceleration, theme, autostart and the web server.
+   - video card acceleration, theme, autostart and the web server;
+   - what opens pictures: the built-in viewer or the system program (a new tab in a
+     browser).
 
 Files go to `<download folder>/<kind folder>/`; the default is `~/Pictures/LikesSync`.
 The kind folders (Арт, Комиксы, Мемы, Фото, Скриншоты, Разное) can be renamed in the
 settings.
+
+### Library keys
+
+| Key | In the library | In the viewer |
+|---|---|---|
+| Arrows | move the selection | ← → previous and next picture |
+| Enter | open the selected file | |
+| `+` `-` `0` | | zoom in, zoom out, reset |
+| Esc | | close |
+
+On a phone, swipe between pictures and pinch to zoom.
+
+### Copies
+
+When several posts have the same picture, the card shows the number of copies, and the
+file details list them with their services, authors and sizes. **Показывать эту** (Show
+this one) puts another copy on the card. **Показывать отдельно** (Show separately)
+splits them into their own cards for good; exact copies stay with their original. Copies are only grouped: the program does
+not delete files. Edited versions of a picture stay separate.
 
 ### Tumblr
 
@@ -137,7 +164,8 @@ Settings → «Веб-сервер» (Web server): set a password and turn it on
 is open only to this computer, at `http://127.0.0.1:8790`. With «Доступ из домашней
 сети» (home network access) on, other devices such as a phone or tablet can connect
 too. That connection is plain HTTP with no encryption, so only turn it on in a network
-you trust.
+you trust. A browser stays signed in for 30 days, also after the program restarts.
+Changing the password signs out every device.
 
 ## Where data lives
 
@@ -146,8 +174,8 @@ you trust.
 | Settings | `%APPDATA%\likes-sync` | `~/.config/likes-sync` |
 | Database, models, logs | `%LOCALAPPDATA%\likes-sync` | `~/.local/share/likes-sync` |
 
-Account tokens and cookies, the web password and API tokens are kept in
-`secrets.bin`, which only its owner can read. How it is encrypted:
+Account tokens and cookies, and the hashes of the web password, web sessions and API
+tokens are kept in `secrets.bin`, which only its owner can read. How it is encrypted:
 
 - on Windows, with the current user's DPAPI;
 - on Linux, with a key from the password store (GNOME Keyring, KWallet), or on a
@@ -208,3 +236,5 @@ cargo test --workspace --exclude likes-web
 - [docs/SERVER.md](docs/SERVER.md): server mode, systemd, Docker, proxies, cookie sign-in (Russian).
 - [docs/API.md](docs/API.md): the HTTP API (Russian).
 - [docs/openapi.yaml](docs/openapi.yaml): the OpenAPI 3.1 spec (English).
+- [docs/WEB-BUILD.md](docs/WEB-BUILD.md): building the web client (Russian).
+- [docs/DESKTOP-BENCH.md](docs/DESKTOP-BENCH.md): size and speed of the desktop build profiles (Russian).

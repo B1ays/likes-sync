@@ -1,8 +1,8 @@
 Likes Sync {VERSION} для Linux
 ==============================
 
-Скачивает картинки из понравившихся и сохранённых постов Reddit и X и
-раскладывает их по папкам с тегами: персонажи, фэндомы, что изображено.
+Скачивает картинки из понравившихся и сохранённых постов Reddit, X, Tumblr и
+Bluesky и раскладывает их по папкам с тегами: персонажи, фэндомы, что изображено.
 
 Варианты
 --------
@@ -26,7 +26,7 @@ Likes Sync {VERSION} для Linux
 Что нужно в системе (для AppImage и архива; пакет .deb ставит это сам)
 -----------------------------------------------------------------------
 glibc 2.39 или новее (Ubuntu 24.04 и новее) и библиотеки:
-    sudo apt install libdbus-1-3 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libvulkan1
+    sudo apt install libdbus-1-3 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libvulkan1
 Для окна входа в Reddit и X (likes-login) ещё:
     sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0t64
 Без них войти можно вставкой cookie на странице сервиса.
@@ -56,8 +56,9 @@ glibc 2.39 или новее (Ubuntu 24.04 и новее) и библиотек�
 * база, модели, журнал: ~/.local/share/likes-sync
 * скачанные картинки:   папка из настроек (по умолчанию LikesSync в папке
                         «Изображения», или ~/Pictures/LikesSync)
-При первом включении автосортировки программа скачивает модели и ONNX Runtime —
-около 520 МБ (с huggingface.co и github.com).
+При запуске программа предложит скачать модели и ONNX Runtime — около 530 МБ
+(с huggingface.co и github.com). Это можно сделать и позже: «Настройки» →
+«Компоненты».
 <web>
 Веб-сервер
 ----------
