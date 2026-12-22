@@ -221,6 +221,8 @@ fn chip_body(text: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> Div {
         .self_start()
         .max_w_full()
         .text_size(px(11.5))
+        // a chip is exactly 20 px high: rows of chips have a fixed height in places
+        .line_height(px(18.))
         .font_weight(FontWeight::MEDIUM)
         .px(px(7.))
         .py(px(1.))

@@ -1347,7 +1347,8 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
                 .content_start()
                 .gap(px(4.))
                 .px(px(2.))
-                .when(!compact, |d| d.overflow_hidden().h(px(42.)))
+                // two whole rows of chips; what does not fit is not shown
+                .when(!compact, |d| d.overflow_hidden().h(px(44.)).mb(px(2.)))
                 .children(
                     chars
                         .into_iter()
