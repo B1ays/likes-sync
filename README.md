@@ -1,3 +1,5 @@
+<img src="crates/gui/assets/app/icon.svg" alt="" width="96" height="96">
+
 # Likes Sync
 
 **English** · [Русский](README.ru.md)
