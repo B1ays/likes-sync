@@ -10,4 +10,5 @@ pub mod page;
 pub mod pages;
 pub mod palette;
 pub mod shell;
+mod sidebar;
 pub mod ui;

@@ -16,6 +16,11 @@ pub struct Desktop {
     thumbs: thumbs::Thumbs,
 }
 
+/// Exists while the sidebar is collapsed.
+fn sidebar_flag() -> anyhow::Result<std::path::PathBuf> {
+    Ok(likes_core::paths::data_dir()?.join("sidebar-collapsed"))
+}
+
 impl Backend for Desktop {
     fn caps(&self) -> Caps {
         Caps { local: true, server: false, windows: cfg!(windows), font: crate::FONT, compact_ok: false, touch: false }
@@ -54,6 +59,24 @@ impl Backend for Desktop {
 
     fn open_url(&self, url: &str) {
         ui::open_file(url);
+    }
+
+    fn sidebar_collapsed(&self) -> bool {
+        sidebar_flag().is_ok_and(|f| f.exists())
+    }
+
+    fn set_sidebar_collapsed(&self, collapsed: bool) {
+        let saved = sidebar_flag().and_then(|f| {
+            if collapsed {
+                std::fs::write(&f, "")?;
+            } else if f.exists() {
+                std::fs::remove_file(&f)?;
+            }
+            Ok(())
+        });
+        if let Err(e) = saved {
+            tracing::warn!("sidebar state: {e:#}");
+        }
     }
 
     fn open_folder(&self, path: &str) {

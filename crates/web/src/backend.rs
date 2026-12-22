@@ -11,6 +11,9 @@ use likes_gui::shell::Shell;
 
 use crate::{events, http};
 
+/// localStorage key, present while the sidebar is collapsed.
+const SIDEBAR: &str = "sidebar-collapsed";
+
 pub struct WebBackend {
     pub caps: Caps,
 }
@@ -78,6 +81,14 @@ impl Backend for WebBackend {
 
     fn tumblr_finish(&self, callback: String, secret: String, cx: &mut App) -> Task<Result<(), String>> {
         cx.spawn(async move |_| http::tumblr_finish(callback, secret).await)
+    }
+
+    fn sidebar_collapsed(&self) -> bool {
+        http::stored(SIDEBAR).is_some()
+    }
+
+    fn set_sidebar_collapsed(&self, collapsed: bool) {
+        http::store(SIDEBAR, collapsed.then_some("1"));
     }
 
     fn sign_out(&self, cx: &mut App) {

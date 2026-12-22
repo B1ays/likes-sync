@@ -14,7 +14,6 @@ use likes_core::model::{AccountStatus, DaemonStatus, MediaRecord, Platform, Stor
 use likes_core::protocol::{Event, LogLevel, Request, Response};
 
 use crate::backend::{Backend, Caps, Msg};
-use crate::fmt;
 use crate::palette::Palette;
 use crate::ui::{self, Handler};
 
@@ -62,6 +61,9 @@ pub struct Shell {
     pub caps: Caps,
     /// Phone layout this frame (browser only).
     pub compact: bool,
+    /// The navigation shows only icons; remembered by this window or browser.
+    pub(crate) sidebar_collapsed: bool,
+    pub(crate) sidebar_hover: Option<crate::sidebar::Spot>,
     pub(crate) main_scroll: ScrollHandle,
     #[cfg(target_family = "wasm")]
     pub browser_frame: Option<BrowserFrame>,
@@ -75,6 +77,7 @@ pub struct Shell {
 impl Shell {
     pub fn new(backend: Rc<dyn Backend>, settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let caps = backend.caps();
+        let sidebar_collapsed = backend.sidebar_collapsed();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Msg>();
         backend.listen(tx, cx);
         cx.spawn(async move |this, cx| {
@@ -128,6 +131,8 @@ impl Shell {
             backend,
             caps,
             compact: false,
+            sidebar_collapsed,
+            sidebar_hover: None,
             main_scroll: ScrollHandle::new(),
             #[cfg(target_family = "wasm")]
             browser_frame: None,
@@ -398,116 +403,8 @@ impl Shell {
         self.backend.open_folder(&root);
     }
 
-    // ---- sidebar ------------------------------------------------------------
-
-    fn sidebar(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let nav = NAV;
-        let current = self.nav_page();
-        let (dot, title, note) = if !self.connected {
-            let note = if self.caps.local { "Запускаем фоновую службу" } else { "Ждём ответа программы" };
-            (p.warn, "Подключение…".to_string(), note.to_string())
-        } else if self.is_busy() {
-            (p.accent, "Идёт синхронизация".to_string(), "Работает в фоне".to_string())
-        } else {
-            let next = self
-                .status
-                .as_ref()
-                .and_then(|s| s.next_sync)
-                .map(|t| format!("Следующая синхронизация в {}", fmt::clock(t)))
-                .unwrap_or_else(|| "Синхронизация вручную".into());
-            (p.ok_dot, "Работает в фоне".to_string(), next)
-        };
-        div()
-            .w(px(220.))
-            .flex_none()
-            .h_full()
-            .bg(p.side)
-            .border_r_1()
-            .border_color(p.border)
-            .px(px(12.))
-            .py(px(18.))
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .px(px(10.))
-                    .pt(px(2.))
-                    .pb(px(18.))
-                    .child(
-                        ui::app_logo(32.),
-                    )
-                    .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).child("Likes Sync")),
-            )
-            .children(nav.into_iter().map(|(page, ic, label)| {
-                let active = page == current;
-                let fg = if active { p.text } else { p.muted };
-                div()
-                    .id(SharedString::from(format!("nav-{label}")))
-                    .h(px(36.))
-                    .px(px(10.))
-                    .rounded(px(7.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(fg)
-                    .border_1()
-                    .border_color(if active { p.border } else { transparent_black() })
-                    .when(active, |d| d.bg(p.surf))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(p.text))
-                    .child(ui::icon(ic, 18., fg))
-                    .child(label)
-                    .on_click(Self::go(cx, page))
-            }))
-            .child(div().flex_1())
-            .child(
-                ui::card(p)
-                    .p(px(12.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(div().size(px(8.)).rounded_full().bg(dot))
-                            .child(title),
-                    )
-                    .child(div().text_size(px(12.)).text_color(p.muted).child(note)),
-            )
-            .when(!self.caps.local, |d| {
-                d.child(
-                    div()
-                        .id("sign-out")
-                        .h(px(34.))
-                        .px(px(10.))
-                        .mt(px(4.))
-                        .rounded(px(7.))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .text_size(px(13.))
-                        .text_color(p.muted)
-                        .cursor_pointer()
-                        .hover(|s| s.text_color(p.text))
-                        .child(ui::icon(IconName::ArrowLeft, 16., p.muted))
-                        .child("Выйти")
-                        .on_click(Self::on(cx, |s, _, cx| s.backend.clone().sign_out(cx))),
-                )
-            })
-    }
-
     /// The section highlighted in the navigation.
-    fn nav_page(&self) -> Page {
+    pub(crate) fn nav_page(&self) -> Page {
         match self.page {
             Page::Service(_) => Page::Accounts,
             other => other,
@@ -586,7 +483,7 @@ impl Shell {
     }
 }
 
-const NAV: [(Page, IconName, &str); 5] = [
+pub(crate) const NAV: [(Page, IconName, &str); 5] = [
     (Page::Overview, IconName::LayoutDashboard, "Обзор"),
     (Page::Library, IconName::Search, "Библиотека"),
     (Page::Accounts, IconName::User, "Аккаунты"),
@@ -596,7 +493,7 @@ const NAV: [(Page, IconName, &str); 5] = [
 
 /// Icons the browser should fetch before they are needed: it does not redraw
 /// an icon that arrives after the frame that first asked for it.
-pub const PRELOAD_ICONS: [IconName; 25] = [
+pub const PRELOAD_ICONS: [IconName; 27] = [
     IconName::LayoutDashboard,
     IconName::Search,
     IconName::User,
@@ -622,6 +519,8 @@ pub const PRELOAD_ICONS: [IconName; 25] = [
     IconName::Minus,
     IconName::Maximize,
     IconName::Info,
+    IconName::PanelLeftClose,
+    IconName::PanelLeftOpen,
 ];
 
 impl Render for Shell {
@@ -695,7 +594,7 @@ impl Render for Shell {
         let root = if self.compact {
             root.flex_col().child(self.top_bar(&p, cx)).child(main).child(self.tab_bar(&p, window, cx))
         } else {
-            root.child(self.sidebar(&p, cx)).child(main)
+            root.child(self.sidebar(&p, cx)).child(main).children(self.sidebar_tip(&p))
         };
         root.children(overlay).children(crate::components::dialog(self, &p, cx)).when(!self.caps.local, |d| {
             d.child(

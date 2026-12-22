@@ -59,6 +59,12 @@ pub trait Backend {
     fn tumblr_finish(&self, _callback: String, _secret: String, _cx: &mut App) -> Task<Result<(), String>> {
         Task::ready(Err("Недоступно".into()))
     }
+    /// Whether the sidebar shows only icons. Kept by the window or the browser itself,
+    /// not in the settings, which all of them share.
+    fn sidebar_collapsed(&self) -> bool {
+        false
+    }
+    fn set_sidebar_collapsed(&self, _collapsed: bool) {}
     /// Ends the browser session (browser only).
     fn sign_out(&self, _cx: &mut App) {}
 }

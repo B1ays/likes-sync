@@ -128,6 +128,9 @@ settings.
 | `+` `-` `0` | | zoom in, zoom out, reset |
 | Esc | | close |
 
+The sidebar collapses to icons: point at the app icon and click the button that
+replaces it. Each window and browser remembers its own choice.
+
 On a phone, swipe between pictures and pinch to zoom.
 
 ### Copies

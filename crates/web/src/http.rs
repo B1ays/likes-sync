@@ -28,6 +28,20 @@ pub fn coarse_pointer() -> bool {
     browser().match_media("(pointer: coarse)").ok().flatten().is_some_and(|m| m.matches())
 }
 
+/// A value this browser keeps for the page; None also when storage is blocked.
+pub fn stored(key: &str) -> Option<String> {
+    browser().local_storage().ok()??.get_item(key).ok()?
+}
+
+pub fn store(key: &str, value: Option<&str>) {
+    if let Ok(Some(storage)) = browser().local_storage() {
+        let _ = match value {
+            Some(v) => storage.set_item(key, v),
+            None => storage.remove_item(key),
+        };
+    }
+}
+
 pub fn open_tab(url: &str) {
     let _ = browser().open_with_url_and_target_and_features(url, "_blank", "noopener,noreferrer");
 }
