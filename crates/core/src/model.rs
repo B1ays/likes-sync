@@ -6,15 +6,25 @@ use serde::{Deserialize, Serialize};
 pub enum Platform {
     Reddit,
     X,
+    Tumblr,
 }
 
 impl Platform {
-    pub const ALL: [Platform; 2] = [Platform::Reddit, Platform::X];
+    /// Must match the registered URI exactly, including the loopback host.
+    pub fn oauth_redirect_uri(self) -> &'static str {
+        match self {
+            Platform::Tumblr => "http://localhost:65010/callback",
+            Platform::Reddit | Platform::X => "http://127.0.0.1:65010/callback",
+        }
+    }
+
+    pub const ALL: [Platform; 3] = [Platform::Reddit, Platform::X, Platform::Tumblr];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Platform::Reddit => "reddit",
             Platform::X => "x",
+            Platform::Tumblr => "tumblr",
         }
     }
 
@@ -22,6 +32,7 @@ impl Platform {
         match s {
             "reddit" => Some(Platform::Reddit),
             "x" => Some(Platform::X),
+            "tumblr" => Some(Platform::Tumblr),
             _ => None,
         }
     }
@@ -30,6 +41,7 @@ impl Platform {
         match self {
             Platform::Reddit => "Reddit",
             Platform::X => "X",
+            Platform::Tumblr => "Tumblr",
         }
     }
 
@@ -37,6 +49,7 @@ impl Platform {
         match self {
             Platform::Reddit => &[Source::RedditUpvoted, Source::RedditSaved],
             Platform::X => &[Source::XLikes, Source::XBookmarks],
+            Platform::Tumblr => &[Source::TumblrLikes],
         }
     }
 }
@@ -49,20 +62,23 @@ pub enum Source {
     RedditSaved,
     XLikes,
     XBookmarks,
+    TumblrLikes,
 }
 
 impl Source {
-    pub const ALL: [Source; 4] = [
+    pub const ALL: [Source; 5] = [
         Source::RedditUpvoted,
         Source::RedditSaved,
         Source::XLikes,
         Source::XBookmarks,
+        Source::TumblrLikes,
     ];
 
     pub fn platform(self) -> Platform {
         match self {
             Source::RedditUpvoted | Source::RedditSaved => Platform::Reddit,
             Source::XLikes | Source::XBookmarks => Platform::X,
+            Source::TumblrLikes => Platform::Tumblr,
         }
     }
 
@@ -72,6 +88,7 @@ impl Source {
             Source::RedditSaved => "reddit_saved",
             Source::XLikes => "x_likes",
             Source::XBookmarks => "x_bookmarks",
+            Source::TumblrLikes => "tumblr_likes",
         }
     }
 
@@ -85,6 +102,7 @@ impl Source {
             Source::RedditSaved => "Saved",
             Source::XLikes => "Likes",
             Source::XBookmarks => "Bookmarks",
+            Source::TumblrLikes => "Likes",
         }
     }
 }

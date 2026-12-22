@@ -14,7 +14,10 @@ use crate::app::App;
 
 /// Starts an interactive login in the background. `link` is a Reddit one-time
 /// sign-in link; it is a credential, so it is never logged.
-pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>) -> Result<()> {
+pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>, tumblr: Option<(String, String)>) -> Result<()> {
+    if platform == Platform::Tumblr && tumblr.as_ref().is_none_or(|(id, secret)| id.trim().is_empty() || secret.trim().is_empty()) {
+        bail!("Введите Consumer Key и Secret Key в окне приложения на компьютере");
+    }
     if app.is_server() {
         bail!("на сервере нет окна для входа: вставьте cookie из браузера (PUT /api/v1/accounts/{}/cookies)", platform.as_str());
     }
@@ -42,7 +45,7 @@ pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>) -> 
         let mode = app.settings().platform(platform).mode;
         let result = match mode {
             AuthMode::Cookie => cookie_login(platform, link).await,
-            AuthMode::OAuth => oauth_login(&app, platform).await,
+            AuthMode::OAuth => oauth_login(&app, platform, tumblr).await,
         };
         *app.login_running.lock().unwrap() = None;
         match result {
@@ -87,12 +90,16 @@ pub fn required_cookies(platform: Platform) -> &'static [&'static str] {
     match platform {
         Platform::Reddit => &["reddit_session"],
         Platform::X => &["auth_token", "ct0"],
+        Platform::Tumblr => &[],
     }
 }
 
 /// Signs in with cookies copied from a browser. They are checked with the
 /// service first; their values are never logged.
 pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: BTreeMap<String, String>) -> Result<String> {
+    if platform == Platform::Tumblr {
+        bail!("Tumblr поддерживает только OAuth в настольном приложении");
+    }
     if app.settings().platform(platform).mode != AuthMode::Cookie {
         bail!("вставка cookie работает в режиме «Вход через сайт»: переключите его в настройках {}", platform.title());
     }
@@ -166,12 +173,15 @@ async fn cookie_login(platform: Platform, link: Option<String>) -> Result<Option
     Ok(Some(Credential { cookies, ..Default::default() }))
 }
 
-async fn oauth_login(app: &App, platform: Platform) -> Result<Option<Credential>> {
-    let client_id = app.settings().platform(platform).client_id.clone();
+async fn oauth_login(app: &App, platform: Platform, tumblr: Option<(String, String)>) -> Result<Option<Credential>> {
+    let (client_id, secret) = match tumblr {
+        Some((id, secret)) => (id, Some(secret)),
+        None => (app.settings().platform(platform).client_id.clone(), None),
+    };
     let login = oauth::begin(platform, &client_id)?;
     open::that_detached(&login.url).context("open browser")?;
     let code = oauth::wait_for_code(&login, Duration::from_secs(10 * 60)).await?;
-    Ok(Some(oauth::exchange_code(&login, &code).await?))
+    Ok(Some(oauth::exchange_code(&login, &code, secret).await?))
 }
 
 pub fn logout(app: &App, platform: Platform) -> Result<()> {

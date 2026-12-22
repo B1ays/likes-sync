@@ -23,6 +23,8 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         link: Option<String>,
     },
+    /// Desktop IPC only. Never include the secret in Settings.
+    StartTumblrLogin { client_id: String, client_secret: String },
     Logout { platform: Platform },
     /// Sign in with session cookies copied from a browser (servers without a
     /// screen); checked with the service before they are kept.

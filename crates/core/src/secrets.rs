@@ -19,6 +19,9 @@ pub struct Credential {
     pub username: Option<String>,
     /// OAuth access token.
     pub access_token: Option<String>,
+    /// Keep the Tumblr app keys paired for token refresh.
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
     pub refresh_token: Option<String>,
     /// Unix seconds.
     pub expires_at: Option<i64>,

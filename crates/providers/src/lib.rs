@@ -4,6 +4,7 @@ mod error;
 mod http;
 pub mod oauth;
 pub mod reddit;
+mod tumblr;
 pub mod x_api;
 pub mod x_graphql;
 
@@ -35,6 +36,8 @@ pub trait Provider: Send + Sync {
 /// Builds the provider for a platform/mode from a stored credential.
 pub fn build(platform: Platform, mode: AuthMode, cred: Credential) -> anyhow::Result<Arc<dyn Provider>> {
     Ok(match (platform, mode) {
+        (Platform::Tumblr, AuthMode::OAuth) => Arc::new(tumblr::Tumblr::new(cred)?),
+        (Platform::Tumblr, AuthMode::Cookie) => anyhow::bail!("Tumblr requires OAuth"),
         (Platform::Reddit, AuthMode::Cookie) => Arc::new(reddit::RedditClient::cookie(cred)?),
         (Platform::Reddit, AuthMode::OAuth) => Arc::new(reddit::RedditClient::oauth(cred)?),
         (Platform::X, AuthMode::Cookie) => Arc::new(x_graphql::XGraphql::new(cred)?),

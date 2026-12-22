@@ -126,7 +126,13 @@ async fn api_flow() {
     let (_, _, info) = c.send("GET", "/api/v1/info", &me, None).await;
     assert_eq!(info["mode"], "server");
     let (s, _, accounts) = c.send("GET", "/api/v1/accounts", &me, None).await;
-    assert_eq!((s, accounts.as_array().map(Vec::len)), (StatusCode::OK, Some(2)));
+    assert_eq!(s, StatusCode::OK);
+    let accounts = accounts.as_array().unwrap();
+    assert_eq!(accounts.len(), likes_core::model::Platform::ALL.len());
+    let tumblr = accounts.iter().find(|a| a["platform"] == "tumblr").unwrap();
+    assert_eq!(tumblr["mode"], "o_auth");
+    assert_eq!(tumblr["connected"], false);
+    assert_eq!(c.send("POST", "/api/v1/accounts/tumblr/login", &me, None).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(c.send("GET", "/api/v1/nope", &me, None).await.0, StatusCode::NOT_FOUND);
 
     // settings: a patch merges; web access and autostart stay as they are
@@ -134,6 +140,9 @@ async fn api_flow() {
     assert_eq!(s, StatusCode::NO_CONTENT);
     let (_, _, settings) = c.send("GET", "/api/v1/settings", &me, None).await;
     assert_eq!((settings["sync_interval_minutes"].as_u64(), settings["autostart"].as_bool()), (Some(0), Some(false)));
+
+    assert_eq!(settings["sources"]["tumblr_likes"], true);
+    assert!(settings["tumblr"].get("client_secret").is_none());
 
     // CSRF: another site's page cannot change anything with the cookie
     let evil = [("cookie", session.as_str()), ("origin", "https://evil.example")];

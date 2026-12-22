@@ -24,6 +24,7 @@ pub struct Settings {
     pub sources: SourceToggles,
     pub reddit: PlatformSettings,
     pub x: PlatformSettings,
+    pub tumblr: PlatformSettings,
     pub classifier: ClassifierSettings,
     pub theme: ThemeChoice,
     /// How the library opens a picture: its own viewer or the system's program
@@ -80,6 +81,7 @@ impl Default for Settings {
             sources: SourceToggles::default(),
             reddit: PlatformSettings::default(),
             x: PlatformSettings::default(),
+            tumblr: PlatformSettings { mode: AuthMode::OAuth, ..Default::default() },
             classifier: ClassifierSettings::default(),
             theme: ThemeChoice::System,
             viewer: ViewerChoice::Builtin,
@@ -96,11 +98,12 @@ pub struct SourceToggles {
     pub reddit_saved: bool,
     pub x_likes: bool,
     pub x_bookmarks: bool,
+    pub tumblr_likes: bool,
 }
 
 impl Default for SourceToggles {
     fn default() -> Self {
-        Self { reddit_upvoted: true, reddit_saved: true, x_likes: true, x_bookmarks: true }
+        Self { reddit_upvoted: true, reddit_saved: true, x_likes: true, x_bookmarks: true, tumblr_likes: true }
     }
 }
 
@@ -111,6 +114,7 @@ impl SourceToggles {
             Source::RedditSaved => self.reddit_saved,
             Source::XLikes => self.x_likes,
             Source::XBookmarks => self.x_bookmarks,
+            Source::TumblrLikes => self.tumblr_likes,
         }
     }
 
@@ -120,6 +124,7 @@ impl SourceToggles {
             Source::RedditSaved => self.reddit_saved = v,
             Source::XLikes => self.x_likes = v,
             Source::XBookmarks => self.x_bookmarks = v,
+            Source::TumblrLikes => self.tumblr_likes = v,
         }
     }
 }
@@ -229,6 +234,7 @@ impl Settings {
         match p {
             Platform::Reddit => &self.reddit,
             Platform::X => &self.x,
+            Platform::Tumblr => &self.tumblr,
         }
     }
 
@@ -236,6 +242,7 @@ impl Settings {
         match p {
             Platform::Reddit => &mut self.reddit,
             Platform::X => &mut self.x,
+            Platform::Tumblr => &mut self.tumblr,
         }
     }
 
@@ -272,6 +279,7 @@ impl Settings {
 
     /// Sanitize values coming from the UI.
     pub fn normalized(mut self) -> Self {
+        self.tumblr.mode = AuthMode::OAuth;
         self.max_parallel_downloads = self.max_parallel_downloads.clamp(1, 16);
         self.download_delay_ms = self.download_delay_ms.min(60_000);
         let c = &mut self.classifier;
@@ -321,6 +329,16 @@ pub fn sanitize_component(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_settings_gain_tumblr_without_changing_other_feeds() {
+        let mut settings: Settings = toml::from_str("[sources]\nx_likes = false").unwrap();
+        assert_eq!(settings.platform(Platform::Tumblr).mode, AuthMode::OAuth);
+        assert!(settings.sources.enabled(Source::TumblrLikes));
+        assert!(!settings.sources.enabled(Source::XLikes));
+        settings.sources.set(Source::TumblrLikes, false);
+        assert!(!settings.sources.enabled(Source::TumblrLikes));
+    }
 
     #[test]
     fn roundtrip() {

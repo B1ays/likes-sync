@@ -169,7 +169,7 @@ pub async fn call(req: Request) -> Result<Response, String> {
             send("DELETE", &format!("/api/v1/tokens/{id}"), None).await?;
             Response::Ok
         }
-        Request::SetWebPassword { .. } | Request::Subscribe | Request::Shutdown => {
+        Request::StartTumblrLogin { .. } | Request::SetWebPassword { .. } | Request::Subscribe | Request::Shutdown => {
             return Err("Недоступно в браузере".into());
         }
     })

@@ -86,7 +86,7 @@
 
 | Метод и адрес | Тело | Ответ |
 |---|---|---|
-| `POST /api/v1/sync` | пусто или `{"platform": "reddit"\|"x"}` | 204, синхронизация запущена |
+| `POST /api/v1/sync` | пусто или `{"platform": "reddit"\|"x"\|"tumblr"}` | 204, синхронизация запущена |
 | `POST /api/v1/media/retry-failed` | — | 204, повторить неудачные загрузки |
 | `POST /api/v1/components/download` | `{"component":"clip"}` или `{}` | 204, скачать один компонент (`clip`, `tagger`, `runtime`, `direct_ml`) или все недостающие для текущих настроек. Состояние доступно в `components` ответа `/api/v1/status` и событий `status` |
 | `POST /api/v1/library/reclassify` | — | 204, заново разобрать и разложить все файлы |
@@ -122,7 +122,7 @@
 | `POST /api/v1/accounts/{platform}/login` | пусто или `{"link": "…"}` | 204; только на компьютере: открывает окно входа там, где запущена программа |
 | `DELETE /api/v1/accounts/{platform}` | — | 204, выход |
 
-`platform`: `reddit` или `x`. `mode`: `cookie` (вход через сайт) или `o_auth` (официальный API).
+`platform`: `reddit`, `x` или `tumblr`. Для Tumblr доступна лента `tumblr_likes`. Подключение только через OAuth в настольном приложении. `mode`: `cookie` (вход через сайт) или `o_auth` (официальный API).
 
 Вставка cookie работает в режиме «Вход через сайт» (`mode: "cookie"` в настройках
 сервиса). Нужные cookie:

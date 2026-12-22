@@ -13,11 +13,9 @@ use crate::palette::Palette;
 use crate::shell::{Page, Shell};
 use crate::ui::{self, Kind};
 
-/// Loopback address the daemon listens on during OAuth sign-in.
-const REDIRECT_URI: &str = "http://127.0.0.1:65010/callback";
-
 /// Client ID inputs, one per platform; saved on Enter or when focus leaves.
 pub struct ServiceInputs {
+    tumblr_secret: Entity<InputState>,
     client_id: Vec<(Platform, Entity<InputState>)>,
     /// Reddit one-time sign-in link from an email.
     magic_link: Entity<InputState>,
@@ -35,6 +33,7 @@ pub struct ServiceInputs {
 fn required_cookies(pl: Platform) -> &'static [&'static str] {
     match pl {
         Platform::Reddit => &["reddit_session"],
+        Platform::Tumblr => &[],
         Platform::X => &["auth_token", "ct0"],
     }
 }
@@ -42,6 +41,7 @@ fn required_cookies(pl: Platform) -> &'static [&'static str] {
 fn site(pl: Platform) -> &'static str {
     match pl {
         Platform::Reddit => "reddit.com",
+        Platform::Tumblr => "tumblr.com",
         Platform::X => "x.com",
     }
 }
@@ -90,7 +90,8 @@ impl ServiceInputs {
                 cookies.push((pl, name, input));
             }
         }
-        Self { client_id, magic_link, link_error: None, cookies, cookies_open: false, cookie_result: None, _subs: subs }
+        let tumblr_secret = cx.new(|cx| InputState::new(window, cx).placeholder("Secret Key").masked(true));
+        Self { tumblr_secret, client_id, magic_link, link_error: None, cookies, cookies_open: false, cookie_result: None, _subs: subs }
     }
 
     pub fn sync(&mut self, _st: &Settings, _cx: &mut Context<Shell>) {}
@@ -143,6 +144,7 @@ pub fn login_with_link(s: &mut Shell, window: &mut Window, cx: &mut Context<Shel
 fn feeds_phrase(pl: Platform) -> &'static str {
     match pl {
         Platform::Reddit => "голосов и сохранённых постов",
+        Platform::Tumblr => "лайков",
         Platform::X => "лайков и закладок",
     }
 }
@@ -150,6 +152,7 @@ fn feeds_phrase(pl: Platform) -> &'static str {
 fn nsfw_note(pl: Platform) -> &'static str {
     match pl {
         Platform::Reddit => "Посты с отметкой NSFW",
+        Platform::Tumblr => "Посты с отметкой для взрослых",
         Platform::X => "Твиты, отмеченные как чувствительный контент",
     }
 }
@@ -159,6 +162,7 @@ fn mode_note(pl: Platform, mode: AuthMode) -> &'static str {
         (Platform::Reddit, AuthMode::Cookie) => "Вход в окне Reddit, как в браузере. Подходит для большинства пользователей.",
         (Platform::X, AuthMode::Cookie) => "Вход в окне X, как в браузере. Подходит для большинства пользователей.",
         (Platform::Reddit, AuthMode::OAuth) => "Нужно ваше приложение Reddit с типом «installed app». Вход откроется в браузере.",
+        (Platform::Tumblr, _) => "Зарегистрируйте приложение на www.tumblr.com/oauth/apps и укажите адрес возврата OAuth 2. Введите ключи и нажмите «Войти».",
         (Platform::X, AuthMode::OAuth) => "Нужен ваш аккаунт разработчика X с платным тарифом. Вход откроется в браузере.",
     }
 }
@@ -184,7 +188,19 @@ fn switch_row(id: SharedString, checked: bool, title: String, note: String, p: &
 pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let conn = connection(s, pl);
     let ps = s.settings.platform(pl).clone();
-    let login = move |cx: &mut Context<Shell>| Shell::on(cx, move |s, _, cx| s.send(Request::StartLogin { platform: pl, link: None }, cx));
+    let login = move |cx: &mut Context<Shell>| Shell::on(cx, move |s, window, cx| {
+        if pl == Platform::Tumblr {
+            let client_id = s.service_inputs.input(pl).read(cx).value().trim().to_string();
+            let input = s.service_inputs.tumblr_secret.clone();
+            let client_secret = input.read(cx).value().trim().to_string();
+            if !client_id.is_empty() && !client_secret.is_empty() {
+                input.update(cx, |i, cx| i.set_value("", window, cx));
+            }
+            s.send(Request::StartTumblrLogin { client_id, client_secret }, cx);
+        } else {
+            s.send(Request::StartLogin { platform: pl, link: None }, cx);
+        }
+    });
     // a server has no screen for the sign-in window: cookies are pasted below
     // the sign-in window opens on the computer that runs the program: only from its own window
     let window_login = s.caps.local;
@@ -229,6 +245,8 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
             .child(ui::icon(IconName::TriangleAlert, 18., p.warn))
             .child(div().flex_1().min_w_0().text_size(px(13.)).child(if window_login {
                 format!("Срок доступа к {} истёк. Войдите снова, чтобы продолжить загрузку {}.", pl.title(), feeds_phrase(pl))
+            } else if pl == Platform::Tumblr {
+                "Войдите в Tumblr снова в приложении на компьютере.".to_string()
             } else {
                 format!("Срок доступа к {} истёк. Вставьте новые cookie, чтобы продолжить загрузку {}.", pl.title(), feeds_phrase(pl))
             }))
@@ -247,7 +265,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
     };
     let mut conn_card = section(p, "Подключение")
         .gap(px(12.))
-        .child(
+        .when(pl != Platform::Tumblr, |d| d.child(
             div().w_full().max_w(px(320.)).child(ui::segmented(
                 p,
                 &format!("mode-{}", pl.as_str()),
@@ -256,8 +274,12 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
                     ("Официальный API".into(), ps.mode == AuthMode::OAuth, set_mode(AuthMode::OAuth, cx)),
                 ],
             )),
-        )
-        .child(div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(if !window_login {
+        ))
+        .child(div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(if pl == Platform::Tumblr && matches!(conn, Conn::Connected(_)) {
+            "Tumblr подключён через официальный API. Доступ обновляется автоматически."
+        } else if !window_login && pl == Platform::Tumblr {
+            "Подключить Tumblr через OAuth можно в настольном приложении. На автономном сервере вход недоступен."
+        } else if !window_login {
             match (ps.mode, s.caps.server) {
                 (AuthMode::Cookie, _) => "Отсюда окно для входа не открыть: вставьте cookie из браузера, в котором вы вошли в аккаунт.",
                 (AuthMode::OAuth, true) => "На сервере вход через официальный API недоступен: войти можно только в программе на компьютере. Выберите вход через сайт и вставьте cookie.",
@@ -291,10 +313,11 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
                 )),
         );
     }
-    if ps.mode == AuthMode::OAuth {
+    if ps.mode == AuthMode::OAuth && (pl != Platform::Tumblr || window_login && !matches!(conn, Conn::Connected(_))) {
         let input = s.service_inputs.input(pl);
         conn_card = conn_card
-            .child(div().flex().flex_col().gap(px(6.)).child(ui::lbl(p, "Client ID приложения")).child(Input::new(&input)))
+            .child(div().flex().flex_col().gap(px(6.)).child(ui::lbl(p, if pl == Platform::Tumblr { "OAuth Consumer Key" } else { "Client ID приложения" })).child(Input::new(&input)))
+            .when(pl == Platform::Tumblr, |d| d.child(ui::lbl(p, "Secret Key")).child(Input::new(&s.service_inputs.tumblr_secret)))
             .child(
                 div()
                     .flex()
@@ -317,7 +340,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
                                     .border_color(p.border)
                                     .bg(p.read_only)
                                     .text_size(px(13.))
-                                    .child(REDIRECT_URI),
+                                    .child(pl.oauth_redirect_uri()),
                             )
                             .child(ui::button(
                                 "copy-redirect",
@@ -325,7 +348,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
                                 Kind::Normal,
                                 Some(IconName::Copy),
                                 "Копировать",
-                                Shell::on(cx, |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(REDIRECT_URI.to_string()))),
+                                Shell::on(cx, move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(pl.oauth_redirect_uri().to_string()))),
                             )),
                     ),
             );

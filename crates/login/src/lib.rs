@@ -23,8 +23,9 @@ struct Target {
     required: &'static [&'static str],
 }
 
-fn target(p: Platform) -> Target {
-    match p {
+fn target(p: Platform) -> anyhow::Result<Target> {
+    Ok(match p {
+        Platform::Tumblr => anyhow::bail!("Tumblr requires OAuth"),
         Platform::Reddit => Target {
             login_url: "https://www.reddit.com/login/",
             cookie_urls: &["https://www.reddit.com/"],
@@ -35,20 +36,20 @@ fn target(p: Platform) -> Target {
             cookie_urls: &["https://x.com/"],
             required: &["auth_token", "ct0", "twid"],
         },
-    }
+    })
 }
 
 /// `args`: the platform, then optionally `--link-stdin`.
 pub fn run(args: &[String]) -> anyhow::Result<()> {
     let arg = args.first().cloned().unwrap_or_default();
     let platform = Platform::parse(&arg).ok_or_else(|| anyhow::anyhow!("usage: --login <reddit|x> [--link-stdin]"))?;
-    let t = target(platform);
+    let t = target(platform)?;
     let start_url = if args.get(1).map(String::as_str) == Some("--link-stdin") {
         let mut line = String::new();
         std::io::stdin().read_line(&mut line)?;
         match platform {
             Platform::Reddit => likes_core::links::reddit_magic_link(&line).ok_or_else(|| anyhow::anyhow!("not a Reddit sign-in link"))?,
-            Platform::X => anyhow::bail!("sign-in links are Reddit only"),
+            _ => anyhow::bail!("sign-in links are Reddit only"),
         }
     } else {
         t.login_url.to_string()

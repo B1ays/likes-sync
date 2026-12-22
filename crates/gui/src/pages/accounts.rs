@@ -12,6 +12,7 @@ use crate::ui;
 pub fn badge(pl: Platform, size: f32) -> Div {
     let (bg, letter) = match pl {
         Platform::Reddit => (rgb(0xD4501E), "R"),
+        Platform::Tumblr => (rgb(0x36465D), "t"),
         Platform::X => (rgb(0x16181C), "X"),
     };
     div()
@@ -41,7 +42,7 @@ pub fn connection(s: &Shell, pl: Platform) -> Conn {
         Some(a) if a.connected && a.last_error.is_some() => Conn::NeedsLogin,
         Some(a) if a.connected => Conn::Connected(match (&a.username, pl) {
             (Some(u), Platform::Reddit) => format!("u/{u}"),
-            (Some(u), Platform::X) => format!("@{u}"),
+            (Some(u), Platform::X | Platform::Tumblr) => format!("@{u}"),
             (None, _) => String::new(),
         }),
         _ => Conn::Disconnected,
@@ -131,24 +132,6 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
                 .on_click(Shell::go(cx, Page::Service(pl)))
                 .into_any_element()
         })
-        .chain(std::iter::once(
-            div()
-                .flex_1()
-                .min_w_0()
-                .min_h(px(150.))
-                .p(px(18.))
-                .rounded(px(10.))
-                .border_2()
-                .border_dashed()
-                .border_color(p.border)
-                .flex()
-                .flex_col()
-                .justify_center()
-                .gap(px(6.))
-                .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("Другие сервисы"))
-                .child(ui::sub(p, "Появятся в следующих версиях"))
-                .into_any_element(),
-        ))
         .collect();
 
     // 3 columns grid, one on a phone

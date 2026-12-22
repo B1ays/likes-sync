@@ -24,7 +24,13 @@ impl Handler for IpcHandler {
                 Response::Ok
             }
             Request::Accounts => Response::Accounts(app.accounts()),
-            Request::StartLogin { platform, link } => match accounts::start_login(app, platform, link) {
+            Request::StartLogin { platform, link } => match accounts::start_login(app, platform, link, None) {
+                Ok(()) => Response::Ok,
+                Err(e) => Response::error(e),
+            },
+            Request::StartTumblrLogin { client_id, client_secret } => match accounts::start_login(
+                app, likes_core::model::Platform::Tumblr, None, Some((client_id, client_secret)),
+            ) {
                 Ok(()) => Response::Ok,
                 Err(e) => Response::error(e),
             },
@@ -155,7 +161,7 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
     if new.web != old.web && !app.is_server() {
         crate::web::apply(app);
     }
-    if new.platform(likes_core::model::Platform::Reddit).mode != old.reddit.mode || new.x.mode != old.x.mode {
+    if likes_core::model::Platform::ALL.iter().any(|&p| new.platform(p).mode != old.platform(p).mode) {
         app.emit(Event::AccountsChanged);
     }
     app.emit(Event::SettingsChanged);

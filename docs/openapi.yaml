@@ -640,10 +640,10 @@ components:
 
     Platform:
       type: string
-      enum: [reddit, x]
+      enum: [reddit, x, tumblr]
     Source:
       type: string
-      enum: [reddit_upvoted, reddit_saved, x_likes, x_bookmarks]
+      enum: [reddit_upvoted, reddit_saved, x_likes, x_bookmarks, tumblr_likes]
     AuthMode:
       type: string
       enum: [cookie, o_auth]
@@ -905,6 +905,7 @@ components:
         reddit_saved: { type: boolean, default: true }
         x_likes: { type: boolean, default: true }
         x_bookmarks: { type: boolean, default: true }
+        tumblr_likes: { type: boolean, default: true }
 
     PlatformSettings:
       type: object
@@ -968,6 +969,7 @@ components:
         sources: { $ref: "#/components/schemas/SourceToggles" }
         reddit: { $ref: "#/components/schemas/PlatformSettings" }
         x: { $ref: "#/components/schemas/PlatformSettings" }
+        tumblr: { $ref: "#/components/schemas/PlatformSettings", description: "OAuth only. Sign in from the desktop app." }
         classifier: { $ref: "#/components/schemas/ClassifierSettings" }
         theme: { type: string, enum: [system, dark, light], default: system }
         viewer:

@@ -2,14 +2,14 @@
 
 **English** · [Русский](README.ru.md)
 
-Likes Sync downloads the pictures from posts you liked or saved on Reddit and X and
+Likes Sync downloads the pictures from posts you liked or saved on Reddit, X and Tumblr and
 sorts them into folders with tags: characters, fandoms, what is in the picture. It runs
 on Windows and Linux: as a regular windowed program, in the background with a tray
 icon, or on a headless server with a web interface.
 
 ## Features
 
-- **Sources:** Reddit (Upvoted, Saved) and X (Likes, Bookmarks).
+- **Sources:** Reddit (Upvoted, Saved), X (Likes, Bookmarks) and Tumblr (Likes).
 - **Sync** on a schedule and on demand. Repeats and duplicates are not downloaded.
   The delay between downloads and the number of parallel downloads can be set.
 - **Local sorting**, no cloud:
@@ -107,6 +107,15 @@ Files go to `<download folder>/<kind folder>/`; the default is `~/Pictures/Likes
 The kind folders (Арт, Комиксы, Мемы, Фото, Скриншоты, Разное) can be renamed in the
 settings.
 
+### Tumblr
+
+[Register a Tumblr app](https://www.tumblr.com/oauth/apps) with the OAuth 2 redirect
+URL `http://localhost:65010/callback`. In the desktop app, open **Аккаунты → Tumblr**,
+enter the OAuth Consumer Key and Secret Key, click **Войти** and approve access
+in the browser. The app requests `basic offline_access` to read likes and refresh
+access automatically. You can sync and filter the connected account from the web
+interface. Standalone headless servers cannot initiate Tumblr sign-in.
+
 ### Web server on a desktop
 
 Settings → «Веб-сервер» (Web server): set a password and turn it on. By default it
@@ -173,7 +182,7 @@ cargo test --workspace --exclude likes-web
 | `crates/gui` | interface pages shared by the window and the browser |
 | `crates/web` | the web interface: the same pages built for WebAssembly |
 | `crates/core` | data model, settings, SQLite database, secrets, previews, XMP |
-| `crates/providers` | Reddit and X: site (cookies) and official API |
+| `crates/providers` | Reddit and X (site and API), Tumblr (API) |
 | `crates/classifier` | WD Tagger and CLIP on ONNX Runtime |
 | `crates/ipc` | protocol between the window and the background part (named pipe / Unix socket) |
 | `crates/login` | the sign-in window (WebView2 / WebKitGTK); on Linux the separate `likes-login` |
