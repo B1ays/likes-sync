@@ -849,7 +849,7 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Cont
                                 .on_click(on(cx, |s: &mut H, _, _| s.lib_mut().sheet = None)),
                         ),
                 )
-                .child(div().id("m-tabs").mx(px(16.)).flex_none().child(ui::segmented(p, "m-tab", tabs).grid().grid_cols(if wide { 4 } else { 2 })))
+                .child(div().id("m-tabs").mx(px(16.)).flex_none().child(ui::segmented_grid(p, "m-tab", tabs, if wide { 4 } else { 2 })))
                 .child(
                     div()
                         .id("m-sheet-list")

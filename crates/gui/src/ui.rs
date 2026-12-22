@@ -110,29 +110,77 @@ pub fn progress(p: &Palette, frac: f32) -> Div {
 
 /// Segmented control: one handler per option.
 pub fn segmented(p: &Palette, id: &str, items: Vec<(SharedString, bool, Handler)>) -> Div {
-    div()
-        .flex()
-        .p(px(3.))
-        .gap(px(2.))
-        .rounded(px(8.))
-        .bg(p.seg)
-        .children(items.into_iter().enumerate().map(|(i, (label, on, h))| {
-            div()
-                .id(SharedString::from(format!("{id}-{i}")))
-                .flex_1()
-                .h(px(28.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .when(on, |d| d.bg(p.surf).text_color(p.text).border_1().border_color(p.border))
-                .when(!on, |d| d.text_color(p.muted))
-                .child(label)
-                .on_click(h)
-        }))
+    segmented_grid(p, id, items, 0)
+}
+
+/// Last and previous selection of each segmented control, for the sliding pill.
+struct Slide {
+    current: usize,
+    previous: usize,
+    /// Bumped on every change: a new animation id restarts the slide.
+    epoch: usize,
+}
+
+thread_local! {
+    static SLIDES: std::cell::RefCell<std::collections::HashMap<String, Slide>> = Default::default();
+}
+
+fn slide(id: &str, selected: usize) -> (usize, usize, usize) {
+    SLIDES.with(|m| {
+        let mut m = m.borrow_mut();
+        let s = m.entry(id.to_string()).or_insert(Slide { current: selected, previous: selected, epoch: 0 });
+        if s.current != selected {
+            s.previous = s.current;
+            s.current = selected;
+            s.epoch += 1;
+        }
+        (s.previous, s.current, s.epoch)
+    })
+}
+
+/// Segmented control; `cols` > 0 lays the segments out in a grid of that many
+/// columns. The highlight slides to the chosen segment.
+pub fn segmented_grid(p: &Palette, id: &str, items: Vec<(SharedString, bool, Handler)>, cols: usize) -> Div {
+    let n = items.len().max(1);
+    let cols = if cols == 0 { n } else { cols.min(n) };
+    let rows = n.div_ceil(cols);
+    let selected = items.iter().position(|(_, on, _)| *on);
+    let place = |i: usize| ((i % cols) as f32 / cols as f32, (i / cols) as f32 / rows as f32);
+    let pill = selected.map(|to| {
+        let (from, to, epoch) = slide(id, to);
+        let (a, b) = (place(from), place(to));
+        div()
+            .absolute()
+            .w(relative(1. / cols as f32))
+            .h(relative(1. / rows as f32))
+            .rounded(px(6.))
+            .bg(p.surf)
+            .border_1()
+            .border_color(p.border)
+            .with_animation(
+                ElementId::NamedInteger(SharedString::from(format!("{id}-pill")), epoch as u64),
+                Animation::new(std::time::Duration::from_millis(220)).with_easing(ease_out_quint()),
+                move |d, t| d.left(relative(a.0 + (b.0 - a.0) * t)).top(relative(a.1 + (b.1 - a.1) * t)),
+            )
+    });
+    let segments = items.into_iter().enumerate().map(|(i, (label, on, h))| {
+        div()
+            .id(SharedString::from(format!("{id}-{i}")))
+            .when(cols == n, |d| d.flex_1())
+            .h(px(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .text_color(if on { p.text } else { p.muted })
+            .child(label)
+            .on_click(h)
+    });
+    let inner = div().relative().w_full().children(pill);
+    let inner = if cols == n { inner.flex().children(segments) } else { inner.grid().grid_cols(cols as u16).children(segments) };
+    div().p(px(3.)).rounded(px(8.)).bg(p.seg).child(inner)
 }
 
 pub fn row_divider(p: &Palette) -> Div {
