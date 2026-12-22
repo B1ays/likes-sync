@@ -37,6 +37,20 @@ const TEXT: Asset = Asset {
     file: "clip-text-q8.onnx",
     sha256: "73baab855d406190da9faa498cfedf65f15cf309f4cc7385b7b032e6d08e5c3a",
 };
+/// Full-precision (fp16) CLIP for the graphics card. The quantized models crash
+/// DirectML's graph fusions and are less accurate; these match fp32 (cosine 0.9997).
+const VISION_GPU: Asset = Asset {
+    base: HF,
+    url: "onnx/vision_model_fp16.onnx",
+    file: "clip-vision-fp16.onnx",
+    sha256: "35c4e0fb0aeee527dcde1693520b214a34424a786babd530f35366bad5844efd",
+};
+const TEXT_GPU: Asset = Asset {
+    base: HF,
+    url: "onnx/text_model_fp16.onnx",
+    file: "clip-text-fp16.onnx",
+    sha256: "df587ffbf248bf20d44fa6e16adc5ebc27ead691860e5333dbdaab5fd6bf3f6e",
+};
 const TOKENIZER: Asset = Asset { base: HF, url: "tokenizer.json", file: "clip-tokenizer.json", sha256: "" };
 const TAGGER: Asset = Asset {
     base: WD,
@@ -95,21 +109,38 @@ const DML_LIB: Packaged = Packaged {
     file_sha256: "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1",
 };
 
-/// ONNX Runtime with DirectML, for running the models on the graphics card.
+/// ONNX Runtime with DirectML and the fp16 CLIP, for running the models on the graphics card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GpuRuntime {
     pub onnxruntime: PathBuf,
     pub directml: PathBuf,
+    pub clip_vision: PathBuf,
+    pub clip_text: PathBuf,
 }
 
 impl GpuRuntime {
     pub fn in_dir(models: &Path) -> Self {
         let d = models.join(DML_DIR);
-        Self { onnxruntime: d.join(DML_ORT.file), directml: d.join(DML_LIB.file) }
+        Self {
+            onnxruntime: d.join(DML_ORT.file),
+            directml: d.join(DML_LIB.file),
+            clip_vision: models.join(VISION_GPU.file),
+            clip_text: models.join(TEXT_GPU.file),
+        }
+    }
+
+    /// The DirectML runtime itself: enough to run the tagger on the card.
+    pub fn runtime_present(&self) -> bool {
+        present(&self.directml) && present(&self.onnxruntime)
+    }
+
+    /// The fp16 CLIP for the card. Without it CLIP stays on the processor.
+    pub fn clip_present(&self) -> bool {
+        present(&self.clip_vision) && present(&self.clip_text)
     }
 }
 
-/// Downloads the DirectML runtime (about 215 MB of packages, 36 MB kept).
+/// Downloads the DirectML runtime and the fp16 CLIP (about 520 MB, 340 MB kept).
 pub async fn ensure_gpu_runtime(models: &Path, progress: impl Fn(String)) -> Result<GpuRuntime> {
     ensure_component(models, Component::DirectMl, |d| progress(format!("{}: {} bytes", d.file, d.done))).await?;
     Ok(GpuRuntime::in_dir(models))
@@ -143,6 +174,12 @@ async fn install_gpu(models: &Path, progress: &impl Fn(&str, u64, Option<u64>)) 
         })
         .await??;
         tokio::fs::remove_file(&pkg).await.ok();
+    }
+    for a in [&VISION_GPU, &TEXT_GPU] {
+        let dest = models.join(a.file);
+        if !present(&dest) {
+            download(&http, &format!("{}/{}", a.base, a.url), &dest, a.sha256, progress).await?;
+        }
     }
     Ok(())
 }
@@ -204,7 +241,7 @@ pub fn installed(dir: &Path, component: Component) -> bool {
     match component {
         Component::DirectMl => {
             let rt = GpuRuntime::in_dir(dir);
-            present(&rt.directml) && present(&rt.onnxruntime)
+            rt.runtime_present() && rt.clip_present()
         }
         Component::Runtime => present(&dir.join(ORT_DLL)),
         _ => model_files(component).iter().all(|a| present(&dir.join(a.file))),
@@ -334,10 +371,14 @@ mod tests {
         assert!(paths.all_present());
         let gpu = GpuRuntime::in_dir(&dir);
         fs::create_dir(gpu.directml.parent().unwrap()).unwrap();
-        fs::write(gpu.directml, [1]).unwrap();
+        fs::write(&gpu.directml, [1]).unwrap();
         assert!(!installed(&dir, Component::DirectMl));
-        fs::write(gpu.onnxruntime, [1]).unwrap();
-        assert!(installed(&dir, Component::DirectMl));
+        fs::write(&gpu.onnxruntime, [1]).unwrap();
+        assert!(gpu.runtime_present() && !installed(&dir, Component::DirectMl));
+        fs::write(&gpu.clip_vision, [1]).unwrap();
+        assert!(!installed(&dir, Component::DirectMl));
+        fs::write(&gpu.clip_text, [1]).unwrap();
+        assert!(gpu.clip_present() && installed(&dir, Component::DirectMl));
         fs::remove_dir_all(dir).unwrap();
     }
 

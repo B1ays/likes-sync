@@ -473,7 +473,7 @@ fn prepare(app: &Arc<App>, settings: &Settings) -> Option<(likes_classifier::Ass
         crate::components::refresh(app);
         return None;
     }
-    let accel = if cfg!(windows) && settings.classifier.gpu && likes_classifier::assets::installed(&dir, Component::DirectMl) {
+    let accel = if cfg!(windows) && settings.classifier.gpu && likes_classifier::GpuRuntime::in_dir(&dir).runtime_present() {
         let rt = likes_classifier::GpuRuntime::in_dir(&dir);
         if likes_classifier::loaded_runtime().is_some_and(|p| p != rt.onnxruntime) {
             app.log(LogLevel::Info, "Включаю ускорение на видеокарте: служба перезапускается");

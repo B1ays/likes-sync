@@ -230,9 +230,9 @@ impl Analyzer {
         };
         let mut gpu_error = None;
         let mut on_gpu = false;
-        // Only the tagger (fp32, the heavy model) goes to the card. The quantized CLIP
-        // crashes DirectML 1.24 while the session is created (not an error, a crash),
-        // and it only runs for images without anything drawn, so it stays on the processor.
+        // The quantized CLIP crashes DirectML 1.24 while the session is created (a
+        // crash in the extended graph fusions, not an error), so the card gets the
+        // fp16 CLIP; without those files CLIP stays on the processor.
         let tagger = if want_gpu {
             match Tagger::load(&env, &paths.tagger, &paths.tagger_tags, true) {
                 Ok(t) => {
@@ -247,7 +247,20 @@ impl Analyzer {
         } else {
             Tagger::load(&env, &paths.tagger, &paths.tagger_tags, false)?
         };
-        let mut clip = Clip::load(&env, paths, false)?;
+        let gpu_clip = match accel {
+            Accel::Gpu(rt) if on_gpu && rt.clip_present() => Some(rt),
+            _ => None,
+        };
+        let mut clip = match gpu_clip {
+            Some(rt) => match Clip::load(&env, paths, Some((&rt.clip_vision, &rt.clip_text)), true) {
+                Ok(c) => c,
+                Err(e) => {
+                    gpu_error = Some(format!("CLIP: {e:#}"));
+                    Clip::load(&env, paths, None, false)?
+                }
+            },
+            None => Clip::load(&env, paths, None, false)?,
+        };
         let gpu = on_gpu.then(|| gpu::adapter_name().unwrap_or_else(|| "видеокарта".into()));
         let mut looks = Vec::new();
         for (look, prompts) in LOOKS {

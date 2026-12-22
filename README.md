@@ -86,7 +86,8 @@ Approximate downloads include
 
 - the models, about 520 MB from HuggingFace;
 - ONNX Runtime, about 10 MB from GitHub;
-- about 215 MB more from nuget.org for optional GPU acceleration on Windows.
+- about 520 MB more for optional GPU acceleration on Windows: DirectML from
+  nuget.org and the fp16 CLIP from Hugging Face.
 
 The installer checks SHA-256 for the models, tag list and runtime packages.
 

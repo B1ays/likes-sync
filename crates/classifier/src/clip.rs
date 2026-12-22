@@ -7,6 +7,8 @@ use ort::session::Session;
 use ort::value::Tensor;
 use tokenizers::{EncodeOptions, Tokenizer};
 
+use std::path::Path;
+
 use crate::assets::AssetPaths;
 
 use crate::normalize;
@@ -25,10 +27,12 @@ pub struct Clip {
 
 impl Clip {
     /// Loads both CLIP towers into the shared onnxruntime environment.
-    pub fn load(env: &Environment, paths: &AssetPaths, gpu: bool) -> Result<Self> {
+    /// `towers` replaces the quantized pair (the fp16 models on the card).
+    pub fn load(env: &Environment, paths: &AssetPaths, towers: Option<(&Path, &Path)>, gpu: bool) -> Result<Self> {
+        let (vision, text) = towers.unwrap_or((&paths.vision, &paths.text));
         Ok(Self {
-            vision: crate::session(env, &paths.vision, gpu)?,
-            text: crate::session(env, &paths.text, gpu)?,
+            vision: crate::session(env, vision, gpu)?,
+            text: crate::session(env, text, gpu)?,
             tokenizer: tokenizers::from_file(&paths.tokenizer).map_err(|e| anyhow!("tokenizer: {e}"))?,
             _env: env.clone(),
         })

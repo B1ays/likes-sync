@@ -23,7 +23,7 @@ fn description(c: Component) -> &'static str {
         Component::Clip => "Модели текста и изображений, токенизатор",
         Component::Tagger => "Распознавание тегов и персонажей, словарь",
         Component::Runtime => "Запуск моделей на процессоре",
-        Component::DirectMl => "Ускорение на видеокарте в Windows",
+        Component::DirectMl => "Ускорение на видеокарте в Windows: DirectML и CLIP fp16",
     }
 }
 
@@ -33,7 +33,7 @@ fn size_mb(c: Component) -> u32 {
         Component::Clip => 156,
         Component::Tagger => 379,
         Component::Runtime => 10,
-        Component::DirectMl => 215,
+        Component::DirectMl => 520,
     }
 }
 
