@@ -33,6 +33,8 @@ pub fn main() -> i32 {
             window_bounds: Some(WindowBounds::centered(None, size(px(1200.), px(800.)), cx)),
             window_min_size: Some(size(px(980.), px(640.))),
             titlebar: Some(TitlebarOptions { title: Some(TITLE.into()), ..Default::default() }),
+            // Linux desktops find the icon by this name (likes-sync.desktop)
+            app_id: Some("likes-sync".into()),
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, |window, cx| {

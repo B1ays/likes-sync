@@ -41,6 +41,15 @@ pub fn tag(text: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> Div {
         .child(text.into())
 }
 
+/// The application icon.
+pub fn app_logo(size: f32) -> Img {
+    thread_local! {
+        static LOGO: std::sync::Arc<Image> =
+            std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../assets/app/icon-small.svg").to_vec()));
+    }
+    img(LOGO.with(|l| l.clone())).size(px(size)).flex_none()
+}
+
 pub fn icon(name: IconName, size: f32, color: Hsla) -> Icon {
     Icon::new(name).size(px(size)).text_color(color)
 }

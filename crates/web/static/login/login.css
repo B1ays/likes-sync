@@ -20,7 +20,7 @@ body {
   background: var(--card); border: 1px solid var(--border); border-radius: 10px;
 }
 .brand { display: flex; align-items: center; gap: 10px; }
-.logo { width: 30px; height: 30px; border-radius: 8px; background: #D64045; color: #FFFFFF; display: flex; align-items: center; justify-content: center; }
+.logo { width: 32px; height: 32px; flex: none; }
 .name { font-size: 15px; font-weight: 700; }
 h1 { margin: 0; font-size: 22px; font-weight: 700; }
 .sub { margin: 4px 0 0; font-size: 13px; color: var(--muted); }

@@ -1,0 +1,2 @@
+// number 1: the window (gpui), the tray and the login window load it by that number
+1 ICON "../gui/assets/app/icon.ico"

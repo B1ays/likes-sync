@@ -438,14 +438,7 @@ impl Shell {
                     .pt(px(2.))
                     .pb(px(18.))
                     .child(
-                        div()
-                            .size(px(30.))
-                            .rounded(px(8.))
-                            .bg(rgb(0xD64045))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(ui::icon(IconName::Heart, 17., white())),
+                        ui::app_logo(32.),
                     )
                     .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).child("Likes Sync")),
             )
@@ -535,14 +528,7 @@ impl Shell {
             .border_b_1()
             .border_color(p.border)
             .child(
-                div()
-                    .size(px(28.))
-                    .rounded(px(8.))
-                    .bg(rgb(0xD64045))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(ui::icon(IconName::Heart, 16., white())),
+                ui::app_logo(30.),
             )
             .child(div().flex_1().min_w_0().text_size(px(16.)).font_weight(FontWeight::BOLD).child(title))
             .when(!self.caps.local, |d| {
@@ -610,13 +596,12 @@ const NAV: [(Page, IconName, &str); 5] = [
 
 /// Icons the browser should fetch before they are needed: it does not redraw
 /// an icon that arrives after the frame that first asked for it.
-pub const PRELOAD_ICONS: [IconName; 26] = [
+pub const PRELOAD_ICONS: [IconName; 25] = [
     IconName::LayoutDashboard,
     IconName::Search,
     IconName::User,
     IconName::HardDrive,
     IconName::Settings,
-    IconName::Heart,
     IconName::ArrowLeft,
     IconName::ChevronRight,
     IconName::ChevronLeft,

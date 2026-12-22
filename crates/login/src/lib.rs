@@ -14,7 +14,7 @@ use likes_core::model::Platform;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop};
-use tao::window::WindowBuilder;
+use tao::window::{Icon, WindowBuilder};
 use wry::{WebContext, WebViewBuilder};
 
 struct Target {
@@ -37,6 +37,18 @@ fn target(p: Platform) -> anyhow::Result<Target> {
             required: &["auth_token", "ct0", "twid"],
         },
     })
+}
+
+#[cfg(windows)]
+fn window_icon() -> Option<Icon> {
+    use tao::platform::windows::IconExtWindows;
+    // likes-sync.exe carries it (crates/ui/icon.rc)
+    Icon::from_resource(1, None).ok()
+}
+
+#[cfg(not(windows))]
+fn window_icon() -> Option<Icon> {
+    Icon::from_rgba(include_bytes!("../../gui/assets/app/icon-32.rgba").to_vec(), 32, 32).ok()
 }
 
 /// `args`: the platform, then optionally `--link-stdin`.
@@ -63,6 +75,7 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
     let window = WindowBuilder::new()
         .with_title(format!("Likes Sync — sign in to {}", platform.title()))
         .with_inner_size(LogicalSize::new(520.0, 760.0))
+        .with_window_icon(window_icon())
         .build(&event_loop)?;
     let builder = WebViewBuilder::new_with_web_context(&mut ctx).with_url(&start_url);
     #[cfg(not(target_os = "linux"))]

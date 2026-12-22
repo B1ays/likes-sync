@@ -118,7 +118,7 @@ mod platform {
                     tray = TrayIconBuilder::new()
                         .with_menu(Box::new(menu.clone()))
                         .with_tooltip("Likes Sync")
-                        .with_icon(Icon::from_rgba(icon_rgba(), N, N).expect("valid icon"))
+                        .with_icon(Icon::from_resource(1, None).expect("icon.rc"))
                         .build()
                         .map_err(|e| tracing::error!("tray icon: {e}"))
                         .ok();
@@ -153,7 +153,6 @@ mod platform {
 
     struct Tray {
         app: Arc<App>,
-        quit: Arc<Notify>,
     }
 
     impl ksni::Tray for Tray {
@@ -164,9 +163,10 @@ mod platform {
             "Likes Sync".into()
         }
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+            let rgba = include_bytes!("../../gui/assets/app/icon-32.rgba");
             // ARGB32 in network byte order
-            let data = icon_rgba().as_chunks::<4>().0.iter().flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
-            vec![ksni::Icon { width: N as i32, height: N as i32, data }]
+            let data = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
+            vec![ksni::Icon { width: 32, height: 32, data }]
         }
         fn activate(&mut self, _x: i32, _y: i32) {
             open_ui();
@@ -199,7 +199,7 @@ mod platform {
             )?;
             likes_daemon::start(&app);
             // no tray host (a desktop without one, a server): run without the icon
-            let _tray = match (Tray { app: app.clone(), quit: quit.clone() }).spawn().await {
+            let _tray = match (Tray { app: app.clone() }).spawn().await {
                 Ok(h) => Some(h),
                 Err(e) => {
                     tracing::warn!("tray icon: {e}");
@@ -218,29 +218,4 @@ mod platform {
         rt.shutdown_timeout(std::time::Duration::from_secs(5));
         Ok(())
     }
-}
-
-/// 32x32 RGBA icon: rounded square with a heart.
-const N: u32 = 32;
-
-fn icon_rgba() -> Vec<u8> {
-    let mut rgba = Vec::with_capacity((N * N * 4) as usize);
-    for y in 0..N {
-        for x in 0..N {
-            let (fx, fy) = ((x as f32 + 0.5) / N as f32 * 2.0 - 1.0, (y as f32 + 0.5) / N as f32 * 2.0 - 1.0);
-            // heart curve: (x^2 + y^2 - 1)^3 - x^2 y^3 <= 0, scaled and flipped
-            let (hx, hy) = (fx * 1.25, -(fy * 1.25) + 0.25);
-            let heart = (hx * hx + hy * hy - 1.0).powi(3) - hx * hx * hy.powi(3) <= 0.0;
-            let corner = (fx.abs().max(0.75) - 0.75).hypot(fy.abs().max(0.75) - 0.75) <= 0.25;
-            let px: [u8; 4] = if !corner {
-                [0, 0, 0, 0]
-            } else if heart {
-                [255, 255, 255, 255]
-            } else {
-                [214, 64, 69, 255]
-            };
-            rgba.extend_from_slice(&px);
-        }
-    }
-    rgba
 }
