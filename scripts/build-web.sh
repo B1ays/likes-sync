@@ -43,14 +43,12 @@ OUT="$(mktemp -d "$TARGET_DIR/$PROFILE/web-build-XXXXXXXX")"
 trap 'rm -rf "$OUT"' EXIT
 "$BINDGEN" --target web --no-typescript "${BIND_FLAGS[@]}" --out-dir "$OUT/pkg" "$TARGET_DIR/wasm32-unknown-unknown/$CARGO_PROFILE/likes_web.wasm"
 cp -r crates/web/static/. "$OUT/"
-node scripts/wasm/pack.mjs "$OUT" "$PROFILE"
 
-# icons the components draw, from the gpui-kit-assets crate
+# the gpui-kit-assets crate has the icons the components draw
 MANIFEST="$(cargo metadata --format-version 1 --filter-platform wasm32-unknown-unknown \
     | tr ',' '\n' | sed -n 's/.*"manifest_path":"\([^"]*gpui-kit-assets[^"]*\)".*/\1/p' | head -n1)"
 [ -n "$MANIFEST" ] || { echo "gpui-kit-assets not found" >&2; exit 1; }
-mkdir -p "$OUT/assets"
-cp -r "$(dirname "$MANIFEST")/assets/icons" "$OUT/assets/icons"
+node scripts/wasm/pack.mjs "$OUT" "$PROFILE" "$(dirname "$MANIFEST")"
 chmod 755 "$OUT"
 rm -rf "$DEST"
 mv "$OUT" "$DEST"

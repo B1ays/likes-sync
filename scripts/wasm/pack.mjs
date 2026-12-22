@@ -1,13 +1,15 @@
 // Shared by the PowerShell and Linux builds. Only generated files are modified.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
-const [, , out, profile] = process.argv;
-if (!out || !["release", "debug"].includes(profile)) throw Error("Expected output folder and release|debug");
+const [, , out, profile, iconCrate] = process.argv;
+if (!out || !["release", "debug"].includes(profile) || !iconCrate) {
+    throw Error("Expected output folder, release|debug and the gpui-kit-assets folder");
+}
 const pkg = join(out, "pkg");
 const release = profile === "release";
 const main = join(out, "main.js");
@@ -22,7 +24,11 @@ function emit(name, data) {
     if (release) {
         writeFileSync(path + ".gz", gzipSync(data, { level: 9 }));
         writeFileSync(path + ".br", brotliCompressSync(data, {
-            params: { [constants.BROTLI_PARAM_QUALITY]: 9 },
+            params: {
+                [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY,
+                [constants.BROTLI_PARAM_LGWIN]: constants.BROTLI_MAX_WINDOW_BITS,
+                [constants.BROTLI_PARAM_SIZE_HINT]: data.length,
+            },
         }));
     }
     return versioned;
@@ -55,3 +61,23 @@ for (const [, font] of entry.matchAll(/"\.\/pkg\/([\w-]+\.ttf)"/g)) {
     entry = entry.replaceAll(font, emit(font, data));
 }
 writeFileSync(main, entry);
+
+// Without these hints the browser finds the module and the fonts only after it
+// has run main.js. "crossorigin" makes the hint match the later fetch().
+const index = join(out, "index.html");
+const html = readFileSync(index, "utf8");
+const glueName = entry.match(/"\.\/(pkg\/likes_web[\w.]*\.js)"/)?.[1];
+const wasmPath = glueName && readFileSync(join(out, glueName), "utf8").match(/likes_web_bg[\w.]*\.wasm/)?.[0];
+if (!wasmPath || !html.includes("</head>")) throw Error("Cannot add preload hints");
+const fetched = ["pkg/" + wasmPath, ...[...entry.matchAll(/"\.\/(pkg\/[\w.-]+\.ttf)"/g)].map(m => m[1])];
+const hints = [
+    ...[glueName, "navigation.js"].map(path => `<link rel="modulepreload" href="${path}">`),
+    ...fetched.map(path => `<link rel="preload" href="${path}" as="fetch" crossorigin>`),
+];
+writeFileSync(index, html.replace("</head>", () => hints.join("\n") + "\n</head>"));
+
+// The icons components can draw, the same set the desktop program embeds.
+mkdirSync(join(out, "assets", "icons"), { recursive: true });
+for (const icon of readFileSync(join(iconCrate, "default-icons.txt"), "utf8").split(/\r?\n/).filter(Boolean)) {
+    copyFileSync(join(iconCrate, "assets", icon), join(out, "assets", icon));
+}
