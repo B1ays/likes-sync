@@ -60,6 +60,10 @@ pub trait Host: Sized + 'static {
     fn compact_ok(&self) -> bool {
         false
     }
+    /// A touch screen: a low landscape window is a phone on its side.
+    fn touch(&self) -> bool {
+        false
+    }
 }
 
 /// A button under a file (open it, show the post…), laid out by the view.
@@ -76,7 +80,7 @@ const COMPACT_BELOW: f32 = 700.;
 const STICKY_GAP: f32 = 16.;
 
 pub fn is_compact<H: Host>(s: &H, window: &Window) -> bool {
-    s.compact_ok() && (f32::from(window.viewport_size().width) < COMPACT_BELOW || phone_landscape(window))
+    s.compact_ok() && (f32::from(window.viewport_size().width) < COMPACT_BELOW || (s.touch() && phone_landscape(window)))
 }
 
 pub(crate) fn phone_landscape(window: &Window) -> bool {

@@ -39,6 +39,8 @@ fi
 DEST="$TARGET_DIR/$PROFILE/web"
 mkdir -p "$TARGET_DIR/$PROFILE"
 OUT="$(mktemp -d "$TARGET_DIR/$PROFILE/web-build-XXXXXXXX")"
+# a failed build leaves no partial copy behind (after the move it is gone)
+trap 'rm -rf "$OUT"' EXIT
 "$BINDGEN" --target web --no-typescript "${BIND_FLAGS[@]}" --out-dir "$OUT/pkg" "$TARGET_DIR/wasm32-unknown-unknown/$CARGO_PROFILE/likes_web.wasm"
 cp -r crates/web/static/. "$OUT/"
 node scripts/wasm/pack.mjs "$OUT" "$PROFILE"

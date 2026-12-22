@@ -160,7 +160,8 @@ You need:
 
 - Rust 1.100 or newer;
 - on Windows, Visual Studio Build Tools (MSVC and the Windows SDK);
-- for the web interface, `rustup target add wasm32-unknown-unknown`. The scripts
+- for the web interface, `rustup target add wasm32-unknown-unknown` and Node.js 18+
+  with npm (packing the client and, for release builds, wasm-opt). The scripts
   fetch the matching wasm-bindgen into `tools/` themselves.
 
 ```powershell

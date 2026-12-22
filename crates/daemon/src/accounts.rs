@@ -15,6 +15,9 @@ use crate::app::App;
 /// Starts an interactive login in the background. `link` is a Reddit one-time
 /// sign-in link; it is a credential, so it is never logged.
 pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>, tumblr: Option<(String, String)>) -> Result<()> {
+    if platform == Platform::Tumblr && app.is_server() {
+        bail!("на сервере вход в Tumblr идёт по ссылке: POST /api/v1/accounts/tumblr/oauth/start, затем …/oauth/finish с адресом возврата");
+    }
     if platform == Platform::Tumblr && tumblr.as_ref().is_none_or(|(id, secret)| id.trim().is_empty() || secret.trim().is_empty()) {
         bail!("Введите Consumer Key и Secret Key в окне приложения на компьютере");
     }

@@ -228,7 +228,7 @@ mod tests {
     use gpui_kit::size;
 
     fn stage() -> Geo {
-        Geo { w: 360., h: 532., top: 56., natural: Some(size(328., 500.)), pixels: None }
+        Geo { w: 360., h: 532., top: 56., natural: Some(size(328., 500.)), pixels: None, upscale: true }
     }
 
     #[test]

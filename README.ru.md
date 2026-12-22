@@ -153,7 +153,8 @@ Likes Sync скачивает картинки из постов, которые
 
 - Rust 1.100 или новее;
 - в Windows: Visual Studio Build Tools (MSVC и Windows SDK);
-- для веб-интерфейса: `rustup target add wasm32-unknown-unknown`. Нужную версию
+- для веб-интерфейса: `rustup target add wasm32-unknown-unknown` и Node.js 18+
+  с npm (упаковка клиента, а в release-сборке ещё wasm-opt). Нужную версию
   wasm-bindgen скрипт скачает в `tools/` сам.
 
 ```powershell

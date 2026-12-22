@@ -59,6 +59,10 @@ impl Host for Shell {
         self.caps.compact_ok
     }
 
+    fn touch(&self) -> bool {
+        self.caps.touch
+    }
+
     fn builtin_viewer(&self) -> bool {
         self.settings.viewer == likes_core::config::ViewerChoice::Builtin
     }

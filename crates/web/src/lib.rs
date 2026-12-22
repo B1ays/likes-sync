@@ -79,7 +79,7 @@ impl Root {
                     }
                     (Ok(info), Ok((s, body))) if (200..300).contains(&s) => match serde_json::from_str::<Settings>(&body) {
                         Ok(settings) => {
-                            let caps = Caps { local: false, server: info.mode == "server", windows: info.os == "windows", font: "Inter", compact_ok: true };
+                            let caps = Caps { local: false, server: info.mode == "server", windows: info.os == "windows", font: "Inter", compact_ok: true, touch: http::coarse_pointer() };
                             let backend = Rc::new(WebBackend { caps });
                             let shell = cx.new(|cx| Shell::new(backend, settings, window, cx));
                             navigation::install(&shell, input_cx.clone(), cx);

@@ -28,6 +28,8 @@ pub struct Caps {
     pub font: &'static str,
     /// Narrow windows get the phone layout.
     pub compact_ok: bool,
+    /// The main pointer is a finger: low landscape windows get the phone layout too.
+    pub touch: bool,
 }
 
 /// The daemon's answer; `Err` holds a message for the user.

@@ -64,6 +64,8 @@ struct Geo {
     natural: Option<Size<f32>>,
     /// The same in the file's own pixels.
     pixels: Option<Size<DevicePixels>>,
+    /// Phone: small pictures fill the screen. On a computer they stay at 100%.
+    upscale: bool,
 }
 
 impl Geo {
@@ -72,7 +74,8 @@ impl Geo {
         self.natural.map_or(1., |n| {
             let w = (self.w - 2. * PAD).max(1.);
             let h = (self.h - 2. * PAD).max(1.);
-            (w / n.width).min(h / n.height)
+            let fit = (w / n.width).min(h / n.height);
+            if self.upscale { fit } else { fit.min(1.) }
         })
     }
 
@@ -104,7 +107,7 @@ fn geo<H: Host>(s: &H, src: Option<&ImageSource>, compact: bool, bare: bool, win
     let pixels = src.and_then(|x| s.image_size(x, cx)).filter(|n| n.width.0 > 0 && n.height.0 > 0);
     let sf = window.scale_factor();
     let natural = pixels.map(|n| size(n.width.0 as f32 / sf, n.height.0 as f32 / sf));
-    Geo { top, w: f32::from(vp.width), h: (f32::from(vp.height) - top - bottom).max(80.), natural, pixels }
+    Geo { top, w: f32::from(vp.width), h: (f32::from(vp.height) - top - bottom).max(80.), natural, pixels, upscale: compact }
 }
 
 fn current<H: Host>(s: &mut H, window: &Window, cx: &mut Context<H>) -> Option<Geo> {
@@ -774,7 +777,7 @@ mod tests {
     use super::{Geo, PAD, Size, size};
 
     fn stage(w: f32, h: f32, image: Size<f32>) -> Geo {
-        Geo { w, h, top: 0., natural: Some(image), pixels: None }
+        Geo { w, h, top: 0., natural: Some(image), pixels: None, upscale: w < 700. }
     }
 
     #[test]
@@ -787,9 +790,10 @@ mod tests {
     }
 
     #[test]
-    fn wide_window_fits_by_height_and_large_files_still_shrink() {
+    fn wide_window_keeps_small_files_at_full_size_and_shrinks_large_ones() {
         let g = stage(1200., 832., size(200., 400.));
-        assert_eq!(g.fit(), 2.);
+        assert_eq!(g.fit(), 1.);
+        assert_eq!(g.double_tap_zoom(), 2.);
         let large = stage(1200., 832., size(1600., 3200.));
         assert_eq!(large.fit(), 0.25);
         assert_eq!(large.double_tap_zoom(), 1.);

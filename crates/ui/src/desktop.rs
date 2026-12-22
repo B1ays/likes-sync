@@ -18,7 +18,7 @@ pub struct Desktop {
 
 impl Backend for Desktop {
     fn caps(&self) -> Caps {
-        Caps { local: true, server: false, windows: cfg!(windows), font: crate::FONT, compact_ok: false }
+        Caps { local: true, server: false, windows: cfg!(windows), font: crate::FONT, compact_ok: false, touch: false }
     }
 
     fn call(&self, req: Request, cx: &mut App) -> Reply {

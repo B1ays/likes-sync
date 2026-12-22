@@ -9,10 +9,17 @@ const fonts = [
     "./pkg/Inter-Bold.ttf",
     "./pkg/DejaVuSans.ttf",
 ];
+// TrueType, OpenType and "true" (Apple) font signatures.
+const FONT_MAGIC = [0x00010000, 0x4f54544f, 0x74727565];
 async function loadFont(url) {
     const response = await fetch(url);
-    if (!response.ok) throw new Error(`Font ${url}: HTTP ${response.status}`);
-    return response.arrayBuffer();
+    // An ended session redirects to the sign-in page, which is not a font.
+    if (!response.ok || response.redirected) throw new Error(`Font ${url}: HTTP ${response.status}`);
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength < 4 || !FONT_MAGIC.includes(new DataView(buffer).getUint32(0))) {
+        throw new Error(`Font ${url}: not a font`);
+    }
+    return buffer;
 }
 
 try {

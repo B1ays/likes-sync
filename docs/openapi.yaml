@@ -790,7 +790,9 @@ components:
           oneOf: [{ $ref: "#/components/schemas/DateTime" }, { type: "null" }]
         next_sync:
           oneOf: [{ $ref: "#/components/schemas/DateTime" }, { type: "null" }]
-        components: { $ref: "#/components/schemas/ComponentStatus" }
+        components:
+          oneOf: [{ $ref: "#/components/schemas/ComponentStatus" }, { type: "null" }]
+          description: Model and runtime files; null until the daemon has checked them
         classifier_ready: { type: boolean }
         classifier_message: { type: [string, "null"] }
         classifier_device:
@@ -874,6 +876,12 @@ components:
           oneOf: [{ $ref: "#/components/schemas/FolderKind" }, { type: "null" }]
         platform:
           oneOf: [{ $ref: "#/components/schemas/Platform" }, { type: "null" }]
+          description: One service. Ignored when `platforms` is not empty.
+        platforms:
+          type: array
+          items: { $ref: "#/components/schemas/Platform" }
+          default: []
+          description: Files from any of these services. Empty means every service.
         oldest_first: { type: boolean, default: false }
         limit: { type: integer, minimum: 1, maximum: 200, default: 60 }
         offset: { type: integer, minimum: 0, default: 0 }

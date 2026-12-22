@@ -43,24 +43,31 @@ if ($have -ne $ver) {
 
 $dest = Join-Path $root "target\$Profile\web"
 $out = Join-Path $root "target\$Profile\web-build-$PID"
+# a folder left by an earlier run with the same PID is stale
+if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
 New-Item -ItemType Directory $out | Out-Null
-& $bindgen --target web --no-typescript @bindFlags --out-dir (Join-Path $out "pkg") "target\wasm32-unknown-unknown\$cargoProfile\likes_web.wasm"
-if ($LASTEXITCODE -ne 0) { throw "wasm-bindgen failed" }
-Copy-Item -Recurse crates\web\static\* $out
-& node scripts/wasm/pack.mjs $out $Profile
-if ($LASTEXITCODE -ne 0) { throw "Web packaging failed" }
+try {
+    & $bindgen --target web --no-typescript @bindFlags --out-dir (Join-Path $out "pkg") "target\wasm32-unknown-unknown\$cargoProfile\likes_web.wasm"
+    if ($LASTEXITCODE -ne 0) { throw "wasm-bindgen failed" }
+    Copy-Item -Recurse crates\web\static\* $out
+    & node scripts/wasm/pack.mjs $out $Profile
+    if ($LASTEXITCODE -ne 0) { throw "Web packaging failed" }
 
-# icons the components draw, from the gpui-kit-assets crate
-$meta = & cargo metadata --format-version 1 --filter-platform wasm32-unknown-unknown | ConvertFrom-Json
-$assets = $meta.packages | Where-Object { $_.name -eq "gpui-kit-assets" } | Select-Object -First 1
-if (-not $assets) { throw "gpui-kit-assets not found" }
-$icons = Join-Path (Split-Path -Parent $assets.manifest_path) "assets\icons"
-New-Item -ItemType Directory -Force (Join-Path $out "assets") | Out-Null
-Copy-Item -Recurse $icons (Join-Path $out "assets\icons")
-if (Test-Path -LiteralPath $dest) {
-    $old = Get-Item -LiteralPath $dest
-    if ($old.LinkType -or $old.FullName -ne $dest) { throw "Unexpected web directory: $dest" }
-    Remove-Item -LiteralPath $dest -Recurse -Force
+    # icons the components draw, from the gpui-kit-assets crate
+    $meta = & cargo metadata --format-version 1 --filter-platform wasm32-unknown-unknown | ConvertFrom-Json
+    $assets = $meta.packages | Where-Object { $_.name -eq "gpui-kit-assets" } | Select-Object -First 1
+    if (-not $assets) { throw "gpui-kit-assets not found" }
+    $icons = Join-Path (Split-Path -Parent $assets.manifest_path) "assets\icons"
+    New-Item -ItemType Directory -Force (Join-Path $out "assets") | Out-Null
+    Copy-Item -Recurse $icons (Join-Path $out "assets\icons")
+    if (Test-Path -LiteralPath $dest) {
+        $old = Get-Item -LiteralPath $dest
+        if ($old.LinkType -or $old.FullName -ne $dest) { throw "Unexpected web directory: $dest" }
+        Remove-Item -LiteralPath $dest -Recurse -Force
+    }
+    Move-Item -LiteralPath $out -Destination $dest
+} finally {
+    # a failed build leaves no partial copy behind
+    if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
 }
-Move-Item -LiteralPath $out -Destination $dest
 Write-Host "web client: $dest"

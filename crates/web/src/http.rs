@@ -23,6 +23,11 @@ pub fn prefers_dark() -> bool {
     browser().match_media("(prefers-color-scheme: dark)").ok().flatten().is_some_and(|m| m.matches())
 }
 
+/// A phone or tablet: the main pointer is a finger.
+pub fn coarse_pointer() -> bool {
+    browser().match_media("(pointer: coarse)").ok().flatten().is_some_and(|m| m.matches())
+}
+
 pub fn open_tab(url: &str) {
     let _ = browser().open_with_url_and_target_and_features(url, "_blank", "noopener,noreferrer");
 }
