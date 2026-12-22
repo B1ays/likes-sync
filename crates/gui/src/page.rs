@@ -2,6 +2,8 @@ use gpui_kit::*;
 
 use crate::palette::Palette;
 
+pub(crate) const FRAME_PADDING_Y: f32 = 26.;
+
 /// Page frame: padding and vertical rhythm from the mockups.
 pub fn frame() -> Div {
     frame_for(false)
@@ -9,7 +11,7 @@ pub fn frame() -> Div {
 
 /// The frame with less padding on a phone.
 pub fn frame_for(compact: bool) -> Div {
-    let (x, y, gap) = if compact { (16., 16., 16.) } else { (32., 26., 20.) };
+    let (x, y, gap) = if compact { (16., 16., 16.) } else { (32., FRAME_PADDING_Y, 20.) };
     div().px(px(x)).py(px(y)).flex().flex_col().gap(px(gap)).min_h_full()
 }
 

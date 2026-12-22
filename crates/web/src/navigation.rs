@@ -13,6 +13,8 @@ extern "C" {
     fn install_navigation(change: &js_sys::Function);
     #[wasm_bindgen(js_namespace = window, js_name = navigationFrame)]
     fn frame(page: &str, layer: &str, value: &str, y: f32, max: f32);
+    #[wasm_bindgen(js_namespace = window, js_name = libraryFacets)]
+    fn library_facets(x: f32, y: f32, width: f32, height: f32, offset: f32, max: f32);
 }
 
 fn route(page: Page) -> &'static str {
@@ -38,6 +40,12 @@ fn publish(s: &Shell, y: f32, max: f32) {
         if s.compact && let Some(tab) = s.lib.sheet {
             return frame(page, "filters", &tab.to_string(), y, max);
         }
+        let tags = &s.lib.facets_scroll;
+        let b = tags.bounds();
+        library_facets(
+            b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(),
+            -f32::from(tags.offset().y), if s.compact { 0. } else { tags.max_offset().y.into() },
+        );
     }
     frame(page, "", "", y, max);
 }

@@ -35,8 +35,29 @@ function browser(ime = null) {
     runInNewContext(source, window);
     window.installNavigation((...args) => changes.push(args));
     const paint = (page, layer = "", value = "", y = 0) => window.navigationFrame(page, layer, value, y, 600);
-    return { window, history, changes, paint, scroll: listeners.scroll };
+    return { window, history, changes, paint, scroll: listeners.scroll, wheel: listeners.wheel };
 }
+
+test("only scrollable library facets take wheel input from the document", () => {
+    const { window, paint, wheel } = browser();
+    window.HTMLCanvasElement = class {};
+    const target = new window.HTMLCanvasElement();
+    const documentScrolls = (x, deltaY) => {
+        let native = false;
+        wheel({ target, clientX: x, clientY: 100, deltaY, stopPropagation() { native = true; } });
+        return native;
+    };
+    paint("library");
+    window.libraryFacets(250, 16, 210, 600, 0, 400);
+    assert.equal(documentScrolls(300, 10), false);
+    assert.equal(documentScrolls(300, -10), true);
+    assert.equal(documentScrolls(500, 10), true);
+    window.libraryFacets(250, 16, 210, 600, 400, 400);
+    assert.equal(documentScrolls(300, 10), true);
+    assert.equal(documentScrolls(300, -10), false);
+    paint("overview");
+    assert.equal(documentScrolls(300, -10), true);
+});
 
 test("the focused mobile IME is only editable while GPUI requests text input", () => {
     const ime = { inputMode: "none", addEventListener(name, fn) { this[name] = fn; } };

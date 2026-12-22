@@ -7,6 +7,16 @@ let restoring = false;
 let closing = false;
 let range = 0;
 let lastY = 0;
+let facets;
+
+window.libraryFacets = (x, y, width, height, offset, max) => {
+    facets = max > 0 ? { x, y, width, height, offset, max } : null;
+};
+
+function overFacets({ clientX: x, clientY: y }) {
+    return current?.page === "library" && !current.layer && facets &&
+        x >= facets.x && x < facets.x + facets.width && y >= facets.y && y < facets.y + facets.height;
+}
 
 function entry(page, layer, value, y, parent) {
     return { likesSync: 1, key: crypto.getRandomValues(new Uint32Array(2)).join("-"), page, layer, value, y, parent };
@@ -48,11 +58,23 @@ window.installNavigation = change => {
         change("", "", "", y);
     }, { passive: true });
 
-    // GPUI normally cancels wheel events. Leave them to the document except
-    // when an overlay owns scrolling or zooming.
+    // Let GPUI scroll the tags until the list reaches its edge.
+    // The rest of the canvas uses native document scrolling.
     window.addEventListener("wheel", event => {
-        if (!current?.layer && event.target instanceof HTMLCanvasElement) event.stopPropagation();
+        if (current?.layer || !(event.target instanceof HTMLCanvasElement)) return;
+        if (overFacets(event) && (event.deltaY < 0 ? facets.offset > 0 : facets.offset < facets.max)) return;
+        event.stopPropagation();
     }, { capture: true, passive: true });
+
+    // A wide touchscreen uses the same pinned list. Keep the document's
+    // pan-y gesture everywhere else, including the compact library.
+    const keepTouch = event => event.preventDefault();
+    window.addEventListener("touchstart", event => {
+        window.removeEventListener("touchmove", keepTouch);
+        if (event.touches.length === 1 && overFacets(event.touches[0])) {
+            window.addEventListener("touchmove", keepTouch, { passive: false });
+        }
+    }, { passive: true });
 };
 
 window.navigationFrame = (page, layer, value, y, max) => {

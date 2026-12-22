@@ -1,6 +1,7 @@
 //! Library: search stored files by characters, fandoms, tags and folder.
 
 use gpui_kit::component::IconName;
+use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
 use gpui_kit::component::IndexPath;
@@ -51,11 +52,11 @@ pub trait Host: Sized + 'static {
     fn image_size(&self, _src: &ImageSource, _cx: &App) -> Option<Size<DevicePixels>> {
         None
     }
-    /// Whether a narrow window gets the phone layout (only the browser has one).
-    /// The page's scroll area; with it the details panel stays in view while scrolling.
+    /// The page's scroll area keeps the side panels in view while scrolling.
     fn scroll(&self) -> Option<ScrollHandle> {
         None
     }
+    /// Whether a narrow window gets the phone layout (only the browser has one).
     fn compact_ok(&self) -> bool {
         false
     }
@@ -71,7 +72,7 @@ pub struct Action {
 
 /// Below this width (in CSS px) the browser shows the phone layout.
 const COMPACT_BELOW: f32 = 700.;
-/// Space between the top of the window and the details panel kept in view.
+/// Space between the top of the window and the two pinned panels.
 const STICKY_GAP: f32 = 16.;
 
 pub fn is_compact<H: Host>(s: &H, window: &Window) -> bool {
@@ -118,9 +119,11 @@ pub struct Library {
     /// Bumped by every new search; answers to older ones are dropped, so a
     /// slow reply for one tag cannot overwrite the results for two.
     generation: u64,
-    /// Measured on the last frame, for keeping the details panel in view:
-    /// top of the results row in the scrolled content, its height, the panel's height.
-    sticky: std::rc::Rc<std::cell::Cell<[f32; 3]>>,
+    /// Results row top and height in scroll content coordinates.
+    sticky_row: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
+    facets_height: std::rc::Rc<std::cell::Cell<f32>>,
+    detail_height: std::rc::Rc<std::cell::Cell<f32>>,
+    pub facets_scroll: ScrollHandle,
     /// Measured on the last frame: top of the cards in the scrolled content and their
     /// height. Cards far from the view are drawn without their picture, so the
     /// window does not keep every picture of a long list decoded.
@@ -176,7 +179,10 @@ impl Library {
             loading: false,
             viewer: None,
             generation: 0,
-            sticky: Default::default(),
+            sticky_row: Default::default(),
+            facets_height: Default::default(),
+            detail_height: Default::default(),
+            facets_scroll: ScrollHandle::new(),
             cards_box: Default::default(),
             cols: std::cell::Cell::new(1),
             focus: cx.focus_handle(),
@@ -495,16 +501,14 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         .child(div().w(px(340.)).flex_none().child(ui::segmented(p, "lib-folder", folder_items)))
         .child(div().w(px(160.)).flex_none().child(Select::new(&s.lib().sort)));
 
-    // GPUI has no position: sticky, so the details panel is shifted down by
-    // as much as the results row has scrolled out of view, within the row.
-    let sticky = s.lib().sticky.clone();
+    // Both panels pin at the same top edge but reach the row bottom independently.
+    let sticky = s.lib().sticky_row.clone();
     let scroll = s.scroll();
+    let [top, row_h] = sticky.get();
     let shift = scroll.as_ref().map_or(0., |h| {
-        let [top, row_h, panel_h] = sticky.get();
-        // a wheel turn past the end is clamped only when the frame is laid out,
-        // after render; clamp here too, or the panel overshoots for one frame
+        // Clamp overscroll before layout to avoid a one-frame jump at the end.
         let scrolled = (-f32::from(h.offset().y)).clamp(0., f32::from(h.max_offset().y).max(0.));
-        (scrolled + STICKY_GAP - top).clamp(0., (row_h - panel_h).max(0.))
+        (scrolled + STICKY_GAP - top).max(0.)
     });
     let measure_row = {
         let sticky = sticky.clone();
@@ -512,10 +516,10 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
             move |b, window, _| {
                 let Some(h) = scroll else { return };
                 let top = f32::from(b.origin.y) - f32::from(h.bounds().origin.y) - f32::from(h.offset().y);
-                let [old_top, old_h, panel_h] = sticky.get();
+                let [old_top, old_h] = sticky.get();
                 let row_h = f32::from(b.size.height);
                 if (old_top - top).abs() > 0.5 || (old_h - row_h).abs() > 0.5 {
-                    sticky.set([top, row_h, panel_h]);
+                    sticky.set([top, row_h]);
                     window.refresh();
                 }
             },
@@ -526,37 +530,55 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         .left_0()
         .size_full()
     };
+    let tags = &s.lib().facets_scroll;
+    // Reserve the page's bottom padding and the two 1px card borders.
+    let max_height = (f32::from(window.viewport_size().height) - STICKY_GAP - crate::page::FRAME_PADDING_Y - 2.).max(1.);
+    let facets = ui::card(p)
+        .w(px(210.))
+        .flex_none()
+        .child(
+            div().id("library-facets")
+                .max_h(px(max_height))
+                .overflow_y_scroll()
+                .track_scroll(tags)
+                .child(facets(s, p, cx)),
+        )
+        .child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(tags)));
     let body = div()
         .relative()
         .flex()
         .gap(px(14.))
         .items_start()
         .child(measure_row)
-        .child(facets(s, p, cx))
+        .child(sticky_panel(facets, shift, row_h, s.lib().facets_height.clone()))
         .child(grid(s, p, columns(window, s.reserved_width()), false, cx))
-        .child(detail(s, p, cx).relative().top(px(shift)).child(
-            canvas(
-                move |b, window, _| {
-                    let [top, row_h, old] = sticky.get();
-                    let panel_h = f32::from(b.size.height);
-                    if (old - panel_h).abs() > 0.5 {
-                        sticky.set([top, row_h, panel_h]);
-                        window.refresh();
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        ));
+        .child(sticky_panel(detail(s, p, cx), shift, row_h, s.lib().detail_height.clone()));
 
     let page = crate::page::frame()
         .child(crate::page::header(p, "Библиотека", "Поиск по персонажам, фэндомам и тегам", Vec::new()))
         .child(toolbar)
         .child(body);
     keys(s, page, cx).into_any_element()
+}
+
+fn sticky_panel(panel: Div, shift: f32, row_h: f32, height: std::rc::Rc<std::cell::Cell<f32>>) -> Div {
+    let offset = shift.min((row_h - height.get()).max(0.));
+    panel.relative().top(px(offset)).child(
+        canvas(
+            move |b, window, _| {
+                let measured = f32::from(b.size.height);
+                if (height.get() - measured).abs() > 0.5 {
+                    height.set(measured);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    )
 }
 
 /// Arrows move the selection, Enter opens the selected file. Only while the page
@@ -984,7 +1006,7 @@ fn facets<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
                 )
             })
     });
-    ui::card(p).w(px(210.)).flex_none().px(px(16.)).py(px(14.)).flex().flex_col().gap(px(4.))
+    div().w_full().flex_none().px(px(16.)).py(px(14.)).flex().flex_col().gap(px(4.))
         .child(services)
         .children(tags)
 }
