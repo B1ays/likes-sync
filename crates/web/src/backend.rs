@@ -72,6 +72,14 @@ impl Backend for WebBackend {
         })
     }
 
+    fn tumblr_start(&self, client_id: String, cx: &mut App) -> Task<Result<String, String>> {
+        cx.spawn(async move |_| http::tumblr_start(client_id).await)
+    }
+
+    fn tumblr_finish(&self, callback: String, secret: String, cx: &mut App) -> Task<Result<(), String>> {
+        cx.spawn(async move |_| http::tumblr_finish(callback, secret).await)
+    }
+
     fn sign_out(&self, cx: &mut App) {
         cx.spawn(async |_| http::sign_out().await).detach();
     }

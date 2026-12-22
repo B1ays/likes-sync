@@ -178,6 +178,7 @@ struct Running {
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 
 struct Session {
+    tumblr: Option<(Instant, likes_providers::oauth::PendingLogin)>,
     until: Instant,
     /// The password it was given for: a new password ends it.
     password: blake3::Hash,
@@ -399,6 +400,8 @@ fn make_router(ctx: Ctx) -> Router {
         .route("/accounts/{platform}", axum::routing::delete(|State(c): State<Ctx>, Path(platform): Path<Platform>| async move {
             call(&c, IpcRequest::Logout { platform }).await
         }))
+        .route("/accounts/tumblr/oauth/start", post(tumblr_start))
+        .route("/accounts/tumblr/oauth/finish", post(tumblr_finish))
         .route("/accounts/{platform}/login", post(start_login))
         .route("/accounts/{platform}/cookies", axum::routing::put(put_cookies))
         .route("/stats", get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Stats).await }))
@@ -722,7 +725,7 @@ async fn login(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo<SocketAddr
         return error(StatusCode::UNAUTHORIZED, "Неверный пароль");
     };
     let id: String = (0..32).map(|_| format!("{:02x}", rand::random::<u8>())).collect();
-    SESSIONS.lock().unwrap().insert(id.clone(), Session { until: Instant::now() + SESSION_TTL, password: blake3::hash(hash.as_bytes()) });
+    SESSIONS.lock().unwrap().insert(id.clone(), Session { tumblr: None, until: Instant::now() + SESSION_TTL, password: blake3::hash(hash.as_bytes()) });
     let secure = if secure(&ctx.listen, peer.ip(), &headers) { "; Secure" } else { "" };
     let cookie = format!("{COOKIE}={id}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}{secure}", SESSION_TTL.as_secs());
     let mut res = StatusCode::NO_CONTENT.into_response();
@@ -865,6 +868,78 @@ async fn sync_now(State(ctx): State<Ctx>, body: Bytes) -> Response {
 #[derive(Deserialize, Default)]
 struct LoginBody {
     link: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TumblrStart {
+    client_id: String,
+}
+
+#[derive(Deserialize)]
+struct TumblrFinish {
+    callback_url: String,
+    client_secret: String,
+}
+
+fn tumblr_session(ctx: &Ctx, access: Access) -> Result<String, Response> {
+    match access {
+        Access::Session(id) if ctx.app.is_server() => Ok(id),
+        _ => Err(error(StatusCode::FORBIDDEN, "Войдите на сервер Likes Sync по паролю")),
+    }
+}
+
+async fn tumblr_start(
+    State(ctx): State<Ctx>, Extension(access): Extension<Access>, Json(body): Json<TumblrStart>,
+) -> Result<Response, Response> {
+    let id = tumblr_session(&ctx, access)?;
+    let key = body.client_id.trim();
+    if key.is_empty() || key.len() > 512 {
+        return Err(error(StatusCode::BAD_REQUEST, "Введите OAuth Consumer Key"));
+    }
+    let login = likes_providers::oauth::begin_tumblr_server(key)
+        .map_err(|_| error(StatusCode::BAD_REQUEST, "Не удалось создать ссылку Tumblr"))?;
+    let result = Json(json!({ "url": login.url })).into_response();
+    let mut sessions = SESSIONS.lock().unwrap();
+    let session = sessions.get_mut(&id).ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Войдите снова"))?;
+    session.tumblr = Some((Instant::now() + Duration::from_secs(600), login));
+    Ok(result)
+}
+
+impl Session {
+    // Consume a valid callback before any network I/O, even if the exchange fails.
+    fn take_tumblr(&mut self, raw: &str) -> Result<(likes_providers::oauth::PendingLogin, String), &'static str> {
+        let expired = "Попытка входа завершена или истекла. Начните заново";
+        let Some((until, login)) = &self.tumblr else { return Err(expired) };
+        if *until <= Instant::now() {
+            self.tumblr = None;
+            return Err(expired);
+        }
+        let code = likes_providers::oauth::tumblr_callback(login, raw)?;
+        Ok((self.tumblr.take().unwrap().1, code))
+    }
+}
+
+async fn tumblr_finish(
+    State(ctx): State<Ctx>, Extension(access): Extension<Access>, Json(body): Json<TumblrFinish>,
+) -> Result<StatusCode, Response> {
+    let id = tumblr_session(&ctx, access)?;
+    let secret = body.client_secret.trim();
+    if secret.is_empty() || secret.len() > 512 {
+        return Err(error(StatusCode::BAD_REQUEST, "Введите Secret Key"));
+    }
+    let (login, code) = SESSIONS.lock().unwrap().get_mut(&id)
+        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Войдите снова"))?
+        .take_tumblr(&body.callback_url).map_err(|msg| error(StatusCode::BAD_REQUEST, msg))?;
+    let cred = likes_providers::oauth::exchange_code(&login, &code, Some(secret.to_owned())).await
+        .map_err(|_| error(StatusCode::BAD_REQUEST, "Не удалось получить токен Tumblr. Проверьте ключи и начните заново"))?;
+    if !session_valid(&ctx.app, &id) {
+        return Err(error(StatusCode::UNAUTHORIZED, "Войдите снова"));
+    }
+    crate::accounts::finish(&ctx.app, Platform::Tumblr, likes_core::model::AuthMode::OAuth, cred).await
+        .map_err(|_| error(StatusCode::BAD_GATEWAY, "Не удалось подключить Tumblr. Начните заново"))?;
+    ctx.app.set_account_error(Platform::Tumblr, None);
+    ctx.app.log(likes_ipc::LogLevel::Info, "Tumblr: вход выполнен".to_string());
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn start_login(State(ctx): State<Ctx>, Path(platform): Path<Platform>, body: Bytes) -> Response {
@@ -1064,6 +1139,21 @@ async fn send_file(p: PathBuf, cache: bool) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_tumblr_login_is_scoped_expiring_and_single_use() {
+        let now = Instant::now();
+        let mut session = Session { password: blake3::hash(b"test"), until: now + SESSION_TTL, tumblr: None };
+        let login = likes_providers::oauth::begin_tumblr_server("cid").unwrap();
+        let url = format!("{}?code=ok&state={}", Platform::Tumblr.oauth_redirect_uri(), login.state);
+        assert!(session.take_tumblr(&url).is_err());
+        session.tumblr = Some((now, login.clone()));
+        assert!(session.take_tumblr(&url).is_err());
+        session.tumblr = Some((now + Duration::from_secs(60), login));
+        assert!(session.take_tumblr(&format!("{url}wrong")).is_err());
+        assert_eq!(session.take_tumblr(&url).unwrap().1, "ok");
+        assert!(session.take_tumblr(&url).is_err());
+    }
 
     fn local(lan: bool) -> Listen {
         let ip: IpAddr = if lan { [0, 0, 0, 0].into() } else { [127, 0, 0, 1].into() };

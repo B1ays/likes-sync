@@ -5,6 +5,7 @@
 pub mod accounts;
 pub mod app;
 mod components;
+mod callback;
 pub mod autostart;
 pub mod handler;
 pub mod library;
@@ -22,6 +23,7 @@ pub use app::{App, Mode};
 /// the web server, the classifier; the IPC server for the window on desktops.
 pub fn start(app: &Arc<App>) {
     if !app.is_server() {
+        app.callback.start();
         tokio::spawn(ipc_server(app.clone()));
     }
     tokio::spawn(scheduler(app.clone()));

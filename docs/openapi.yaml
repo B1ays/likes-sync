@@ -478,6 +478,56 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/v1/accounts/tumblr/oauth/start:
+    post:
+      tags: [accounts]
+      summary: Start a ten-minute Tumblr login in the current server session
+      security: [{session: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_id]
+              properties:
+                client_id: { type: string, maxLength: 512 }
+      responses:
+        "200":
+          description: Open this authorization URL in a new tab
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: { type: string, format: uri }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/accounts/tumblr/oauth/finish:
+    post:
+      tags: [accounts]
+      summary: Redeem a manually pasted Tumblr callback in the same server session
+      security: [{session: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [callback_url, client_secret]
+              properties:
+                callback_url: { type: string, format: uri, writeOnly: true, maxLength: 8192 }
+                client_secret: { type: string, writeOnly: true, maxLength: 512 }
+      responses:
+        "204": { description: Tumblr connected }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "502": { description: Failed to complete Tumblr sign-in }
+
   /api/v1/accounts/{platform}/login:
     post:
       tags: [accounts]
@@ -969,7 +1019,7 @@ components:
         sources: { $ref: "#/components/schemas/SourceToggles" }
         reddit: { $ref: "#/components/schemas/PlatformSettings" }
         x: { $ref: "#/components/schemas/PlatformSettings" }
-        tumblr: { $ref: "#/components/schemas/PlatformSettings", description: "OAuth only. Sign in from the desktop app." }
+        tumblr: { $ref: "#/components/schemas/PlatformSettings", description: "OAuth only. Desktop confirmation or manual callback in server mode." }
         classifier: { $ref: "#/components/schemas/ClassifierSettings" }
         theme: { type: string, enum: [system, dark, light], default: system }
         viewer:

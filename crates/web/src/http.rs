@@ -175,6 +175,22 @@ pub async fn call(req: Request) -> Result<Response, String> {
     })
 }
 
+pub async fn tumblr_start(client_id: String) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct Link { url: String }
+    let body = json!({ "client_id": client_id });
+    let link: Link = parse(&send("POST", "/api/v1/accounts/tumblr/oauth/start", Some(body.to_string())).await?)?;
+    if !link.url.starts_with("https://www.tumblr.com/oauth2/authorize?") {
+        return Err("Некорректная ссылка Tumblr".into());
+    }
+    Ok(link.url)
+}
+
+pub async fn tumblr_finish(callback: String, secret: String) -> Result<(), String> {
+    let body = json!({ "callback_url": callback, "client_secret": secret });
+    send("POST", "/api/v1/accounts/tumblr/oauth/finish", Some(body.to_string())).await.map(|_| ())
+}
+
 /// Sets a new password; every session ends, this one too.
 pub async fn change_password(current: String, new: String) -> Result<(), String> {
     send("POST", "/api/v1/auth/password", Some(json!({ "current": current, "new": new }).to_string())).await.map(|_| ())

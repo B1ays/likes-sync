@@ -120,9 +120,11 @@
 | `GET /api/v1/accounts` | — | `[{"platform", "mode", "connected", "username", "last_error"}]` |
 | `PUT /api/v1/accounts/{platform}/cookies` | `{"cookies": {"name": "value"}}` или `{"cookie_header": "a=1; b=2"}` | 204 после проверки у сервиса |
 | `POST /api/v1/accounts/{platform}/login` | пусто или `{"link": "…"}` | 204; только на компьютере: открывает окно входа там, где запущена программа |
+| `POST /api/v1/accounts/tumblr/oauth/start` | `{"client_id":"…"}` | 200, `{"url":"…"}` для открытия в браузере |
+| `POST /api/v1/accounts/tumblr/oauth/finish` | `{"callback_url":"…","client_secret":"…"}` | 204, подключение Tumblr завершено |
 | `DELETE /api/v1/accounts/{platform}` | — | 204, выход |
 
-`platform`: `reddit`, `x` или `tumblr`. Для Tumblr доступна лента `tumblr_likes`. Подключение только через OAuth в настольном приложении. `mode`: `cookie` (вход через сайт) или `o_auth` (официальный API).
+`platform`: `reddit`, `x` или `tumblr`. Для Tumblr доступна лента `tumblr_likes`. Для входа на сервере используйте два запроса из одной сессии с паролем. Через 10 минут или при получении новой ссылки предыдущая попытка истекает. Передавайте адрес и секрет только в теле запроса по защищённому соединению. `mode`: `cookie` (вход через сайт) или `o_auth` (официальный API).
 
 Вставка cookie работает в режиме «Вход через сайт» (`mode: "cookie"` в настройках
 сервиса). Нужные cookie:

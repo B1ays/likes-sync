@@ -4,8 +4,6 @@
 //! * Reddit: "installed app" (no secret), `duration=permanent` for a refresh token.
 //! * X: public client with PKCE (S256).
 
-use std::time::Duration;
-
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -13,8 +11,6 @@ use likes_core::model::Platform;
 use likes_core::secrets::Credential;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 
 pub const REDIRECT_PORT: u16 = 65010;
 
@@ -33,10 +29,17 @@ fn random_token(bytes: usize) -> String {
 }
 
 pub fn begin(platform: Platform, client_id: &str) -> Result<PendingLogin> {
+    build_login(platform, client_id, random_token(16))
+}
+
+pub fn begin_tumblr_server(client_id: &str) -> Result<PendingLogin> {
+    build_login(Platform::Tumblr, client_id, format!("server-{}", random_token(16)))
+}
+
+fn build_login(platform: Platform, client_id: &str, state: String) -> Result<PendingLogin> {
     if client_id.trim().is_empty() {
         bail!("set the OAuth client id of your {} app in Settings first", platform.title());
     }
-    let state = random_token(16);
     let verifier = random_token(48);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let mut url = match platform {
@@ -78,40 +81,33 @@ pub fn begin(platform: Platform, client_id: &str) -> Result<PendingLogin> {
     Ok(PendingLogin { platform, client_id: client_id.to_string(), state, verifier, url: url.to_string() })
 }
 
-/// Listens on the loopback redirect and returns the authorization code.
-pub async fn wait_for_code(login: &PendingLogin, timeout: Duration) -> Result<String> {
-    let listener = TcpListener::bind(("127.0.0.1", REDIRECT_PORT))
-        .await
-        .with_context(|| format!("port {REDIRECT_PORT} is busy"))?;
-    tokio::time::timeout(timeout, async {
-        loop {
-            let (mut sock, _) = listener.accept().await?;
-            let mut buf = vec![0u8; 8192];
-            let n = sock.read(&mut buf).await?;
-            let req = String::from_utf8_lossy(&buf[..n]);
-            let target = req.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
-            if !target.starts_with("/callback") {
-                let _ = sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n").await;
-                continue;
-            }
-            let url = url::Url::parse(&format!("http://127.0.0.1{target}"))?;
-            let get = |k: &str| url.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
-            let (body, result) = match (get("code"), get("state"), get("error")) {
-                (_, _, Some(err)) => ("Authorization was denied. You can close this tab.", Err(anyhow::anyhow!("authorization denied: {err}"))),
-                (Some(code), Some(state), _) if state == login.state => ("Likes Sync is connected. You can close this tab.", Ok(code)),
-                _ => ("Invalid authorization response.", Err(anyhow::anyhow!("state mismatch"))),
-            };
-            let html = format!("<!doctype html><meta charset=utf-8><title>Likes Sync</title><p style='font:16px sans-serif;margin:40px'>{body}</p>");
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
-                html.len()
-            );
-            let _ = sock.write_all(resp.as_bytes()).await;
-            return result;
+/// A server user pastes the browser's final location. Never fetch it or echo its contents.
+pub fn tumblr_callback(login: &PendingLogin, raw: &str) -> Result<String, &'static str> {
+    const INVALID: &str = "Скопируйте полный адрес из адресной строки после перехода на localhost";
+    let raw = raw.trim();
+    if raw.len() > 8192 || raw.split_once('?').map(|(base, _)| base) != Some(Platform::Tumblr.oauth_redirect_uri()) {
+        return Err(INVALID);
+    }
+    let url = url::Url::parse(raw).map_err(|_| INVALID)?;
+    let mut code = None;
+    let mut state = None;
+    let mut denied = false;
+    for (key, value) in url.query_pairs() {
+        match key.as_ref() {
+            "code" if code.is_none() => code = Some(value.into_owned()),
+            "state" if state.is_none() => state = Some(value.into_owned()),
+            "code" | "state" => return Err(INVALID),
+            "error" => denied = true,
+            _ => {}
         }
-    })
-    .await
-    .context("timed out waiting for the browser")?
+    }
+    if denied {
+        return Err("Tumblr не разрешил вход. Проверьте адрес возврата и начните заново");
+    }
+    if login.platform != Platform::Tumblr || state.as_deref() != Some(&login.state) {
+        return Err("Ссылка относится к другой попытке входа. Используйте последнюю ссылку Tumblr");
+    }
+    code.filter(|v| !v.trim().is_empty()).ok_or(INVALID)
 }
 
 #[derive(Deserialize)]
@@ -219,16 +215,23 @@ mod tests {
         assert!(begin(Platform::X, " ").is_err());
     }
 
-    #[tokio::test]
-    async fn loopback_receives_code() {
-        let login = begin(Platform::X, "xid").unwrap();
-        let state = login.state.clone();
-        let waiter = tokio::spawn(async move { wait_for_code(&login, Duration::from_secs(5)).await });
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        let mut s = tokio::net::TcpStream::connect(("127.0.0.1", REDIRECT_PORT)).await.unwrap();
-        s.write_all(format!("GET /callback?code=abc&state={state} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes())
-            .await
-            .unwrap();
-        assert_eq!(waiter.await.unwrap().unwrap(), "abc");
+    #[test]
+    fn manual_tumblr_callback() {
+        let login = begin(Platform::Tumblr, "cid").unwrap();
+        let base = Platform::Tumblr.oauth_redirect_uri();
+        let raw = format!("{base}?state={}&code=a%2Bb%3D#_=_", login.state);
+        assert_eq!(tumblr_callback(&login, &raw).unwrap(), "a+b=");
+        for bad in [
+            raw.replace("localhost", "localhost.example.org"),
+            raw.replace("/callback?", "/other?"),
+            raw.replace(&login.state, "wrong"),
+            raw.replace("code=", "code=duplicate&code="),
+            raw.replace("state=", "state=second&state="),
+            raw.replace("code=", "error="),
+            format!("{base}?state={}&code=", login.state),
+        ] {
+            assert!(tumblr_callback(&login, &bad).is_err());
+        }
     }
+
 }

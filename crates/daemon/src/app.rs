@@ -35,6 +35,7 @@ pub struct App {
     /// A re-analysis / re-sort pass is running.
     pub resort_running: std::sync::atomic::AtomicBool,
     pub account_errors: Mutex<HashMap<Platform, String>>,
+    pub(crate) callback: crate::callback::Receiver,
     pub login_running: Mutex<Option<Platform>>,
     /// Signals the main thread to quit (tray / IPC shutdown).
     pub quit: Box<dyn Fn() + Send + Sync>,
@@ -82,6 +83,7 @@ impl App {
             classifier_used: Mutex::new(std::time::Instant::now()),
             resort_running: Default::default(),
             account_errors: Mutex::new(HashMap::new()),
+            callback: Default::default(),
             login_running: Mutex::new(None),
             quit,
             restart,

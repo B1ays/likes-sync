@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Подключение аккаунта · Likes Sync</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.5 system-ui,sans-serif; color: #e7e9ef; background: #14161a }
+  body { margin: 0; min-height: 100svh; display: grid; place-items: center }
+  main { width: min(440px, 90vw); padding: clamp(18px,5vw,32px); box-sizing: border-box;
+    background: #1d2027; border: 1px solid #303541; border-radius: 16px }
+  header { font-weight: 650; color: #99b4ff }
+  h1 { font-size: 1.4rem; line-height: 1.25; margin: 24px 0 12px }
+  p { color: #bac0cc }
+  button { background: #365fd8; color: white; font: inherit; font-weight: 550; cursor: pointer;
+    padding: 11px 16px; border: none; border-radius: 8px; margin: 6px 6px 0 0 }
+  button:hover { filter: brightness(1.15) }
+  #cancel { background: #363b46 }
+  section, [hidden] { display: none }
+  body[data-mode="desktop"] #desktop, body[data-mode="server"] #server,
+  body[data-mode="error"] #error, body[data-mode="expired"] #expired { display: block }
+</style>
+<body data-mode="{{mode}}">
+<main role="dialog" aria-label="Подключение аккаунта">
+<header>Likes Sync</header>
+<section id="desktop">
+  <h1>Подключить аккаунт на этом компьютере?</h1>
+  <p>Подтвердите вход, только если вы начали его в настольном приложении Likes Sync.</p>
+  <button id="confirm">Подтвердить вход</button><button id="cancel">Отмена</button>
+</section>
+<section id="server">
+  <h1>Завершите вход на сервере</h1>
+  <p>Вернитесь в «Аккаунты → Tumblr» на своём сервере Likes Sync и вставьте URL возврата. В нём есть одноразовый код. Не передавайте ссылку другим людям.</p>
+  <button id="copy">Скопировать URL возврата</button>
+</section>
+<section id="error"><h1>Вход не выполнен</h1><p>Проверьте адрес возврата и разрешения приложения. Затем начните вход заново.</p></section>
+<section id="expired"><h1>Нет активного запроса</h1><p>Начните вход заново в Likes Sync.</p></section>
+<div id="status" role="status"></div>
+</main>
+<script>
+const statusBox = document.getElementById("status");
+const url = new URL(location.href);
+const copy = document.getElementById("copy");
+copy.onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(url.href);
+    copy.textContent = "URL скопирован";
+  } catch {
+    statusBox.textContent = "Скопируйте весь URL вручную из адресной строки.";
+  }
+};
+async function decide(confirm) {
+  document.getElementById("desktop").hidden = true;
+  const data = {confirm, code: url.searchParams.get("code"), state: url.searchParams.get("state")};
+  try {
+    const response = await fetch("/decision", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)});
+    history.replaceState(null, "", "/callback");
+    statusBox.textContent = response.ok
+      ? (confirm ? "Вход подтверждён. Проверьте подключение в Likes Sync." : "Вход отменён. Вкладку можно закрыть.")
+      : "Запрос устарел. Начните вход заново.";
+  } catch {
+    statusBox.textContent = "Нет связи с приложением. Начните вход заново.";
+  }
+}
+document.getElementById("confirm").onclick = () => decide(true);
+document.getElementById("cancel").onclick = () => decide(false);
+</script>
+</body></html>

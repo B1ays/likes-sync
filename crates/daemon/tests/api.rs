@@ -135,6 +135,27 @@ async fn api_flow() {
     assert_eq!(c.send("POST", "/api/v1/accounts/tumblr/login", &me, None).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(c.send("GET", "/api/v1/nope", &me, None).await.0, StatusCode::NOT_FOUND);
 
+    let start = "/api/v1/accounts/tumblr/oauth/start";
+    let finish = "/api/v1/accounts/tumblr/oauth/finish";
+    let keys = Some(json!({"client_id":"test-app"}));
+    assert_eq!(c.send("POST", start, &[], keys.clone()).await.0, StatusCode::UNAUTHORIZED);
+    let (status, _, link) = c.send("POST", start, &me, keys.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    let url = reqwest::Url::parse(link["url"].as_str().unwrap()).unwrap();
+    assert_eq!(url.host_str(), Some("www.tumblr.com"));
+    let state = url.query_pairs().find(|(k,_)| k == "state").unwrap().1.into_owned();
+    assert!(state.starts_with("server-"));
+    let callback = format!("http://localhost:65010/callback?code=test-code&state={state}");
+    let payload = Some(json!({"callback_url":callback,"client_secret":"example-secret"}));
+    let (_, second, _) = c.send("POST", "/api/v1/auth/login", &[], Some(json!({"password":"correct horse"}))).await;
+    let second = second.unwrap();
+    let other = [("cookie", second.split(';').next().unwrap())];
+    assert_eq!(c.send("POST", finish, &other, payload.clone()).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(c.send("POST", start, &me, keys.clone()).await.0, StatusCode::OK);
+    let (s, _, err) = c.send("POST", finish, &me, payload.clone()).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(!err.to_string().contains("example-secret") && !err.to_string().contains("test-code"));
+
     // settings: a patch merges; web access and autostart stay as they are
     let (s, _, _) = c.send("PATCH", "/api/v1/settings", &me, Some(json!({ "sync_interval_minutes": 0, "autostart": true }))).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
@@ -177,6 +198,8 @@ async fn api_flow() {
     let (s, _, full) = c.send("POST", "/api/v1/tokens", &me, Some(json!({ "name": "cron" }))).await;
     assert_eq!(s, StatusCode::CREATED);
     let full_bearer = format!("Bearer {}", full["token"].as_str().unwrap());
+    assert_eq!(c.send("POST", start, &[("authorization", full_bearer.as_str())], keys).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.send("POST", finish, &[("authorization", full_bearer.as_str())], payload).await.0, StatusCode::FORBIDDEN);
     // a token is not a browser: no Origin check, and it can change things
     assert_eq!(c.send("POST", "/api/v1/media/retry-failed", &[("authorization", full_bearer.as_str())], None).await.0, StatusCode::NO_CONTENT);
     let id = made["info"]["id"].as_str().unwrap();

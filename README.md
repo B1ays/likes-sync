@@ -114,7 +114,12 @@ URL `http://localhost:65010/callback`. In the desktop app, open **Аккаунт
 enter the OAuth Consumer Key and Secret Key, click **Войти** and approve access
 in the browser. The app requests `basic offline_access` to read likes and refresh
 access automatically. You can sync and filter the connected account from the web
-interface. Standalone headless servers cannot initiate Tumblr sign-in.
+interface. Desktop OAuth requires a final confirmation on the local callback page.
+On a headless server, open **Аккаунты → Tumblr** in the web interface, enter
+the Consumer Key and click **Получить ссылку → Открыть Tumblr**. Approve access,
+copy the entire callback URL (even if localhost fails to load), then paste it
+and the Secret Key into the original tab and click **Подключить Tumblr**.
+Use HTTPS or a local connection. The link expires after ten minutes.
 
 ### Web server on a desktop
 

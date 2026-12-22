@@ -68,7 +68,7 @@ pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>, tum
 }
 
 /// Verifies the credential with the API and stores it with the account name.
-async fn finish(app: &App, platform: Platform, mode: AuthMode, mut cred: Credential) -> Result<String> {
+pub(crate) async fn finish(app: &App, platform: Platform, mode: AuthMode, mut cred: Credential) -> Result<String> {
     let provider = likes_providers::build(platform, mode, cred.clone())?;
     // Only a session the service rejects is a failed login; any other error while
     // reading the user name (API changes, network) must not throw the session away.
@@ -179,8 +179,7 @@ async fn oauth_login(app: &App, platform: Platform, tumblr: Option<(String, Stri
         None => (app.settings().platform(platform).client_id.clone(), None),
     };
     let login = oauth::begin(platform, &client_id)?;
-    open::that_detached(&login.url).context("open browser")?;
-    let code = oauth::wait_for_code(&login, Duration::from_secs(10 * 60)).await?;
+    let Some(code) = app.callback.authorize(&login).await? else { return Ok(None) };
     Ok(Some(oauth::exchange_code(&login, &code, secret).await?))
 }
 

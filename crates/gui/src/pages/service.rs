@@ -16,6 +16,10 @@ use crate::ui::{self, Kind};
 /// Client ID inputs, one per platform; saved on Enter or when focus leaves.
 pub struct ServiceInputs {
     tumblr_secret: Entity<InputState>,
+    tumblr_callback: Entity<InputState>,
+    tumblr_link: Option<String>,
+    tumblr_busy: bool,
+    tumblr_error: Option<String>,
     client_id: Vec<(Platform, Entity<InputState>)>,
     /// Reddit one-time sign-in link from an email.
     magic_link: Entity<InputState>,
@@ -91,7 +95,9 @@ impl ServiceInputs {
             }
         }
         let tumblr_secret = cx.new(|cx| InputState::new(window, cx).placeholder("Secret Key").masked(true));
-        Self { tumblr_secret, client_id, magic_link, link_error: None, cookies, cookies_open: false, cookie_result: None, _subs: subs }
+        let tumblr_callback = cx.new(|cx| InputState::new(window, cx).placeholder("http://localhost:65010/callback?…").masked(true));
+        Self { tumblr_callback, tumblr_link: None, tumblr_busy: false, tumblr_error: None,
+            tumblr_secret, client_id, magic_link, link_error: None, cookies, cookies_open: false, cookie_result: None, _subs: subs }
     }
 
     pub fn sync(&mut self, _st: &Settings, _cx: &mut Context<Shell>) {}
@@ -245,6 +251,8 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
             .child(ui::icon(IconName::TriangleAlert, 18., p.warn))
             .child(div().flex_1().min_w_0().text_size(px(13.)).child(if window_login {
                 format!("Срок доступа к {} истёк. Войдите снова, чтобы продолжить загрузку {}.", pl.title(), feeds_phrase(pl))
+            } else if pl == Platform::Tumblr && s.caps.server {
+                "Срок доступа истёк. Подключите Tumblr снова в разделе «Подключение».".to_string()
             } else if pl == Platform::Tumblr {
                 "Войдите в Tumblr снова в приложении на компьютере.".to_string()
             } else {
@@ -277,8 +285,10 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
         ))
         .child(div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(if pl == Platform::Tumblr && matches!(conn, Conn::Connected(_)) {
             "Tumblr подключён через официальный API. Доступ обновляется автоматически."
+        } else if s.caps.server && pl == Platform::Tumblr {
+            "В настройках приложения Tumblr укажите адрес возврата OAuth 2 http://localhost:65010/callback. Входите через HTTPS или локальное подключение."
         } else if !window_login && pl == Platform::Tumblr {
-            "Подключить Tumblr через OAuth можно в настольном приложении. На автономном сервере вход недоступен."
+            "Подключите Tumblr через OAuth в окне приложения на компьютере."
         } else if !window_login {
             match (ps.mode, s.caps.server) {
                 (AuthMode::Cookie, _) => "Отсюда окно для входа не открыть: вставьте cookie из браузера, в котором вы вошли в аккаунт.",
@@ -288,6 +298,9 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
         } else {
             mode_note(pl, ps.mode)
         }));
+    if pl == Platform::Tumblr && s.caps.server && !matches!(conn, Conn::Connected(_)) {
+        conn_card = conn_card.child(tumblr_form(s, p, cx));
+    }
     if ps.mode == AuthMode::Cookie {
         conn_card = conn_card.child(cookie_form(s, pl, p, cx));
     }
@@ -438,6 +451,93 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
                 .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(conn_card).child(feeds))
                 .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(params).child(stats)),
         )
+}
+
+fn tumblr_start(s: &mut Shell, _: &mut Window, cx: &mut Context<Shell>) {
+    if s.service_inputs.tumblr_busy { return; }
+    let key = s.service_inputs.input(Platform::Tumblr).read(cx).value().trim().to_string();
+    if key.is_empty() {
+        s.service_inputs.tumblr_error = Some("Введите OAuth Consumer Key".into());
+        return;
+    }
+    s.service_inputs.tumblr_busy = true;
+    s.service_inputs.tumblr_error = None;
+    let task = s.backend.tumblr_start(key, cx);
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        let _ = this.update(cx, |s, cx| {
+            s.service_inputs.tumblr_busy = false;
+            match result {
+                Ok(url) => s.service_inputs.tumblr_link = Some(url),
+                Err(message) => s.service_inputs.tumblr_error = Some(message),
+            }
+            cx.notify();
+        });
+    }).detach();
+}
+
+fn tumblr_finish(s: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
+    let form = &mut s.service_inputs;
+    if form.tumblr_busy { return; }
+    let callback = form.tumblr_callback.read(cx).value().trim().to_string();
+    let secret = form.tumblr_secret.read(cx).value().trim().to_string();
+    if callback.is_empty() || secret.is_empty() {
+        form.tumblr_error = Some("Вставьте полный URL возврата и Secret Key".into());
+        return;
+    }
+    form.tumblr_busy = true;
+    form.tumblr_error = None;
+    for input in [&form.tumblr_callback, &form.tumblr_secret] {
+        input.update(cx, |i, cx| i.set_value("", window, cx));
+    }
+    let task = s.backend.tumblr_finish(callback, secret, cx);
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        let _ = this.update(cx, |s, cx| {
+            s.service_inputs.tumblr_busy = false;
+            match result {
+                Ok(()) => {
+                    s.service_inputs.tumblr_link = None;
+                    s.refresh_accounts(cx);
+                }
+                Err(message) => s.service_inputs.tumblr_error = Some(message),
+            }
+            cx.notify();
+        });
+    }).detach();
+}
+
+fn tumblr_form(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
+    let form = &s.service_inputs;
+    let block = div().flex().flex_col().min_w_0().gap(px(8.));
+    if form.tumblr_busy {
+        return block.child(ui::sub(p, "Подключение к Tumblr…"));
+    }
+    let block = if let Some(url) = form.tumblr_link.clone() {
+        block
+            .child(ui::button("tumblr-open", p, Kind::Normal, Some(IconName::ExternalLink), "Открыть Tumblr",
+                Shell::on(cx, move |s, _, _| s.backend.open_url(&url))))
+            .child(ui::sub(p, "Разрешите доступ в новой вкладке. Даже если localhost не откроется, скопируйте весь URL из адресной строки и вставьте ниже. Ссылка действует 10 минут."))
+            .child(ui::lbl(p, "URL возврата"))
+            .child(Input::new(&form.tumblr_callback))
+            .child(ui::lbl(p, "Secret Key"))
+            .child(Input::new(&form.tumblr_secret))
+            .child(ui::button("tumblr-finish", p, Kind::Primary, None, "Подключить Tumblr", Shell::on(cx, tumblr_finish)))
+            .child(ui::link("tumblr-reset", p, "Начать заново", Shell::on(cx, |s, window, cx| {
+                let form = &mut s.service_inputs;
+                form.tumblr_link = None;
+                form.tumblr_error = None;
+                for input in [&form.tumblr_callback, &form.tumblr_secret] {
+                    input.update(cx, |i, cx| i.set_value("", window, cx));
+                }
+            })))
+    } else {
+        block
+            .child(ui::lbl(p, "OAuth Consumer Key"))
+            .child(Input::new(&form.input(Platform::Tumblr)))
+            .child(ui::button("tumblr-start", p, Kind::Primary, None, "Получить ссылку", Shell::on(cx, tumblr_start)))
+    };
+    block.when_some(form.tumblr_error.clone(), |d, msg| d.child(div().text_size(px(13.)).text_color(p.danger).child(msg)))
 }
 
 /// Sign-in with cookies copied from a browser: the only way on a server, a

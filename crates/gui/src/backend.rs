@@ -20,7 +20,7 @@ pub struct Caps {
     /// The window on the computer the daemon runs on: folders open in the file
     /// manager, a folder can be picked, web access and autostart can be changed.
     pub local: bool,
-    /// A server without a screen: no sign-in window, only pasted cookies.
+    /// A server without a screen: no local sign-in window.
     pub server: bool,
     /// The daemon runs on Windows (video card acceleration, tags in Explorer).
     pub windows: bool,
@@ -48,6 +48,13 @@ pub trait Backend {
     /// Changes the password for the browser, checking the current one; everyone
     /// signed in, this page too, has to sign in again (browser only).
     fn change_password(&self, _current: String, _new: String, _cx: &mut App) -> Task<Result<(), String>> {
+        Task::ready(Err("Недоступно".into()))
+    }
+    /// Manual OAuth is tied to the signed-in browser, never sent over desktop IPC.
+    fn tumblr_start(&self, _client_id: String, _cx: &mut App) -> Task<Result<String, String>> {
+        Task::ready(Err("Недоступно".into()))
+    }
+    fn tumblr_finish(&self, _callback: String, _secret: String, _cx: &mut App) -> Task<Result<(), String>> {
         Task::ready(Err("Недоступно".into()))
     }
     /// Ends the browser session (browser only).
