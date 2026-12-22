@@ -93,6 +93,17 @@ const SCHEMA: &[&str] = &[
     ALTER TABLE media ADD COLUMN analyzed_at TEXT;
     ALTER TABLE media ADD COLUMN rating TEXT;
     ",
+    // v4: the library follows the feeds: a file's place is the start of the sync that
+    // found it (µs) minus its position in the feed. Files used to be listed by download
+    // time, and feeds come newest first, so each sync showed up backwards. Ids already
+    // grow along the feed.
+    r"
+    ALTER TABLE media ADD COLUMN feed_order INTEGER NOT NULL DEFAULT 0;
+    UPDATE media SET feed_order = COALESCE((
+        SELECT CAST(strftime('%s', COALESCE(
+            (SELECT MAX(r.started_at) FROM sync_runs r WHERE r.started_at <= p.first_seen), p.first_seen)) AS INTEGER)
+        FROM posts p WHERE p.platform = media.platform AND p.post_id = media.post_id), 0) * 1000000 - id;
+    ",
 ];
 
 pub const NSFW_SKIP: &str = "nsfw";
@@ -208,7 +219,9 @@ impl Db {
     }
 
     /// Records the post and its media. Returns true when the post is new for this source.
-    pub fn upsert_post(&mut self, post: &Post, source: Source) -> Result<bool> {
+    /// `feed_order`: place in the library, larger is newer. `reorder` also moves files
+    /// this source already has: a first sync that was cut short starts over from the top.
+    pub fn upsert_post(&mut self, post: &Post, source: Source, feed_order: i64, reorder: bool) -> Result<bool> {
         let now = ts(Utc::now());
         let tx = self.conn.transaction()?;
         tx.execute(
@@ -231,10 +244,16 @@ impl Db {
             params![post.platform.as_str(), post.id, source.as_str(), now],
         )? > 0;
         for (i, m) in post.media.iter().enumerate() {
-            tx.execute(
-                "INSERT OR IGNORE INTO media (platform, post_id, source, idx, url, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![post.platform.as_str(), post.id, source.as_str(), i as i64, m.url, kind_str(m.kind)],
+            let added = tx.execute(
+                "INSERT OR IGNORE INTO media (platform, post_id, source, idx, url, kind, feed_order) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![post.platform.as_str(), post.id, source.as_str(), i as i64, m.url, kind_str(m.kind), feed_order],
             )?;
+            if added == 0 && reorder {
+                tx.execute(
+                    "UPDATE media SET feed_order = ?1 WHERE url = ?2 AND source = ?3",
+                    params![feed_order, m.url, source.as_str()],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(new)
@@ -550,7 +569,7 @@ impl Db {
         args.push((q.limit.clamp(1, 500) as i64).into());
         args.push((q.offset as i64).into());
         let mut st = self.conn.prepare(&format!(
-            "{MEDIA_SELECT} WHERE {cond} ORDER BY COALESCE(m.downloaded_at, '') {order}, m.id {order} LIMIT ?{} OFFSET ?{}",
+            "{MEDIA_SELECT} WHERE {cond} ORDER BY m.feed_order {order}, m.id LIMIT ?{} OFFSET ?{}",
             args.len() - 1,
             args.len()
         ))?;
@@ -740,10 +759,10 @@ mod tests {
     #[test]
     fn post_dedup_and_pipeline() {
         let mut db = Db::open_in_memory().unwrap();
-        assert!(db.upsert_post(&post("a", &["u1", "u2"]), Source::RedditUpvoted).unwrap());
-        assert!(!db.upsert_post(&post("a", &["u1", "u2"]), Source::RedditUpvoted).unwrap());
+        assert!(db.upsert_post(&post("a", &["u1", "u2"]), Source::RedditUpvoted, 0, false).unwrap());
+        assert!(!db.upsert_post(&post("a", &["u1", "u2"]), Source::RedditUpvoted, 0, false).unwrap());
         // same post seen in another feed is new for that feed, but media is not duplicated
-        assert!(db.upsert_post(&post("a", &["u1", "u2"]), Source::RedditSaved).unwrap());
+        assert!(db.upsert_post(&post("a", &["u1", "u2"]), Source::RedditSaved, 0, false).unwrap());
         assert!(db.has_post_source(Platform::Reddit, "a", Source::RedditSaved).unwrap());
         let pending = db.pending_media(10).unwrap();
         assert_eq!(pending.len(), 2);
@@ -770,8 +789,8 @@ mod tests {
         let mut db = Db::open_in_memory().unwrap();
         let mut p = post("n", &["u9"]);
         p.nsfw = true;
-        db.upsert_post(&p, Source::RedditSaved).unwrap();
-        db.upsert_post(&post("s", &["u10"]), Source::RedditSaved).unwrap();
+        db.upsert_post(&p, Source::RedditSaved, 0, false).unwrap();
+        db.upsert_post(&post("s", &["u10"]), Source::RedditSaved, 0, false).unwrap();
         assert_eq!(db.set_nsfw_allowed(Platform::Reddit, false, true).unwrap(), 1);
         assert_eq!(db.pending_count().unwrap(), 1);
         assert_eq!(db.set_nsfw_allowed(Platform::Reddit, true, true).unwrap(), 1);
@@ -791,12 +810,61 @@ mod tests {
     }
 
     #[test]
+    fn library_follows_the_feed() {
+        let mut db = Db::open_in_memory().unwrap();
+        let order = |db: &Db| -> Vec<String> { db.search(&MediaQuery::default()).unwrap().items.into_iter().map(|m| m.url).collect() };
+        let finish = |db: &Db| {
+            for m in db.pending_media(10).unwrap() {
+                db.mark_done(m.id, &m.url, &format!("C:/x/{}.jpg", m.url), 1, None, None).unwrap();
+            }
+        };
+        // a first sync gets the newest like and breaks off
+        db.upsert_post(&post("3", &["3a", "3b"]), Source::RedditSaved, 1000, true).unwrap();
+        finish(&db);
+        // the next one starts over; the older like is found later but stays below
+        db.upsert_post(&post("3", &["3a", "3b"]), Source::RedditSaved, 2000, true).unwrap();
+        db.upsert_post(&post("2", &["2"]), Source::RedditSaved, 1999, true).unwrap();
+        finish(&db);
+        assert_eq!(order(&db), ["3a", "3b", "2"]);
+        // a later sync goes on top; known posts stay where they are
+        db.upsert_post(&post("4", &["4"]), Source::RedditSaved, 3000, false).unwrap();
+        db.upsert_post(&post("2", &["2"]), Source::RedditSaved, 2999, false).unwrap();
+        finish(&db);
+        assert_eq!(order(&db), ["4", "3a", "3b", "2"]);
+    }
+
+    #[test]
+    fn migration_orders_existing_files_by_feed() {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in &SCHEMA[..3] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "PRAGMA user_version = 3;
+             INSERT INTO sync_runs (started_at, trigger) VALUES
+                ('2026-12-01T10:00:00.123456789+00:00', 'manual'), ('2026-12-02T10:00:00+00:00', 'manual');
+             INSERT INTO posts (platform, post_id, author, title, permalink, first_seen) VALUES
+                ('reddit', 'b', '', '', '', '2026-12-01T10:00:01.5+00:00'),
+                ('reddit', 'a', '', '', '', '2026-12-01T10:00:02.5+00:00'),
+                ('reddit', 'c', '', '', '', '2026-12-02T10:00:01.5+00:00');
+             INSERT INTO media (platform, post_id, source, idx, url, kind, status, downloaded_at) VALUES
+                ('reddit', 'b', 'reddit_saved', 0, 'b', 'image', 'done', '2026-12-01T10:01:00+00:00'),
+                ('reddit', 'a', 'reddit_saved', 0, 'a', 'image', 'done', '2026-12-01T10:02:00+00:00'),
+                ('reddit', 'c', 'reddit_saved', 0, 'c', 'image', 'done', '2026-12-02T10:01:00+00:00');",
+        )
+        .unwrap();
+        let db = Db::init(conn).unwrap();
+        let ids: Vec<String> = db.search(&MediaQuery::default()).unwrap().items.into_iter().map(|m| m.post_id).collect();
+        assert_eq!(ids, ["c", "b", "a"]);
+    }
+
+    #[test]
     fn filter_by_platform_preserves_date_order() {
         let mut db = Db::open_in_memory().unwrap();
-        for (name, source) in [("a", Source::RedditSaved), ("b", Source::RedditUpvoted), ("c", Source::XLikes)] {
+        for (order, (name, source)) in [("a", Source::RedditSaved), ("b", Source::RedditUpvoted), ("c", Source::XLikes)].into_iter().enumerate() {
             let mut p = post(name, &[name]);
             p.platform = source.platform();
-            db.upsert_post(&p, source).unwrap();
+            db.upsert_post(&p, source, order as i64, false).unwrap();
             let id = db.pending_media(1).unwrap()[0].id;
             db.mark_done(id, name, &format!("C:/x/{name}.jpg"), 10, Some("art"), None).unwrap();
             if name == "b" {
@@ -832,7 +900,7 @@ mod tests {
     #[test]
     fn tags_and_search() {
         let mut db = Db::open_in_memory().unwrap();
-        db.upsert_post(&post("p", &["a", "b", "c"]), Source::RedditUpvoted).unwrap();
+        db.upsert_post(&post("p", &["a", "b", "c"]), Source::RedditUpvoted, 0, false).unwrap();
         let ids: Vec<i64> = db.pending_media(10).unwrap().iter().map(|m| m.id).collect();
         for (i, id) in ids.iter().enumerate() {
             db.mark_done(*id, &format!("h{i}"), &format!("C:/x/{i}.jpg"), 10, Some("art"), None).unwrap();
@@ -873,7 +941,7 @@ mod tests {
     #[test]
     fn retries_then_fails() {
         let mut db = Db::open_in_memory().unwrap();
-        db.upsert_post(&post("b", &["u"]), Source::RedditSaved).unwrap();
+        db.upsert_post(&post("b", &["u"]), Source::RedditSaved, 0, false).unwrap();
         let id = db.pending_media(1).unwrap()[0].id;
         for _ in 0..MAX_ATTEMPTS {
             db.mark_attempt_failed(id, "boom").unwrap();

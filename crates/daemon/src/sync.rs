@@ -136,6 +136,7 @@ async fn provider_for(app: &App, settings: &Settings, platform: Platform) -> Res
 async fn fetch_source(app: &App, settings: &Settings, provider: &dyn Provider, source: Source) -> Result<u64> {
     let initial = !app.db.lock().unwrap().initial_done(source)?;
     let limit = if initial && settings.initial_limit > 0 { settings.initial_limit as u64 } else { u64::MAX };
+    let started = chrono::Utc::now().timestamp_micros();
     let mut cursor = None;
     let mut new_posts = 0u64;
     let mut seen = 0u64;
@@ -151,9 +152,9 @@ async fn fetch_source(app: &App, settings: &Settings, provider: &dyn Provider, s
         let mut new_on_page = 0u64;
         {
             let mut db = app.db.lock().unwrap();
-            for post in &page.posts {
+            for (post, i) in page.posts.iter().zip(seen as i64..) {
                 // 18+ media is stored too; download_pending skips or requeues it per setting.
-                if db.upsert_post(post, source)? {
+                if db.upsert_post(post, source, started - i, initial)? {
                     new_on_page += 1;
                 }
             }
