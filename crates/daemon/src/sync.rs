@@ -284,10 +284,15 @@ async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settin
     pacer.wait().await;
     let bytes = download(http, &m).await?;
     let hash = blake3::hash(&bytes).to_hex().to_string();
-    let existing = app.db.lock().unwrap().find_by_hash(&hash)?;
-    if let Some(existing) = existing {
-        app.db.lock().unwrap().mark_duplicate(m.id, &hash, &existing)?;
-        return Ok(false);
+    {
+        let db = app.db.lock().unwrap();
+        // a stored file that is gone from the disk is stored again below
+        if let Some((original, path)) = db.find_by_hash(&hash)?
+            && std::path::Path::new(&path).is_file()
+        {
+            db.mark_duplicate(m.id, &hash, original)?;
+            return Ok(false);
+        }
     }
     let ext = sniff_ext(&bytes).context("not an image")?;
 
@@ -321,6 +326,13 @@ async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settin
         app.db.lock().unwrap().mark_skipped(m.id, likes_core::db::NSFW_IMAGE_SKIP)?;
         return Ok(false);
     }
+    let fingerprint = {
+        let data = bytes.clone();
+        tokio::task::spawn_blocking(move || likes_core::fingerprint::of_bytes(&data)).await?
+    };
+    if let Err(e) = &fingerprint {
+        tracing::warn!("fingerprint of media {}: {e:#}", m.id);
+    }
     let folder = analysis.as_ref().map(|a| a.folder).unwrap_or(FolderKind::Other);
     let data: Vec<u8> = match &analysis {
         Some(a) if settings.classifier.write_tags => {
@@ -347,11 +359,28 @@ async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settin
     let path_str = path.to_string_lossy().to_string();
     let record = {
         let db = app.db.lock().unwrap();
-        db.mark_done(m.id, &hash, &path_str, data.len() as u64, Some(folder.key()), None)?;
-        if let Some(a) = &analysis {
-            db.set_analysis(m.id, &a.tags, Some(&a.rating))?;
+        let mut id = m.id;
+        match db.find_by_hash(&hash)? {
+            // the same file came from another post while this one was being analyzed
+            Some((original, stored)) if std::path::Path::new(&stored).is_file() => {
+                let _ = std::fs::remove_file(&path);
+                db.mark_duplicate(m.id, &hash, original)?;
+                return Ok(false);
+            }
+            // its file was gone: this one takes its place
+            Some((original, _)) => {
+                db.update_file(original, &path_str, folder.key())?;
+                db.update_size(original, data.len() as u64)?;
+                db.mark_duplicate(m.id, &hash, original)?;
+                id = original;
+            }
+            None => db.mark_done(m.id, &hash, &path_str, data.len() as u64, Some(folder.key()), None)?,
         }
-        db.media_by_id(m.id)?
+        if let Some(a) = &analysis {
+            db.set_analysis(id, &a.tags, Some(&a.rating))?;
+        }
+        db.set_fingerprint(id, fingerprint.as_ref().ok())?;
+        db.media_by_id(id)?
     };
     if let Some(r) = record {
         app.emit(Event::MediaSaved(r));

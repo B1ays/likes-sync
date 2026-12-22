@@ -5,6 +5,8 @@ pub mod config;
 #[cfg(feature = "native")]
 pub mod db;
 #[cfg(feature = "native")]
+pub mod fingerprint;
+#[cfg(feature = "native")]
 pub mod instance;
 pub mod links;
 pub mod model;

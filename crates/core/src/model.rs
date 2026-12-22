@@ -285,6 +285,32 @@ pub struct MediaRecord {
     pub community: Option<String>,
     #[serde(default)]
     pub permalink: Option<String>,
+    /// Size in pixels; empty until the picture has been compared with the others.
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    /// Every post this picture came from, this file first. Empty when there is only one.
+    #[serde(default)]
+    pub copies: Vec<MediaCopy>,
+}
+
+/// One of several copies of a picture shown as one card.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MediaCopy {
+    pub id: i64,
+    pub platform: Platform,
+    pub source: Source,
+    pub author: String,
+    pub community: Option<String>,
+    pub permalink: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub size: Option<u64>,
+    /// The library shows this one.
+    pub shown: bool,
+    /// The same file as another copy: it is not stored a second time.
+    pub exact: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -362,6 +388,9 @@ pub struct PlatformSummary {
     pub platform: Platform,
     pub files: u64,
     pub bytes: u64,
+    /// Pictures the library shows for this service: copies count once.
+    #[serde(default)]
+    pub pictures: u64,
     pub last_download: Option<DateTime<Utc>>,
 }
 

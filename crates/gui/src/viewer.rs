@@ -47,6 +47,13 @@ impl Viewer {
             touch: Default::default(), slide: Default::default(), waiting_for_next: false, requested_page: false,
         }
     }
+
+    /// Another file takes this one's place (a different copy of the picture).
+    pub(crate) fn show_file(&mut self, id: i64) {
+        self.id = id;
+        self.zoom = None;
+        self.pan = point(0., 0.);
+    }
 }
 
 const MAX_ZOOM: f32 = 8.;
@@ -760,6 +767,7 @@ fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<
                                 .on_click(hide(cx)),
                         ),
                 )
+                .children(crate::library::copies(p, m, true, cx))
                 .children(group("Персонажи и фэндомы", &[TagKind::Character, TagKind::Fandom]))
                 .children(group("Теги", &[TagKind::General]))
                 .child(div().flex().flex_col().gap(px(8.)).children(rows))

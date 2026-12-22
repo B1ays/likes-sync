@@ -31,6 +31,7 @@ pub fn start(app: &Arc<App>) {
     // Desktop installation waits for an explicit choice in the shared UI.
     tokio::spawn(sync::unload_idle_classifier(app.clone(), Duration::from_secs(180)));
     components::initialize(app);
+    tokio::spawn(library::find_copies(app.clone()));
 }
 
 async fn ipc_server(app: Arc<App>) {

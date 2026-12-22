@@ -23,7 +23,7 @@ impl Host for Shell {
     }
 
     fn platform_files(&self, platform: Platform) -> Option<u64> {
-        self.stats.as_ref()?.by_platform.iter().find(|row| row.platform == platform).map(|row| row.files)
+        self.stats.as_ref()?.by_platform.iter().find(|row| row.platform == platform).map(|row| row.pictures)
     }
 
     fn search(&mut self, query: MediaQuery, cx: &mut Context<Self>, then: Then<Self, SearchResult>) {
@@ -44,6 +44,24 @@ impl Host for Shell {
 
     fn actions(&self, m: &MediaRecord) -> Vec<Action> {
         self.backend.actions(m)
+    }
+
+    fn open_url(&self, url: &str) {
+        self.backend.open_url(url);
+    }
+
+    fn show_copy(&mut self, id: i64, cx: &mut Context<Self>, then: Then<Self, MediaRecord>) {
+        self.request(Request::ShowCopy { id }, cx, move |s, r, cx| {
+            then(s, if let Response::Media(mut m) = r { m.pop() } else { None }, cx)
+        });
+    }
+
+    fn separate_copies(&mut self, id: i64, cx: &mut Context<Self>, then: Then<Self, ()>) {
+        self.request(Request::SeparateCopies { id }, cx, move |s, r, cx| {
+            // the numbers next to the services change
+            s.refresh_stats(cx);
+            then(s, matches!(r, Response::Ok).then_some(()), cx)
+        });
     }
 
     fn scroll(&self) -> Option<ScrollHandle> {

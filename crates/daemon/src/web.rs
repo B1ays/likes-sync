@@ -410,6 +410,10 @@ fn make_router(ctx: Ctx) -> Router {
         }))
         .route("/media/retry-failed", post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::RetryFailed).await }))
         .route("/media/{id}", get(media_one))
+        .route("/media/{id}/show", post(show_copy))
+        .route("/media/{id}/separate", post(|State(c): State<Ctx>, Path(id): Path<i64>| async move {
+            call(&c, IpcRequest::SeparateCopies { id }).await
+        }))
         .route("/media/{id}/preview/{size}", get(preview_file))
         .route("/media/{id}/file", get(original_file))
         .route("/components/download", post(download_components))
@@ -1113,6 +1117,13 @@ async fn media_one(State(ctx): State<Ctx>, Path(id): Path<i64>) -> Response {
         Ok(Some(m)) => Json(for_client(m)).into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, "Нет такого файла"),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
+    }
+}
+
+async fn show_copy(State(ctx): State<Ctx>, Path(id): Path<i64>) -> Response {
+    match IpcHandler(ctx.app.clone()).handle(IpcRequest::ShowCopy { id }).await {
+        IpcResponse::Media(mut m) if m.len() == 1 => Json(for_client(m.remove(0))).into_response(),
+        r => reply(r),
     }
 }
 

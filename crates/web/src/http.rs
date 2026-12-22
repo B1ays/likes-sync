@@ -165,6 +165,8 @@ pub async fn call(req: Request) -> Result<Response, String> {
             let body = serde_json::to_string(&query).map_err(|e| e.to_string())?;
             Response::Search(parse(&send("POST", "/api/v1/search", Some(body)).await?)?)
         }
+        Request::ShowCopy { id } => Response::Media(vec![parse(&send("POST", &format!("/api/v1/media/{id}/show"), None).await?)?]),
+        Request::SeparateCopies { id } => post_ok(&format!("/api/v1/media/{id}/separate"), None).await?,
         Request::TopTags { kind, limit } => {
             let kind = kind.map(|k| format!("&kind={}", k.as_str())).unwrap_or_default();
             Response::Tags(get(&format!("/api/v1/tags?limit={limit}{kind}")).await?)

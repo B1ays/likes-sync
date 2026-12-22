@@ -10,7 +10,7 @@ use gpui_kit::*;
 use std::collections::HashMap;
 
 use likes_core::config::FolderNames;
-use likes_core::model::{FolderKind, MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind, TagRef};
+use likes_core::model::{FolderKind, MediaCopy, MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind, TagRef};
 
 use crate::fmt;
 use crate::palette::Palette;
@@ -42,6 +42,11 @@ pub trait Host: Sized + 'static {
     fn preview(&self, m: &MediaRecord, size: Thumb, cx: &mut Context<Self>) -> Option<ImageSource>;
     /// Buttons under the file details (open, show in folder, post).
     fn actions(&self, m: &MediaRecord) -> Vec<Action>;
+    fn open_url(&self, url: &str);
+    /// Shows this copy of a picture instead of the current one; `then` gets its record.
+    fn show_copy(&mut self, id: i64, cx: &mut Context<Self>, then: Then<Self, MediaRecord>);
+    /// Gives every copy of a picture its own card; `then` gets None when it failed.
+    fn separate_copies(&mut self, id: i64, cx: &mut Context<Self>, then: Then<Self, ()>);
     /// Width taken by everything beside the grid: sidebar, padding, panels.
     fn reserved_width(&self) -> f32;
     /// Pictures open in the library's own viewer, not the system's program.
@@ -213,6 +218,19 @@ pub fn toggle<H: Host>(s: &mut H, t: TagRef, cx: &mut Context<H>) {
 
 /// Loads the first page (or the next one with `more`).
 pub fn search<H: Host>(s: &mut H, more: bool, cx: &mut Context<H>) {
+    let offset = if more { s.lib().items.len() } else { 0 };
+    load(s, offset, PAGE, cx);
+}
+
+/// Loads everything shown now again, so the place in the list stays.
+fn reload<H: Host>(s: &mut H, cx: &mut Context<H>) {
+    // 200 is the most the web API gives at once
+    let limit = (s.lib().items.len() + 1).clamp(PAGE, 200);
+    load(s, 0, limit, cx);
+}
+
+fn load<H: Host>(s: &mut H, offset: usize, limit: usize, cx: &mut Context<H>) {
+    let more = offset > 0;
     let lib = s.lib_mut();
     lib.stale = false;
     lib.loading = true;
@@ -228,8 +246,8 @@ pub fn search<H: Host>(s: &mut H, more: bool, cx: &mut Context<H>) {
             _ => None,
         },
         platforms: lib.platforms.clone(),
-        limit: PAGE,
-        offset: if more { lib.items.len() } else { 0 },
+        limit,
+        offset,
     };
     s.search(
         query,
@@ -895,7 +913,7 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Cont
 }
 
 /// Name, where the file came from, and its tags (the detail panel).
-fn file_info<H: Host>(s: &H, p: &Palette, m: &MediaRecord, title_size: f32) -> Vec<Div> {
+fn file_info<H: Host>(s: &H, p: &Palette, m: &MediaRecord, title_size: f32, cx: &mut Context<H>) -> Vec<Div> {
     let name = m
         .path
         .as_deref()
@@ -932,10 +950,121 @@ fn file_info<H: Host>(s: &H, p: &Palette, m: &MediaRecord, title_size: f32) -> V
             .child(meta)
             .child(div().child(format!("Папка: {}", ui::folder_label(s.folders(), m.category.as_deref())))),
     ];
+    out.extend(copies(p, m, false, cx));
     out.extend(group("Персонажи", TagKind::Character, 12));
     out.extend(group("Фэндом", TagKind::Fandom, 4));
     out.extend(group("Теги", TagKind::General, 16));
     out
+}
+
+fn place_of(c: &MediaCopy) -> String {
+    match &c.community {
+        Some(r) => format!("r/{r}"),
+        None if c.platform == Platform::Reddit => format!("u/{}", c.author),
+        None => format!("@{}", c.author),
+    }
+}
+
+/// "3750×5000, 8,7 МБ"
+fn dimensions(c: &MediaCopy) -> String {
+    let pixels = c.width.zip(c.height).map(|(w, h)| format!("{w}×{h}"));
+    pixels.into_iter().chain(c.size.map(fmt::bytes)).collect::<Vec<_>>().join(", ")
+}
+
+/// Every post a picture came from, with a choice of the one to show.
+pub(crate) fn copies<H: Host>(p: &Palette, m: &MediaRecord, compact: bool, cx: &mut Context<H>) -> Option<Div> {
+    if m.copies.len() < 2 {
+        return None;
+    }
+    let (tile, corner, text, line, hit, glyph, pad) =
+        if compact { (28., 8., 14., 20., 40., 18., 10.) } else { (24., 6., 12., 17., 28., 15., 8.) };
+    let shown = m.id;
+    let rows: Vec<Div> = m.copies.iter().enumerate().map(|(i, c)| {
+        let id = c.id;
+        let state = if c.shown {
+            div().flex().items_center().gap(px(4.)).text_color(p.muted)
+                .child(ui::icon(IconName::Check, text + 1., p.muted))
+                .child("В библиотеке")
+                .into_any_element()
+        } else if c.exact {
+            div().text_color(p.muted).child("Точная копия").into_any_element()
+        } else {
+            let click = on(cx, move |s: &mut H, _, cx| {
+                s.show_copy(id, cx, Box::new(move |s, new, cx| {
+                    let Some(new) = new else { return };
+                    // the card keeps its place, only the file behind it changes
+                    let lib = s.lib_mut();
+                    if let Some(old) = lib.items.iter_mut().find(|m| m.id == shown) {
+                        *old = new;
+                    }
+                    if lib.selected == Some(shown) {
+                        lib.selected = Some(id);
+                    }
+                    if let Some(v) = lib.viewer.as_mut().filter(|v| v.id == shown) {
+                        v.show_file(id);
+                    }
+                    cx.notify();
+                }));
+            });
+            div().flex().child(ui::link(SharedString::from(format!("copy-show-{id}")), p, "Показывать эту", click)
+                .text_size(px(text)).font_weight(FontWeight::MEDIUM)).into_any_element()
+        };
+        let post = link_of(c.permalink.as_deref()).map(|url| {
+            div()
+                .id(SharedString::from(format!("copy-post-{id}")))
+                .size(px(hit))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(corner))
+                .cursor_pointer()
+                .hover(|d| d.bg(p.side))
+                .child(ui::icon(IconName::ExternalLink, glyph, p.muted))
+                .on_click(on(cx, move |s: &mut H, _, _| s.open_url(&url)))
+        });
+        div()
+            .flex()
+            .items_start()
+            .gap(px(10.))
+            .py(px(pad))
+            .when(i > 0, |d| d.border_t_1().border_color(p.divider))
+            .child(crate::pages::accounts::badge(c.platform, tile).rounded(px(corner)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(text))
+                    .line_height(px(line))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(place_of(c)))
+                    .child(div().text_color(p.muted).child(dimensions(c)))
+                    .child(state),
+            )
+            .children(post)
+    }).collect();
+    // exact copies are one file: there is nothing to put on another card
+    let separate = (m.copies.iter().filter(|c| !c.exact).count() > 1).then(|| {
+        let click = on(cx, move |s: &mut H, _, cx| {
+            s.separate_copies(shown, cx, Box::new(|s, done, cx| {
+                if done.is_some() {
+                    reload(s, cx);
+                    refresh_facets(s, cx);
+                }
+            }));
+        });
+        div().flex().pt(px(pad)).border_t_1().border_color(p.divider).line_height(px(line)).child(
+            ui::link("copies-separate", p, "Показывать отдельно", click).text_size(px(text)).font_weight(FontWeight::MEDIUM),
+        )
+    });
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).mb(px(4.)).child("Копии"))
+            .children(rows)
+            .children(separate),
+    )
 }
 
 fn facet_row(p: &Palette, compact: bool, id: String, label: String, checked: bool, files: Option<u64>, click: ui::Handler) -> Stateful<Div> {
@@ -1171,6 +1300,26 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
                             .text_color(p.text)
                             .child(folder.clone()),
                     )
+                })
+                .when(m.copies.len() > 1, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(6.))
+                            .right(px(6.))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .px(px(7.))
+                            .py(px(1.))
+                            .rounded_full()
+                            .bg(p.surf)
+                            .text_color(p.text)
+                            .child(ui::icon(IconName::Copy, 11., p.text))
+                            .child(m.copies.len().to_string()),
+                    )
                 }),
         )
         .when(compact, |d| d.child(div().px(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(folder)))
@@ -1220,13 +1369,17 @@ fn detail<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
                 // panel 270 minus padding; exact sizes so the whole picture fits (see file_page)
                 .when_some(preview, |d, x| d.child(img(x).w(px(242.)).h(px(170.)).aspect_ratio(242. / 170.).object_fit(ObjectFit::Contain))),
         )
-        .children(file_info(s, p, &m, 14.))
+        .children(file_info(s, p, &m, 14., cx))
         .child(div().flex().flex_wrap().gap(px(8.)).pt(px(6.)).children(actions.into_iter().map(|a| ui::button(a.id, p, Kind::Normal, Some(a.icon), a.label, a.run))))
 }
 
 /// Link to the post a file came from.
 pub fn post_url(m: &MediaRecord) -> Option<String> {
-    m.permalink.clone().map(|l| if l.starts_with('/') { format!("https://www.reddit.com{l}") } else { l })
+    link_of(m.permalink.as_deref())
+}
+
+fn link_of(permalink: Option<&str>) -> Option<String> {
+    permalink.map(|l| if l.starts_with('/') { format!("https://www.reddit.com{l}") } else { l.to_string() })
 }
 
 #[cfg(test)]

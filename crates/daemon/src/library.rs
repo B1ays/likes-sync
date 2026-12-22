@@ -120,6 +120,40 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
     Ok(())
 }
 
+/// Compares the files stored before copies were joined, once. In the background, a few at a time.
+pub async fn find_copies(app: Arc<App>) {
+    use futures::StreamExt;
+    let files = match app.db.lock().unwrap().without_fingerprint() {
+        Ok(f) => f,
+        Err(e) => return tracing::error!("files to compare: {e:#}"),
+    };
+    let parallel = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 6);
+    let mut results = futures::stream::iter(files)
+        .map(|(id, path)| async move {
+            // a file that is missing now is tried again on the next start
+            let bytes = tokio::fs::read(&path).await.ok()?;
+            let f = tokio::task::spawn_blocking(move || likes_core::fingerprint::of_bytes(&bytes)).await.ok()?;
+            Some((id, f))
+        })
+        .buffer_unordered(parallel);
+    let (mut done, mut joined) = (0u64, 0u64);
+    while let Some(r) = results.next().await {
+        let Some((id, f)) = r else { continue };
+        if let Err(e) = &f {
+            tracing::warn!("fingerprint of file {id}: {e:#}");
+        }
+        done += 1;
+        match app.db.lock().unwrap().set_fingerprint(id, f.as_ref().ok()) {
+            Ok(j) => joined += j as u64,
+            Err(e) => tracing::warn!("fingerprint of file {id}: {e:#}"),
+        }
+    }
+    if done > 0 {
+        app.log(LogLevel::Info, format!("Поиск копий завершён: проверено файлов {done}, объединено копий {joined}"));
+        app.emit(likes_ipc::Event::SettingsChanged); // UI refreshes lists and stats
+    }
+}
+
 /// Returns the folder the file was moved out of.
 async fn one(app: &Arc<App>, settings: &Settings, pass: Pass, t: &AnalysisTarget) -> Result<Option<PathBuf>> {
     let path = PathBuf::from(&t.path);

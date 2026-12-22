@@ -410,6 +410,36 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/v1/media/{id}/show:
+    post:
+      tags: [media]
+      summary: Show this copy of a picture in the library
+      description: Copies of one picture are one search result. This chooses the file shown for it.
+      parameters:
+        - $ref: "#/components/parameters/MediaId"
+      responses:
+        "200":
+          description: The chosen file's record
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaRecord" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/media/{id}/separate:
+    post:
+      tags: [media]
+      summary: Show every copy of a picture as its own result
+      description: The files are never joined again. Exact copies stay with their original.
+      parameters:
+        - $ref: "#/components/parameters/MediaId"
+      responses:
+        "204": { description: Separated }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/v1/media/{id}/preview/{size}:
     get:
       tags: [media]
@@ -874,6 +904,28 @@ components:
           description: Characters, fandoms and content tags, best first
         community: { type: [string, "null"], description: Subreddit for Reddit posts }
         permalink: { type: [string, "null"] }
+        width: { type: [integer, "null"], description: Pixels. Empty until the picture has been compared with the others }
+        height: { type: [integer, "null"] }
+        copies:
+          type: array
+          items: { $ref: "#/components/schemas/MediaCopy" }
+          description: Every post this picture came from, the shown file first. Empty when there is only one.
+
+    MediaCopy:
+      type: object
+      required: [id, platform, source, author, shown, exact]
+      properties:
+        id: { type: integer, format: int64 }
+        platform: { $ref: "#/components/schemas/Platform" }
+        source: { $ref: "#/components/schemas/Source" }
+        author: { type: string }
+        community: { type: [string, "null"] }
+        permalink: { type: [string, "null"] }
+        width: { type: [integer, "null"] }
+        height: { type: [integer, "null"] }
+        size: { type: [integer, "null"], description: Bytes }
+        shown: { type: boolean, description: The library shows this copy }
+        exact: { type: boolean, description: The same file as another copy; not stored a second time }
 
     TagRef:
       type: object
@@ -955,6 +1007,7 @@ components:
         platform: { $ref: "#/components/schemas/Platform" }
         files: { type: integer }
         bytes: { type: integer }
+        pictures: { type: integer, description: Pictures the library shows for this service; copies count once }
         last_download:
           oneOf: [{ $ref: "#/components/schemas/DateTime" }, { type: "null" }]
 

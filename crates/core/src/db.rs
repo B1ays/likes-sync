@@ -4,6 +4,7 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::fingerprint::{self, Fingerprint};
 use crate::model::*;
 
 const SCHEMA: &[&str] = &[
@@ -104,6 +105,25 @@ const SCHEMA: &[&str] = &[
             (SELECT MAX(r.started_at) FROM sync_runs r WHERE r.started_at <= p.first_seen), p.first_seen)) AS INTEGER)
         FROM posts p WHERE p.platform = media.platform AND p.post_id = media.post_id), 0) * 1000000 - id;
     ",
+    // v5: copies of one picture (group_id) are one card. pdq: NULL = not computed yet,
+    // empty = nothing to compare. An exact copy (duplicate) belongs to its original's group.
+    r"
+    ALTER TABLE media ADD COLUMN pdq BLOB;
+    ALTER TABLE media ADD COLUMN width INTEGER;
+    ALTER TABLE media ADD COLUMN height INTEGER;
+    ALTER TABLE media ADD COLUMN group_id INTEGER;
+    ALTER TABLE media ADD COLUMN chosen INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE media ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+    UPDATE media SET group_id = id WHERE status = 'done';
+    UPDATE media SET group_id = (SELECT MIN(o.id) FROM media o WHERE o.hash = media.hash AND o.status = 'done')
+        WHERE status = 'duplicate';
+    CREATE INDEX media_group ON media(group_id, feed_order);
+    CREATE TABLE media_apart (
+        a INTEGER NOT NULL,
+        b INTEGER NOT NULL,
+        PRIMARY KEY (a, b)
+    ) WITHOUT ROWID;
+    ",
 ];
 
 pub const NSFW_SKIP: &str = "nsfw";
@@ -146,7 +166,7 @@ pub struct PendingMedia {
 }
 
 const MEDIA_SELECT: &str = "SELECT m.id, m.platform, m.source, m.post_id, p.author, p.title, m.url, m.path,
-    m.category, m.score, m.size, m.status, m.error, m.downloaded_at, p.community, p.permalink
+    m.category, m.score, m.size, m.status, m.error, m.downloaded_at, p.community, p.permalink, m.width, m.height
     FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id";
 
 fn media_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaRecord> {
@@ -168,6 +188,9 @@ fn media_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaRecord> {
         tags: Vec::new(),
         community: r.get(14)?,
         permalink: r.get(15)?,
+        width: r.get(16)?,
+        height: r.get(17)?,
+        copies: Vec::new(),
     })
 }
 
@@ -303,14 +326,14 @@ impl Db {
         )? as u64)
     }
 
-    /// Path of an already stored file with the same content hash.
-    pub fn find_by_hash(&self, hash: &str) -> Result<Option<String>> {
+    /// Id and path of an already stored file with the same content hash.
+    pub fn find_by_hash(&self, hash: &str) -> Result<Option<(i64, String)>> {
         Ok(self
             .conn
             .query_row(
-                "SELECT path FROM media WHERE hash = ?1 AND status = 'done' LIMIT 1",
+                "SELECT id, path FROM media WHERE hash = ?1 AND status = 'done' AND path IS NOT NULL ORDER BY id LIMIT 1",
                 [hash],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?)
     }
@@ -326,18 +349,163 @@ impl Db {
     ) -> Result<()> {
         self.conn.execute(
             "UPDATE media SET status = 'done', hash = ?2, path = ?3, size = ?4, category = ?5, score = ?6,
-             error = NULL, downloaded_at = ?7 WHERE id = ?1",
+             error = NULL, downloaded_at = ?7, group_id = COALESCE(group_id, id) WHERE id = ?1",
             params![id, hash, path, size as i64, category, score, ts(Utc::now())],
         )?;
         Ok(())
     }
 
-    pub fn mark_duplicate(&self, id: i64, hash: &str, original_path: &str) -> Result<()> {
+    /// The same file as `original`: another post of a stored picture.
+    pub fn mark_duplicate(&self, id: i64, hash: &str, original: i64) -> Result<()> {
         self.conn.execute(
-            "UPDATE media SET status = 'duplicate', hash = ?2, path = ?3, downloaded_at = ?4 WHERE id = ?1",
-            params![id, hash, original_path, ts(Utc::now())],
+            "UPDATE media SET status = 'duplicate', hash = ?2, downloaded_at = ?4,
+             path = (SELECT path FROM media WHERE id = ?3), group_id = (SELECT group_id FROM media WHERE id = ?3)
+             WHERE id = ?1",
+            params![id, hash, original, ts(Utc::now())],
         )?;
         Ok(())
+    }
+
+    /// Stored files not compared with the others yet: id and path.
+    pub fn without_fingerprint(&self) -> Result<Vec<(i64, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, path FROM media WHERE status = 'done' AND path IS NOT NULL AND pdq IS NULL ORDER BY id",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Keeps a file's fingerprint and joins it with the copies already stored. `None`:
+    /// the file cannot be decoded. Returns true when it joined a card.
+    pub fn set_fingerprint(&self, id: i64, f: Option<&Fingerprint>) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        let hash = f.and_then(|f| f.hash);
+        tx.execute(
+            "UPDATE media SET pdq = ?2, width = ?3, height = ?4, group_id = COALESCE(group_id, id) WHERE id = ?1",
+            params![id, hash.as_ref().map_or(&[][..], |h| &h[..]), f.map(|f| f.width), f.map(|f| f.height)],
+        )?;
+        let mut joined = false;
+        if let Some(hash) = hash {
+            let mut near: Vec<(u32, i64)> = Vec::new();
+            {
+                let mut st = tx.prepare("SELECT id, pdq FROM media WHERE status = 'done' AND length(pdq) = 32 AND id <> ?1")?;
+                let mut rows = st.query([id])?;
+                while let Some(r) = rows.next()? {
+                    let Ok(other) = r.get_ref(1)?.as_blob()?.try_into() else { continue };
+                    let d = fingerprint::distance(&hash, other);
+                    if d <= fingerprint::SAME {
+                        near.push((d, r.get(0)?));
+                    }
+                }
+            }
+            near.sort_unstable();
+            for (_, other) in near {
+                joined |= Self::join(&tx, id, other)?;
+            }
+        }
+        Self::pick_shown(&tx, id)?;
+        tx.commit()?;
+        Ok(joined)
+    }
+
+    fn group_of(tx: &Connection, id: i64) -> Result<Option<i64>> {
+        Ok(tx.query_row("SELECT group_id FROM media WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten())
+    }
+
+    /// Puts two files' groups together unless the user has separated any two of their files.
+    fn join(tx: &Connection, id: i64, other: i64) -> Result<bool> {
+        let (Some(a), Some(b)) = (Self::group_of(tx, id)?, Self::group_of(tx, other)?) else { return Ok(false) };
+        if a == b {
+            return Ok(false);
+        }
+        let apart: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM media_apart x JOIN media m ON m.id = x.a JOIN media n ON n.id = x.b
+             WHERE (m.group_id = ?1 AND n.group_id = ?2) OR (m.group_id = ?2 AND n.group_id = ?1))",
+            [a, b],
+            |r| r.get(0),
+        )?;
+        if apart {
+            return Ok(false);
+        }
+        tx.execute("UPDATE media SET group_id = ?2 WHERE group_id = ?1", [a, b])?;
+        Ok(true)
+    }
+
+    /// The shown file of a group: the one the user chose, else the largest.
+    fn pick_shown(tx: &Connection, id: i64) -> Result<()> {
+        tx.execute(
+            "UPDATE media SET hidden = id <> (
+                SELECT g.id FROM media g WHERE g.group_id = media.group_id AND g.status = 'done'
+                ORDER BY g.chosen DESC, COALESCE(g.width, 0) * COALESCE(g.height, 0) DESC, g.size DESC, g.id LIMIT 1)
+             WHERE status = 'done' AND group_id = (SELECT group_id FROM media WHERE id = ?1)",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Shows this copy of a picture in the library. False when there is no such file.
+    pub fn show_copy(&self, id: i64) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        let stored = tx.query_row("SELECT group_id FROM media WHERE id = ?1 AND status = 'done'", [id], |r| r.get::<_, i64>(0)).optional()?;
+        let Some(group) = stored else { return Ok(false) };
+        tx.execute("UPDATE media SET chosen = (id = ?1) WHERE group_id = ?2", [id, group])?;
+        Self::pick_shown(&tx, id)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Gives every stored copy of a picture its own card; they are never joined again.
+    /// Exact copies stay with their original. False when there is no such file.
+    pub fn separate_copies(&self, id: i64) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        let Some(group) = Self::group_of(&tx, id)? else { return Ok(false) };
+        tx.execute(
+            "INSERT OR IGNORE INTO media_apart (a, b) SELECT m.id, n.id FROM media m JOIN media n ON n.id > m.id
+             WHERE m.group_id = ?1 AND n.group_id = ?1 AND m.status = 'done' AND n.status = 'done'",
+            [group],
+        )?;
+        tx.execute(
+            "UPDATE media SET group_id = COALESCE((SELECT MIN(o.id) FROM media o WHERE o.hash = media.hash AND o.status = 'done'), group_id)
+             WHERE group_id = ?1 AND status = 'duplicate'",
+            [group],
+        )?;
+        tx.execute("UPDATE media SET group_id = id, chosen = 0, hidden = 0 WHERE group_id = ?1 AND status = 'done'", [group])?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Every post a file's picture came from, the shown file first; empty when there is one.
+    fn copies(&self, id: i64) -> Result<Vec<MediaCopy>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT m.id, m.platform, m.source, p.author, p.community, p.permalink,
+                    COALESCE(m.width, o.width), COALESCE(m.height, o.height), COALESCE(m.size, o.size),
+                    m.status = 'done' AND m.hidden = 0, m.status = 'duplicate'
+             FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id
+             LEFT JOIN media o ON m.status = 'duplicate'
+                  AND o.id = (SELECT MIN(x.id) FROM media x WHERE x.hash = m.hash AND x.status = 'done')
+             WHERE m.group_id = (SELECT group_id FROM media WHERE id = ?1) AND m.status IN ('done', 'duplicate')
+             ORDER BY 10 DESC, 11, m.id",
+        )?;
+        let rows = st.query_map([id], |r| {
+            Ok(MediaCopy {
+                id: r.get(0)?,
+                platform: Platform::parse(&r.get::<_, String>(1)?).unwrap_or(Platform::Reddit),
+                source: Source::parse(&r.get::<_, String>(2)?).unwrap_or(Source::RedditUpvoted),
+                author: r.get(3)?,
+                community: r.get(4)?,
+                permalink: r.get(5)?,
+                width: r.get(6)?,
+                height: r.get(7)?,
+                size: r.get::<_, Option<i64>>(8)?.map(|v| v as u64),
+                shown: r.get(9)?,
+                exact: r.get(10)?,
+            })
+        })?;
+        let mut out: Vec<MediaCopy> = rows.collect::<Result<_, _>>()?;
+        if out.len() < 2 {
+            out.clear();
+        }
+        Ok(out)
     }
 
     pub fn mark_skipped(&self, id: i64, reason: &str) -> Result<()> {
@@ -509,17 +677,18 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    fn with_tags(&self, mut items: Vec<MediaRecord>) -> Result<Vec<MediaRecord>> {
+    fn with_details(&self, mut items: Vec<MediaRecord>) -> Result<Vec<MediaRecord>> {
         for m in &mut items {
             m.tags = self.media_tags(m.id)?;
+            m.copies = self.copies(m.id)?;
         }
         Ok(items)
     }
 
-    /// Most used tags among stored files.
+    /// Most used tags among stored files; copies of a picture count once.
     pub fn top_tags(&self, kind: Option<TagKind>, limit: usize) -> Result<Vec<TagCount>> {
         let mut st = self.conn.prepare(&format!(
-            "SELECT t.kind, t.name, COUNT(DISTINCT mt.media_id) FROM media_tags mt
+            "SELECT t.kind, t.name, COUNT(DISTINCT m.group_id) FROM media_tags mt
              JOIN tags t ON t.id = mt.tag_id JOIN media m ON m.id = mt.media_id
              WHERE m.status = 'done' AND {} AND (?1 IS NULL OR t.kind = ?1)
              GROUP BY t.kind, t.name ORDER BY 3 DESC, t.name LIMIT ?2",
@@ -535,16 +704,18 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Stored files matching every tag of the query.
+    /// Stored files matching every tag of the query, copies of a picture as one: it is
+    /// found by the tags, folder and service of any copy and stands where the newest is.
     pub fn search(&self, q: &MediaQuery) -> Result<SearchResult> {
-        let mut cond = String::from("m.status = 'done'");
+        let mut cond = String::from("m.status = 'done' AND m.hidden = 0");
         let mut args: Vec<rusqlite::types::Value> = Vec::new();
         for t in &q.tags {
             args.push(t.kind.as_str().to_string().into());
             args.push(t.name.clone().into());
             cond += &format!(
-                " AND m.id IN (SELECT mt.media_id FROM media_tags mt JOIN tags t ON t.id = mt.tag_id
-                   WHERE t.kind = ?{} AND t.name = ?{} COLLATE NOCASE AND {})",
+                " AND m.group_id IN (SELECT g.group_id FROM media_tags mt JOIN tags t ON t.id = mt.tag_id
+                   JOIN media g ON g.id = mt.media_id
+                   WHERE g.status = 'done' AND t.kind = ?{} AND t.name = ?{} COLLATE NOCASE AND {})",
                 args.len() - 1,
                 args.len(),
                 self.visible()
@@ -552,12 +723,12 @@ impl Db {
         }
         if let Some(f) = q.folder {
             args.push(f.key().to_string().into());
-            cond += &format!(" AND m.category = ?{}", args.len());
+            cond += &format!(" AND m.group_id IN (SELECT group_id FROM media WHERE status = 'done' AND category = ?{})", args.len());
         }
         let platforms = if q.platforms.is_empty() { q.platform.as_slice() } else { &q.platforms };
         if !platforms.is_empty() {
             let params = vec!["?"; platforms.len()].join(", ");
-            cond += &format!(" AND m.platform IN ({params})");
+            cond += &format!(" AND m.group_id IN (SELECT group_id FROM media WHERE status IN ('done', 'duplicate') AND platform IN ({params}))");
             args.extend(platforms.iter().map(|p| rusqlite::types::Value::from(p.as_str().to_owned())));
         }
         let total: i64 = self.conn.query_row(
@@ -569,12 +740,12 @@ impl Db {
         args.push((q.limit.clamp(1, 500) as i64).into());
         args.push((q.offset as i64).into());
         let mut st = self.conn.prepare(&format!(
-            "{MEDIA_SELECT} WHERE {cond} ORDER BY m.feed_order {order}, m.id LIMIT ?{} OFFSET ?{}",
+            "{MEDIA_SELECT} WHERE {cond} ORDER BY (SELECT MAX(g.feed_order) FROM media g WHERE g.group_id = m.group_id) {order}, m.group_id LIMIT ?{} OFFSET ?{}",
             args.len() - 1,
             args.len()
         ))?;
         let rows = st.query_map(rusqlite::params_from_iter(args.iter()), media_row)?;
-        let items = self.with_tags(rows.collect::<Result<_, _>>()?)?;
+        let items = self.with_details(rows.collect::<Result<_, _>>()?)?;
         Ok(SearchResult { total: total as u64, items })
     }
 
@@ -584,13 +755,13 @@ impl Db {
              ORDER BY COALESCE(m.downloaded_at, '') DESC, m.id DESC LIMIT ?1"
         ))?;
         let rows = st.query_map([limit as i64], media_row)?;
-        self.with_tags(rows.collect::<Result<_, _>>()?)
+        self.with_details(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn media_by_id(&self, id: i64) -> Result<Option<MediaRecord>> {
         let m = self.conn.query_row(&format!("{MEDIA_SELECT} WHERE m.id = ?1"), [id], media_row).optional()?;
         Ok(match m {
-            Some(m) => self.with_tags(vec![m])?.pop(),
+            Some(m) => self.with_details(vec![m])?.pop(),
             None => None,
         })
     }
@@ -644,8 +815,9 @@ impl Db {
                 .iter()
                 .map(|p| {
                     self.conn.query_row(
-                        "SELECT COUNT(*), COALESCE(SUM(size), 0), MAX(downloaded_at) FROM media
-                         WHERE status = 'done' AND platform = ?1",
+                        "SELECT COUNT(*), COALESCE(SUM(size), 0), MAX(downloaded_at),
+                             (SELECT COUNT(DISTINCT group_id) FROM media WHERE status IN ('done', 'duplicate') AND platform = ?1)
+                         FROM media WHERE status = 'done' AND platform = ?1",
                         [p.as_str()],
                         |r| {
                             Ok(PlatformSummary {
@@ -653,6 +825,7 @@ impl Db {
                                 files: r.get::<_, i64>(0)? as u64,
                                 bytes: r.get::<_, i64>(1)? as u64,
                                 last_download: parse_ts(r.get(2)?),
+                                pictures: r.get::<_, i64>(3)? as u64,
                             })
                         },
                     )
@@ -768,8 +941,8 @@ mod tests {
         assert_eq!(pending.len(), 2);
 
         db.mark_done(pending[0].id, "h1", "C:/x/1.jpg", 100, Some("photo"), Some(0.9)).unwrap();
-        assert_eq!(db.find_by_hash("h1").unwrap().as_deref(), Some("C:/x/1.jpg"));
-        db.mark_duplicate(pending[1].id, "h1", "C:/x/1.jpg").unwrap();
+        assert_eq!(db.find_by_hash("h1").unwrap(), Some((pending[0].id, "C:/x/1.jpg".into())));
+        db.mark_duplicate(pending[1].id, "h1", pending[0].id).unwrap();
 
         let s = db.stats("C:/x").unwrap();
         assert_eq!(s.total_files, 1);
@@ -782,6 +955,89 @@ mod tests {
         assert!(reddit.last_download.is_some());
         let x = s.by_platform.iter().find(|p| p.platform == Platform::X).unwrap();
         assert_eq!(x.files, 0);
+    }
+
+    /// Stores a file of a post in `platform` with its fingerprint; returns its id.
+    fn stored(db: &mut Db, platform: Platform, name: &str, order: i64, side: u32, hash: [u8; 32]) -> i64 {
+        let mut p = post(name, &[name]);
+        p.platform = platform;
+        let source = if platform == Platform::X { Source::XLikes } else { Source::RedditUpvoted };
+        db.upsert_post(&p, source, order, false).unwrap();
+        let id = db.pending_media(10).unwrap().iter().find(|m| m.post_id == name).unwrap().id;
+        db.mark_done(id, name, &format!("C:/x/{name}.jpg"), 100, Some("art"), None).unwrap();
+        db.set_fingerprint(id, Some(&Fingerprint { width: side, height: side, hash: Some(hash) })).unwrap();
+        id
+    }
+
+    fn found(db: &Db, q: MediaQuery) -> Vec<i64> {
+        let r = db.search(&q).unwrap();
+        assert_eq!(r.total as usize, r.items.len());
+        r.items.iter().map(|m| m.id).collect()
+    }
+
+    #[test]
+    fn copies_are_one_card() {
+        let mut db = Db::open_in_memory().unwrap();
+        let h = [0b1010_1010u8; 32];
+        let mut close = h;
+        close[0] ^= 0b11_1111; // 6 bits
+        let mut far = h;
+        far[1] ^= 0b111_1111; // 7 bits
+        let a = stored(&mut db, Platform::Reddit, "a", 10, 500, h);
+        let other = stored(&mut db, Platform::Reddit, "other", 20, 900, far);
+        let b = stored(&mut db, Platform::X, "b", 30, 1000, close);
+
+        // the larger copy is shown, at the place of the newest one
+        assert_eq!(found(&db, MediaQuery::default()), [b, other]);
+        assert_eq!(found(&db, MediaQuery { oldest_first: true, ..Default::default() }), [other, b]);
+        // both services find it
+        assert_eq!(found(&db, MediaQuery { platforms: vec![Platform::Reddit], ..Default::default() }), [b, other]);
+        assert_eq!(found(&db, MediaQuery { platforms: vec![Platform::X], ..Default::default() }), [b]);
+        // and the tags of every copy, counted once
+        let tag = NewTag { kind: TagKind::General, key: "rain".into(), name: "rain".into(), fandom: None, score: 0.9, source: TagSource::Model };
+        db.set_analysis(a, std::slice::from_ref(&tag), None).unwrap();
+        let rain = MediaQuery { tags: vec![TagRef { kind: TagKind::General, name: "rain".into() }], ..Default::default() };
+        assert_eq!(found(&db, rain), [b]);
+        db.set_analysis(b, &[tag], None).unwrap();
+        assert_eq!(db.top_tags(None, 10).unwrap()[0].files, 1);
+
+        let copies = db.media_by_id(b).unwrap().unwrap().copies;
+        assert_eq!(copies.iter().map(|c| (c.id, c.shown, c.exact)).collect::<Vec<_>>(), [(b, true, false), (a, false, false)]);
+        assert!(db.media_by_id(other).unwrap().unwrap().copies.is_empty());
+
+        // the user prefers the smaller one; a new, even larger copy does not change that
+        assert!(db.show_copy(a).unwrap());
+        let c = stored(&mut db, Platform::X, "c", 5, 2000, h);
+        assert_eq!(found(&db, MediaQuery::default()), [a, other]);
+
+        // separated for good, also when the fingerprints are computed again
+        assert!(db.separate_copies(a).unwrap());
+        assert_eq!(found(&db, MediaQuery::default()), [b, other, a, c]);
+        let again = Fingerprint { width: 500, height: 500, hash: Some(h) };
+        assert!(!db.set_fingerprint(a, Some(&again)).unwrap());
+        assert_eq!(found(&db, MediaQuery::default()), [b, other, a, c]);
+        assert!(!db.show_copy(999).unwrap());
+    }
+
+    #[test]
+    fn exact_copies_are_listed() {
+        let mut db = Db::open_in_memory().unwrap();
+        let a = stored(&mut db, Platform::Reddit, "a", 10, 500, [7; 32]);
+        let mut p = post("twin", &["twin"]);
+        p.platform = Platform::X;
+        db.upsert_post(&p, Source::XLikes, 20, false).unwrap();
+        let twin = db.pending_media(10).unwrap()[0].id;
+        db.mark_duplicate(twin, "a", a).unwrap();
+
+        assert_eq!(found(&db, MediaQuery { platforms: vec![Platform::X], ..Default::default() }), [a]);
+        let copies = db.media_by_id(a).unwrap().unwrap().copies;
+        assert_eq!(copies.len(), 2);
+        assert_eq!((copies[1].id, copies[1].exact, copies[1].width, copies[1].size), (twin, true, Some(500), Some(100)));
+        let x = db.stats("").unwrap().by_platform.into_iter().find(|p| p.platform == Platform::X).unwrap();
+        assert_eq!((x.files, x.pictures), (0, 1));
+        // nothing to separate: the same file cannot be two cards
+        db.separate_copies(a).unwrap();
+        assert_eq!(db.media_by_id(a).unwrap().unwrap().copies.len(), 2);
     }
 
     #[test]

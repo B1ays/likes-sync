@@ -81,6 +81,19 @@ impl Handler for IpcHandler {
                 Ok(r) => Response::Search(r),
                 Err(e) => Response::error(e),
             },
+            Request::ShowCopy { id } => {
+                let db = app.db.lock().unwrap();
+                match db.show_copy(id).and_then(|found| if found { db.media_by_id(id) } else { Ok(None) }) {
+                    Ok(Some(m)) => Response::Media(vec![m]),
+                    Ok(None) => Response::error("Нет такого файла"),
+                    Err(e) => Response::error(e),
+                }
+            }
+            Request::SeparateCopies { id } => match app.db.lock().unwrap().separate_copies(id) {
+                Ok(true) => Response::Ok,
+                Ok(false) => Response::error("Нет такого файла"),
+                Err(e) => Response::error(e),
+            },
             Request::TopTags { kind, limit } => match app.db.lock().unwrap().top_tags(kind, limit.min(20_000)) {
                 Ok(t) => Response::Tags(t),
                 Err(e) => Response::error(e),

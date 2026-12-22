@@ -43,6 +43,11 @@ pub enum Request {
     DownloadComponents { component: Option<Component> },
     /// Stored files matching tags / folder.
     Search { query: MediaQuery },
+    /// Show this copy of a picture in the library instead of the current one.
+    /// Answers with its record.
+    ShowCopy { id: i64 },
+    /// Give every copy of this picture its own card, for good.
+    SeparateCopies { id: i64 },
     /// Most used characters, fandoms or content tags.
     TopTags {
         #[serde(default)]
