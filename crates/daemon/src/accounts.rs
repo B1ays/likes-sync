@@ -6,6 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use likes_core::model::*;
 use likes_core::secrets::Credential;
+use likes_core::service::SignIn;
 use likes_ipc::LogLevel;
 use likes_providers::oauth;
 use tokio::io::AsyncBufReadExt;
@@ -15,28 +16,31 @@ use crate::app::App;
 /// Starts an interactive login in the background. `link` is a Reddit one-time
 /// sign-in link; it is a credential, so it is never logged.
 pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>, tumblr: Option<(String, String)>) -> Result<()> {
-    if platform == Platform::Bluesky {
-        bail!("вход в Bluesky идёт по паролю приложения (PUT /api/v1/accounts/bluesky/app-password)");
-    }
-    if platform == Platform::Tumblr && app.is_server() {
-        bail!("на сервере вход в Tumblr идёт по ссылке: POST /api/v1/accounts/tumblr/oauth/start, затем …/oauth/finish с адресом возврата");
-    }
-    if platform == Platform::Tumblr && tumblr.as_ref().is_none_or(|(id, secret)| id.trim().is_empty() || secret.trim().is_empty()) {
-        bail!("Введите Consumer Key и Secret Key в окне приложения на компьютере");
+    let (title, key) = (platform.title(), platform.as_str());
+    let way = app.settings().sign_in(platform);
+    match way {
+        SignIn::AppPassword => bail!("вход в {title} идёт по паролю приложения (PUT /api/v1/accounts/{key}/app-password)"),
+        SignIn::OAuth(o) if o.on_server && app.is_server() => {
+            bail!("на сервере вход в {title} идёт по ссылке: POST /api/v1/accounts/{key}/oauth/start, затем …/oauth/finish с адресом возврата")
+        }
+        SignIn::OAuth(o) if o.with_secret && tumblr.as_ref().is_none_or(|(id, secret)| id.trim().is_empty() || secret.trim().is_empty()) => {
+            bail!("Введите Consumer Key и Secret Key в окне приложения на компьютере")
+        }
+        SignIn::OAuth(_) | SignIn::Site(_) => {}
     }
     if app.is_server() {
-        bail!("на сервере нет окна для входа: вставьте cookie из браузера (PUT /api/v1/accounts/{}/cookies)", platform.as_str());
+        bail!("на сервере нет окна для входа: вставьте cookie из браузера (PUT /api/v1/accounts/{key}/cookies)");
     }
     let link = match link {
         None => None,
         Some(l) => {
-            if platform != Platform::Reddit {
-                bail!("вход по ссылке есть только у Reddit");
-            }
-            if app.settings().platform(platform).mode != AuthMode::Cookie {
+            let Some(check) = platform.site_login().and_then(|s| s.mail_link) else {
+                bail!("у {title} нет входа по ссылке из письма");
+            };
+            if !matches!(way, SignIn::Site(_)) {
                 bail!("вход по ссылке работает в режиме «Вход через сайт»");
             }
-            Some(likes_core::links::reddit_magic_link(&l).context("это не ссылка для входа в Reddit")?)
+            Some(check(&l).with_context(|| format!("это не ссылка для входа в {title}"))?)
         }
     };
     {
@@ -48,10 +52,10 @@ pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>, tum
     }
     let app = app.clone();
     tokio::spawn(async move {
-        let mode = app.settings().platform(platform).mode;
-        let result = match mode {
-            AuthMode::Cookie => cookie_login(platform, link).await,
-            AuthMode::OAuth => oauth_login(&app, platform, tumblr).await,
+        let mode = way.mode();
+        let result = match way {
+            SignIn::Site(_) => cookie_login(platform, link).await,
+            SignIn::OAuth(_) | SignIn::AppPassword => oauth_login(&app, platform, tumblr).await,
         };
         *app.login_running.lock().unwrap() = None;
         match result {
@@ -94,13 +98,14 @@ pub(crate) async fn finish(app: &App, platform: Platform, mode: AuthMode, mut cr
 /// Signs in with cookies copied from a browser. They are checked with the
 /// service first; their values are never logged.
 pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: BTreeMap<String, String>) -> Result<String> {
-    if platform == Platform::Tumblr {
-        bail!("Tumblr поддерживает только OAuth в настольном приложении");
-    }
-    if platform == Platform::Bluesky {
-        bail!("Bluesky не принимает cookie: войдите с паролем приложения");
-    }
-    if app.settings().platform(platform).mode != AuthMode::Cookie {
+    let Some(site) = platform.site_login() else {
+        let instead = match app.settings().sign_in(platform) {
+            SignIn::AppPassword => "с паролем приложения",
+            SignIn::OAuth(_) | SignIn::Site(_) => "через официальный API",
+        };
+        bail!("{} не принимает cookie: войдите {instead}", platform.title());
+    };
+    if !matches!(app.settings().sign_in(platform), SignIn::Site(_)) {
         bail!("вставка cookie работает в режиме «Вход через сайт»: переключите его в настройках {}", platform.title());
     }
     let mut clean = BTreeMap::new();
@@ -115,12 +120,12 @@ pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: B
         }
         clean.insert(name.to_string(), value.to_string());
     }
-    let missing: Vec<&str> = platform.required_cookies().iter().copied().filter(|n| !clean.contains_key(*n)).collect();
+    let missing: Vec<&str> = site.cookies.iter().copied().filter(|n| !clean.contains_key(*n)).collect();
     if !missing.is_empty() {
         bail!("не хватает cookie: {}", missing.join(", "));
     }
-    if platform == Platform::Pixiv && clean.get("PHPSESSID").is_some_and(|v| likes_core::links::pixiv_user_id(v).is_none()) {
-        bail!("это cookie гостя, а не вошедшего аккаунта: войдите в Pixiv в браузере и скопируйте PHPSESSID снова (она начинается с номера и знака _)");
+    if let Some(c) = site.visitor(&clean) {
+        bail!("это cookie гостя, а не вошедшего аккаунта: войдите в {} в браузере и скопируйте {} снова ({})", platform.title(), c.name, c.hint);
     }
     let name = finish(app, platform, AuthMode::Cookie, Credential { cookies: clean, ..Default::default() })
         .await
@@ -130,13 +135,10 @@ pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: B
     Ok(name)
 }
 
-/// Signs in to Bluesky. Neither the name nor the password is logged; only the
+/// Signs in with a password made for this program. Neither the name nor the password is logged; only the
 /// session tokens are stored.
 pub async fn sign_in_with_app_password(app: &Arc<App>, platform: Platform, identifier: &str, password: &str) -> Result<()> {
-    if platform != Platform::Bluesky {
-        bail!("вход с паролем приложения есть только у Bluesky");
-    }
-    let cred = likes_providers::bluesky::sign_in(identifier, password).await?;
+    let cred = likes_providers::sign_in_with_app_password(platform, identifier, password).await?;
     let name = finish(app, platform, AuthMode::OAuth, cred).await?;
     app.set_account_error(platform, None);
     app.log(LogLevel::Info, format!("{}: вход выполнен ({name})", platform.title()));

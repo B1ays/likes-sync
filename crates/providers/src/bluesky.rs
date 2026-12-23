@@ -16,7 +16,7 @@ use likes_core::secrets::Credential;
 use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
 
-use crate::{Page, Provider, ProviderError, Result, http};
+use crate::{FileRequest, Page, Provider, ProviderError, Result, http};
 
 /// Signs in accounts hosted by Bluesky itself and serves their files.
 const ENTRYWAY: &str = "https://bsky.social";
@@ -172,12 +172,18 @@ fn media(embed: &Value) -> Vec<MediaRef> {
 
 /// The uploaded file behind a CDN picture, which is scaled down and recompressed.
 /// Accounts on other hosts may not be served here: fall back to the CDN then.
-pub fn original_url(cdn: &str) -> Option<String> {
+fn original_url(cdn: &str) -> Option<String> {
     let path = cdn.strip_prefix("https://cdn.bsky.app/img/feed_fullsize/plain/")?;
     let (did, cid) = path.split_once('/')?;
     let cid = cid.split('@').next()?;
     let ok = |s: &str, extra: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c));
     (did.starts_with("did:") && ok(did, ":.-_") && ok(cid, "")).then(|| format!("{ENTRYWAY}/xrpc/com.atproto.sync.getBlob?did={did}&cid={cid}"))
+}
+
+/// The feed links to recompressed pictures: take the uploaded file when it is served.
+pub(crate) fn file_requests(url: &str) -> Vec<FileRequest> {
+    let original = original_url(url).map(|u| FileRequest { optional: true, ..FileRequest::plain(u) });
+    original.into_iter().chain([FileRequest::plain(url)]).collect()
 }
 
 // ---------------------------------------------------------------- sign-in
@@ -358,6 +364,8 @@ mod tests {
     fn original_file() {
         let want = "https://bsky.social/xrpc/com.atproto.sync.getBlob?did=did:plc:abc&cid=bafkrei1";
         assert_eq!(original_url(FULL).as_deref(), Some(want));
+        let tries: Vec<_> = file_requests(FULL).into_iter().map(|r| (r.url, r.optional)).collect();
+        assert_eq!(tries, [(want.to_string(), true), (FULL.to_string(), false)]);
         assert_eq!(original_url(&format!("{FULL}@jpeg")).as_deref(), Some(want));
         assert_eq!(original_url("https://cdn.bsky.app/img/feed_fullsize/plain/did:plc:abc/x&y=1"), None);
         assert_eq!(original_url("https://i.redd.it/a.jpg"), None);

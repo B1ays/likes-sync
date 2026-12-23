@@ -2,7 +2,7 @@
 //!
 //! The listing shows only a preview of the first page of a work. The address of
 //! every original follows from it, except the file type, so the download tries
-//! them in turn (`original_urls`).
+//! them in turn (`file_requests`).
 
 use std::sync::LazyLock;
 
@@ -15,11 +15,11 @@ use serde_json::Value;
 
 use crate::error::{ProviderError, Result};
 use crate::http::{check, client, truncate};
-use crate::{Page, Provider};
+use crate::{FileRequest, Page, Provider};
 
 const SITE: &str = "https://www.pixiv.net";
 /// The picture server answers 403 without it.
-pub const FILE_REFERER: &str = "https://www.pixiv.net/";
+const FILE_REFERER: &str = "https://www.pixiv.net/";
 /// The site's own page size.
 const PAGE: u64 = 48;
 
@@ -153,8 +153,8 @@ fn page_url(preview: &str, n: u64) -> Option<String> {
 }
 
 /// Where the file of a stored link may be, best first: the original in each type
-/// Pixiv accepts, then its 1200-pixel copy. Only a 404 means "try the next one".
-pub fn original_urls(url: &str) -> Vec<String> {
+/// Pixiv accepts, then its 1200-pixel copy.
+fn original_urls(url: &str) -> Vec<String> {
     let Some(stem) = url.strip_prefix("https://i.pximg.net/img-original/").and_then(|r| r.strip_suffix(".jpg")) else {
         return vec![url.to_owned()];
     };
@@ -163,6 +163,10 @@ pub fn original_urls(url: &str) -> Vec<String> {
         .map(|ext| format!("https://i.pximg.net/img-original/{stem}.{ext}"))
         .chain([format!("https://i.pximg.net/img-master/{stem}_master1200.jpg")])
         .collect()
+}
+
+pub(crate) fn file_requests(url: &str) -> Vec<FileRequest> {
+    original_urls(url).into_iter().map(|u| FileRequest { referer: Some(FILE_REFERER), ..FileRequest::plain(u) }).collect()
 }
 
 #[cfg(test)]
@@ -227,6 +231,7 @@ mod tests {
                 "https://i.pximg.net/img-master/img/2026/12/21/05/18/17/153498190_p1_master1200.jpg".to_string(),
             ]
         );
+        assert!(file_requests(&format!("{ORIGINAL}_p1.jpg")).iter().all(|r| r.referer == Some(FILE_REFERER) && !r.optional));
         let limited = "https://i.pximg.net/c/250x250_80_a2/img-master/img/2026/12/21/05/18/17/153498190-0a1b2c_p0_square1200.jpg";
         assert_eq!(page_url(limited, 1).unwrap(), "https://i.pximg.net/img-original/img/2026/12/21/05/18/17/153498190-0a1b2c_p1.jpg");
         assert_eq!(page_url("https://example.com/img/2026/12/21/05/18/17/1_p0_square1200.jpg", 0), None);

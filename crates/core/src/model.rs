@@ -11,71 +11,6 @@ pub enum Platform {
     Pixiv,
 }
 
-impl Platform {
-    /// Must match the registered URI exactly, including the loopback host.
-    pub fn oauth_redirect_uri(self) -> &'static str {
-        match self {
-            Platform::Tumblr => "http://localhost:65010/callback",
-            Platform::Reddit | Platform::X | Platform::Bluesky | Platform::Pixiv => "http://127.0.0.1:65010/callback",
-        }
-    }
-
-    pub const ALL: [Platform; 5] = [Platform::Reddit, Platform::X, Platform::Tumblr, Platform::Bluesky, Platform::Pixiv];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Platform::Reddit => "reddit",
-            Platform::X => "x",
-            Platform::Tumblr => "tumblr",
-            Platform::Bluesky => "bluesky",
-            Platform::Pixiv => "pixiv",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "reddit" => Some(Platform::Reddit),
-            "x" => Some(Platform::X),
-            "tumblr" => Some(Platform::Tumblr),
-            "bluesky" => Some(Platform::Bluesky),
-            "pixiv" => Some(Platform::Pixiv),
-            _ => None,
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Platform::Reddit => "Reddit",
-            Platform::X => "X",
-            Platform::Tumblr => "Tumblr",
-            Platform::Bluesky => "Bluesky",
-            Platform::Pixiv => "Pixiv",
-        }
-    }
-
-    pub fn sources(self) -> &'static [Source] {
-        match self {
-            Platform::Reddit => &[Source::RedditUpvoted, Source::RedditSaved],
-            Platform::X => &[Source::XLikes, Source::XBookmarks],
-            Platform::Tumblr => &[Source::TumblrLikes],
-            Platform::Bluesky => &[Source::BlueskyLikes, Source::BlueskyBookmarks],
-            Platform::Pixiv => &[Source::PixivBookmarks, Source::PixivPrivateBookmarks],
-        }
-    }
-
-    /// Cookies of the site that make up a signed-in session: the login window waits
-    /// for them, the paste form and the API ask for them. Empty: no cookie sign-in.
-    pub fn required_cookies(self) -> &'static [&'static str] {
-        match self {
-            Platform::Reddit => &["reddit_session"],
-            // twid carries the account number that the likes request needs
-            Platform::X => &["auth_token", "ct0", "twid"],
-            Platform::Pixiv => &["PHPSESSID"],
-            Platform::Tumblr | Platform::Bluesky => &[],
-        }
-    }
-}
-
 /// A feed of "liked" posts on a platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -104,28 +39,27 @@ impl Source {
         Source::PixivPrivateBookmarks,
     ];
 
-    pub fn platform(self) -> Platform {
+    /// Service, name in the database, settings and API (never change it), title.
+    fn info(self) -> (Platform, &'static str, &'static str) {
         match self {
-            Source::RedditUpvoted | Source::RedditSaved => Platform::Reddit,
-            Source::XLikes | Source::XBookmarks => Platform::X,
-            Source::TumblrLikes => Platform::Tumblr,
-            Source::BlueskyLikes | Source::BlueskyBookmarks => Platform::Bluesky,
-            Source::PixivBookmarks | Source::PixivPrivateBookmarks => Platform::Pixiv,
+            Source::RedditUpvoted => (Platform::Reddit, "reddit_upvoted", "Upvoted"),
+            Source::RedditSaved => (Platform::Reddit, "reddit_saved", "Saved"),
+            Source::XLikes => (Platform::X, "x_likes", "Likes"),
+            Source::XBookmarks => (Platform::X, "x_bookmarks", "Bookmarks"),
+            Source::TumblrLikes => (Platform::Tumblr, "tumblr_likes", "Likes"),
+            Source::BlueskyLikes => (Platform::Bluesky, "bluesky_likes", "Likes"),
+            Source::BlueskyBookmarks => (Platform::Bluesky, "bluesky_bookmarks", "Bookmarks"),
+            Source::PixivBookmarks => (Platform::Pixiv, "pixiv_bookmarks", "Открытые закладки"),
+            Source::PixivPrivateBookmarks => (Platform::Pixiv, "pixiv_private_bookmarks", "Скрытые закладки"),
         }
     }
 
+    pub fn platform(self) -> Platform {
+        self.info().0
+    }
+
     pub fn as_str(self) -> &'static str {
-        match self {
-            Source::RedditUpvoted => "reddit_upvoted",
-            Source::RedditSaved => "reddit_saved",
-            Source::XLikes => "x_likes",
-            Source::XBookmarks => "x_bookmarks",
-            Source::TumblrLikes => "tumblr_likes",
-            Source::BlueskyLikes => "bluesky_likes",
-            Source::BlueskyBookmarks => "bluesky_bookmarks",
-            Source::PixivBookmarks => "pixiv_bookmarks",
-            Source::PixivPrivateBookmarks => "pixiv_private_bookmarks",
-        }
+        self.info().1
     }
 
     pub fn parse(s: &str) -> Option<Self> {
@@ -133,17 +67,7 @@ impl Source {
     }
 
     pub fn title(self) -> &'static str {
-        match self {
-            Source::RedditUpvoted => "Upvoted",
-            Source::RedditSaved => "Saved",
-            Source::XLikes => "Likes",
-            Source::XBookmarks => "Bookmarks",
-            Source::TumblrLikes => "Likes",
-            Source::BlueskyLikes => "Likes",
-            Source::BlueskyBookmarks => "Bookmarks",
-            Source::PixivBookmarks => "Открытые закладки",
-            Source::PixivPrivateBookmarks => "Скрытые закладки",
-        }
+        self.info().2
     }
 }
 

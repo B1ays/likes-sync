@@ -1180,7 +1180,7 @@ mod tests {
         let now = Instant::now();
         let mut pending = HashMap::new();
         let login = likes_providers::oauth::begin_tumblr_server("cid").unwrap();
-        let url = format!("{}?code=ok&state={}", Platform::Tumblr.oauth_redirect_uri(), login.state);
+        let url = format!("{}?code=ok&state={}", Platform::Tumblr.oauth_login().unwrap().redirect_uri, login.state);
         assert!(take_tumblr(&mut pending, "a", &url).is_err());
         pending.insert("a".to_string(), (now, login.clone()));
         assert!(take_tumblr(&mut pending, "a", &url).is_err());

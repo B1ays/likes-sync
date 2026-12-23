@@ -17,34 +17,6 @@ use tao::event_loop::{ControlFlow, EventLoop};
 use tao::window::{Icon, WindowBuilder};
 use wry::{WebContext, WebViewBuilder};
 
-struct Target {
-    login_url: &'static str,
-    cookie_urls: &'static [&'static str],
-}
-
-/// Pixiv gives the session cookie to visitors too; it counts once it names an account.
-fn signed_in(p: Platform, jar: &BTreeMap<String, String>) -> bool {
-    p != Platform::Pixiv || jar.get("PHPSESSID").is_some_and(|v| likes_core::links::pixiv_user_id(v).is_some())
-}
-
-fn target(p: Platform) -> anyhow::Result<Target> {
-    Ok(match p {
-        Platform::Tumblr | Platform::Bluesky => anyhow::bail!("{} does not sign in through a window", p.title()),
-        Platform::Reddit => Target {
-            login_url: "https://www.reddit.com/login/",
-            cookie_urls: &["https://www.reddit.com/"],
-        },
-        Platform::X => Target {
-            login_url: "https://x.com/i/flow/login",
-            cookie_urls: &["https://x.com/"],
-        },
-        Platform::Pixiv => Target {
-            login_url: "https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F",
-            cookie_urls: &["https://www.pixiv.net/"],
-        },
-    })
-}
-
 #[cfg(windows)]
 fn window_icon() -> Option<Icon> {
     use tao::platform::windows::IconExtWindows;
@@ -61,16 +33,14 @@ fn window_icon() -> Option<Icon> {
 pub fn run(args: &[String]) -> anyhow::Result<()> {
     let arg = args.first().cloned().unwrap_or_default();
     let platform = Platform::parse(&arg).ok_or_else(|| anyhow::anyhow!("usage: --login <reddit|x|pixiv> [--link-stdin]"))?;
-    let t = target(platform)?;
+    let site = platform.site_login().ok_or_else(|| anyhow::anyhow!("{} does not sign in through a window", platform.title()))?;
     let start_url = if args.get(1).map(String::as_str) == Some("--link-stdin") {
         let mut line = String::new();
         std::io::stdin().read_line(&mut line)?;
-        match platform {
-            Platform::Reddit => likes_core::links::reddit_magic_link(&line).ok_or_else(|| anyhow::anyhow!("not a Reddit sign-in link"))?,
-            _ => anyhow::bail!("sign-in links are Reddit only"),
-        }
+        let check = site.mail_link.ok_or_else(|| anyhow::anyhow!("{} has no sign-in links", platform.title()))?;
+        check(&line).ok_or_else(|| anyhow::anyhow!("not a {} sign-in link", platform.title()))?
     } else {
-        t.login_url.to_string()
+        site.login_url.to_string()
     };
 
     let profile = likes_core::paths::data_dir()?.join("webview").join(platform.as_str());
@@ -105,14 +75,12 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
                     return;
                 }
                 let mut jar = BTreeMap::new();
-                for url in t.cookie_urls {
-                    if let Ok(cookies) = webview.cookies_for_url(url) {
-                        for c in cookies {
-                            jar.insert(c.name().to_string(), c.value().to_string());
-                        }
+                if let Ok(cookies) = webview.cookies_for_url(site.cookie_url) {
+                    for c in cookies {
+                        jar.insert(c.name().to_string(), c.value().to_string());
                     }
                 }
-                if platform.required_cookies().iter().all(|k| jar.get(*k).is_some_and(|v| !v.is_empty())) && signed_in(platform, &jar) {
+                if site.signed_in(&jar) {
                     let line = serde_json::json!({ "platform": platform, "cookies": jar });
                     let mut out = std::io::stdout();
                     let _ = writeln!(out, "{line}");

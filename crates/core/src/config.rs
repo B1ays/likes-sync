@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{AuthMode, FolderKind, Platform, Source};
+use crate::service::SignIn;
 #[cfg(feature = "native")]
 use crate::paths;
 
@@ -256,6 +257,12 @@ pub struct CustomCharacter {
 }
 
 impl Settings {
+    /// The way to sign in that is chosen for the service.
+    pub fn sign_in(&self, p: Platform) -> &'static SignIn {
+        let ways = p.service().sign_in;
+        ways.iter().find(|w| w.mode() == self.platform(p).mode).unwrap_or(&ways[0])
+    }
+
     pub fn platform(&self, p: Platform) -> &PlatformSettings {
         match p {
             Platform::Reddit => &self.reddit,
@@ -309,9 +316,10 @@ impl Settings {
 
     /// Sanitize values coming from the UI.
     pub fn normalized(mut self) -> Self {
-        self.tumblr.mode = AuthMode::OAuth;
-        self.bluesky.mode = AuthMode::OAuth;
-        self.pixiv.mode = AuthMode::Cookie;
+        for p in Platform::ALL {
+            // a mode the service doesn't have becomes its usual one
+            self.platform_mut(p).mode = self.sign_in(p).mode();
+        }
         self.max_parallel_downloads = self.max_parallel_downloads.clamp(1, 16);
         self.download_delay_ms = self.download_delay_ms.min(60_000);
         let c = &mut self.classifier;
@@ -372,6 +380,14 @@ mod tests {
         assert_eq!(settings.platform(Platform::Pixiv).mode, AuthMode::Cookie);
         assert!(settings.sources.enabled(Source::PixivBookmarks) && settings.sources.enabled(Source::PixivPrivateBookmarks));
         assert!(!settings.sources.enabled(Source::XLikes));
+        for (p, odd) in [(Platform::Tumblr, AuthMode::Cookie), (Platform::Bluesky, AuthMode::Cookie), (Platform::Pixiv, AuthMode::OAuth), (Platform::X, AuthMode::OAuth)] {
+            settings.platform_mut(p).mode = odd;
+        }
+        let modes = settings.clone().normalized();
+        assert_eq!(modes.tumblr.mode, AuthMode::OAuth);
+        assert_eq!(modes.bluesky.mode, AuthMode::OAuth);
+        assert_eq!(modes.pixiv.mode, AuthMode::Cookie);
+        assert_eq!(modes.x.mode, AuthMode::OAuth, "both ways exist: the choice stays");
         settings.sources.set(Source::TumblrLikes, false);
         assert!(!settings.sources.enabled(Source::TumblrLikes));
     }

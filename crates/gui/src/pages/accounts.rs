@@ -2,57 +2,12 @@ use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::model::Platform;
-use std::sync::Arc;
 
 use crate::fmt;
+use crate::pages::brand::badge;
 use crate::palette::Palette;
 use crate::shell::{Page, Shell};
 use crate::ui;
-
-/// The service's logo (Simple Icons, white on transparent), as a vector image.
-fn logo(pl: Platform) -> Arc<Image> {
-    thread_local! {
-        static LOGOS: [Arc<Image>; 5] = [
-            include_bytes!("../../assets/brands/reddit.svg").as_slice(),
-            include_bytes!("../../assets/brands/tumblr.svg").as_slice(),
-            include_bytes!("../../assets/brands/x.svg").as_slice(),
-            include_bytes!("../../assets/brands/bluesky.svg").as_slice(),
-            include_bytes!("../../assets/brands/pixiv.svg").as_slice(),
-        ]
-        .map(|svg| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec())));
-    }
-    let i = match pl {
-        Platform::Reddit => 0,
-        Platform::Tumblr => 1,
-        Platform::X => 2,
-        Platform::Bluesky => 3,
-        Platform::Pixiv => 4,
-    };
-    LOGOS.with(|l| l[i].clone())
-}
-
-/// Visual identity of a service; new networks only need an entry here.
-pub fn badge(pl: Platform, size: f32) -> Div {
-    let (bg, scale) = match pl {
-        Platform::Reddit => (rgb(0xFF4500), 0.62),
-        Platform::Tumblr => (rgb(0x36465D), 0.56),
-        Platform::X => (rgb(0x000000), 0.5),
-        Platform::Bluesky => (rgb(0x1185FE), 0.58),
-        Platform::Pixiv => (rgb(0x0096FA), 0.77),
-    };
-    let glyph = size * scale;
-    div()
-        .size(px(size))
-        .flex_none()
-        .rounded(px(10.))
-        .bg(bg)
-        .border_1()
-        .border_color(hsla(0., 0., 1., 0.12))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(img(logo(pl)).size(px(glyph)).flex_none())
-}
 
 pub enum Conn {
     Connected(String),
@@ -63,13 +18,7 @@ pub enum Conn {
 pub fn connection(s: &Shell, pl: Platform) -> Conn {
     match s.account(pl) {
         Some(a) if a.connected && a.last_error.is_some() => Conn::NeedsLogin,
-        Some(a) if a.connected => Conn::Connected(match (&a.username, pl) {
-            (Some(u), Platform::Reddit) => format!("u/{u}"),
-            (Some(u), Platform::X | Platform::Tumblr | Platform::Bluesky) => format!("@{u}"),
-            // a display name, not a handle
-            (Some(u), Platform::Pixiv) => u.clone(),
-            (None, _) => String::new(),
-        }),
+        Some(a) if a.connected => Conn::Connected(a.username.as_deref().map(|u| pl.account_name(u)).unwrap_or_default()),
         _ => Conn::Disconnected,
     }
 }

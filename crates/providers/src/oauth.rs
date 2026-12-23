@@ -1,6 +1,6 @@
 //! OAuth 2.0 authorization-code flows with a loopback redirect.
 //!
-//! The user registers their own app and sets its redirect URI to [`Platform::oauth_redirect_uri`].
+//! The user registers their own app and sets its redirect URI to [`likes_core::service::OAuthLogin::redirect_uri`].
 //! * Reddit: "installed app" (no secret), `duration=permanent` for a refresh token.
 //! * X: public client with PKCE (S256).
 
@@ -37,6 +37,7 @@ pub fn begin_tumblr_server(client_id: &str) -> Result<PendingLogin> {
 }
 
 fn build_login(platform: Platform, client_id: &str, state: String) -> Result<PendingLogin> {
+    let app = platform.oauth_login().with_context(|| format!("{} has no OAuth sign-in", platform.title()))?;
     if client_id.trim().is_empty() {
         bail!("set the OAuth client id of your {} app in Settings first", platform.title());
     }
@@ -49,7 +50,7 @@ fn build_login(platform: Platform, client_id: &str, state: String) -> Result<Pen
                 ("client_id", client_id),
                 ("response_type", "code"),
                 ("state", &state),
-                ("redirect_uri", platform.oauth_redirect_uri()),
+                ("redirect_uri", app.redirect_uri),
                 ("duration", "permanent"),
                 ("scope", "identity history read"),
             ],
@@ -59,19 +60,18 @@ fn build_login(platform: Platform, client_id: &str, state: String) -> Result<Pen
             &[
                 ("client_id", client_id),
                 ("response_type", "code"),
-                ("redirect_uri", platform.oauth_redirect_uri()),
+                ("redirect_uri", app.redirect_uri),
                 ("scope", "basic offline_access"),
                 ("state", &state),
             ],
         )?,
-        Platform::Bluesky => bail!("Bluesky signs in with an app password"),
-        Platform::Pixiv => bail!("Pixiv has no official API"),
+        Platform::Bluesky | Platform::Pixiv => bail!("{} has no OAuth sign-in", platform.title()),
         Platform::X => url::Url::parse_with_params(
             "https://x.com/i/oauth2/authorize",
             &[
                 ("response_type", "code"),
                 ("client_id", client_id),
-                ("redirect_uri", platform.oauth_redirect_uri()),
+                ("redirect_uri", app.redirect_uri),
                 ("scope", "tweet.read users.read like.read bookmark.read offline.access"),
                 ("state", &state),
                 ("code_challenge", &challenge),
@@ -87,7 +87,7 @@ fn build_login(platform: Platform, client_id: &str, state: String) -> Result<Pen
 pub fn tumblr_callback(login: &PendingLogin, raw: &str) -> Result<String, &'static str> {
     const INVALID: &str = "Скопируйте полный адрес из адресной строки после перехода на localhost";
     let raw = raw.trim();
-    if raw.len() > 8192 || raw.split_once('?').map(|(base, _)| base) != Some(Platform::Tumblr.oauth_redirect_uri()) {
+    if raw.len() > 8192 || raw.split_once('?').map(|(base, _)| base) != Platform::Tumblr.oauth_login().map(|o| o.redirect_uri) {
         return Err(INVALID);
     }
     let url = url::Url::parse(raw).map_err(|_| INVALID)?;
@@ -132,8 +132,7 @@ async fn token_request(platform: Platform, client_id: &str, secret: Option<&str>
             f.push(("client_secret", secret.context("Tumblr Secret Key required")?));
             http.post("https://api.tumblr.com/v2/oauth2/token").form(&f)
         }
-        Platform::Bluesky => bail!("Bluesky signs in with an app password"),
-        Platform::Pixiv => bail!("Pixiv has no official API"),
+        Platform::Bluesky | Platform::Pixiv => bail!("{} has no OAuth sign-in", platform.title()),
         Platform::X => {
             let mut f = form.to_vec();
             f.push(("client_id", client_id));
@@ -162,7 +161,8 @@ fn credential(t: TokenResponse, previous_refresh: Option<String>) -> Credential 
 }
 
 pub async fn exchange_code(login: &PendingLogin, code: &str, secret: Option<String>) -> Result<Credential> {
-    let mut form = vec![("grant_type", "authorization_code"), ("code", code), ("redirect_uri", login.platform.oauth_redirect_uri())];
+    let app = login.platform.oauth_login().context("no OAuth sign-in")?;
+    let mut form = vec![("grant_type", "authorization_code"), ("code", code), ("redirect_uri", app.redirect_uri)];
     if login.platform == Platform::X {
         form.push(("code_verifier", &login.verifier));
     }
@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn manual_tumblr_callback() {
         let login = begin(Platform::Tumblr, "cid").unwrap();
-        let base = Platform::Tumblr.oauth_redirect_uri();
+        let base = Platform::Tumblr.oauth_login().unwrap().redirect_uri;
         let raw = format!("{base}?state={}&code=a%2Bb%3D#_=_", login.state);
         assert_eq!(tumblr_callback(&login, &raw).unwrap(), "a+b=");
         for bad in [

@@ -949,8 +949,7 @@ fn file_info<H: Host>(s: &H, p: &Palette, m: &MediaRecord, title_size: f32, cx: 
 fn place_of(c: &MediaCopy) -> String {
     match &c.community {
         Some(r) => format!("r/{r}"),
-        None if c.platform == Platform::Reddit => format!("u/{}", c.author),
-        None => format!("@{}", c.author),
+        None => c.platform.account_name(&c.author),
     }
 }
 
@@ -1018,7 +1017,7 @@ pub(crate) fn copies<H: Host>(p: &Palette, m: &MediaRecord, compact: bool, cx: &
             .gap(px(10.))
             .py(px(pad))
             .when(i > 0, |d| d.border_t_1().border_color(p.divider))
-            .child(crate::pages::accounts::badge(c.platform, tile).rounded(px(corner)))
+            .child(crate::pages::brand::badge(c.platform, tile).rounded(px(corner)))
             .child(
                 div()
                     .flex_1()

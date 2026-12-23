@@ -90,21 +90,18 @@ struct Callback {
     error: Option<String>,
 }
 
+/// Where the service sends the browser back to, without the path.
+fn return_origin(p: Platform) -> Option<&'static str> {
+    p.oauth_login()?.redirect_uri.strip_suffix("/callback")
+}
+
 fn origin(headers: &HeaderMap) -> Option<&'static str> {
     let host = headers.get(header::HOST)?.to_str().ok()?;
-    [Platform::Tumblr, Platform::X]
-        .into_iter()
-        .filter_map(|p| p.oauth_redirect_uri().strip_suffix("/callback"))
-        .find(|url| url.strip_prefix("http://") == Some(host))
+    Platform::ALL.into_iter().filter_map(return_origin).find(|url| url.strip_prefix("http://") == Some(host))
 }
 
 fn matches_attempt(attempt: &Attempt, state: &str, origin: &str) -> bool {
-    attempt.state == state
-        && attempt
-            .platform
-            .oauth_redirect_uri()
-            .strip_suffix("/callback")
-            == Some(origin)
+    attempt.state == state && return_origin(attempt.platform) == Some(origin)
 }
 
 async fn page(
@@ -129,10 +126,7 @@ async fn page(
     } else if local {
         "desktop"
     } else if state.starts_with("server-")
-        && Platform::Tumblr
-            .oauth_redirect_uri()
-            .strip_suffix("/callback")
-            == Some(origin)
+        && Platform::ALL.into_iter().any(|p| p.oauth_login().is_some_and(|o| o.on_server) && return_origin(p) == Some(origin))
     {
         "server"
     } else {

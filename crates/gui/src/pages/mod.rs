@@ -1,6 +1,7 @@
 //! The window's pages, shown in the browser too.
 
 pub mod accounts;
+pub mod brand;
 pub mod library;
 pub mod overview;
 pub mod service;

@@ -11,7 +11,7 @@ use likes_core::config::{Settings, sanitize_component};
 use likes_core::db::PendingMedia;
 use likes_core::model::*;
 use likes_ipc::{Event, LogLevel};
-use likes_providers::{Provider, ProviderError, oauth};
+use likes_providers::{FileRequest, Provider, ProviderError, oauth};
 
 use crate::app::App;
 use crate::library;
@@ -282,7 +282,7 @@ async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settin
         return Ok(false);
     }
     pacer.wait().await;
-    let bytes = download(http, &m).await?;
+    let bytes = download(http, likes_providers::file_requests(m.platform, &m.url)).await?;
     let hash = blake3::hash(&bytes).to_hex().to_string();
     {
         let db = app.db.lock().unwrap();
@@ -388,38 +388,27 @@ async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settin
     Ok(true)
 }
 
-/// Bluesky's feed links to recompressed pictures: take the uploaded file when it
-/// is served, the linked one otherwise.
-async fn download(http: &reqwest::Client, m: &PendingMedia) -> Result<axum::body::Bytes> {
-    let get = async |url: &str| anyhow::Ok(http.get(url).send().await?.error_for_status()?.bytes().await?);
-    if m.platform == Platform::Bluesky
-        && let Some(url) = likes_providers::bluesky::original_url(&m.url)
-    {
-        match get(&url).await {
-            Ok(b) if sniff_ext(&b).is_some() => return Ok(b),
-            Ok(_) => tracing::debug!("media {}: the original is not a known image", m.id),
-            Err(e) => tracing::debug!("media {}: no original: {e:#}", m.id),
-        }
+/// Tries the addresses in turn (see [`FileRequest`]).
+async fn download(http: &reqwest::Client, requests: Vec<FileRequest>) -> Result<axum::body::Bytes> {
+    let mut failed = None;
+    for r in requests {
+        let get = async {
+            let mut req = http.get(&r.url);
+            if let Some(referer) = r.referer {
+                req = req.header(reqwest::header::REFERER, referer);
+            }
+            req.send().await?.error_for_status()?.bytes().await
+        };
+        let error = match get.await {
+            Ok(b) if !r.optional || sniff_ext(&b).is_some() => return Ok(b),
+            Ok(_) => anyhow::anyhow!("the answer is not a known image"),
+            Err(e) if r.optional || e.status() == Some(reqwest::StatusCode::NOT_FOUND) => e.into(),
+            Err(e) => return Err(e.into()),
+        };
+        tracing::debug!("trying the next address: {error:#}");
+        failed = Some(error);
     }
-    if m.platform == Platform::Pixiv {
-        return download_pixiv(http, &m.url).await;
-    }
-    get(&m.url).await
-}
-
-/// Pixiv's listing doesn't tell the file type: only a missing file moves on to the next address.
-async fn download_pixiv(http: &reqwest::Client, url: &str) -> Result<axum::body::Bytes> {
-    use likes_providers::pixiv;
-    let mut missing = None;
-    for url in pixiv::original_urls(url) {
-        let resp = http.get(&url).header(reqwest::header::REFERER, pixiv::FILE_REFERER).send().await?;
-        if resp.status() == reqwest::StatusCode::NOT_FOUND {
-            missing = Some(resp.error_for_status().unwrap_err());
-            continue;
-        }
-        return Ok(resp.error_for_status()?.bytes().await?);
-    }
-    Err(missing.context("no address")?.into())
+    Err(failed.context("no address")?)
 }
 
 pub fn sniff_ext(b: &[u8]) -> Option<&'static str> {
@@ -574,5 +563,41 @@ mod tests {
         assert_eq!(sniff_ext(b"\x89PNG\r\n"), Some("png"));
         assert_eq!(sniff_ext(b"RIFF1234WEBPVP8 "), Some("webp"));
         assert_eq!(sniff_ext(b"<html>"), None);
+    }
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::routing::get;
+
+    const PNG: &[u8] = b"\x89PNG\r\n";
+
+    #[tokio::test]
+    async fn moves_on_only_when_it_may() {
+        let app = axum::Router::new()
+            .route("/ok", get(|| async { PNG }))
+            .route("/page", get(|| async { "<html>" }))
+            .route("/broken", get(|| async { StatusCode::INTERNAL_SERVER_ERROR }))
+            .route("/guarded", get(|h: HeaderMap| async move { if h.contains_key("referer") { Ok(PNG) } else { Err(StatusCode::FORBIDDEN) } }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let req = |path: &str, optional| FileRequest { url: format!("{base}{path}"), referer: None, optional };
+        let run = async |list: Vec<FileRequest>| download(&http, list).await.map(|b| b.to_vec());
+
+        // a vital address: only "not found" moves on
+        assert_eq!(run(vec![req("/none", false), req("/ok", false)]).await.unwrap(), PNG);
+        assert!(run(vec![req("/broken", false), req("/ok", false)]).await.is_err());
+        assert!(run(vec![req("/none", false)]).await.is_err());
+        // an optional one: any failure and anything but a picture does
+        for first in ["/none", "/broken", "/page"] {
+            assert_eq!(run(vec![req(first, true), req("/ok", false)]).await.unwrap(), PNG, "{first}");
+        }
+        assert!(run(vec![req("/guarded", false)]).await.is_err());
+        assert_eq!(run(vec![FileRequest { referer: Some("https://example.com/"), ..req("/guarded", false) }]).await.unwrap(), PNG);
+        assert!(run(vec![]).await.is_err());
     }
 }
