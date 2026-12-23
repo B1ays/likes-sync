@@ -1,0 +1,152 @@
+//! Copies of one picture: which files belong together and which of them is shown.
+
+use anyhow::Result;
+use rusqlite::{Connection, OptionalExtension, params};
+
+use super::Db;
+use crate::fingerprint::{self, Fingerprint};
+use crate::model::*;
+
+impl Db {
+    /// Stored files not compared with the others yet: id and path.
+    pub fn without_fingerprint(&self) -> Result<Vec<(i64, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, path FROM media WHERE status = 'done' AND path IS NOT NULL AND pdq IS NULL ORDER BY id",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Keeps a file's fingerprint and joins it with the copies already stored. `None`:
+    /// the file cannot be decoded. Returns true when it joined a card.
+    pub fn set_fingerprint(&self, id: i64, f: Option<&Fingerprint>) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        let hash = f.and_then(|f| f.hash);
+        tx.execute(
+            "UPDATE media SET pdq = ?2, width = ?3, height = ?4, group_id = COALESCE(group_id, id) WHERE id = ?1",
+            params![id, hash.as_ref().map_or(&[][..], |h| &h[..]), f.map(|f| f.width), f.map(|f| f.height)],
+        )?;
+        let mut joined = false;
+        if let Some(hash) = hash {
+            let mut near: Vec<(u32, i64)> = Vec::new();
+            {
+                let mut st = tx.prepare("SELECT id, pdq FROM media WHERE status = 'done' AND length(pdq) = 32 AND id <> ?1")?;
+                let mut rows = st.query([id])?;
+                while let Some(r) = rows.next()? {
+                    let Ok(other) = r.get_ref(1)?.as_blob()?.try_into() else { continue };
+                    let d = fingerprint::distance(&hash, other);
+                    if d <= fingerprint::SAME {
+                        near.push((d, r.get(0)?));
+                    }
+                }
+            }
+            near.sort_unstable();
+            for (_, other) in near {
+                joined |= Self::join(&tx, id, other)?;
+            }
+        }
+        Self::pick_shown(&tx, id)?;
+        tx.commit()?;
+        Ok(joined)
+    }
+
+    fn group_of(tx: &Connection, id: i64) -> Result<Option<i64>> {
+        Ok(tx.query_row("SELECT group_id FROM media WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten())
+    }
+
+    /// Puts two files' groups together unless the user has separated any two of their files.
+    fn join(tx: &Connection, id: i64, other: i64) -> Result<bool> {
+        let (Some(a), Some(b)) = (Self::group_of(tx, id)?, Self::group_of(tx, other)?) else { return Ok(false) };
+        if a == b {
+            return Ok(false);
+        }
+        let apart: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM media_apart x JOIN media m ON m.id = x.a JOIN media n ON n.id = x.b
+             WHERE (m.group_id = ?1 AND n.group_id = ?2) OR (m.group_id = ?2 AND n.group_id = ?1))",
+            [a, b],
+            |r| r.get(0),
+        )?;
+        if apart {
+            return Ok(false);
+        }
+        tx.execute("UPDATE media SET group_id = ?2 WHERE group_id = ?1", [a, b])?;
+        Ok(true)
+    }
+
+    /// The shown file of a group: the one the user chose, else the largest.
+    fn pick_shown(tx: &Connection, id: i64) -> Result<()> {
+        tx.execute(
+            "UPDATE media SET hidden = id <> (
+                SELECT g.id FROM media g WHERE g.group_id = media.group_id AND g.status = 'done'
+                ORDER BY g.chosen DESC, COALESCE(g.width, 0) * COALESCE(g.height, 0) DESC, g.size DESC, g.id LIMIT 1)
+             WHERE status = 'done' AND group_id = (SELECT group_id FROM media WHERE id = ?1)",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Shows this copy of a picture in the library. False when there is no such file.
+    pub fn show_copy(&self, id: i64) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        let stored = tx.query_row("SELECT group_id FROM media WHERE id = ?1 AND status = 'done'", [id], |r| r.get::<_, i64>(0)).optional()?;
+        let Some(group) = stored else { return Ok(false) };
+        tx.execute("UPDATE media SET chosen = (id = ?1) WHERE group_id = ?2", [id, group])?;
+        Self::pick_shown(&tx, id)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Gives every stored copy of a picture its own card; they are never joined again.
+    /// Exact copies stay with their original. False when there is no such file.
+    pub fn separate_copies(&self, id: i64) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        let Some(group) = Self::group_of(&tx, id)? else { return Ok(false) };
+        tx.execute(
+            "INSERT OR IGNORE INTO media_apart (a, b) SELECT m.id, n.id FROM media m JOIN media n ON n.id > m.id
+             WHERE m.group_id = ?1 AND n.group_id = ?1 AND m.status = 'done' AND n.status = 'done'",
+            [group],
+        )?;
+        tx.execute(
+            "UPDATE media SET group_id = COALESCE((SELECT MIN(o.id) FROM media o WHERE o.hash = media.hash AND o.status = 'done'), group_id)
+             WHERE group_id = ?1 AND status = 'duplicate'",
+            [group],
+        )?;
+        tx.execute("UPDATE media SET group_id = id, chosen = 0, hidden = 0 WHERE group_id = ?1 AND status = 'done'", [group])?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Every post a file's picture came from, the shown file first; empty when there is one.
+    pub(super) fn copies(&self, id: i64) -> Result<Vec<MediaCopy>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT m.id, m.platform, m.source, p.author, p.community, p.permalink,
+                    COALESCE(m.width, o.width), COALESCE(m.height, o.height), COALESCE(m.size, o.size),
+                    m.status = 'done' AND m.hidden = 0, m.status = 'duplicate'
+             FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id
+             LEFT JOIN media o ON m.status = 'duplicate'
+                  AND o.id = (SELECT MIN(x.id) FROM media x WHERE x.hash = m.hash AND x.status = 'done')
+             WHERE m.group_id = (SELECT group_id FROM media WHERE id = ?1) AND m.status IN ('done', 'duplicate')
+             ORDER BY 10 DESC, 11, m.id",
+        )?;
+        let rows = st.query_map([id], |r| {
+            Ok(MediaCopy {
+                id: r.get(0)?,
+                platform: Platform::parse(&r.get::<_, String>(1)?).unwrap_or(Platform::Reddit),
+                source: Source::parse(&r.get::<_, String>(2)?).unwrap_or(Source::RedditUpvoted),
+                author: r.get(3)?,
+                community: r.get(4)?,
+                permalink: r.get(5)?,
+                width: r.get(6)?,
+                height: r.get(7)?,
+                size: r.get::<_, Option<i64>>(8)?.map(|v| v as u64),
+                shown: r.get(9)?,
+                exact: r.get(10)?,
+            })
+        })?;
+        let mut out: Vec<MediaCopy> = rows.collect::<Result<_, _>>()?;
+        if out.len() < 2 {
+            out.clear();
+        }
+        Ok(out)
+    }
+}

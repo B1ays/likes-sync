@@ -1,0 +1,133 @@
+//! Tables and their changes since the first version. A step that has shipped is never
+//! edited: a change is a new step at the end.
+
+use anyhow::Result;
+use rusqlite::Connection;
+
+pub(super) const SCHEMA: &[&str] = &[
+    // v1
+    r#"
+    CREATE TABLE posts (
+        platform    TEXT NOT NULL,
+        post_id     TEXT NOT NULL,
+        author      TEXT NOT NULL,
+        title       TEXT NOT NULL,
+        permalink   TEXT NOT NULL,
+        community   TEXT,
+        nsfw        INTEGER NOT NULL DEFAULT 0,
+        created_at  TEXT,
+        first_seen  TEXT NOT NULL,
+        PRIMARY KEY (platform, post_id)
+    );
+    CREATE TABLE post_sources (
+        platform    TEXT NOT NULL,
+        post_id     TEXT NOT NULL,
+        source      TEXT NOT NULL,
+        seen_at     TEXT NOT NULL,
+        PRIMARY KEY (platform, post_id, source)
+    );
+    CREATE TABLE media (
+        id            INTEGER PRIMARY KEY,
+        platform      TEXT NOT NULL,
+        post_id       TEXT NOT NULL,
+        source        TEXT NOT NULL,
+        idx           INTEGER NOT NULL,
+        url           TEXT NOT NULL UNIQUE,
+        kind          TEXT NOT NULL,
+        status        TEXT NOT NULL DEFAULT 'pending',
+        hash          TEXT,
+        path          TEXT,
+        size          INTEGER,
+        category      TEXT,
+        score         REAL,
+        error         TEXT,
+        attempts      INTEGER NOT NULL DEFAULT 0,
+        downloaded_at TEXT
+    );
+    CREATE INDEX media_status ON media(status);
+    CREATE INDEX media_hash ON media(hash);
+    CREATE TABLE sync_runs (
+        id          INTEGER PRIMARY KEY,
+        started_at  TEXT NOT NULL,
+        finished_at TEXT,
+        trigger     TEXT NOT NULL,
+        new_posts   INTEGER NOT NULL DEFAULT 0,
+        new_files   INTEGER NOT NULL DEFAULT 0,
+        errors      INTEGER NOT NULL DEFAULT 0,
+        message     TEXT
+    );
+    CREATE TABLE source_state (
+        source       TEXT PRIMARY KEY,
+        initial_done INTEGER NOT NULL DEFAULT 0,
+        last_sync    TEXT
+    );
+    "#,
+    // v2: gallery images were requested as .jpg while Reddit serves them as .jpeg;
+    // point those links at .jpeg and queue them again.
+    r"
+    UPDATE OR IGNORE media
+       SET url = substr(url, 1, length(url) - 4) || '.jpeg', status = 'pending', attempts = 0, error = NULL
+     WHERE platform = 'reddit' AND status IN ('pending', 'failed')
+       AND url LIKE 'https://i.redd.it/%.jpg' AND error LIKE '%404%';
+    ",
+    // v3: tags from image analysis and post text
+    r"
+    CREATE TABLE tags (
+        id      INTEGER PRIMARY KEY,
+        kind    TEXT NOT NULL,
+        key     TEXT NOT NULL,
+        name    TEXT NOT NULL,
+        fandom  TEXT,
+        UNIQUE (kind, key)
+    );
+    CREATE TABLE media_tags (
+        media_id INTEGER NOT NULL,
+        tag_id   INTEGER NOT NULL,
+        score    REAL NOT NULL,
+        source   TEXT NOT NULL,
+        PRIMARY KEY (media_id, tag_id)
+    );
+    CREATE INDEX media_tags_tag ON media_tags(tag_id, score);
+    ALTER TABLE media ADD COLUMN analyzed_at TEXT;
+    ALTER TABLE media ADD COLUMN rating TEXT;
+    ",
+    // v4: the library follows the feeds: a file's place is the start of the sync that
+    // found it (µs) minus its position in the feed. Files used to be listed by download
+    // time, and feeds come newest first, so each sync showed up backwards. Ids already
+    // grow along the feed.
+    r"
+    ALTER TABLE media ADD COLUMN feed_order INTEGER NOT NULL DEFAULT 0;
+    UPDATE media SET feed_order = COALESCE((
+        SELECT CAST(strftime('%s', COALESCE(
+            (SELECT MAX(r.started_at) FROM sync_runs r WHERE r.started_at <= p.first_seen), p.first_seen)) AS INTEGER)
+        FROM posts p WHERE p.platform = media.platform AND p.post_id = media.post_id), 0) * 1000000 - id;
+    ",
+    // v5: copies of one picture (group_id) are one card. pdq: NULL = not computed yet,
+    // empty = nothing to compare. An exact copy (duplicate) belongs to its original's group.
+    r"
+    ALTER TABLE media ADD COLUMN pdq BLOB;
+    ALTER TABLE media ADD COLUMN width INTEGER;
+    ALTER TABLE media ADD COLUMN height INTEGER;
+    ALTER TABLE media ADD COLUMN group_id INTEGER;
+    ALTER TABLE media ADD COLUMN chosen INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE media ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+    UPDATE media SET group_id = id WHERE status = 'done';
+    UPDATE media SET group_id = (SELECT MIN(o.id) FROM media o WHERE o.hash = media.hash AND o.status = 'done')
+        WHERE status = 'duplicate';
+    CREATE INDEX media_group ON media(group_id, feed_order);
+    CREATE TABLE media_apart (
+        a INTEGER NOT NULL,
+        b INTEGER NOT NULL,
+        PRIMARY KEY (a, b)
+    ) WITHOUT ROWID;
+    ",
+];
+
+/// Brings a database of any earlier version up to date.
+pub(super) fn migrate(conn: &Connection) -> Result<()> {
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    for (i, sql) in SCHEMA.iter().enumerate().skip(version as usize) {
+        conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", i + 1))?;
+    }
+    Ok(())
+}
