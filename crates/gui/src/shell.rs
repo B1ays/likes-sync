@@ -446,6 +446,14 @@ impl Shell {
         self.save_settings(st, cx);
     }
 
+    /// The texts change with the next frame.
+    pub fn set_language(&mut self, language: LanguageChoice, cx: &mut Context<Self>) {
+        self.settings.language = language;
+        self.relabel |= apply_language(language);
+        self.save_settings(self.settings.clone(), cx);
+        cx.notify();
+    }
+
     fn new_settings_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Entity<SettingsPage> {
         let (st, shell, backend) = (self.settings.clone(), cx.entity().downgrade(), self.backend.clone());
         cx.new(|cx| SettingsPage::new(st, shell, backend, window, cx))

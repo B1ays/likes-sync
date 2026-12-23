@@ -541,6 +541,10 @@ cancel = "Отменить"
 token_name_hint = "Название, например «бэкап»"
 current_password_hint = "Текущий пароль"
 new_password_hint = "Новый пароль, от 8 символов"
+language = "Язык"
+language_system = "Системный"
+language_ru = "Русский"
+language_en = "English"
 
 [sidebar]
 expand = "Развернуть панель"

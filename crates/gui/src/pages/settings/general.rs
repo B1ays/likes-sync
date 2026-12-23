@@ -1,15 +1,24 @@
-//! Theme, viewer, download folder and autostart.
+//! Theme, language, viewer, download folder and autostart.
 
-use likes_core::t;
+use likes_core::i18n::Msg;
+use likes_core::{msg, t};
 use gpui_kit::component::input::Input;
+use gpui_kit::component::select::Select;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::config::{ThemeChoice, ViewerChoice};
+use likes_core::config::{LanguageChoice, ThemeChoice, ViewerChoice};
 
 use crate::palette::Palette;
 use crate::ui::{self, Kind};
 use super::{SettingsPage, field, section};
+
+pub(super) const LANGUAGES: [(LanguageChoice, Msg); 3] =
+    [(LanguageChoice::System, msg!(settings.language_system)), (LanguageChoice::Ru, msg!(settings.language_ru)), (LanguageChoice::En, msg!(settings.language_en))];
+
+pub(super) fn language_index(choice: LanguageChoice) -> usize {
+    LANGUAGES.iter().position(|x| x.0 == choice).unwrap_or(0)
+}
 
 impl SettingsPage {
     pub(super) fn appearance_section(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
@@ -34,6 +43,7 @@ impl SettingsPage {
         section(p, t!(settings.appearance))
             .gap(px(12.))
             .child(field(p, t!(settings.theme), div().w_full().max_w(px(330.)).child(ui::segmented(p, "theme", theme_items))))
+            .child(field(p, t!(settings.language), div().w_full().max_w(px(330.)).child(Select::new(&self.language))))
     }
 
     pub(super) fn viewing_section(&self, p: &Palette, compact: bool, cx: &mut Context<Self>) -> Div {

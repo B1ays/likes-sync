@@ -26,6 +26,7 @@ use crate::shell::Shell;
 use crate::ui::{self, Kind};
 
 use classifier::CharRow;
+use general::{LANGUAGES, language_index};
 use sync::{DELAYS, INITIAL, INTERVALS, PARALLEL, delay_index};
 
 type TextSelect = Entity<SelectState<SearchableVec<SharedString>>>;
@@ -37,6 +38,7 @@ pub struct SettingsPage {
     server: Settings,
     draft: Settings,
     needs_reset: bool,
+    language: TextSelect,
     interval: TextSelect,
     initial: TextSelect,
     parallel: TextSelect,
@@ -70,6 +72,7 @@ fn text_select(labels: Vec<SharedString>, selected: usize, window: &mut Window, 
 
 impl SettingsPage {
     pub fn new(st: Settings, shell: WeakEntity<Shell>, backend: Rc<dyn Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let language = text_select(LANGUAGES.iter().map(|x| SharedString::from(x.1.get())).collect(), language_index(st.language), window, cx);
         let ivals: Vec<u32> = INTERVALS.iter().map(|x| x.0).collect();
         let inits: Vec<u32> = INITIAL.iter().map(|x| x.0).collect();
         let interval = text_select(
@@ -103,6 +106,16 @@ impl SettingsPage {
             .collect();
 
         let mut subs = vec![
+            // like the theme, the language applies at once, without "Save"
+            cx.subscribe(&language, |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
+                let SelectEvent::Confirm(Some(v)) = ev else { return };
+                if let Some(&(choice, _)) = LANGUAGES.iter().find(|x| x.1.get() == v.as_ref()) {
+                    this.draft.language = choice;
+                    this.server.language = choice;
+                    let _ = this.shell.update(cx, |s, cx| s.set_language(choice, cx));
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&interval, |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
                 let SelectEvent::Confirm(Some(v)) = ev else { return };
                 if let Some((m, _)) = INTERVALS.iter().find(|x| x.1.get() == v.as_ref()) {
@@ -188,6 +201,7 @@ impl SettingsPage {
             server: st.clone(),
             draft: st,
             needs_reset: false,
+            language,
             interval,
             initial,
             parallel,
@@ -234,11 +248,12 @@ impl SettingsPage {
     pub fn server_changed(&mut self, st: Settings, cx: &mut Context<Self>) {
         let was_dirty = self.dirty();
         let pending = self.draft.clone();
+        let language_changed = self.server.language != st.language;
         self.server = st;
         // Fields owned by other pages always follow the daemon; unsaved edits made
         // here survive unless the daemon now holds exactly those values.
         self.draft = if was_dirty { with_page_fields(&self.server, &pending) } else { self.server.clone() };
-        if !self.dirty() {
+        if !self.dirty() || language_changed {
             self.needs_reset = true;
         }
         cx.notify();
@@ -247,6 +262,8 @@ impl SettingsPage {
     /// Puts the widgets back in step with `draft`.
     fn reset_widgets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let d = self.draft.clone();
+        let i = language_index(d.language);
+        self.language.update(cx, |s, cx| s.set_selected_index(Some(IndexPath::new(i)), window, cx));
         let ivals: Vec<u32> = INTERVALS.iter().map(|x| x.0).collect();
         let inits: Vec<u32> = INITIAL.iter().map(|x| x.0).collect();
         let i = index_of(&ivals, &d.sync_interval_minutes, 1);

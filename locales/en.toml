@@ -539,6 +539,10 @@ cancel = "Cancel"
 token_name_hint = "Name, for example “backup”"
 current_password_hint = "Current password"
 new_password_hint = "New password, at least 8 characters"
+language = "Language"
+language_system = "System"
+language_ru = "Русский"
+language_en = "English"
 
 [sidebar]
 expand = "Expand the sidebar"
