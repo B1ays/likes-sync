@@ -229,7 +229,23 @@ async fn signer(http: &reqwest::Client, html: &str) -> anyhow::Result<ClientTran
         Ok(url) => public_script(http, &url).await?,
         Err(_) => signing_script(http, html).await?,
     };
-    ClientTransaction::new(html, &js).map_err(|e| anyhow::anyhow!("{e}"))
+    ClientTransaction::new(&key_parts(html)?, &js).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// The page cut down to what the signature is made of. `xitter-txid` takes any
+/// `<svg>` after the animation's style sheet for a frame, and a signed-in page has others.
+fn key_parts(html: &str) -> anyhow::Result<String> {
+    let meta = Regex::new(r#"<meta[^>]*name="twitter-site-verification"[^>]*>"#).unwrap();
+    let mut parts = meta.find(html).ok_or_else(|| anyhow::anyhow!("no verification key in the page"))?.as_str().to_string();
+    let path = Regex::new(r#"<path[^>]*? d="([^"]*)""#).unwrap();
+    for n in 0..4 {
+        let id = format!(r#"id="loading-x-anim-{n}""#);
+        let svg = html.split_once(&id).and_then(|(_, rest)| rest.split_once("</svg>")).map(|(svg, _)| svg);
+        // the first path is the logo, the second one holds the numbers
+        let data = svg.and_then(|s| path.captures_iter(s).nth(1)).ok_or_else(|| anyhow::anyhow!("no animation frame {n} in the page"))?;
+        parts += &format!(r#"<svg id="loading-x-anim-{n}"><path d="{}"/></svg>"#, &data[1]);
+    }
+    Ok(parts)
 }
 
 /// The new client loads it lazily: page → entry script → `startup-dynamic` → signing script.
@@ -508,6 +524,17 @@ mod tests {
         let js = "a=K(()=>import(`./cc08.js`).then(e=>({default:e.X})));b??=K(()=>import(`./cc49.js`).then(e=>e.default()),d([0]))";
         assert_eq!(signing_script_name(js).as_deref(), Some("cc49.js"));
         assert_eq!(signing_script_name("import(`./a.js`)"), None);
+    }
+
+    #[test]
+    fn keeps_only_the_animation_frames() {
+        let frame = |n| format!(r#"<svg class="a" id="loading-x-anim-{n}"><g><path d="M1 2C3"></path><path d="M 10,30 C {n}" fill="b"></path></g></svg>"#);
+        let head = r#"<meta name="twitter-site-verification" content="KEY"/><style id="loading-x-anim-css"></style><svg><path d="M0 C 9"/></svg>"#;
+        let page = |count| format!("{head}{}", (0..count).map(frame).collect::<String>());
+        let kept = key_parts(&page(4)).unwrap();
+        assert!(kept.starts_with(r#"<meta name="twitter-site-verification" content="KEY"/><svg id="loading-x-anim-0"><path d="M 10,30 C 0"/></svg>"#));
+        assert_eq!(kept.matches("<svg").count(), 4);
+        assert!(key_parts(&page(3)).unwrap_err().to_string().contains("frame 3"));
     }
 
     /// Public files only, no account: `cargo test -p likes-providers signs -- --ignored`.
