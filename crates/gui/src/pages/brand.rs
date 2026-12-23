@@ -1,6 +1,8 @@
 //! How each service looks and what its page says. The facts (feeds, cookies, ways
 //! to sign in) are in `likes_core::service`.
 
+use likes_core::i18n::Msg;
+use likes_core::msg;
 use gpui_kit::*;
 use likes_core::model::{AuthMode, Platform};
 use std::collections::HashMap;
@@ -13,22 +15,23 @@ pub struct Brand {
     /// The logo's share of the badge.
     scale: f32,
     /// "Download of …"
-    pub feeds: &'static str,
+    pub feeds: Msg,
     /// What counts as 18+ here.
-    pub nsfw: &'static str,
+    pub nsfw: Msg,
     /// What is skipped, under the feeds.
-    pub skipped: Option<&'static str>,
+    pub skipped: Option<Msg>,
     /// How to sign in: through the site, through the official API.
-    site_note: &'static str,
-    api_note: &'static str,
+    site_note: Option<Msg>,
+    api_note: Option<Msg>,
 }
 
 impl Brand {
     pub fn sign_in_note(&self, mode: AuthMode) -> &'static str {
-        match mode {
+        let note = match mode {
             AuthMode::Cookie => self.site_note,
             AuthMode::OAuth => self.api_note,
-        }
+        };
+        note.map_or("", Msg::get)
     }
 }
 
@@ -36,55 +39,55 @@ static REDDIT: Brand = Brand {
     logo: include_bytes!("../../assets/brands/reddit.svg"),
     color: 0xFF4500,
     scale: 0.62,
-    feeds: "голосов и сохранённых постов",
-    nsfw: "Посты с отметкой NSFW",
+    feeds: msg!(brand.reddit_feeds),
+    nsfw: msg!(brand.reddit_nsfw),
     skipped: None,
-    site_note: "Вход в окне Reddit, как в браузере. Подходит для большинства пользователей.",
-    api_note: "Нужно ваше приложение Reddit с типом «installed app». Вход откроется в браузере.",
+    site_note: Some(msg!(brand.reddit_site)),
+    api_note: Some(msg!(brand.reddit_api)),
 };
 
 static X: Brand = Brand {
     logo: include_bytes!("../../assets/brands/x.svg"),
     color: 0x000000,
     scale: 0.5,
-    feeds: "лайков и закладок",
-    nsfw: "Твиты, отмеченные как чувствительный контент",
+    feeds: msg!(brand.x_feeds),
+    nsfw: msg!(brand.x_nsfw),
     skipped: None,
-    site_note: "Вход в окне X, как в браузере. Подходит для большинства пользователей.",
-    api_note: "Нужен ваш аккаунт разработчика X с платным тарифом. Вход откроется в браузере.",
+    site_note: Some(msg!(brand.x_site)),
+    api_note: Some(msg!(brand.x_api)),
 };
 
 static TUMBLR: Brand = Brand {
     logo: include_bytes!("../../assets/brands/tumblr.svg"),
     color: 0x36465D,
     scale: 0.56,
-    feeds: "лайков",
-    nsfw: "Посты с отметкой для взрослых",
+    feeds: msg!(brand.tumblr_feeds),
+    nsfw: msg!(brand.tumblr_nsfw),
     skipped: None,
-    site_note: "",
-    api_note: "Зарегистрируйте приложение на www.tumblr.com/oauth/apps и укажите адрес возврата OAuth 2. Введите ключи и нажмите «Войти».",
+    site_note: None,
+    api_note: Some(msg!(brand.tumblr_api)),
 };
 
 static BLUESKY: Brand = Brand {
     logo: include_bytes!("../../assets/brands/bluesky.svg"),
     color: 0x1185FE,
     scale: 0.58,
-    feeds: "лайков и закладок",
-    nsfw: "Посты с меткой для взрослых",
+    feeds: msg!(brand.x_feeds),
+    nsfw: msg!(brand.bluesky_nsfw),
     skipped: None,
-    site_note: "",
-    api_note: "Вход по имени пользователя и паролю приложения. Основной пароль от аккаунта не нужен, а доступ можно отозвать в любой момент.",
+    site_note: None,
+    api_note: Some(msg!(brand.bluesky_api)),
 };
 
 static PIXIV: Brand = Brand {
     logo: include_bytes!("../../assets/brands/pixiv.svg"),
     color: 0x0096FA,
     scale: 0.77,
-    feeds: "закладок",
-    nsfw: "Работы с отметкой R-18 и R-18G",
-    skipped: Some("Скачиваются иллюстрации, все страницы. Манга и анимации пропускаются."),
-    site_note: "Вход в окне Pixiv, как в браузере. Официального API для программ у Pixiv нет.",
-    api_note: "",
+    feeds: msg!(brand.pixiv_feeds),
+    nsfw: msg!(brand.pixiv_nsfw),
+    skipped: Some(msg!(brand.pixiv_skipped)),
+    site_note: Some(msg!(brand.pixiv_site)),
+    api_note: None,
 };
 
 pub fn brand(pl: Platform) -> &'static Brand {

@@ -1,5 +1,6 @@
 //! Where the server listens and which names and proxies it accepts.
 
+use likes_core::t;
 use std::net::{IpAddr, SocketAddr};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -28,7 +29,7 @@ impl ServerConfig {
     pub fn from_env() -> Result<Self> {
         let var = |n: &str| std::env::var(n).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
         let listen = var(ENV_LISTEN).unwrap_or_else(|| "127.0.0.1:8790".into());
-        let listen: SocketAddr = listen.parse().with_context(|| format!("{ENV_LISTEN}: «{listen}» — нужен адрес вида 127.0.0.1:8790"))?;
+        let listen: SocketAddr = listen.parse().with_context(|| t!(cli.bad_listen, name = ENV_LISTEN, listen = listen))?;
         let public_url = var(ENV_PUBLIC_URL).map(|u| PublicUrl::parse(&u)).transpose().context(ENV_PUBLIC_URL)?;
         let trusted_proxies = var(ENV_TRUSTED_PROXIES)
             .unwrap_or_else(|| "127.0.0.0/8,::1".into())
@@ -58,10 +59,10 @@ impl PublicUrl {
         } else if let Some(r) = s.strip_prefix("http://") {
             (false, r)
         } else {
-            bail!("«{s}» — нужен адрес вида https://likes.example.com");
+            bail!(t!(cli.bad_public_url, s = s));
         };
         let authority = norm_authority(rest.split(['/', '?', '#']).next().unwrap_or(""), https);
-        ensure!(!authority.is_empty() && !authority.contains('@'), "«{s}» — нет имени сервера");
+        ensure!(!authority.is_empty() && !authority.contains('@'), t!(cli.no_host_name, s = s));
         Ok(Self { https, url: format!("{}://{authority}", if https { "https" } else { "http" }), authority })
     }
 }
@@ -86,13 +87,13 @@ impl IpNet {
             Some((a, p)) => (a, Some(p)),
             None => (s, None),
         };
-        let addr: IpAddr = a.trim().parse().with_context(|| format!("«{s}» — не IP-адрес"))?;
+        let addr: IpAddr = a.trim().parse().with_context(|| t!(cli.bad_ip, s = s))?;
         let max = if addr.is_ipv4() { 32 } else { 128 };
         let prefix = match p {
-            Some(p) => p.trim().parse::<u8>().with_context(|| format!("«{s}» — неверная маска"))?,
+            Some(p) => p.trim().parse::<u8>().with_context(|| t!(cli.bad_mask, s = s))?,
             None => max,
         };
-        ensure!(prefix <= max, "«{s}» — неверная маска");
+        ensure!(prefix <= max, t!(cli.bad_mask, s = s));
         Ok(Self { addr, prefix })
     }
 

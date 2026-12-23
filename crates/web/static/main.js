@@ -29,5 +29,5 @@ try {
     start(buffers);
 } catch (error) {
     console.error(error);
-    document.body.textContent = "Не удалось загрузить приложение. Обновите страницу.";
+    document.body.textContent = document.body.dataset.failed;
 }

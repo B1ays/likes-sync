@@ -4,6 +4,7 @@
 //! every original follows from it, except the file type, so the download tries
 //! them in turn (`file_requests`).
 
+use likes_core::t;
 use std::sync::LazyLock;
 
 use async_trait::async_trait;
@@ -33,7 +34,7 @@ impl Pixiv {
     pub fn new(cred: Credential) -> anyhow::Result<Self> {
         let session = cred.cookies.get("PHPSESSID").cloned().unwrap_or_default();
         let user = pixiv_user_id(&session)
-            .ok_or_else(|| ProviderError::Auth("PHPSESSID не от вошедшего аккаунта".into()))?
+            .ok_or_else(|| ProviderError::Auth(t!(error.pixiv_visitor).into()))?
             .to_owned();
         Ok(Self { http: client()?, session, user })
     }
@@ -55,7 +56,7 @@ impl Pixiv {
         }
         if !json {
             // a bot check, not a rejected session: the sign-in stays
-            return Err(ProviderError::Other(anyhow::anyhow!("Pixiv ответил страницей вместо данных (HTTP {status}), повторите позже")));
+            return Err(ProviderError::Other(anyhow::anyhow!(t!(error.pixiv_page, status = status))));
         }
         body(resp.json().await?)
     }

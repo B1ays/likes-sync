@@ -10,6 +10,7 @@ mod tumblr;
 pub mod x_api;
 pub mod x_graphql;
 
+use likes_core::t;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -55,7 +56,7 @@ pub fn build(platform: Platform, mode: AuthMode, cred: Credential) -> anyhow::Re
 pub async fn sign_in_with_app_password(platform: Platform, name: &str, password: &str) -> anyhow::Result<Credential> {
     match platform {
         Platform::Bluesky => bluesky::sign_in(name, password).await,
-        Platform::Reddit | Platform::X | Platform::Tumblr | Platform::Pixiv => anyhow::bail!("{} не использует пароль приложения", platform.title()),
+        Platform::Reddit | Platform::X | Platform::Tumblr | Platform::Pixiv => anyhow::bail!(t!(error.no_app_password, platform = platform.title())),
     }
 }
 

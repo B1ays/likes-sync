@@ -4,6 +4,7 @@
 //! * Reddit: "installed app" (no secret), `duration=permanent` for a refresh token.
 //! * X: public client with PKCE (S256).
 
+use likes_core::t;
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -85,12 +86,12 @@ fn build_login(platform: Platform, client_id: &str, state: String) -> Result<Pen
 
 /// A server user pastes the browser's final location. Never fetch it or echo its contents.
 pub fn tumblr_callback(login: &PendingLogin, raw: &str) -> Result<String, &'static str> {
-    const INVALID: &str = "Скопируйте полный адрес из адресной строки после перехода на localhost";
+    let invalid = t!(error.copy_whole_address);
     let raw = raw.trim();
     if raw.len() > 8192 || raw.split_once('?').map(|(base, _)| base) != Platform::Tumblr.oauth_login().map(|o| o.redirect_uri) {
-        return Err(INVALID);
+        return Err(invalid);
     }
-    let url = url::Url::parse(raw).map_err(|_| INVALID)?;
+    let url = url::Url::parse(raw).map_err(|_| invalid)?;
     let mut code = None;
     let mut state = None;
     let mut denied = false;
@@ -98,18 +99,18 @@ pub fn tumblr_callback(login: &PendingLogin, raw: &str) -> Result<String, &'stat
         match key.as_ref() {
             "code" if code.is_none() => code = Some(value.into_owned()),
             "state" if state.is_none() => state = Some(value.into_owned()),
-            "code" | "state" => return Err(INVALID),
+            "code" | "state" => return Err(invalid),
             "error" => denied = true,
             _ => {}
         }
     }
     if denied {
-        return Err("Tumblr не разрешил вход. Проверьте адрес возврата и начните заново");
+        return Err(t!(error.tumblr_denied));
     }
     if login.platform != Platform::Tumblr || state.as_deref() != Some(&login.state) {
-        return Err("Ссылка относится к другой попытке входа. Используйте последнюю ссылку Tumblr");
+        return Err(t!(error.other_attempt));
     }
-    code.filter(|v| !v.trim().is_empty()).ok_or(INVALID)
+    code.filter(|v| !v.trim().is_empty()).ok_or(invalid)
 }
 
 #[derive(Deserialize)]

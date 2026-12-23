@@ -1,5 +1,6 @@
 //! The filters: services, characters, fandoms, tags.
 
+use likes_core::t;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::model::{Platform, TagRef};
@@ -13,8 +14,8 @@ use super::{FACET_TITLES, Host, KINDS};
 pub(super) fn facets<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
     let rows = platform_rows(s, p, false, cx);
     let services = div().flex().flex_col().gap(px(2.))
-        .child(ui::lbl(p, FACET_TITLES[0]).mb(px(4.)))
-        .when(rows.is_empty(), |d| d.child(ui::sub(p, "Пока нет").text_size(px(12.))))
+        .child(ui::lbl(p, FACET_TITLES[0].get()).mb(px(4.)))
+        .when(rows.is_empty(), |d| d.child(ui::sub(p, t!(library.none_yet)).text_size(px(12.))))
         .children(rows);
     let tags = s.lib().facets.iter().enumerate().map(|(i, list)| {
         let lib = s.lib();
@@ -24,11 +25,11 @@ pub(super) fn facets<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
             .flex_col()
             .gap(px(2.))
             .mt(px(10.))
-            .child(ui::lbl(p, FACET_TITLES[i + 1]).mb(px(4.)))
-            .when(list.is_empty(), |d| d.child(ui::sub(p, "Пока нет").text_size(px(12.))))
+            .child(ui::lbl(p, FACET_TITLES[i + 1].get()).mb(px(4.)))
+            .when(list.is_empty(), |d| d.child(ui::sub(p, t!(library.none_yet)).text_size(px(12.))))
             .children(tag_rows(s, p, i, shown, false, cx))
             .when(list.len() > 6, |d| {
-                let label = if lib.expanded[i] { "Свернуть" } else { "Показать все" };
+                let label = if lib.expanded[i] { t!(library.collapse) } else { t!(library.show_all) };
                 d.child(
                     div().pt(px(2.)).child(
                         ui::link(SharedString::from(format!("more-{i}")), p, label, on(cx, move |s: &mut H, _, _| s.lib_mut().expanded[i] = !s.lib().expanded[i]))

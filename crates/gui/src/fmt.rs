@@ -1,64 +1,50 @@
-//! Russian number/size/time formatting.
+//! Numbers, sizes and times as the current language writes them.
 
+use likes_core::t;
 use chrono::{DateTime, Datelike, Local, Utc};
+
+pub use likes_core::i18n::num;
 
 const NBSP: char = '\u{00A0}';
 
-/// 2481 -> "2 481"
-pub fn num(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(NBSP);
-        }
-        out.push(ch);
-    }
-    out
-}
-
-/// Russian plural: plural(5, ["файл", "файла", "файлов"]).
-pub fn plural(n: u64, forms: [&str; 3]) -> &str {
-    let (m10, m100) = (n % 10, n % 100);
-    if m10 == 1 && m100 != 11 {
-        forms[0]
-    } else if (2..=4).contains(&m10) && !(12..=14).contains(&m100) {
-        forms[1]
-    } else {
-        forms[2]
-    }
-}
-
 pub fn files(n: u64) -> String {
-    format!("{} {}", num(n), plural(n, ["файл", "файла", "файлов"]))
+    t!(format.files, n = n)
 }
 
 pub fn bytes(b: u64) -> String {
-    const UNITS: [&str; 5] = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
+    let units: Vec<&str> = t!(format.units).split(' ').collect();
     let mut v = b as f64;
     let mut u = 0;
-    while v >= 1024.0 && u < UNITS.len() - 1 {
+    while v >= 1024.0 && u < units.len() - 1 {
         v /= 1024.0;
         u += 1;
     }
     let s = if u == 0 || v >= 100.0 { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{}{NBSP}{}", s.replace('.', ","), UNITS[u])
+    format!("{}{NBSP}{}", s.replace('.', t!(format.decimal)), units[u])
 }
 
-const MONTHS: [&str; 12] = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
-
 pub fn short_date(t: DateTime<Local>) -> String {
-    format!("{} {}", t.day(), MONTHS[t.month0() as usize])
+    let month = t!(format.months).split(' ').nth(t.month0() as usize).unwrap_or_default();
+    t!(format.short_date, day = t.day(), month = month)
 }
 
 /// "Сегодня, 13:29" / "Вчера, 09:10" / "16 дек, 21:04"
 pub fn when(t: DateTime<Utc>) -> String {
+    day_and_time(t, t!(format.today), t!(format.yesterday))
+}
+
+/// The same inside a sentence: "сегодня, 13:29"
+pub fn when_inside(t: DateTime<Utc>) -> String {
+    day_and_time(t, t!(format.today_inside), t!(format.yesterday_inside))
+}
+
+fn day_and_time(t: DateTime<Utc>, today: &str, yesterday: &str) -> String {
     let t = t.with_timezone(&Local);
-    let today = Local::now().date_naive();
-    let day = if t.date_naive() == today {
-        "Сегодня".to_string()
-    } else if Some(t.date_naive()) == today.pred_opt() {
-        "Вчера".to_string()
+    let now = Local::now().date_naive();
+    let day = if t.date_naive() == now {
+        today.to_string()
+    } else if Some(t.date_naive()) == now.pred_opt() {
+        yesterday.to_string()
     } else {
         short_date(t)
     };
@@ -73,11 +59,11 @@ pub fn clock(t: DateTime<Utc>) -> String {
 pub fn ago(t: DateTime<Utc>) -> String {
     let mins = (Utc::now() - t).num_minutes();
     if mins < 1 {
-        "только что".into()
+        t!(format.just_now).into()
     } else if mins < 60 {
-        format!("{mins} мин назад")
+        t!(format.minutes_ago, mins = mins)
     } else if mins < 24 * 60 {
-        format!("{} ч назад", mins / 60)
+        t!(format.hours_ago, hours = mins / 60)
     } else {
         when(t)
     }
@@ -85,10 +71,10 @@ pub fn ago(t: DateTime<Utc>) -> String {
 
 pub fn interval(mins: u32) -> String {
     match mins {
-        0 => "Вручную".into(),
-        60 => "Каждый час".into(),
-        m if m % 60 == 0 => format!("Каждые {} ч", m / 60),
-        m => format!("Каждые {m} мин"),
+        0 => t!(format.by_hand).into(),
+        60 => t!(format.every_hour).into(),
+        m if m % 60 == 0 => t!(format.every_hours, hours = m / 60),
+        m => t!(format.every_minutes, mins = m),
     }
 }
 

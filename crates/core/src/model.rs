@@ -1,3 +1,4 @@
+use crate::t;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -42,15 +43,15 @@ impl Source {
     /// Service, name in the database, settings and API (never change it), title.
     fn info(self) -> (Platform, &'static str, &'static str) {
         match self {
-            Source::RedditUpvoted => (Platform::Reddit, "reddit_upvoted", "Upvoted"),
-            Source::RedditSaved => (Platform::Reddit, "reddit_saved", "Saved"),
-            Source::XLikes => (Platform::X, "x_likes", "Likes"),
-            Source::XBookmarks => (Platform::X, "x_bookmarks", "Bookmarks"),
-            Source::TumblrLikes => (Platform::Tumblr, "tumblr_likes", "Likes"),
-            Source::BlueskyLikes => (Platform::Bluesky, "bluesky_likes", "Likes"),
-            Source::BlueskyBookmarks => (Platform::Bluesky, "bluesky_bookmarks", "Bookmarks"),
-            Source::PixivBookmarks => (Platform::Pixiv, "pixiv_bookmarks", "Открытые закладки"),
-            Source::PixivPrivateBookmarks => (Platform::Pixiv, "pixiv_private_bookmarks", "Скрытые закладки"),
+            Source::RedditUpvoted => (Platform::Reddit, "reddit_upvoted", t!(feeds.reddit_upvoted)),
+            Source::RedditSaved => (Platform::Reddit, "reddit_saved", t!(feeds.reddit_saved)),
+            Source::XLikes => (Platform::X, "x_likes", t!(feeds.likes)),
+            Source::XBookmarks => (Platform::X, "x_bookmarks", t!(feeds.bookmarks)),
+            Source::TumblrLikes => (Platform::Tumblr, "tumblr_likes", t!(feeds.likes)),
+            Source::BlueskyLikes => (Platform::Bluesky, "bluesky_likes", t!(feeds.likes)),
+            Source::BlueskyBookmarks => (Platform::Bluesky, "bluesky_bookmarks", t!(feeds.bookmarks)),
+            Source::PixivBookmarks => (Platform::Pixiv, "pixiv_bookmarks", t!(feeds.pixiv_bookmarks)),
+            Source::PixivPrivateBookmarks => (Platform::Pixiv, "pixiv_private_bookmarks", t!(feeds.pixiv_private_bookmarks)),
         }
     }
 
@@ -177,7 +178,7 @@ pub struct DaemonStatus {
     pub next_sync: Option<DateTime<Utc>>,
     pub classifier_ready: bool,
     pub classifier_message: Option<String>,
-    /// What the models run on, e.g. the name of the graphics card or "Процессор".
+    /// What the models run on, e.g. the name of the graphics card or "CPU".
     #[serde(default)]
     pub classifier_device: Option<String>,
     /// Progress of a pass over stored files (analysis, re-sort), separate from the sync.

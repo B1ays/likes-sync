@@ -1,5 +1,6 @@
 //! Changing the settings, whole or in part.
 
+use likes_core::t;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -51,7 +52,7 @@ pub(super) async fn patch_settings(State(ctx): State<Ctx>, Json(patch): Json<Val
             let settings = keep_local(&ctx, s);
             call(&ctx, IpcRequest::SetSettings { settings }).await
         }
-        Err(e) => error(StatusCode::BAD_REQUEST, &format!("Настройки: {e}")),
+        Err(e) => error(StatusCode::BAD_REQUEST, &t!(error.bad_settings, e = e)),
     }
 }
 

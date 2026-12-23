@@ -4,6 +4,7 @@
 //! offers the picture as PNG (keeps transparency) and as a bitmap (understood
 //! everywhere), and the file itself for Explorer and messengers.
 
+use likes_core::t;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Bumped by every copy: a big picture that is still being prepared must not
@@ -16,7 +17,7 @@ pub fn next() -> u64 {
 
 #[cfg(not(windows))]
 pub fn copy_picture(_: &str, _: u64) -> Result<(), String> {
-    Err("Копирование картинок пока работает только в Windows и в браузере".into())
+    Err(t!(error.copy_unsupported).into())
 }
 
 /// Slow for big pictures: call it in the background.
@@ -24,7 +25,7 @@ pub fn copy_picture(_: &str, _: u64) -> Result<(), String> {
 pub fn copy_picture(path: &str, ticket: u64) -> Result<(), String> {
     let path = std::path::Path::new(path);
     if !path.is_file() {
-        return Err("Файл не найден на диске".into());
+        return Err(t!(error.file_missing).into());
     }
     // a file that cannot be decoded is still copied as a file
     let picture = likes_core::preview::decode(path).and_then(|img| {
@@ -40,7 +41,7 @@ pub fn copy_picture(path: &str, ticket: u64) -> Result<(), String> {
     }
     windows_clipboard::write(picture.ok(), &drop_files(path)).map_err(|e| {
         tracing::warn!("copy: {e}");
-        "Не удалось скопировать: буфер обмена занят другой программой".into()
+        t!(error.clipboard_busy).into()
     })
 }
 

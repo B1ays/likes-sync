@@ -1,3 +1,4 @@
+use likes_core::t;
 use chrono::{Duration, Local, NaiveDate};
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -15,12 +16,12 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
     let st = s.stats.clone().unwrap_or_default();
     let root = if st.storage_root.is_empty() { s.settings.storage_root.to_string_lossy().into_owned() } else { st.storage_root.clone() };
     let mut actions = vec![
-        ui::button("reclassify", p, Kind::Normal, Some(IconName::RefreshCw), "Пересортировать", Shell::on(cx, |s, _, cx| s.send(Request::Reclassify, cx)))
+        ui::button("reclassify", p, Kind::Normal, Some(IconName::RefreshCw), t!(storage.resort), Shell::on(cx, |s, _, cx| s.send(Request::Reclassify, cx)))
             .into_any_element(),
     ];
     if s.caps.local {
         actions.push(
-            ui::button("open-folder-2", p, Kind::Normal, Some(IconName::FolderOpen), "Открыть папку", Shell::on(cx, |s, _, _| s.open_storage()))
+            ui::button("open-folder-2", p, Kind::Normal, Some(IconName::FolderOpen), t!(common.open_folder), Shell::on(cx, |s, _, _| s.open_storage()))
                 .into_any_element(),
         );
     }
@@ -28,30 +29,30 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
     let cats = st.by_category.len() as u64;
 
     super::frame_for(s.compact)
-        .child(super::header(p, "Хранилище", root, actions))
+        .child(super::header(p, t!(nav.storage), root, actions))
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .gap(px(14.))
-                .child(ui::kpi(p, "Файлов", fmt::num(st.total_files), note(format!("в {} {}", cats, fmt::plural(cats, ["папке", "папках", "папках"])))))
-                .child(ui::kpi(p, "Объём", fmt::bytes(st.total_bytes), note("за всё время".into())))
+                .child(ui::kpi(p, t!(common.files_label), fmt::num(st.total_files), note(t!(storage.in_folders, n = cats))))
+                .child(ui::kpi(p, t!(common.size), fmt::bytes(st.total_bytes), note(t!(storage.all_time).into())))
                 .child(ui::kpi(
                     p,
-                    "Персонажей",
+                    t!(storage.characters_label),
                     fmt::num(st.characters),
-                    note(format!("в {} {}", fmt::num(st.fandoms), fmt::plural(st.fandoms, ["фэндоме", "фэндомах", "фэндомах"]))),
+                    note(t!(storage.in_fandoms, n = st.fandoms)),
                 ))
                 .child(ui::kpi(
                     p,
-                    "Не загрузились",
+                    t!(common.failed_files),
                     fmt::num(st.failed),
                     if st.failed > 0 {
-                        ui::link("retry-2", p, "Повторить", Shell::on(cx, |s, _, cx| s.send(Request::RetryFailed, cx)))
+                        ui::link("retry-2", p, t!(common.retry_files), Shell::on(cx, |s, _, cx| s.send(Request::RetryFailed, cx)))
                             .text_size(px(12.))
                             .into_any_element()
                     } else {
-                        note("всё загружено".into()).into_any_element()
+                        note(t!(common.nothing_failed).into()).into_any_element()
                     },
                 )),
         )
@@ -106,10 +107,10 @@ fn characters(list: &[TagCount], p: &Palette, compact: bool, cx: &mut Context<Sh
                 .justify_between()
                 .items_center()
                 .mb(px(6.))
-                .child(ui::h2("Персонажи"))
-                .child(ui::link("chars-all", p, "Все в библиотеке", Shell::go(cx, Page::Library)).text_size(px(12.))),
+                .child(ui::h2(t!(library.characters)))
+                .child(ui::link("chars-all", p, t!(storage.all_in_library), Shell::go(cx, Page::Library)).text_size(px(12.))),
         )
-        .when(list.is_empty(), |d| d.child(ui::sub(p, "Пока не найдены").py(px(6.))))
+        .when(list.is_empty(), |d| d.child(ui::sub(p, t!(storage.none_found)).py(px(6.))))
         .child(div().flex().gap(px(20.)).child(col(&list[..half], 0, cx)).when(!compact, |d| d.child(col(&list[half..], half, cx))))
 }
 
@@ -129,10 +130,10 @@ fn cloud(list: &[TagCount], p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .gap_y(px(4.))
                 .justify_between()
                 .items_center()
-                .child(ui::h2("Частые теги"))
-                .child(div().text_size(px(12.)).text_color(p.muted).child("нажмите, чтобы найти")),
+                .child(ui::h2(t!(storage.frequent_tags)))
+                .child(div().text_size(px(12.)).text_color(p.muted).child(t!(storage.click_to_find))),
         )
-        .when(list.is_empty(), |d| d.child(ui::sub(p, "Пока нет тегов")))
+        .when(list.is_empty(), |d| d.child(ui::sub(p, t!(storage.no_tags))))
         .child(div().flex().flex_wrap().items_baseline().gap_x(px(10.)).gap_y(px(4.)).children(list.iter().enumerate().map(|(i, t)| {
             let share = t.files as f32 / max;
             let (size, weight, color) = if share > 0.5 {
@@ -184,8 +185,8 @@ fn chart(by_day: &[likes_core::model::CountBytes], p: &Palette) -> Div {
                 .gap_y(px(4.))
                 .justify_between()
                 .items_end()
-                .child(ui::h2("Загрузки за 30 дней"))
-                .child(div().text_size(px(12.)).text_color(p.muted).child(format!("файлов в день · всего {}", fmt::num(total)))),
+                .child(ui::h2(t!(storage.chart)))
+                .child(div().text_size(px(12.)).text_color(p.muted).child(t!(storage.per_day, n = fmt::num(total)))),
         )
         .child(
             div()
@@ -223,8 +224,8 @@ fn table_head(p: &Palette, first: &str, bar: bool) -> Div {
         .font_weight(FontWeight::MEDIUM)
         .child(div().flex_1().min_w_0().child(first.to_string()))
         .when(bar, |d| d.child(div().w(relative(0.4))))
-        .child(div().w(px(64.)).flex().justify_end().child("Файлов"))
-        .child(div().w(px(72.)).flex().justify_end().child("Объём"))
+        .child(div().w(px(64.)).flex().justify_end().child(t!(common.files_label)))
+        .child(div().w(px(72.)).flex().justify_end().child(t!(common.size)))
 }
 
 fn table_row(p: &Palette, name: String, share: Option<f32>, files: u64, bytes: u64, compact: bool) -> Div {
@@ -275,9 +276,9 @@ fn categories(rows: &[likes_core::model::CountBytes], folders: &likes_core::conf
         .py(px(14.))
         .flex()
         .flex_col()
-        .child(ui::h2("По папкам").mb(px(6.)))
-        .when(!compact, |d| d.child(table_head(p, "Папка", true)))
-        .when(rows.is_empty(), |d| d.child(ui::sub(p, "Пока пусто").py(px(6.))))
+        .child(ui::h2(t!(storage.by_folders)).mb(px(6.)))
+        .when(!compact, |d| d.child(table_head(p, t!(storage.folder), true)))
+        .when(rows.is_empty(), |d| d.child(ui::sub(p, t!(storage.empty)).py(px(6.))))
         .children(rows.iter().map(|r| {
             let name = likes_core::model::FolderKind::parse(&r.key).map(|f| folders.get(f).to_string()).unwrap_or_else(|| r.key.clone());
             table_row(p, name, Some(r.files as f32 / max), r.files, r.bytes, compact)
@@ -290,8 +291,8 @@ fn sources(rows: &[likes_core::model::CountBytes], p: &Palette, compact: bool) -
         .py(px(14.))
         .flex()
         .flex_col()
-        .child(ui::h2("По источникам").mb(px(6.)))
-        .when(!compact, |d| d.child(table_head(p, "Источник", false)))
+        .child(ui::h2(t!(storage.by_sources)).mb(px(6.)))
+        .when(!compact, |d| d.child(table_head(p, t!(storage.source), false)))
         .children(Source::ALL.iter().map(|src| {
             let r = rows.iter().find(|r| r.key == src.as_str());
             table_row(

@@ -1,5 +1,6 @@
 //! The grid of cards.
 
+use likes_core::t;
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -23,7 +24,7 @@ pub(super) fn columns(window: &Window, reserved: f32) -> u16 {
 
 pub(super) fn grid<H: Host>(s: &H, p: &Palette, cols: u16, compact: bool, cx: &mut Context<H>) -> Div {
     let lib = s.lib();
-    let found = format!("{} {}", fmt::num(lib.total), fmt::plural(lib.total, ["файл", "файла", "файлов"]));
+    let found = fmt::files(lib.total);
     div()
         .flex_1()
         .min_w_0()
@@ -36,10 +37,10 @@ pub(super) fn grid<H: Host>(s: &H, p: &Palette, cols: u16, compact: bool, cx: &m
                 .gap(px(4.))
                 .text_size(px(13.))
                 .text_color(p.muted)
-                .child("Найдено")
+                .child(t!(library.found))
                 .child(div().font_weight(FontWeight::BOLD).text_color(p.text).child(found)),
         )
-        .when(lib.items.is_empty() && !lib.loading, |d| d.child(ui::sub(p, "Ничего не нашлось. Уберите часть фильтров.")))
+        .when(lib.items.is_empty() && !lib.loading, |d| d.child(ui::sub(p, t!(library.nothing_found))))
         .child({
             lib.cols.set(cols);
             let near = near_view(s, cols);
@@ -86,7 +87,7 @@ pub(super) fn grid<H: Host>(s: &H, p: &Palette, cols: u16, compact: bool, cx: &m
                 p,
                 Kind::Normal,
                 None,
-                format!("Показать ещё ({})", fmt::num(lib.total - lib.items.len() as u64)),
+                t!(library.show_more, n = fmt::num(lib.total - lib.items.len() as u64)),
                 on(cx, |s: &mut H, _, cx| search(s, true, cx)),
             )))
         })

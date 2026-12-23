@@ -17,11 +17,15 @@ toml = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 directories = { workspace = true, optional = true }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"], optional = true }
+
+[build-dependencies]
+toml.workspace = true
+
 [dev-dependencies]
 anyhow.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_System_Memory", "Win32_System_Threading"], optional = true }
+windows = { workspace = true, features = ["Win32_Security_Cryptography", "Win32_Globalization", "Win32_Foundation", "Win32_System_Memory", "Win32_System_Threading"], optional = true }
 
 # Linux: secrets.bin is encrypted with a key kept in the desktop's password store (Secret Service)
 [target.'cfg(unix)'.dependencies]

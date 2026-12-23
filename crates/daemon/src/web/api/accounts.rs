@@ -1,5 +1,6 @@
 //! Signing in to the services: links, pasted cookies, app passwords, Tumblr's OAuth.
 
+use likes_core::t;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -90,7 +91,7 @@ pub(super) struct TumblrFinish {
 fn tumblr_session(ctx: &Ctx, access: Access) -> Result<String, Response> {
     match access {
         Access::Session(id) if ctx.app.is_server() => Ok(id),
-        _ => Err(error(StatusCode::FORBIDDEN, "Войдите на сервер Likes Sync по паролю")),
+        _ => Err(error(StatusCode::FORBIDDEN, t!(error.password_session_needed))),
     }
 }
 
@@ -100,10 +101,10 @@ pub(super) async fn tumblr_start(
     let id = tumblr_session(&ctx, access)?;
     let key = body.client_id.trim();
     if key.is_empty() || key.len() > 512 {
-        return Err(error(StatusCode::BAD_REQUEST, "Введите OAuth Consumer Key"));
+        return Err(error(StatusCode::BAD_REQUEST, t!(error.enter_consumer_key)));
     }
     let login = likes_providers::oauth::begin_tumblr_server(key)
-        .map_err(|_| error(StatusCode::BAD_REQUEST, "Не удалось создать ссылку Tumblr"))?;
+        .map_err(|_| error(StatusCode::BAD_REQUEST, t!(error.tumblr_link_failed)))?;
     let result = Json(json!({ "url": login.url })).into_response();
     let now = Instant::now();
     let mut pending = TUMBLR.lock().unwrap();
@@ -114,7 +115,7 @@ pub(super) async fn tumblr_start(
 
 /// Consumes a valid callback before any network I/O, even if the exchange fails.
 fn take_tumblr(pending: &mut HashMap<String, PendingTumblr>, id: &str, raw: &str) -> Result<(likes_providers::oauth::PendingLogin, String), &'static str> {
-    let expired = "Попытка входа завершена или истекла. Начните заново";
+    let expired = t!(error.attempt_expired);
     let (until, login) = pending.get(id).ok_or(expired)?;
     if *until <= Instant::now() {
         pending.remove(id);
@@ -131,18 +132,18 @@ pub(super) async fn tumblr_finish(
     let id = tumblr_session(&ctx, access)?;
     let secret = body.client_secret.trim();
     if secret.is_empty() || secret.len() > 512 {
-        return Err(error(StatusCode::BAD_REQUEST, "Введите Secret Key"));
+        return Err(error(StatusCode::BAD_REQUEST, t!(error.enter_secret_key)));
     }
     let (login, code) = take_tumblr(&mut TUMBLR.lock().unwrap(), &id, &body.callback_url).map_err(|msg| error(StatusCode::BAD_REQUEST, msg))?;
     let cred = likes_providers::oauth::exchange_code(&login, &code, Some(secret.to_owned())).await
-        .map_err(|_| error(StatusCode::BAD_REQUEST, "Не удалось получить токен Tumblr. Проверьте ключи и начните заново"))?;
+        .map_err(|_| error(StatusCode::BAD_REQUEST, t!(error.tumblr_token_failed)))?;
     if !session_valid(&ctx.app, &id) {
-        return Err(error(StatusCode::UNAUTHORIZED, "Войдите снова"));
+        return Err(error(StatusCode::UNAUTHORIZED, t!(error.sign_in_again)));
     }
     crate::accounts::finish(&ctx.app, Platform::Tumblr, likes_core::model::AuthMode::OAuth, cred).await
-        .map_err(|_| error(StatusCode::BAD_GATEWAY, "Не удалось подключить Tumblr. Начните заново"))?;
+        .map_err(|_| error(StatusCode::BAD_GATEWAY, t!(error.tumblr_failed)))?;
     ctx.app.set_account_error(Platform::Tumblr, None);
-    ctx.app.log(likes_ipc::LogLevel::Info, "Tumblr: вход выполнен".to_string());
+    ctx.app.log(likes_ipc::LogLevel::Info, t!(log.tumblr_signed_in).to_string());
     Ok(StatusCode::NO_CONTENT)
 }
 

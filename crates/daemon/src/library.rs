@@ -1,6 +1,7 @@
 //! Passes over stored files: analysis of files that missed it, full re-analysis,
 //! moving files after folder settings change, and rewriting tags in files.
 
+use likes_core::t;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -49,7 +50,7 @@ pub fn spawn(app: &Arc<App>, pass: Pass) {
         let r = run(&app, pass).await;
         app.resort_running.store(false, Ordering::SeqCst);
         if let Err(e) = r {
-            app.log(LogLevel::Error, format!("Сортировка файлов: {e:#}"));
+            app.log(LogLevel::Error, t!(log.sorting_failed, e = format_args!("{e:#}")));
         }
     });
 }
@@ -70,10 +71,10 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
     let total = targets.len() as u64;
     if pass != Pass::Place || total > 50 {
         app.log(LogLevel::Info, match pass {
-            Pass::Missing => format!("Разбор новых файлов: {total}"),
-            Pass::All => format!("Пересортировка всех файлов: {total}"),
-            Pass::Text => format!("Поиск персонажей в текстах постов: {total}"),
-            Pass::Place => format!("Перекладка файлов по папкам: {total}"),
+            Pass::Missing => t!(log.sorting_new, total = total),
+            Pass::All => t!(log.sorting_all, total = total),
+            Pass::Text => t!(log.sorting_text, total = total),
+            Pass::Place => t!(log.sorting_place, total = total),
         });
     }
     app.update_status(|s| {
@@ -111,9 +112,9 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
         s.sorting_done = 0;
         s.sorting_total = 0;
     });
-    let mut msg = format!("Сортировка завершена: обработано {total}, перемещено {moved}");
+    let mut msg = t!(log.sorted, total = total, moved = moved);
     if failed > 0 {
-        msg += &format!(", не удалось {failed}");
+        msg += &t!(log.sorted_failed, failed = failed);
     }
     app.log(LogLevel::Info, msg);
     app.emit(likes_ipc::Event::SettingsChanged); // UI refreshes lists and stats
@@ -149,7 +150,7 @@ pub async fn find_copies(app: Arc<App>) {
         }
     }
     if done > 0 {
-        app.log(LogLevel::Info, format!("Поиск копий завершён: проверено файлов {done}, объединено копий {joined}"));
+        app.log(LogLevel::Info, t!(log.copies_done, done = done, joined = joined));
         app.emit(likes_ipc::Event::SettingsChanged); // UI refreshes lists and stats
     }
 }

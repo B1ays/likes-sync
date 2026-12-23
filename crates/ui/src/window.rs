@@ -11,7 +11,7 @@ const TITLE: &str = "Likes Sync";
 pub fn main() -> i32 {
     #[cfg(target_os = "linux")]
     if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
-        eprintln!("Нет графического окружения: окно открыть негде.\nНа сервере запускайте: likes-sync server (см. likes-sync --help)");
+        eprintln!("{}", likes_core::t!(cli.no_display));
         return 1;
     }
     let Some(_instance) = likes_core::instance::SingleInstance::acquire("likes-sync-ui") else {

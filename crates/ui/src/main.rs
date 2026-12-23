@@ -16,19 +16,12 @@ mod thumbs;
 mod ui;
 mod window;
 
+use likes_core::t;
+
 pub use window::FONT;
 
-const USAGE: &str = "\
-likes-sync — синхронизация понравившихся постов Reddit и X
-
-  likes-sync                 открыть окно программы
-  likes-sync --background    работать в фоне, со значком в трее
-  likes-sync server …        режим сервера без экрана: только веб-интерфейс
-                             (подробнее: likes-sync server --help)
-  likes-sync --version       версия
-";
-
 fn main() {
+    likes_core::i18n::apply(likes_core::Settings::load().unwrap_or_default().language);
     // `--after <pid>` comes from a restart: not a mode, read by the mode itself
     let mut args: Vec<String> = Vec::new();
     let mut it = std::env::args().skip(1);
@@ -56,7 +49,7 @@ fn main() {
         },
         Some("-h" | "--help" | "help") => {
             console::attach();
-            print!("{USAGE}");
+            print!("{}", t!(cli.usage));
             0
         }
         Some("-V" | "--version") => {
@@ -66,7 +59,7 @@ fn main() {
         }
         Some(other) => {
             console::attach();
-            eprintln!("неизвестный параметр: {other}\n\n{USAGE}");
+            eprintln!("{}\n\n{}", t!(cli.unknown_option, option = other), t!(cli.usage));
             2
         }
     };

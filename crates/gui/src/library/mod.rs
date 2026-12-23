@@ -8,6 +8,8 @@ mod grid;
 mod keys;
 mod search;
 
+use likes_core::i18n::Msg;
+use likes_core::{msg, t};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
@@ -118,9 +120,9 @@ pub(crate) fn phone_landscape(window: &Window) -> bool {
 
 const KINDS: [TagKind; 3] = [TagKind::Character, TagKind::Fandom, TagKind::General];
 
-const FACET_TITLES: [&str; 4] = ["Сервисы", "Персонажи", "Фэндомы", "Теги"];
+const FACET_TITLES: [Msg; 4] = [msg!(library.services), msg!(library.characters), msg!(library.fandoms), msg!(library.tags)];
 
-const SORTS: [&str; 2] = ["Сначала новые", "Сначала старые"];
+const SORTS: [Msg; 2] = [msg!(library.newest_first), msg!(library.oldest_first)];
 
 /// Folders offered in the filter, as in the mockup.
 const FOLDERS: [Option<FolderKind>; 5] =
@@ -170,11 +172,23 @@ pub struct Library {
     _subs: Vec<Subscription>,
 }
 
+fn sort_labels() -> Vec<SharedString> {
+    SORTS.iter().map(|s| s.get().into()).collect()
+}
+
 impl Library {
+    /// After the language has changed: the texts kept in the search field and the list.
+    pub(crate) fn relabel<H: Host>(&mut self, window: &mut Window, cx: &mut Context<H>) {
+        let Self { input, sort, _subs, .. } = Self::new(window, cx);
+        let selected = IndexPath::new(usize::from(self.oldest_first));
+        sort.update(cx, |s, cx| s.set_selected_index(Some(selected), window, cx));
+        (self.input, self.sort, self._subs) = (input, sort, _subs);
+    }
+
     pub fn new<H: Host>(window: &mut Window, cx: &mut Context<H>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Персонаж или тег…"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!(library.search_hint)));
         let sort = cx.new(|cx| {
-            SelectState::new(SearchableVec::new(SORTS.iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>()), Some(IndexPath::new(0)), window, cx)
+            SelectState::new(SearchableVec::new(sort_labels()), Some(IndexPath::new(0)), window, cx)
         });
         let subs = vec![
             cx.subscribe(&input, |s: &mut H, _, ev: &InputEvent, cx| match ev {
@@ -191,7 +205,7 @@ impl Library {
             }),
             cx.subscribe(&sort, |s: &mut H, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
                 let SelectEvent::Confirm(Some(v)) = ev else { return };
-                s.lib_mut().oldest_first = v.as_ref() == SORTS[1];
+                s.lib_mut().oldest_first = v.as_ref() == SORTS[1].get();
                 search(s, false, cx);
             }),
         ];
@@ -289,9 +303,9 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                     .shadow_md()
                     .children(sugg.into_iter().enumerate().map(|(i, t)| {
                         let kind = match t.kind {
-                            TagKind::Character => "персонаж",
-                            TagKind::Fandom => "фэндом",
-                            TagKind::General => "тег",
+                            TagKind::Character => t!(library.kind_character),
+                            TagKind::Fandom => t!(library.kind_fandom),
+                            TagKind::General => t!(library.kind_tag),
                         };
                         let tt = t.clone();
                         div()
@@ -313,7 +327,7 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         .iter()
         .map(|f| {
             let label: SharedString = match f {
-                None => "Все".into(),
+                None => t!(library.all_folders).into(),
                 Some(k) => s.folders().get(*k).to_string().into(),
             };
             let f = *f;
@@ -396,7 +410,7 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         .child(sticky_panel(detail(s, p, cx), shift, row_h, s.lib().detail_height.clone()));
 
     let page = crate::page::frame()
-        .child(crate::page::header(p, "Библиотека", "Поиск по персонажам, фэндомам и тегам", Vec::new()))
+        .child(crate::page::header(p, t!(nav.library), t!(library.subtitle), Vec::new()))
         .child(toolbar)
         .child(body);
     keys(s, page, cx).into_any_element()

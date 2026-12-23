@@ -1,6 +1,7 @@
 //! The navigation on the left (approved mockup «Сворачивание боковой панели»): full, or
 //! narrow with icons only. The app icon fades into the button that switches them.
 
+use likes_core::t;
 use std::time::Duration;
 
 use gpui_kit::component::IconName;
@@ -63,18 +64,18 @@ impl Shell {
     /// The dot, the title and the note of the background service.
     fn service_state(&self, p: &Palette) -> (Hsla, &'static str, String) {
         if !self.connected {
-            let note = if self.caps.local { "Запускаем фоновую службу" } else { "Ждём ответа программы" };
-            (p.warn, "Подключение…", note.into())
+            let note = if self.caps.local { t!(sidebar.starting) } else { t!(sidebar.waiting) };
+            (p.warn, t!(sidebar.connecting), note.into())
         } else if self.is_busy() {
-            (p.accent, "Идёт синхронизация", "Работает в фоне".into())
+            (p.accent, t!(sidebar.syncing), t!(sidebar.in_background).into())
         } else {
             let next = self
                 .status
                 .as_ref()
                 .and_then(|s| s.next_sync)
-                .map(|t| format!("Следующая синхронизация в {}", fmt::clock(t)))
-                .unwrap_or_else(|| "Синхронизация вручную".into());
-            (p.ok_dot, "Работает в фоне", next)
+                .map(|t| t!(sidebar.next_sync, time = fmt::clock(t)))
+                .unwrap_or_else(|| t!(sidebar.by_hand).into());
+            (p.ok_dot, t!(sidebar.in_background), next)
         }
     }
 
@@ -187,7 +188,7 @@ impl Shell {
                             .child(logo)
                             .child(label("Likes Sync").text_size(px(15.)).font_weight(FontWeight::BOLD)),
                     )
-                    .children(nav.into_iter().map(|(row, text)| row.child(label(text))))
+                    .children(nav.into_iter().map(|(row, text)| row.child(label(text.get()))))
                     .child(div().flex_1())
                     .child(
                         ui::card(&p)
@@ -217,7 +218,7 @@ impl Shell {
                                     .child(div().text_size(px(12.)).text_color(p.muted).opacity(words).child(note)),
                             ),
                     )
-                    .children(sign_out.map(|d| d.pl(px(mix(10., 11.5, t))).child(label("Выйти"))))
+                    .children(sign_out.map(|d| d.pl(px(mix(10., 11.5, t))).child(label(t!(common.sign_out)))))
             },
         )
     }
@@ -226,13 +227,13 @@ impl Shell {
     pub(crate) fn sidebar_tip(&self, p: &Palette) -> Option<impl IntoElement + use<>> {
         let spot = self.sidebar_hover.filter(|_| self.sidebar_collapsed)?;
         let lines: Vec<SharedString> = match spot {
-            Spot::Logo => vec!["Развернуть панель".into()],
-            Spot::Nav(i) => vec![NAV.get(i)?.2.into()],
+            Spot::Logo => vec![t!(sidebar.expand).into()],
+            Spot::Nav(i) => vec![NAV.get(i)?.2.get().into()],
             Spot::Status => {
                 let (_, title, note) = self.service_state(p);
                 vec![title.into(), note.into()]
             }
-            Spot::SignOut => vec!["Выйти".into()],
+            Spot::SignOut => vec![t!(common.sign_out).into()],
         };
         let sign_out = if self.caps.local { 0. } else { SIGN_OUT + 2. * GAP };
         let row = div().absolute().left(px(NARROW + 8.)).flex().items_center();

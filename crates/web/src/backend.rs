@@ -1,5 +1,6 @@
 //! The shared interface's link to the daemon in a browser: the web API.
 
+use likes_core::t;
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::component::IconName;
 use gpui_kit::*;
@@ -31,9 +32,9 @@ pub fn preview_url(m: &MediaRecord, size: Thumb) -> Option<ImageSource> {
 
 pub fn file_actions(m: &MediaRecord) -> Vec<Action> {
     let file = format!("/api/v1/media/{}/file", m.id);
-    let mut out = vec![Action { id: "lib-open", icon: IconName::File, label: "Открыть", run: Box::new(move |_, _, _| http::open_tab(&file)) }];
+    let mut out = vec![Action { id: "lib-open", icon: IconName::File, label: t!(common.open), run: Box::new(move |_, _, _| http::open_tab(&file)) }];
     if let Some(link) = library::post_url(m) {
-        out.push(Action { id: "lib-post", icon: IconName::ExternalLink, label: "Пост", run: Box::new(move |_, _, _| http::open_tab(&link)) });
+        out.push(Action { id: "lib-post", icon: IconName::ExternalLink, label: t!(library.post), run: Box::new(move |_, _, _| http::open_tab(&link)) });
     }
     out
 }

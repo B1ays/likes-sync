@@ -1,5 +1,6 @@
 //! Searching the library and showing its files.
 
+use likes_core::t;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -31,7 +32,7 @@ pub(super) async fn media_one(State(ctx): State<Ctx>, Path(id): Path<i64>) -> Re
     let m = ctx.app.db.lock().unwrap().media_by_id(id);
     match m {
         Ok(Some(m)) => Json(for_client(m)).into_response(),
-        Ok(None) => error(StatusCode::NOT_FOUND, "Нет такого файла"),
+        Ok(None) => error(StatusCode::NOT_FOUND, t!(error.no_such_file)),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
     }
 }

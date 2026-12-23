@@ -1,3 +1,4 @@
+use likes_core::t;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::IconName;
@@ -74,7 +75,7 @@ impl ServiceInputs {
         let mut cookies = Vec::new();
         for &pl in Platform::ALL.iter() {
             for &name in pl.site_login().map_or(&[][..], |s| s.cookies) {
-                let input = cx.new(|cx| InputState::new(window, cx).placeholder("Значение cookie").masked(true));
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!(service.cookie_value)).masked(true));
                 subs.push(cx.subscribe(&input, move |shell: &mut Shell, _, ev: &InputEvent, cx| {
                     if matches!(ev, InputEvent::Change) && shell.service_inputs.cookie_result.as_ref().is_some_and(|r| r.0 == pl && r.1.is_err()) {
                         shell.service_inputs.cookie_result = None;
@@ -117,7 +118,7 @@ fn sign_in_with_cookies(s: &mut Shell, pl: Platform, window: &mut Window, cx: &m
     for (name, input) in &inputs {
         let v = input.read(cx).value().trim().to_string();
         if v.is_empty() {
-            s.service_inputs.cookie_result = Some((pl, Err(format!("Вставьте значение {name}"))));
+            s.service_inputs.cookie_result = Some((pl, Err(t!(service.paste_value, name = name))));
             return;
         }
         cookies.insert(name.to_string(), v);
@@ -144,7 +145,7 @@ pub fn login_with_link(s: &mut Shell, window: &mut Window, cx: &mut Context<Shel
             input.update(cx, |i, cx| i.set_value("", window, cx));
             s.send(Request::StartLogin { platform: Platform::Reddit, link: Some(link) }, cx);
         }
-        None => s.service_inputs.link_error = Some("Нужна ссылка из письма Reddit вида https://www.reddit.com/magic_link/…"),
+        None => s.service_inputs.link_error = Some(t!(service.mail_link_needed)),
     }
     cx.notify();
 }
@@ -194,18 +195,18 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
 
     let actions: Vec<AnyElement> = match conn {
         Conn::Disconnected if !login_button => vec![],
-        Conn::Disconnected => vec![ui::button("login", p, Kind::Primary, None, "Войти", login(cx)).into_any_element()],
+        Conn::Disconnected => vec![ui::button("login", p, Kind::Primary, None, t!(common.sign_in), login(cx)).into_any_element()],
         _ => vec![
             ui::button(
                 "sync-one",
                 p,
                 Kind::Normal,
                 Some(IconName::RefreshCw),
-                "Синхронизировать",
+                t!(service.sync),
                 Shell::on(cx, move |s, _, cx| s.send(Request::SyncPlatform { platform: pl }, cx)),
             )
             .into_any_element(),
-            ui::button("logout", p, Kind::Danger, None, "Выйти", Shell::on(cx, move |s, _, cx| s.send(Request::Logout { platform: pl }, cx)))
+            ui::button("logout", p, Kind::Danger, None, t!(common.sign_out), Shell::on(cx, move |s, _, cx| s.send(Request::Logout { platform: pl }, cx)))
                 .into_any_element(),
         ],
     };
@@ -231,13 +232,13 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
             .gap(px(12.))
             .child(ui::icon(IconName::TriangleAlert, 18., p.warn))
             .child(div().flex_1().min_w_0().text_size(px(13.)).child(match way {
-                SignIn::AppPassword => format!("Срок доступа к {} истёк. Введите пароль приложения в разделе «Подключение», чтобы продолжить загрузку.", pl.title()),
-                _ if window_login => format!("Срок доступа к {} истёк. Войдите снова, чтобы продолжить загрузку {}.", pl.title(), brand.feeds),
-                _ if pl.site_login().is_some() => format!("Срок доступа к {} истёк. Вставьте новые cookie, чтобы продолжить загрузку {}.", pl.title(), brand.feeds),
-                _ if s.caps.server => format!("Срок доступа истёк. Подключите {} снова в разделе «Подключение».", pl.title()),
-                _ => format!("Войдите в {} снова в приложении на компьютере.", pl.title()),
+                SignIn::AppPassword => t!(service.expired_app_password, service = pl.title()),
+                _ if window_login => t!(service.expired_window, service = pl.title(), feeds = brand.feeds),
+                _ if pl.site_login().is_some() => t!(service.expired_cookies, service = pl.title(), feeds = brand.feeds),
+                _ if s.caps.server => t!(service.expired_server, service = pl.title()),
+                _ => t!(service.expired_elsewhere, service = pl.title()),
             }))
-            .when(login_button, |d| d.child(ui::button("relogin", p, Kind::Primary, None, "Войти снова", login(cx))))
+            .when(login_button, |d| d.child(ui::button("relogin", p, Kind::Primary, None, t!(service.sign_in_again), login(cx))))
     });
 
     let set_mode = move |mode: AuthMode, cx: &mut Context<Shell>| {
@@ -250,7 +251,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
             }
         })
     };
-    let mut conn_card = section(p, "Подключение")
+    let mut conn_card = section(p, t!(service.connection))
         .gap(px(12.))
         .when(ways.len() > 1, |d| d.child(
             div().w_full().max_w(px(320.)).child(ui::segmented(
@@ -259,9 +260,9 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
                 ways.iter()
                     .map(|w| {
                         let label = match w {
-                            SignIn::Site(_) => "Вход через сайт",
-                            SignIn::OAuth(_) => "Официальный API",
-                            SignIn::AppPassword => "Пароль приложения",
+                            SignIn::Site(_) => t!(service.way_site),
+                            SignIn::OAuth(_) => t!(service.way_api),
+                            SignIn::AppPassword => t!(service.way_app_password),
                         };
                         (label.into(), ps.mode == w.mode(), set_mode(w.mode(), cx))
                     })
@@ -289,7 +290,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
         }
     }
     let by_source = s.stats.as_ref().map(|st| st.by_source.clone()).unwrap_or_default();
-    let feeds = section(p, "Ленты").children(pl.sources().iter().map(|&src| {
+    let feeds = section(p, t!(service.feeds)).children(pl.sources().iter().map(|&src| {
         let files = by_source.iter().find(|r| r.key == src.as_str()).map(|r| r.files).unwrap_or(0);
         let checked = s.settings.sources.enabled(src);
         let shell = cx.entity().downgrade();
@@ -312,15 +313,15 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
         )
     }))
     .when_some(brand.skipped, |d, text| {
-        d.child(div().text_size(px(12.)).line_height(relative(1.5)).text_color(p.muted).child(text))
+        d.child(div().text_size(px(12.)).line_height(relative(1.5)).text_color(p.muted).child(text.get()))
     });
 
     let shell = cx.entity().downgrade();
-    let params = section(p, "Параметры").child(switch_row(
+    let params = section(p, t!(service.options)).child(switch_row(
         SharedString::from(format!("nsfw-{}", pl.as_str())),
         ps.download_nsfw,
-        "Загружать посты 18+".into(),
-        brand.nsfw.into(),
+        t!(service.nsfw).into(),
+        brand.nsfw.get().into(),
         p,
         move |v, _, cx| {
             let v = *v;
@@ -341,14 +342,14 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
             .child(ui::lbl(p, label.to_string()))
             .child(div().mt(px(2.)).text_size(px(20.)).font_weight(FontWeight::BOLD).child(value))
     };
-    let stats = section(p, "Статистика")
+    let stats = section(p, t!(service.stats))
         .gap(px(10.))
         .child(
             div()
                 .flex()
                 .gap(px(12.))
-                .child(stat("Файлов", fmt::num(summary.as_ref().map(|x| x.files).unwrap_or(0))))
-                .child(stat("Объём", fmt::bytes(summary.as_ref().map(|x| x.bytes).unwrap_or(0)))),
+                .child(stat(t!(common.files_label), fmt::num(summary.as_ref().map(|x| x.files).unwrap_or(0))))
+                .child(stat(t!(common.size), fmt::bytes(summary.as_ref().map(|x| x.bytes).unwrap_or(0)))),
         )
         .child(ui::row_divider(p).pt(px(10.)).text_size(px(13.)).text_color(p.muted).child(last_download_text(s, pl)));
 
@@ -364,7 +365,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
                 .cursor_pointer()
                 .hover(|d| d.underline())
                 .child(ui::icon(IconName::ArrowLeft, 14., p.accent_text))
-                .child("Аккаунты")
+                .child(t!(nav.accounts))
                 .on_click(Shell::go(cx, Page::Accounts)),
         )
         .child(header)
@@ -383,21 +384,18 @@ fn connection_note(pl: Platform, way: &SignIn, connected: bool, window_login: bo
     // with a choice of ways the text explains the chosen one, connected or not
     if connected && pl.service().sign_in.len() == 1 {
         return match way {
-            SignIn::Site(_) => format!("{title} подключён через сайт. Когда срок входа истечёт, программа попросит войти снова."),
-            SignIn::OAuth(_) | SignIn::AppPassword => format!("{title} подключён через официальный API. Доступ обновляется автоматически."),
+            SignIn::Site(_) => t!(service.connected_site, title = title),
+            SignIn::OAuth(_) | SignIn::AppPassword => t!(service.connected_api, title = title),
         }
         .into();
     }
     match way {
-        SignIn::OAuth(app) if app.on_server && server => format!(
-            "В настройках приложения {title} укажите адрес возврата OAuth 2 {}. Входите через HTTPS или локальное подключение.",
-            app.redirect_uri
-        )
+        SignIn::OAuth(app) if app.on_server && server => t!(service.set_redirect, title = title, url = app.redirect_uri)
         .into(),
-        SignIn::Site(_) if !window_login => "Отсюда окно для входа не открыть: вставьте cookie из браузера, в котором вы вошли в аккаунт.".into(),
-        SignIn::OAuth(_) if !window_login && pl.site_login().is_none() => format!("Подключите {title} через OAuth в окне приложения на компьютере.").into(),
-        SignIn::OAuth(_) if !window_login && server => "На сервере вход через официальный API недоступен: войти можно только в программе на компьютере. Выберите вход через сайт и вставьте cookie.".into(),
-        SignIn::OAuth(_) if !window_login => "Вход через официальный API открывается только в окне программы на компьютере. Здесь выберите вход через сайт и вставьте cookie.".into(),
+        SignIn::Site(_) if !window_login => t!(service.no_window_here).into(),
+        SignIn::OAuth(_) if !window_login && pl.site_login().is_none() => t!(service.oauth_in_window, title = title).into(),
+        SignIn::OAuth(_) if !window_login && server => t!(service.no_api_on_server).into(),
+        SignIn::OAuth(_) if !window_login => t!(service.api_only_in_window).into(),
         _ => brand(pl).sign_in_note(way.mode()).into(),
     }
 }
@@ -410,19 +408,19 @@ fn mail_link_form(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(ui::lbl(p, "Вход по ссылке из письма"))
+        .child(ui::lbl(p, t!(service.mail_link)))
         .child(
             div()
                 .flex()
                 .gap(px(8.))
                 .child(div().flex_1().min_w_0().child(Input::new(&s.service_inputs.magic_link)))
-                .child(ui::button("link-login", p, Kind::Normal, None, "Войти по ссылке", Shell::on(cx, login_with_link))),
+                .child(ui::button("link-login", p, Kind::Normal, None, t!(service.mail_link_button), Shell::on(cx, login_with_link))),
         )
         .child(
             div()
                 .text_size(px(12.))
                 .text_color(if err.is_some() { p.danger } else { p.muted })
-                .child(err.unwrap_or("Если Reddit прислал на почту ссылку для входа, вставьте её сюда. Ссылка одноразовая.")),
+                .child(err.unwrap_or(t!(service.mail_link_note))),
         )
 }
 
@@ -432,7 +430,7 @@ fn oauth_app_fields(s: &Shell, pl: Platform, app: &'static OAuthLogin, p: &Palet
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(ui::lbl(p, if app.with_secret { "OAuth Consumer Key" } else { "Client ID приложения" }))
+        .child(ui::lbl(p, if app.with_secret { "OAuth Consumer Key" } else { t!(service.app_client_id) }))
         .child(Input::new(&s.service_inputs.input(pl)));
     let address = div()
         .flex_1()
@@ -450,14 +448,14 @@ fn oauth_app_fields(s: &Shell, pl: Platform, app: &'static OAuthLogin, p: &Palet
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(ui::lbl(p, format!("Адрес возврата — укажите его в настройках приложения {}", pl.title())))
+        .child(ui::lbl(p, t!(service.redirect_label, service = pl.title())))
         .child(div().flex().gap(px(8.)).child(address).child(ui::button(
             "copy-redirect",
             p,
             Kind::Normal,
             Some(IconName::Copy),
-            "Копировать",
-            Shell::on(cx, move |s, _, cx| s.copy_text(app.redirect_uri, "Адрес скопирован", cx)),
+            t!(common.copy),
+            Shell::on(cx, move |s, _, cx| s.copy_text(app.redirect_uri, t!(service.address_copied), cx)),
         )));
     let mut out = vec![id];
     if app.with_secret {
@@ -477,11 +475,11 @@ fn bluesky_sign_in(s: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) 
     let identifier = form.bluesky_name.read(cx).value().trim().to_string();
     let password = form.bluesky_password.read(cx).value().trim().to_string();
     if identifier.is_empty() {
-        form.bluesky_error = Some("Введите имя пользователя, например name.bsky.social".into());
+        form.bluesky_error = Some(t!(service.enter_handle).into());
         return;
     }
     if !is_bluesky_app_password(&password) {
-        form.bluesky_error = Some(if password.is_empty() { "Введите пароль приложения".into() } else { NOT_APP_PASSWORD.into() });
+        form.bluesky_error = Some(if password.is_empty() { t!(service.enter_app_password).into() } else { NOT_APP_PASSWORD.get().into() });
         return;
     }
     form.bluesky_password.update(cx, |i, cx| i.set_value("", window, cx));
@@ -498,32 +496,32 @@ fn bluesky_form(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     let form = &s.service_inputs;
     let block = div().flex().flex_col().min_w_0().gap(px(12.));
     if form.bluesky_busy {
-        return block.child(ui::sub(p, "Подключение к Bluesky…"));
+        return block.child(ui::sub(p, t!(service.connecting_bluesky)));
     }
     let (note, color) = match &form.bluesky_error {
         Some(e) => (e.clone(), p.danger),
         None => (
-            "Создайте пароль в Bluesky: Настройки → Конфиденциальность и безопасность → Пароли приложений. Likes Sync его не сохраняет.".into(),
+            t!(service.bluesky_steps).into(),
             p.muted,
         ),
     };
     let field = |label: &str, input: Input| div().flex().flex_col().gap(px(6.)).child(ui::lbl(p, label.to_string())).child(input);
     block
-        .child(field("Имя пользователя", Input::new(&form.bluesky_name)))
-        .child(field("Пароль приложения", Input::new(&form.bluesky_password).mask_toggle()))
+        .child(field(t!(service.handle), Input::new(&form.bluesky_name)))
+        .child(field(t!(service.way_app_password), Input::new(&form.bluesky_password).mask_toggle()))
         .child(div().text_size(px(12.)).line_height(relative(1.5)).text_color(color).child(note))
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .gap(px(8.))
-                .child(ui::button("bluesky-login", p, Kind::Primary, None, "Войти", Shell::on(cx, bluesky_sign_in)))
+                .child(ui::button("bluesky-login", p, Kind::Primary, None, t!(common.sign_in), Shell::on(cx, bluesky_sign_in)))
                 .child(ui::button(
                     "bluesky-create",
                     p,
                     Kind::Normal,
                     None,
-                    "Создать пароль в Bluesky",
+                    t!(service.create_password),
                     Shell::on(cx, |s, _, _| s.backend.open_url("https://bsky.app/settings/app-passwords")),
                 )),
         )
@@ -533,7 +531,7 @@ fn tumblr_start(s: &mut Shell, _: &mut Window, cx: &mut Context<Shell>) {
     if s.service_inputs.tumblr_busy { return; }
     let key = s.service_inputs.input(Platform::Tumblr).read(cx).value().trim().to_string();
     if key.is_empty() {
-        s.service_inputs.tumblr_error = Some("Введите OAuth Consumer Key".into());
+        s.service_inputs.tumblr_error = Some(t!(error.enter_consumer_key).into());
         return;
     }
     s.service_inputs.tumblr_busy = true;
@@ -558,7 +556,7 @@ fn tumblr_finish(s: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
     let callback = form.tumblr_callback.read(cx).value().trim().to_string();
     let secret = form.tumblr_secret.read(cx).value().trim().to_string();
     if callback.is_empty() || secret.is_empty() {
-        form.tumblr_error = Some("Вставьте полный URL возврата и Secret Key".into());
+        form.tumblr_error = Some(t!(service.enter_return_url).into());
         return;
     }
     form.tumblr_busy = true;
@@ -587,19 +585,19 @@ fn tumblr_form(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     let form = &s.service_inputs;
     let block = div().flex().flex_col().min_w_0().gap(px(8.));
     if form.tumblr_busy {
-        return block.child(ui::sub(p, "Подключение к Tumblr…"));
+        return block.child(ui::sub(p, t!(service.connecting_tumblr)));
     }
     let block = if let Some(url) = form.tumblr_link.clone() {
         block
-            .child(ui::button("tumblr-open", p, Kind::Normal, Some(IconName::ExternalLink), "Открыть Tumblr",
+            .child(ui::button("tumblr-open", p, Kind::Normal, Some(IconName::ExternalLink), t!(service.open_tumblr),
                 Shell::on(cx, move |s, _, _| s.backend.open_url(&url))))
-            .child(ui::sub(p, "Разрешите доступ в новой вкладке. Даже если localhost не откроется, скопируйте весь URL из адресной строки и вставьте ниже. Ссылка действует 10 минут."))
-            .child(ui::lbl(p, "URL возврата"))
+            .child(ui::sub(p, t!(service.tumblr_steps)))
+            .child(ui::lbl(p, t!(service.return_url)))
             .child(Input::new(&form.tumblr_callback))
             .child(ui::lbl(p, "Secret Key"))
             .child(Input::new(&form.tumblr_secret))
-            .child(ui::button("tumblr-finish", p, Kind::Primary, None, "Подключить Tumblr", Shell::on(cx, tumblr_finish)))
-            .child(ui::link("tumblr-reset", p, "Начать заново", Shell::on(cx, |s, window, cx| {
+            .child(ui::button("tumblr-finish", p, Kind::Primary, None, t!(service.connect_tumblr), Shell::on(cx, tumblr_finish)))
+            .child(ui::link("tumblr-reset", p, t!(service.start_again), Shell::on(cx, |s, window, cx| {
                 let form = &mut s.service_inputs;
                 form.tumblr_link = None;
                 form.tumblr_error = None;
@@ -611,7 +609,7 @@ fn tumblr_form(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         block
             .child(ui::lbl(p, "OAuth Consumer Key"))
             .child(Input::new(&form.input(Platform::Tumblr)))
-            .child(ui::button("tumblr-start", p, Kind::Primary, None, "Получить ссылку", Shell::on(cx, tumblr_start)))
+            .child(ui::button("tumblr-start", p, Kind::Primary, None, t!(service.get_link), Shell::on(cx, tumblr_start)))
     };
     block.when_some(form.tumblr_error.clone(), |d, msg| d.child(div().text_size(px(13.)).text_color(p.danger).child(msg)))
 }
@@ -627,13 +625,13 @@ fn cookie_form(s: &Shell, pl: Platform, site: &SiteLogin, p: &Palette, cx: &mut 
             .child(ui::link(
                 SharedString::from(format!("cookies-open-{}", pl.as_str())),
                 p,
-                "Вставить cookie из браузера вручную",
+                t!(service.paste_cookies),
                 Shell::on(cx, |s, _, _| s.service_inputs.cookies_open = true),
             ))
-            .when_some(result.filter(|r| r.is_ok()), |d, _| d.child(div().text_size(px(12.)).text_color(p.ok).child("Вход выполнен")));
+            .when_some(result.filter(|r| r.is_ok()), |d, _| d.child(div().text_size(px(12.)).text_color(p.ok).child(t!(service.signed_in))));
     }
     let names = match site.cookies {
-        [first @ .., last] if !first.is_empty() => format!("{} и {last}", first.join(", ")),
+        [first @ .., last] if !first.is_empty() => t!(service.and, list = first.join(", "), last = last),
         one => one.concat(),
     };
     let inputs = s.service_inputs.cookies.iter().filter(|c| c.0 == pl).map(|(_, name, input)| {
@@ -646,18 +644,14 @@ fn cookie_form(s: &Shell, pl: Platform, site: &SiteLogin, p: &Palette, cx: &mut 
     });
     let (note, color) = match &result {
         Some(Err(e)) => (e.clone(), p.danger),
-        Some(Ok(())) => ("Вход выполнен".to_string(), p.ok),
+        Some(Ok(())) => (t!(service.signed_in).to_string(), p.ok),
         None => (
-            format!(
-                "Откройте {} в браузере, где вы уже вошли в аккаунт. В инструментах разработчика (F12) на вкладке Application → Cookies скопируйте {}. Cookie дают полный доступ к аккаунту: не показывайте их никому.",
-                pl.service().site,
-                names
-            ),
+            t!(service.cookie_steps, site = pl.service().site, names = names),
             p.muted,
         ),
     };
     block
-        .child(ui::lbl(p, "Вход с cookie из браузера"))
+        .child(ui::lbl(p, t!(service.cookie_title)))
         .children(inputs)
         .child(div().text_size(px(12.)).line_height(relative(1.5)).text_color(color).child(note))
         .child(
@@ -666,7 +660,7 @@ fn cookie_form(s: &Shell, pl: Platform, site: &SiteLogin, p: &Palette, cx: &mut 
                 p,
                 Kind::Primary,
                 None,
-                "Войти с cookie",
+                t!(service.cookie_button),
                 Shell::on(cx, move |s, window, cx| sign_in_with_cookies(s, pl, window, cx)),
             )),
         )

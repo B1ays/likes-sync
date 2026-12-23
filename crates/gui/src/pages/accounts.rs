@@ -1,3 +1,4 @@
+use likes_core::t;
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -25,10 +26,10 @@ pub fn connection(s: &Shell, pl: Platform) -> Conn {
 
 pub fn status_line(s: &Shell, pl: Platform, p: &Palette) -> Div {
     let (dot, color, text) = match connection(s, pl) {
-        Conn::Connected(u) if u.is_empty() => (p.ok_dot, p.ok, "Подключён".to_string()),
-        Conn::Connected(u) => (p.ok_dot, p.ok, format!("Подключён · {u}")),
-        Conn::NeedsLogin => (p.warn, p.warn, "Нужен повторный вход".to_string()),
-        Conn::Disconnected => (p.switch_off, p.muted, "Не подключён".to_string()),
+        Conn::Connected(u) if u.is_empty() => (p.ok_dot, p.ok, t!(accounts.connected).to_string()),
+        Conn::Connected(u) => (p.ok_dot, p.ok, t!(accounts.connected_as, name = u)),
+        Conn::NeedsLogin => (p.warn, p.warn, t!(accounts.needs_login).to_string()),
+        Conn::Disconnected => (p.switch_off, p.muted, t!(accounts.disconnected).to_string()),
     };
     div()
         .flex()
@@ -44,16 +45,8 @@ pub fn status_line(s: &Shell, pl: Platform, p: &Palette) -> Div {
 
 pub fn last_download_text(s: &Shell, pl: Platform) -> String {
     match s.stats.as_ref().and_then(|st| st.by_platform.iter().find(|x| x.platform == pl)).and_then(|x| x.last_download) {
-        Some(t) => format!("Последняя загрузка {}", lower_first(&fmt::when(t))),
-        None => "Загрузок ещё не было".into(),
-    }
-}
-
-pub fn lower_first(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_lowercase().collect::<String>() + c.as_str(),
-        None => String::new(),
+        Some(t) => t!(accounts.last_download, when = fmt::when_inside(t)),
+        None => t!(accounts.no_downloads).into(),
     }
 }
 
@@ -122,7 +115,7 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
     }
 
     super::frame_for(s.compact)
-        .child(super::header(p, "Аккаунты", "Подключённые сервисы. Нажмите на карточку, чтобы открыть настройки сервиса", vec![]))
+        .child(super::header(p, t!(nav.accounts), t!(accounts.subtitle), vec![]))
         .child(div().flex().flex_col().gap(px(16.)).children(rows))
         .when(false, |d| d)
 }

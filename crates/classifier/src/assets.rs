@@ -5,6 +5,7 @@
 //! * for the graphics card option only: the DirectML build of ONNX Runtime and
 //!   DirectML.dll from Microsoft's NuGet packages (not published on GitHub).
 
+use likes_core::t;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -161,7 +162,7 @@ async fn install_gpu(models: &Path, progress: &impl Fn(&str, u64, Option<u64>)) 
         }
         let pkg = dir.join(format!("{}.nupkg", p.file));
         download(&http, p.url, &pkg, p.sha256, progress).await?;
-        progress("Распаковка DirectML", 0, None);
+        progress(t!(components.unpacking_directml), 0, None);
         let (pk, d, inner, sha) = (pkg.clone(), dest.clone(), p.inner, p.file_sha256);
         tokio::task::spawn_blocking(move || -> Result<()> {
             extract(&pk, inner, &d)?;
@@ -267,7 +268,7 @@ pub async fn ensure_component(dir: &Path, component: Component, report: impl Fn(
     if component == Component::Runtime {
         let zip_path = dir.join(if ORT_ZIP.ends_with(".tgz") { "onnxruntime.tgz" } else { "onnxruntime.zip" });
         download(&http, ORT_ZIP, &zip_path, ORT_ZIP_SHA256, &progress).await?;
-        progress("Распаковка ONNX Runtime", 0, None);
+        progress(t!(components.unpacking_runtime), 0, None);
         let dll = dir.join(ORT_DLL);
         let zp = zip_path.clone();
         tokio::task::spawn_blocking(move || extract(&zp, ORT_DLL_IN_ZIP, &dll)).await??;

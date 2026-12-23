@@ -2,8 +2,10 @@
 //! entry here, a provider (`likes-providers`) and a look (`likes-gui`, brand.rs);
 //! the compiler points at the matches that lack it.
 
+use crate::msg;
 use std::collections::BTreeMap;
 
+use crate::i18n::Msg;
 use crate::links;
 use crate::model::{AuthMode, Platform, Source};
 
@@ -50,7 +52,7 @@ pub struct AccountCookie {
     /// Tells a signed-in account's value from a visitor's.
     pub is_account: fn(&str) -> bool,
     /// How to recognize the right value, for the user.
-    pub hint: &'static str,
+    pub hint: Msg,
 }
 
 #[derive(Debug)]
@@ -156,7 +158,7 @@ static PIXIV: Service = Service {
         account_cookie: Some(AccountCookie {
             name: "PHPSESSID",
             is_account: |v| links::pixiv_user_id(v).is_some(),
-            hint: "она начинается с номера и знака _",
+            hint: msg!(service.pixiv_cookie_hint),
         }),
         mail_link: None,
     })],

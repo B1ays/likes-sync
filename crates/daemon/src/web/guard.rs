@@ -7,8 +7,21 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
+use likes_core::i18n::{self, Lang};
+
 use super::Ctx;
 use super::config::{Listen, norm_authority};
+
+/// The language a browser asks for, unless one is chosen in the settings.
+pub(crate) fn language_of(headers: &HeaderMap) -> Option<Lang> {
+    i18n::for_browser(headers.get(header::ACCEPT_LANGUAGE).and_then(|h| h.to_str().ok()))
+}
+
+/// Answers in the language of the browser.
+pub(super) async fn language(req: Request, next: Next) -> Response {
+    let lang = language_of(req.headers());
+    i18n::scope(lang, next.run(req)).await
+}
 
 /// Rejects requests for other host names (DNS rebinding) and adds safety headers.
 pub(super) async fn guard(State(ctx): State<Ctx>, req: Request, next: Next) -> Response {

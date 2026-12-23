@@ -6,6 +6,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::{self, Lang, Msg};
+use crate::msg;
 use crate::model::{AuthMode, FolderKind, Platform, Source};
 use crate::service::SignIn;
 #[cfg(feature = "native")]
@@ -30,6 +32,7 @@ pub struct Settings {
     pub pixiv: PlatformSettings,
     pub classifier: ClassifierSettings,
     pub theme: ThemeChoice,
+    pub language: LanguageChoice,
     /// How the library opens a picture: its own viewer or the system's program
     /// (in a browser: a new tab with the original).
     pub viewer: ViewerChoice,
@@ -62,6 +65,16 @@ pub enum ThemeChoice {
     Light,
 }
 
+/// The language of the texts: as in the system (or the browser), or always this one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LanguageChoice {
+    #[default]
+    System,
+    Ru,
+    En,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ViewerChoice {
@@ -89,6 +102,7 @@ impl Default for Settings {
             pixiv: PlatformSettings::default(),
             classifier: ClassifierSettings::default(),
             theme: ThemeChoice::System,
+            language: LanguageChoice::System,
             viewer: ViewerChoice::Builtin,
             autostart: false,
             web: WebSettings::default(),
@@ -210,20 +224,28 @@ pub struct FolderNames {
     pub other: String,
 }
 
+/// Names missing in a settings file. Always Russian: files written before the program
+/// had other languages mean these folders, whatever the language is now.
 impl Default for FolderNames {
     fn default() -> Self {
-        Self {
-            art: "Арт".into(),
-            comics: "Комиксы".into(),
-            memes: "Мемы".into(),
-            photos: "Фото".into(),
-            screenshots: "Скриншоты".into(),
-            other: "Разное".into(),
-        }
+        Self::in_lang(Lang::Ru)
     }
 }
 
 impl FolderNames {
+    /// The names a new installation starts with.
+    pub fn in_lang(lang: Lang) -> Self {
+        let name = |text: Msg| text.in_lang(lang).to_string();
+        Self {
+            art: name(msg!(folders.art)),
+            comics: name(msg!(folders.comics)),
+            memes: name(msg!(folders.memes)),
+            photos: name(msg!(folders.photos)),
+            screenshots: name(msg!(folders.screenshots)),
+            other: name(msg!(folders.other)),
+        }
+    }
+
     pub fn get(&self, kind: FolderKind) -> &str {
         match kind {
             FolderKind::Art => &self.art,
@@ -286,7 +308,9 @@ impl Settings {
     #[cfg(feature = "native")]
     pub fn load_from(path: &Path) -> Result<Self> {
         if !path.exists() {
-            return Ok(Self::default());
+            let mut fresh = Self::default();
+            fresh.classifier.folders = FolderNames::in_lang(i18n::system());
+            return Ok(fresh);
         }
         let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
         toml::from_str(&text).with_context(|| format!("parse {}", path.display()))
@@ -324,7 +348,7 @@ impl Settings {
         self.download_delay_ms = self.download_delay_ms.min(60_000);
         let c = &mut self.classifier;
         c.tag_threshold = if c.tag_threshold.is_finite() { c.tag_threshold.clamp(0.2, 0.95) } else { 0.5 };
-        let defaults = FolderNames::default();
+        let defaults = FolderNames::in_lang(i18n::resolve(self.language));
         for kind in FolderKind::ALL {
             let name = c.folders.get_mut(kind);
             *name = if name.trim().is_empty() { defaults.get(kind).to_string() } else { sanitize_component(name.trim()) };
@@ -400,6 +424,7 @@ mod tests {
         s.x.mode = AuthMode::OAuth;
         s.reddit.download_nsfw = true;
         s.theme = ThemeChoice::Dark;
+        s.language = LanguageChoice::En;
         s.save_to(&path).unwrap();
         assert_eq!(Settings::load_from(&path).unwrap(), s);
         std::fs::remove_dir_all(dir).ok();

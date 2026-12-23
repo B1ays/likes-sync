@@ -1,4 +1,5 @@
 //! Installation is owned by the daemon, shared by IPC and browser clients.
+use likes_core::t;
 use std::sync::Arc;
 
 use likes_classifier::assets;
@@ -44,7 +45,7 @@ pub fn refresh(app: &App) {
             s.classifier_message = None;
         } else if !base_ready(&state) {
             s.classifier_ready = false;
-            s.classifier_message = Some("Нужны компоненты для анализа изображений".into());
+            s.classifier_message = Some(t!(components.needed_for_analysis).into());
         }
         s.components = Some(state);
     });
@@ -78,7 +79,7 @@ pub fn initialize(app: &Arc<App>) {
 fn pending(component: Component) -> ComponentDownload {
     ComponentDownload {
         component,
-        file: "Подключение…".into(),
+        file: t!(components.connecting).into(),
         done: 0,
         total: None,
     }
@@ -86,7 +87,7 @@ fn pending(component: Component) -> ComponentDownload {
 
 pub fn start(app: &Arc<App>, requested: Option<Component>) -> Response {
     if !cfg!(windows) && requested == Some(Component::DirectMl) {
-        return Response::error("DirectML доступен только в Windows");
+        return Response::error(t!(components.windows_only));
     }
     let mut state = inventory(app.settings().classifier.gpu);
     let queue: Vec<_> = match requested {
@@ -118,13 +119,13 @@ pub fn start(app: &Arc<App>, requested: Option<Component>) -> Response {
         tokio::spawn(async move {
             if task.await.is_err() {
                 let mut state = inventory(app.settings().classifier.gpu);
-                state.error = Some("Установка компонентов прервалась. Повторите загрузку.".into());
+                state.error = Some(t!(components.interrupted).into());
                 app.update_status(|s| s.components = Some(state));
             }
         });
         Response::Ok
     } else {
-        Response::error("Установка компонентов уже выполняется")
+        Response::error(t!(components.already_running))
     }
 }
 
@@ -151,8 +152,8 @@ async fn install(app: &Arc<App>, queue: Vec<Component>) {
             Err(e) => Err(e),
         };
         if let Err(e) = result {
-            app.log(LogLevel::Error, format!("Установка компонентов: {e:#}"));
-            error = Some("Не удалось установить компонент. Проверьте подключение и свободное место, затем повторите загрузку.".into());
+            app.log(LogLevel::Error, t!(log.components_failed, e = format_args!("{e:#}")));
+            error = Some(t!(components.failed).into());
             break;
         }
     }

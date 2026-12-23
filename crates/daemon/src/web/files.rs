@@ -1,11 +1,13 @@
 //! Pictures by their id in the database: previews and originals.
 
+use likes_core::t;
 use std::path::PathBuf;
 
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::Response;
+use axum::response::{Html, IntoResponse, Response};
+use likes_core::i18n;
 use likes_core::preview;
 
 use super::{Ctx, error};
@@ -18,24 +20,33 @@ fn stored_path(ctx: &Ctx, id: i64) -> Option<PathBuf> {
 
 pub(super) async fn preview_file(State(ctx): State<Ctx>, Path((id, size)): Path<(i64, String)>) -> Response {
     let (Some(src), Some(size)) = (stored_path(&ctx, id), preview::Size::parse(&size)) else {
-        return error(StatusCode::NOT_FOUND, "Нет такого файла");
+        return error(StatusCode::NOT_FOUND, t!(error.no_such_file));
     };
     let made = tokio::task::spawn_blocking(move || preview::make(&src, size).or_else(|_| Ok::<_, anyhow::Error>(src))).await;
     match made {
         Ok(Ok(p)) => send_file(p, true).await,
-        _ => error(StatusCode::NOT_FOUND, "Нет такого файла"),
+        _ => error(StatusCode::NOT_FOUND, t!(error.no_such_file)),
     }
 }
 
 pub(super) async fn original_file(State(ctx): State<Ctx>, Path(id): Path<i64>) -> Response {
     match stored_path(&ctx, id) {
         Some(p) => send_file(p, false).await,
-        None => error(StatusCode::NOT_FOUND, "Нет такого файла"),
+        None => error(StatusCode::NOT_FOUND, t!(error.no_such_file)),
     }
 }
 
+/// An HTML page of the browser client with the texts in the language of the browser.
+pub(super) async fn page(ctx: Ctx, name: &'static str) -> Response {
+    let Ok(html) = tokio::fs::read_to_string(ctx.files.join(name)).await else {
+        return error(StatusCode::NOT_FOUND, t!(error.no_such_file));
+    };
+    let headers = [(header::CACHE_CONTROL, "no-cache"), (header::VARY, "accept-language")];
+    (headers, Html(i18n::fill_page(&html))).into_response()
+}
+
 async fn send_file(p: PathBuf, cache: bool) -> Response {
-    let Ok(bytes) = tokio::fs::read(&p).await else { return error(StatusCode::NOT_FOUND, "Нет такого файла") };
+    let Ok(bytes) = tokio::fs::read(&p).await else { return error(StatusCode::NOT_FOUND, t!(error.no_such_file)) };
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let mime = match ext.as_str() {
         "jpg" | "jpeg" => "image/jpeg",

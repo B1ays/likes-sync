@@ -1,4 +1,6 @@
 //! Component controls shared by the desktop and browser.
+use likes_core::i18n::retell;
+use likes_core::t;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::model::{Component, ComponentStatus, DaemonStatus};
@@ -20,10 +22,10 @@ fn title(c: Component) -> &'static str {
 
 fn description(c: Component) -> &'static str {
     match c {
-        Component::Clip => "Модели текста и изображений, токенизатор",
-        Component::Tagger => "Распознавание тегов и персонажей, словарь",
-        Component::Runtime => "Запуск моделей на процессоре",
-        Component::DirectMl => "Ускорение на видеокарте в Windows: DirectML и CLIP fp16",
+        Component::Clip => t!(components.clip),
+        Component::Tagger => t!(components.tagger),
+        Component::Runtime => t!(components.runtime),
+        Component::DirectMl => t!(components.directml),
     }
 }
 
@@ -93,16 +95,16 @@ pub fn progress(p: &Palette, state: &ComponentStatus) -> Option<Div> {
         .flex_col()
         .gap(px(6.))
         .min_w_0()
-        .child(ui::h2(format!("Загрузка · {}", title(d.component))))
+        .child(ui::h2(t!(components.downloading, name = title(d.component))))
         .child(ui::sub(p, d.file.clone()));
     if let Some(total) = d.total.filter(|&n| n > 0) {
         let fraction = d.done as f32 / total as f32;
         block = block.child(ui::progress(p, fraction)).child(ui::lbl(
             p,
-            format!("{} из {} · {:.0}%", fmt::bytes(d.done), fmt::bytes(total), fraction * 100.),
+            t!(components.progress, done = fmt::bytes(d.done), total = fmt::bytes(total), percent = format_args!("{:.0}", fraction * 100.)),
         ));
     } else if d.done > 0 {
-        block = block.child(ui::lbl(p, format!("Получено {}", fmt::bytes(d.done))));
+        block = block.child(ui::lbl(p, t!(components.received, size = fmt::bytes(d.done))));
     }
     Some(block)
 }
@@ -114,9 +116,9 @@ pub fn settings(p: &Palette, shell: WeakEntity<Shell>, windows: bool, cx: &App) 
         .flex()
         .flex_col()
         .gap(px(12.))
-        .child(ui::h2("Компоненты"));
+        .child(ui::h2(t!(components.title)));
     let Some(state) = shell.upgrade().and_then(|s| s.read(cx).status.as_ref()?.components.clone()) else {
-        return card.child(ui::sub(p, "Нет данных от службы"));
+        return card.child(ui::sub(p, t!(components.no_data)));
     };
     let busy = state.download.is_some();
     for c in Component::ALL {
@@ -126,13 +128,13 @@ pub fn settings(p: &Palette, shell: WeakEntity<Shell>, windows: bool, cx: &App) 
         let installed = state.installed.contains(&c);
         let active = state.download.as_ref().is_some_and(|d| d.component == c);
         let (label, color) = if installed {
-            ("Установлено", p.ok)
+            (t!(components.installed), p.ok)
         } else if active {
-            ("Загрузка…", p.accent_text)
+            (t!(components.loading), p.accent_text)
         } else if c == Component::DirectMl && !state.gpu_required {
-            ("Не установлено · по желанию", p.muted)
+            (t!(components.optional), p.muted)
         } else {
-            ("Не установлено", p.warn)
+            (t!(components.not_installed), p.warn)
         };
         let row = ui::row_divider(p)
             .pt(px(10.))
@@ -154,21 +156,21 @@ pub fn settings(p: &Palette, shell: WeakEntity<Shell>, windows: bool, cx: &App) 
                 row.child(div().flex().child(ui::link(
                     ("component", c as usize),
                     p,
-                    format!("Скачать · ≈ {} МБ", size_mb(c)),
+                    t!(components.download_size, size = size_mb(c)),
                     action(shell.clone(), Some(c)),
                 )))
             });
         card = card.child(row);
     }
     card.children(progress(p, &state))
-        .when_some(state.error.clone(), |d, error| d.child(ui::sub(p, error).text_color(p.danger)))
+        .when_some(state.error.clone(), |d, error| d.child(ui::sub(p, retell(&error)).text_color(p.danger)))
         .when(!busy && state.missing().count() > 1, |d| {
             d.child(div().flex().child(ui::button(
                 "install-required",
                 p,
                 Kind::Primary,
                 None,
-                "Скачать необходимые",
+                t!(components.download_needed),
                 action(shell, None),
             )))
         })
@@ -182,9 +184,9 @@ pub fn dialog(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Option<Div> {
     let busy = state.download.is_some();
     let names = state.missing().map(title).collect::<Vec<_>>().join(", ");
     let purpose = if state.missing().all(|c| c == Component::DirectMl) {
-        "Для ускорения на видеокарте"
+        t!(components.for_gpu)
     } else {
-        "Для анализа изображений"
+        t!(components.for_analysis)
     };
     let size_mb: u32 = state.missing().map(size_mb).sum();
     let mut card = ui::card(p)
@@ -196,9 +198,9 @@ pub fn dialog(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Option<Div> {
         .flex_col()
         .gap(px(12.))
         .child(ui::h2(if busy {
-            "Установка компонентов"
+            t!(components.installing)
         } else {
-            "Нужны компоненты"
+            t!(components.needed)
         }));
     if let Some(block) = progress(p, state) {
         card = card.child(block);
@@ -210,10 +212,10 @@ pub fn dialog(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Option<Div> {
                 .overflow_y_scroll()
                 .child(ui::sub(
                     p,
-                    format!("{purpose} нужно скачать {names}. Полный комплект — около {size_mb} МБ. Уже имеющиеся файлы будут пропущены."),
+                    t!(components.explain, purpose = purpose, names = names, size_mb = size_mb),
                 ))
-                .child(ui::sub(p, "Скачать позже можно в разделе «Настройки → Компоненты».").mt(px(6.)))
-                .when_some(state.error.clone(), |d, e| d.child(ui::sub(p, e).text_color(p.danger).mt(px(6.)))),
+                .child(ui::sub(p, t!(components.later_hint)).mt(px(6.)))
+                .when_some(state.error.clone(), |d, e| d.child(ui::sub(p, retell(&e)).text_color(p.danger).mt(px(6.)))),
         );
     }
     let hide = Shell::on(cx, |s, _, _| s.component_dialog = false);
@@ -228,7 +230,7 @@ pub fn dialog(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Option<Div> {
             p,
             Kind::Normal,
             None,
-            if busy { "В фоне" } else { "Позже" },
+            if busy { t!(components.in_background) } else { t!(components.later) },
             hide,
         ))
         .when(!busy, |d| {
@@ -237,7 +239,7 @@ pub fn dialog(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Option<Div> {
                 p,
                 Kind::Primary,
                 None,
-                if state.error.is_some() { "Повторить" } else { "Скачать" },
+                if state.error.is_some() { t!(common.retry) } else { t!(common.download) },
                 action(cx.entity().downgrade(), None),
             ))
         });

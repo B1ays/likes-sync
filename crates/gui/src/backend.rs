@@ -1,6 +1,7 @@
 //! What the shared interface needs from where it runs: the window talks to the
 //! daemon over IPC on this computer, the browser over the web API.
 
+use likes_core::t;
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::*;
 use likes_core::model::MediaRecord;
@@ -53,14 +54,14 @@ pub trait Backend {
     /// Changes the password for the browser, checking the current one; everyone
     /// signed in, this page too, has to sign in again (browser only).
     fn change_password(&self, _current: String, _new: String, _cx: &mut App) -> Task<Result<(), String>> {
-        Task::ready(Err("Недоступно".into()))
+        Task::ready(Err(t!(error.unavailable).into()))
     }
     /// Manual OAuth is tied to the signed-in browser, never sent over desktop IPC.
     fn tumblr_start(&self, _client_id: String, _cx: &mut App) -> Task<Result<String, String>> {
-        Task::ready(Err("Недоступно".into()))
+        Task::ready(Err(t!(error.unavailable).into()))
     }
     fn tumblr_finish(&self, _callback: String, _secret: String, _cx: &mut App) -> Task<Result<(), String>> {
-        Task::ready(Err("Недоступно".into()))
+        Task::ready(Err(t!(error.unavailable).into()))
     }
     /// Whether the sidebar shows only icons. Kept by the window or the browser itself,
     /// not in the settings, which all of them share.

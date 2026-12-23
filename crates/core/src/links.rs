@@ -1,5 +1,8 @@
 //! Sign-in links and passwords the user pastes into the app.
 
+use crate::i18n::Msg;
+use crate::msg;
+
 /// Validates a Reddit one-time sign-in link ("magic link") from a Reddit email
 /// and returns it normalized to www.reddit.com. Anything that is not an https
 /// link to reddit.com/magic_link/<token> is rejected, so the login window can
@@ -29,7 +32,7 @@ pub fn is_bluesky_app_password(s: &str) -> bool {
 }
 
 /// What to say when it is not one.
-pub const NOT_APP_PASSWORD: &str = "Нужен пароль приложения вида xxxx-xxxx-xxxx-xxxx, а не пароль от аккаунта";
+pub const NOT_APP_PASSWORD: Msg = msg!(error.not_app_password);
 
 /// The account's number from Pixiv's PHPSESSID cookie ("12345_…"). Pixiv sets the
 /// cookie for visitors too, without the number: None = not signed in.

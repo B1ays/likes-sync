@@ -5,6 +5,7 @@ mod library;
 mod settings;
 mod sync;
 
+use likes_core::t;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -116,7 +117,7 @@ fn body_or_default<T: serde::de::DeserializeOwned + Default>(body: &Bytes) -> Re
     if body.iter().all(u8::is_ascii_whitespace) {
         return Ok(T::default());
     }
-    serde_json::from_slice(body).map_err(|e| error(StatusCode::BAD_REQUEST, &format!("Неверный JSON: {e}")))
+    serde_json::from_slice(body).map_err(|e| error(StatusCode::BAD_REQUEST, &t!(error.bad_json, e = e)))
 }
 
 #[derive(Deserialize)]

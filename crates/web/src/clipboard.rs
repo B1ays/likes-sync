@@ -1,6 +1,8 @@
 //! The browser's clipboard. Pictures need a secure page (HTTPS or this computer);
 //! text also works on a plain HTTP page in the home network.
 
+use likes_core::i18n::Msg;
+use likes_core::{msg, t};
 use js_sys::{Array, Function, Object, Promise, Reflect};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
@@ -8,7 +10,7 @@ use wasm_bindgen_futures::{JsFuture, future_to_promise};
 
 use crate::http::browser;
 
-const FAILED: &str = "Браузер не разрешил копирование";
+const FAILED: Msg = msg!(error.browser_no_copy);
 
 /// `navigator.clipboard`; missing on pages that are not secure.
 fn clipboard() -> Option<JsValue> {
@@ -22,9 +24,9 @@ pub fn copy_picture(url: String) -> Result<impl Future<Output = Result<(), Strin
     let item = Reflect::get(&browser(), &"ClipboardItem".into()).ok().and_then(|f| f.dyn_into::<Function>().ok());
     let (Some((write, clipboard)), Some(item)) = (write, item) else {
         return Err(if browser().is_secure_context() {
-            "Этот браузер не умеет копировать картинки".into()
+            t!(error.browser_no_pictures).into()
         } else {
-            "Без HTTPS браузер не даёт копировать картинки. Нажмите «Открыть» и сохраните файл".into()
+            t!(error.copy_needs_https).into()
         });
     };
     let started = || -> Result<Promise, JsValue> {

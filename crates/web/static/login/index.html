@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="ru">
+<html lang="{{lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#FDEBE1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1B161B" media="(prefers-color-scheme: dark)">
-<title>Вход в Likes Sync</title>
+<title>{{login.title}}</title>
 <link rel="icon" href="/login/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/login/icon-180.png">
 <link rel="stylesheet" href="/login/login.css">
@@ -14,21 +14,22 @@
 </head>
 <body>
 <main class="card">
-<h1>Вход в Likes Sync</h1>
-<form id="form" novalidate>
-<label for="password">Пароль</label>
+<h1>{{login.title}}</h1>
+<form id="form" novalidate data-locked="{{login.locked}}" data-retry-in="{{login.retry_in}}" data-submit="{{login.submit}}"
+ data-enter-password="{{login.enter_password}}" data-failed="{{login.failed}}" data-no-answer="{{login.no_answer}}">
+<label for="password">{{login.password}}</label>
 <div class="field">
 <input id="password" type="password" name="password" autocomplete="current-password" aria-describedby="error" required autofocus>
-<button id="reveal" class="reveal" type="button" aria-label="Показать пароль" aria-pressed="false">
+<button id="reveal" class="reveal" type="button" aria-label="{{login.show_password}}" aria-pressed="false">
 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/></svg>
 </button>
 </div>
 <div id="error" class="error" role="alert"></div>
-<button id="submit" class="submit" type="submit">Войти</button>
+<button id="submit" class="submit" type="submit">{{login.submit}}</button>
 </form>
 <details>
-<summary>Забыли пароль?</summary>
-<p>Задайте новый в программе на компьютере: «Настройки», раздел «Веб-сервер». На сервере выполните команду <code>likes-sync server password</code></p>
+<summary>{{login.forgot}}</summary>
+<p>{{login.forgot_note}} <code>likes-sync server password</code></p>
 </details>
 </main>
 </body>

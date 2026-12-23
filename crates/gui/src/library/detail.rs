@@ -1,5 +1,6 @@
 //! The selected file: its data, tags and copies.
 
+use likes_core::t;
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -15,7 +16,7 @@ pub(super) fn detail<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
     let panel = ui::card(p).w(px(270.)).flex_none().p(px(14.)).flex().flex_col().gap(px(10.));
     let lib = s.lib();
     let Some(m) = lib.items.iter().find(|m| Some(m.id) == lib.selected).cloned() else {
-        return panel.child(ui::sub(p, "Выберите файл, чтобы увидеть подробности"));
+        return panel.child(ui::sub(p, t!(library.pick_file)));
     };
     let preview = s.preview(&m, Thumb::Detail, cx);
     let actions = crate::viewer::page_actions(s, &m, cx);
@@ -69,12 +70,12 @@ fn file_info<H: Host>(s: &H, p: &Palette, m: &MediaRecord, title_size: f32, cx: 
             .text_size(px(12.))
             .text_color(p.muted)
             .child(meta)
-            .child(div().child(format!("Папка: {}", ui::folder_label(s.folders(), m.category.as_deref())))),
+            .child(div().child(t!(library.folder, folder = ui::folder_label(s.folders(), m.category.as_deref())))),
     ];
     out.extend(copies(p, m, false, cx));
-    out.extend(group("Персонажи", TagKind::Character, 12));
-    out.extend(group("Фэндом", TagKind::Fandom, 4));
-    out.extend(group("Теги", TagKind::General, 16));
+    out.extend(group(t!(library.characters), TagKind::Character, 12));
+    out.extend(group(t!(library.fandom), TagKind::Fandom, 4));
+    out.extend(group(t!(library.tags), TagKind::General, 16));
     out
 }
 
@@ -91,10 +92,10 @@ pub(crate) fn copies<H: Host>(p: &Palette, m: &MediaRecord, compact: bool, cx: &
         let state = if c.shown {
             div().flex().items_center().gap(px(4.)).text_color(p.muted)
                 .child(ui::icon(IconName::Check, text + 1., p.muted))
-                .child("В библиотеке")
+                .child(t!(library.shown))
                 .into_any_element()
         } else if c.exact {
-            div().text_color(p.muted).child("Точная копия").into_any_element()
+            div().text_color(p.muted).child(t!(library.exact_copy)).into_any_element()
         } else {
             let click = on(cx, move |s: &mut H, _, cx| {
                 s.show_copy(id, cx, Box::new(move |s, new, cx| {
@@ -113,7 +114,7 @@ pub(crate) fn copies<H: Host>(p: &Palette, m: &MediaRecord, compact: bool, cx: &
                     cx.notify();
                 }));
             });
-            div().flex().child(ui::link(SharedString::from(format!("copy-show-{id}")), p, "Показывать эту", click)
+            div().flex().child(ui::link(SharedString::from(format!("copy-show-{id}")), p, t!(library.show_this), click)
                 .text_size(px(text)).font_weight(FontWeight::MEDIUM)).into_any_element()
         };
         let post = link_of(c.permalink.as_deref()).map(|url| {
@@ -160,7 +161,7 @@ pub(crate) fn copies<H: Host>(p: &Palette, m: &MediaRecord, compact: bool, cx: &
             }));
         });
         div().flex().pt(px(pad)).border_t_1().border_color(p.divider).line_height(px(line)).child(
-            ui::link("copies-separate", p, "Показывать отдельно", click).text_size(px(text)).font_weight(FontWeight::MEDIUM),
+            ui::link("copies-separate", p, t!(library.show_separately), click).text_size(px(text)).font_weight(FontWeight::MEDIUM),
         )
     });
     Some(
@@ -168,7 +169,7 @@ pub(crate) fn copies<H: Host>(p: &Palette, m: &MediaRecord, compact: bool, cx: &
             .flex()
             .flex_col()
             .gap(px(2.))
-            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).mb(px(4.)).child("Копии"))
+            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).mb(px(4.)).child(t!(library.copies)))
             .children(rows)
             .children(separate),
     )

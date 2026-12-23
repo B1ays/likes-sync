@@ -1,5 +1,8 @@
 //! Root view: sidebar, page routing, daemon data and actions.
 
+use likes_core::config::LanguageChoice;
+use likes_core::i18n;
+use likes_core::{msg, t};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -14,6 +17,7 @@ use likes_core::model::{AccountStatus, DaemonStatus, MediaRecord, Platform, Stor
 use likes_core::protocol::{Event, LogLevel, Request, Response};
 
 use crate::backend::{Backend, Caps, Msg};
+use crate::pages::settings::SettingsPage;
 use crate::palette::Palette;
 use crate::ui::{self, Handler};
 
@@ -55,7 +59,7 @@ pub struct Shell {
     pub journal: VecDeque<LogLine>,
     pub settings: Settings,
     stats_refresh_queued: bool,
-    pub(crate) settings_page: Option<Entity<crate::pages::settings::SettingsPage>>,
+    pub(crate) settings_page: Option<Entity<SettingsPage>>,
     pub(crate) service_inputs: crate::pages::service::ServiceInputs,
     /// Enter pressed in the sign-in link field; handled in render, which has the window.
     pub(crate) pending_link_login: bool,
@@ -81,6 +85,8 @@ pub struct Shell {
     pub(crate) images: Entity<crate::images::Images>,
     /// Page shown in the last frame: a new page starts at the top.
     shown_page: Option<Page>,
+    /// The language has changed: render, which has the window, renews the texts kept in widgets.
+    relabel: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -106,6 +112,7 @@ impl Shell {
             }
         })];
         apply_theme(settings.theme, font, window, cx);
+        apply_language(settings.language);
         let service_inputs = crate::pages::service::ServiceInputs::new(&settings, window, cx);
         let lib = crate::pages::library::Library::new(window, cx);
         if !caps.local {
@@ -150,6 +157,7 @@ impl Shell {
             browser_frame: None,
             images: crate::images::Images::new(cx),
             shown_page: None,
+            relabel: false,
             _subs: subs,
         }
     }
@@ -233,10 +241,7 @@ impl Shell {
                             Some(m) if run.errors > 0 => (LogLevel::Warn, m.clone()),
                             _ => (
                                 LogLevel::Info,
-                                format!(
-                                    "Синхронизация завершена: новых постов {}, файлов {}, ошибок {}",
-                                    run.new_posts, run.new_files, run.errors
-                                ),
+                                t!(log.sync_done, posts = run.new_posts, files = run.new_files, errors = run.errors),
                             ),
                         };
                         s.journal.push_front(LogLine { at, level, text });
@@ -405,6 +410,7 @@ impl Shell {
     fn set_settings(&mut self, st: Settings, cx: &mut Context<Self>) {
         let theme_changed = st.theme != self.settings.theme;
         self.settings = st;
+        self.relabel |= apply_language(self.settings.language);
         if theme_changed {
             let theme = self.settings.theme;
             let font = self.caps.font;
@@ -438,6 +444,23 @@ impl Shell {
         st.theme = theme;
         self.settings.theme = theme;
         self.save_settings(st, cx);
+    }
+
+    fn new_settings_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Entity<SettingsPage> {
+        let (st, shell, backend) = (self.settings.clone(), cx.entity().downgrade(), self.backend.clone());
+        cx.new(|cx| SettingsPage::new(st, shell, backend, window, cx))
+    }
+
+    /// Fields and lists keep the texts they were made with: makes them again. What is
+    /// typed on the settings page stays.
+    fn renew_texts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.service_inputs = crate::pages::service::ServiceInputs::new(&self.settings, window, cx);
+        self.lib.relabel(window, cx);
+        if let Some(old) = self.settings_page.take() {
+            let page = self.new_settings_page(window, cx);
+            page.update(cx, |new, cx| old.update(cx, |old, _| new.take_over(old)));
+            self.settings_page = Some(page);
+        }
     }
 
     pub fn account(&self, p: Platform) -> Option<&AccountStatus> {
@@ -489,7 +512,7 @@ impl Shell {
 
     /// Phone layout: the page title on top (with sign-out in the browser).
     fn top_bar(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = NAV.iter().find(|n| n.0 == self.nav_page()).map(|n| n.2).unwrap_or("Likes Sync");
+        let title = NAV.iter().find(|n| n.0 == self.nav_page()).map_or("Likes Sync", |n| n.2.get());
         div()
             .h(px(52.))
             .flex_none()
@@ -520,7 +543,7 @@ impl Shell {
                         .text_size(px(13.))
                         .cursor_pointer()
                         .child(ui::icon(IconName::ArrowLeft, 15., p.text))
-                        .child("Выйти")
+                        .child(t!(common.sign_out))
                         .on_click(Self::on(cx, |s, _, cx| s.backend.clone().sign_out(cx))),
                 )
             })
@@ -553,7 +576,7 @@ impl Shell {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(fg)
                     .child(ui::icon(ic, 20., fg))
-                    .child(label)
+                    .child(label.get())
                     .on_click(Self::go(cx, page))
             }))
     }
@@ -581,12 +604,12 @@ impl TabBar {
     }
 }
 
-pub const NAV: [(Page, IconName, &str); 5] = [
-    (Page::Overview, IconName::LayoutDashboard, "Обзор"),
-    (Page::Library, IconName::Search, "Библиотека"),
-    (Page::Accounts, IconName::User, "Аккаунты"),
-    (Page::Storage, IconName::HardDrive, "Хранилище"),
-    (Page::Settings, IconName::Settings, "Настройки"),
+pub const NAV: [(Page, IconName, i18n::Msg); 5] = [
+    (Page::Overview, IconName::LayoutDashboard, msg!(nav.overview)),
+    (Page::Library, IconName::Search, msg!(nav.library)),
+    (Page::Accounts, IconName::User, msg!(nav.accounts)),
+    (Page::Storage, IconName::HardDrive, msg!(nav.storage)),
+    (Page::Settings, IconName::Settings, msg!(nav.settings)),
 ];
 
 /// Icons the browser should fetch before they are needed: it does not redraw
@@ -626,6 +649,9 @@ impl Render for Shell {
         if std::mem::take(&mut self.pending_link_login) {
             crate::pages::service::login_with_link(self, window, cx);
         }
+        if std::mem::take(&mut self.relabel) {
+            self.renew_texts(window, cx);
+        }
         if self.shown_page != Some(self.page) {
             if self.page == Page::Settings {
                 self.refresh_components(cx);
@@ -642,13 +668,12 @@ impl Render for Shell {
             Page::Service(pl) => crate::pages::service::render(self, pl, &p, window, cx).into_any_element(),
             Page::Storage => crate::pages::storage::render(self, &p, cx).into_any_element(),
             Page::Settings => {
-                let page = self.settings_page.get_or_insert_with(|| {
-                    let st = self.settings.clone();
-                    let shell = cx.entity().downgrade();
-                    let backend = self.backend.clone();
-                    cx.new(|cx| crate::pages::settings::SettingsPage::new(st, shell, backend, window, cx))
-                });
-                page.clone().into_any_element()
+                let page = match &self.settings_page {
+                    Some(page) => page.clone(),
+                    None => self.new_settings_page(window, cx),
+                };
+                self.settings_page = Some(page.clone());
+                page.into_any_element()
             }
         };
         crate::pages::library::preload_viewer(self, window, cx);
@@ -717,6 +742,15 @@ impl Render for Shell {
             )
         })
     }
+}
+
+/// Switches the texts of the program and of the components; true when they changed.
+pub fn apply_language(choice: LanguageChoice) -> bool {
+    let before = i18n::current();
+    i18n::apply(choice);
+    let now = i18n::current();
+    gpui_kit::component::set_locale(now.code());
+    now != before
 }
 
 /// Switches the component theme and paints it with the mockup palette.

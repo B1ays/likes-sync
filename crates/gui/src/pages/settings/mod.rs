@@ -7,6 +7,7 @@ mod general;
 mod sync;
 mod web;
 
+use likes_core::t;
 use std::rc::Rc;
 
 use gpui_kit::component::IndexPath;
@@ -72,13 +73,13 @@ impl SettingsPage {
         let ivals: Vec<u32> = INTERVALS.iter().map(|x| x.0).collect();
         let inits: Vec<u32> = INITIAL.iter().map(|x| x.0).collect();
         let interval = text_select(
-            INTERVALS.iter().map(|x| SharedString::from(x.1)).collect(),
+            INTERVALS.iter().map(|x| SharedString::from(x.1.get())).collect(),
             index_of(&ivals, &st.sync_interval_minutes, 1),
             window,
             cx,
         );
         let initial = text_select(
-            INITIAL.iter().map(|x| SharedString::from(x.1)).collect(),
+            INITIAL.iter().map(|x| SharedString::from(x.1.get())).collect(),
             index_of(&inits, &st.initial_limit, 1),
             window,
             cx,
@@ -89,7 +90,7 @@ impl SettingsPage {
             window,
             cx,
         );
-        let delay = text_select(DELAYS.iter().map(|x| SharedString::from(x.1)).collect(), delay_index(st.download_delay_ms), window, cx);
+        let delay = text_select(DELAYS.iter().map(|x| SharedString::from(x.1.get())).collect(), delay_index(st.download_delay_ms), window, cx);
         let root_value = st.storage_root.to_string_lossy().into_owned();
         let root = cx.new(|cx| InputState::new(window, cx).default_value(root_value));
         let threshold = cx.new(|_| SliderState::new().min(0.2).max(0.95).step(0.05).default_value(st.classifier.tag_threshold));
@@ -104,14 +105,14 @@ impl SettingsPage {
         let mut subs = vec![
             cx.subscribe(&interval, |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
                 let SelectEvent::Confirm(Some(v)) = ev else { return };
-                if let Some((m, _)) = INTERVALS.iter().find(|x| x.1 == v.as_ref()) {
+                if let Some((m, _)) = INTERVALS.iter().find(|x| x.1.get() == v.as_ref()) {
                     this.draft.sync_interval_minutes = *m;
                     cx.notify();
                 }
             }),
             cx.subscribe(&initial, |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
                 let SelectEvent::Confirm(Some(v)) = ev else { return };
-                if let Some((n, _)) = INITIAL.iter().find(|x| x.1 == v.as_ref()) {
+                if let Some((n, _)) = INITIAL.iter().find(|x| x.1.get() == v.as_ref()) {
                     this.draft.initial_limit = *n;
                     cx.notify();
                 }
@@ -125,7 +126,7 @@ impl SettingsPage {
             }),
             cx.subscribe(&delay, |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
                 let SelectEvent::Confirm(Some(v)) = ev else { return };
-                if let Some((ms, _)) = DELAYS.iter().find(|x| x.1 == v.as_ref()) {
+                if let Some((ms, _)) = DELAYS.iter().find(|x| x.1.get() == v.as_ref()) {
                     this.draft.download_delay_ms = *ms;
                     cx.notify();
                 }
@@ -156,7 +157,7 @@ impl SettingsPage {
             }));
         }
 
-        let web_password = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Новый пароль, от 8 символов"));
+        let web_password = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t!(settings.new_password_hint)));
         subs.push(cx.subscribe(&web_password, |this, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) && this.web_password_result.is_some() {
                 this.web_password_result = None;
@@ -164,14 +165,14 @@ impl SettingsPage {
             }
         }));
 
-        let current_password = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Текущий пароль"));
+        let current_password = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t!(settings.current_password_hint)));
         subs.push(cx.subscribe(&current_password, |this, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) && this.web_password_result.is_some() {
                 this.web_password_result = None;
                 cx.notify();
             }
         }));
-        let token_name = cx.new(|cx| InputState::new(window, cx).placeholder("Название, например «бэкап»"));
+        let token_name = cx.new(|cx| InputState::new(window, cx).placeholder(t!(settings.token_name_hint)));
         let caps = backend.caps();
 
         let mut page = Self {
@@ -270,6 +271,13 @@ impl SettingsPage {
         self.rebuild_chars(window, cx);
     }
 
+    /// This page replaces `old`, made in another language.
+    pub(crate) fn take_over(&mut self, old: &mut Self) {
+        self.draft = old.draft.clone();
+        self.new_token = old.new_token.take();
+        self.needs_reset = true;
+    }
+
     fn save(&mut self, cx: &mut Context<Self>) {
         let st = with_page_fields(&self.server, &self.draft).normalized();
         self.draft = st.clone();
@@ -296,17 +304,17 @@ impl Render for SettingsPage {
         let compact = self.shell.upgrade().is_some_and(|s| s.read(cx).compact);
 
         let header_actions = vec![
-            ui::button("cancel", &p, Kind::Normal, None, "Отменить", Self::on(cx, |this, _, cx| this.cancel(cx)))
+            ui::button("cancel", &p, Kind::Normal, None, t!(settings.cancel), Self::on(cx, |this, _, cx| this.cancel(cx)))
                 .when(!dirty, |b| b.opacity(0.5))
                 .into_any_element(),
-            ui::button("save", &p, Kind::Primary, None, "Сохранить", Self::on(cx, |this, _, cx| this.save(cx)))
+            ui::button("save", &p, Kind::Primary, None, t!(settings.save), Self::on(cx, |this, _, cx| this.save(cx)))
                 .when(!dirty, |b| b.opacity(0.5))
                 .into_any_element(),
         ];
-        let subtitle = if dirty { "Есть несохранённые изменения" } else { "Изменения применяются сразу после сохранения" };
+        let subtitle = if dirty { t!(settings.unsaved) } else { t!(settings.subtitle) };
 
         super::frame_for(compact)
-            .child(super::header(&p, "Настройки", subtitle, header_actions))
+            .child(super::header(&p, t!(nav.settings), subtitle, header_actions))
             .child(
                 super::columns(compact)
                     .gap(px(16.))
@@ -346,6 +354,7 @@ pub fn with_page_fields(server: &Settings, draft: &Settings) -> Settings {
         initial_limit: draft.initial_limit,
         storage_root: draft.storage_root.clone(),
         autostart: draft.autostart,
+        viewer: draft.viewer,
         classifier: draft.classifier.clone(),
         web: draft.web.clone(),
         ..server.clone()
@@ -363,7 +372,7 @@ fn field(p: &Palette, label: &str, control: impl IntoElement) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use likes_core::config::ThemeChoice;
+    use likes_core::config::{LanguageChoice, ThemeChoice};
     use likes_core::model::Platform;
 
     // plain std test: `gpui_kit::*` brings GPUI's own #[test] macro into scope
@@ -375,10 +384,12 @@ mod tests {
         let mut server = Settings::default();
         server.platform_mut(Platform::Reddit).download_nsfw = true;
         server.theme = ThemeChoice::Dark;
+        server.language = LanguageChoice::En;
         let merged = with_page_fields(&server, &draft);
         assert_eq!(merged.sync_interval_minutes, 360);
         assert_eq!(merged.classifier.tag_threshold, 0.6);
         assert!(merged.platform(Platform::Reddit).download_nsfw);
         assert_eq!(merged.theme, ThemeChoice::Dark);
+        assert_eq!(merged.language, LanguageChoice::En);
     }
 }

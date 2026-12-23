@@ -1,3 +1,4 @@
+use likes_core::t;
 use std::collections::BTreeMap;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -19,34 +20,34 @@ pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>, tum
     let (title, key) = (platform.title(), platform.as_str());
     let way = app.settings().sign_in(platform);
     match way {
-        SignIn::AppPassword => bail!("вход в {title} идёт по паролю приложения (PUT /api/v1/accounts/{key}/app-password)"),
+        SignIn::AppPassword => bail!(t!(error.use_app_password, title = title, key = key)),
         SignIn::OAuth(o) if o.on_server && app.is_server() => {
-            bail!("на сервере вход в {title} идёт по ссылке: POST /api/v1/accounts/{key}/oauth/start, затем …/oauth/finish с адресом возврата")
+            bail!(t!(error.use_oauth_link, title = title, key = key))
         }
         SignIn::OAuth(o) if o.with_secret && tumblr.as_ref().is_none_or(|(id, secret)| id.trim().is_empty() || secret.trim().is_empty()) => {
-            bail!("Введите Consumer Key и Secret Key в окне приложения на компьютере")
+            bail!(t!(error.keys_in_window))
         }
         SignIn::OAuth(_) | SignIn::Site(_) => {}
     }
     if app.is_server() {
-        bail!("на сервере нет окна для входа: вставьте cookie из браузера (PUT /api/v1/accounts/{key}/cookies)");
+        bail!(t!(error.no_window_on_server, key = key));
     }
     let link = match link {
         None => None,
         Some(l) => {
             let Some(check) = platform.site_login().and_then(|s| s.mail_link) else {
-                bail!("у {title} нет входа по ссылке из письма");
+                bail!(t!(error.no_mail_link, title = title));
             };
             if !matches!(way, SignIn::Site(_)) {
-                bail!("вход по ссылке работает в режиме «Вход через сайт»");
+                bail!(t!(error.mail_link_needs_site));
             }
-            Some(check(&l).with_context(|| format!("это не ссылка для входа в {title}"))?)
+            Some(check(&l).with_context(|| t!(error.not_mail_link, title = title))?)
         }
     };
     {
         let mut running = app.login_running.lock().unwrap();
         if running.is_some() {
-            bail!("окно входа уже открыто");
+            bail!(t!(error.window_open));
         }
         *running = Some(platform);
     }
@@ -62,15 +63,15 @@ pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>, tum
             Ok(Some(cred)) => match finish(&app, platform, mode, cred).await {
                 Ok(name) => {
                     app.set_account_error(platform, None);
-                    app.log(LogLevel::Info, format!("{}: вход выполнен ({name})", platform.title()));
+                    app.log(LogLevel::Info, t!(log.signed_in, platform = platform.title(), name = name));
                 }
                 Err(e) => {
-                    app.log(LogLevel::Error, format!("{}: не удалось проверить вход: {e:#}", platform.title()));
+                    app.log(LogLevel::Error, t!(log.sign_in_unchecked, platform = platform.title(), e = format_args!("{e:#}")));
                 }
             },
-            Ok(None) => app.log(LogLevel::Info, format!("{}: вход отменён", platform.title())),
+            Ok(None) => app.log(LogLevel::Info, t!(log.sign_in_cancelled, platform = platform.title())),
             Err(e) => {
-                app.log(LogLevel::Error, format!("{}: вход не удался: {e:#}", platform.title()));
+                app.log(LogLevel::Error, t!(log.sign_in_failed, platform = platform.title(), e = format_args!("{e:#}")));
             }
         }
     });
@@ -92,7 +93,7 @@ pub(crate) async fn finish(app: &App, platform: Platform, mode: AuthMode, mut cr
     };
     cred.username = name.clone();
     app.secrets.set(platform, mode, cred)?;
-    Ok(name.unwrap_or_else(|| "имя пользователя пока не получено".into()))
+    Ok(name.unwrap_or_else(|| t!(log.name_unknown).into()))
 }
 
 /// Signs in with cookies copied from a browser. They are checked with the
@@ -100,13 +101,13 @@ pub(crate) async fn finish(app: &App, platform: Platform, mode: AuthMode, mut cr
 pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: BTreeMap<String, String>) -> Result<String> {
     let Some(site) = platform.site_login() else {
         let instead = match app.settings().sign_in(platform) {
-            SignIn::AppPassword => "с паролем приложения",
-            SignIn::OAuth(_) | SignIn::Site(_) => "через официальный API",
+            SignIn::AppPassword => t!(error.with_app_password),
+            SignIn::OAuth(_) | SignIn::Site(_) => t!(error.with_api),
         };
-        bail!("{} не принимает cookie: войдите {instead}", platform.title());
+        bail!(t!(error.cookies_refused, platform = platform.title(), instead = instead));
     };
     if !matches!(app.settings().sign_in(platform), SignIn::Site(_)) {
-        bail!("вставка cookie работает в режиме «Вход через сайт»: переключите его в настройках {}", platform.title());
+        bail!(t!(error.cookies_need_site, platform = platform.title()));
     }
     let mut clean = BTreeMap::new();
     for (name, value) in cookies {
@@ -116,22 +117,22 @@ pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: B
         }
         let bad = |s: &str| s.chars().any(|c| c.is_control() || c == ';' || c.is_whitespace());
         if bad(name) || bad(value) || name.contains('=') {
-            bail!("cookie {name:?} содержит недопустимые символы");
+            bail!(t!(error.cookie_characters, name = format_args!("{name:?}")));
         }
         clean.insert(name.to_string(), value.to_string());
     }
     let missing: Vec<&str> = site.cookies.iter().copied().filter(|n| !clean.contains_key(*n)).collect();
     if !missing.is_empty() {
-        bail!("не хватает cookie: {}", missing.join(", "));
+        bail!(t!(error.cookies_missing, names = missing.join(", ")));
     }
     if let Some(c) = site.visitor(&clean) {
-        bail!("это cookie гостя, а не вошедшего аккаунта: войдите в {} в браузере и скопируйте {} снова ({})", platform.title(), c.name, c.hint);
+        bail!(t!(error.visitor_cookie, platform = platform.title(), cookie = c.name, hint = c.hint));
     }
     let name = finish(app, platform, AuthMode::Cookie, Credential { cookies: clean, ..Default::default() })
         .await
-        .map_err(|e| anyhow::anyhow!("{} не принял эти cookie: {e:#}", platform.title()))?;
+        .map_err(|e| anyhow::anyhow!(t!(error.cookies_rejected, platform = platform.title(), e = format_args!("{e:#}"))))?;
     app.set_account_error(platform, None);
-    app.log(LogLevel::Info, format!("{}: вход выполнен ({name})", platform.title()));
+    app.log(LogLevel::Info, t!(log.signed_in, platform = platform.title(), name = name));
     Ok(name)
 }
 
@@ -141,7 +142,7 @@ pub async fn sign_in_with_app_password(app: &Arc<App>, platform: Platform, ident
     let cred = likes_providers::sign_in_with_app_password(platform, identifier, password).await?;
     let name = finish(app, platform, AuthMode::OAuth, cred).await?;
     app.set_account_error(platform, None);
-    app.log(LogLevel::Info, format!("{}: вход выполнен ({name})", platform.title()));
+    app.log(LogLevel::Info, t!(log.signed_in, platform = platform.title(), name = name));
     Ok(())
 }
 
@@ -209,6 +210,6 @@ pub fn logout(app: &App, platform: Platform) -> Result<()> {
     let profile = likes_core::paths::data_dir()?.join("webview").join(platform.as_str());
     let _ = std::fs::remove_dir_all(profile);
     app.set_account_error(platform, None);
-    app.log(LogLevel::Info, format!("{}: выход выполнен", platform.title()));
+    app.log(LogLevel::Info, t!(log.signed_out, platform = platform.title()));
     Ok(())
 }

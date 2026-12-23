@@ -6,6 +6,8 @@ const field = input.parentElement;
 const reveal = document.getElementById("reveal");
 const error = document.getElementById("error");
 const submit = document.getElementById("submit");
+// the page comes from the server in the right language, with the messages
+const text = form.dataset;
 
 function showError(text, wrong = false) {
   error.textContent = text;
@@ -21,18 +23,18 @@ function setRevealed(on) {
 // Too many wrong passwords: counts down on the button until the next attempt.
 function lock(seconds) {
   const until = Date.now() + seconds * 1000;
-  showError("Слишком много неверных попыток");
+  showError(text.locked);
   input.value = "";
   input.disabled = submit.disabled = reveal.disabled = true;
   const tick = () => {
     const left = Math.ceil((until - Date.now()) / 1000);
     if (left > 0) {
-      submit.textContent = `Повторить через ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+      submit.textContent = `${text.retryIn} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
       return;
     }
     clearInterval(timer);
     showError("");
-    submit.textContent = "Войти";
+    submit.textContent = text.submit;
     input.disabled = submit.disabled = reveal.disabled = false;
     input.focus();
   };
@@ -55,7 +57,7 @@ form.addEventListener("submit", async (e) => {
   if (submit.disabled) return;
   const password = input.value;
   if (!password) {
-    showError("Введите пароль", true);
+    showError(text.enterPassword, true);
     input.focus();
     return;
   }
@@ -79,11 +81,11 @@ form.addEventListener("submit", async (e) => {
       return;
     }
     const message = (await r.json().catch(() => null))?.error;
-    showError(message || "Не удалось войти. Попробуйте ещё раз", r.status === 401);
+    showError(message || text.failed, r.status === 401);
     submit.disabled = false;
     input.select();
   } catch {
-    showError("Программа не отвечает. Проверьте, что Likes Sync запущена");
+    showError(text.noAnswer);
     submit.disabled = false;
   }
 });

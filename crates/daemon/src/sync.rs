@@ -1,5 +1,6 @@
 //! Sync pipeline: fetch feeds -> record posts -> download media -> classify -> store.
 
+use likes_core::t;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,7 +29,7 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
     let settings = app.settings();
     let run_id = app.db.lock().unwrap().start_run(trigger).ok();
     let mut c = Counters::default();
-    app.log(LogLevel::Info, if trigger == "manual" { "Синхронизация запущена вручную".to_string() } else { "Синхронизация запущена по расписанию".to_string() });
+    app.log(LogLevel::Info, if trigger == "manual" { t!(log.sync_manual).to_string() } else { t!(log.sync_scheduled).to_string() });
 
     for platform in Platform::ALL {
         if only.is_some_and(|o| o != platform) {
@@ -45,7 +46,7 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
             Err(e) => {
                 c.errors += 1;
                 if is_auth_error(&e) {
-                    app.set_account_error(platform, Some("Сессия истекла — войдите снова".into()));
+                    app.set_account_error(platform, Some(t!(error.session_expired).into()));
                 }
                 app.log(LogLevel::Error, format!("{}: {e:#}", platform.title()));
                 continue;
@@ -62,13 +63,13 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
             match fetch_source(app, &settings, provider.as_ref(), source).await {
                 Ok(n) => {
                     c.new_posts += n;
-                    app.log(LogLevel::Info, format!("{} · {}: новых постов {n}", platform.title(), source.title()));
+                    app.log(LogLevel::Info, t!(log.feed_new, platform = platform.title(), feed = source.title(), n = n));
                 }
                 Err(e) => {
                     platform_ok = false;
                     c.errors += 1;
                     if is_auth_error(&e) {
-                        app.set_account_error(platform, Some("Сессия истекла — войдите снова".into()));
+                        app.set_account_error(platform, Some(t!(error.session_expired).into()));
                     }
                     app.log(LogLevel::Error, format!("{} {}: {e:#}", platform.title(), source.title()));
                 }
@@ -86,7 +87,7 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
         }
         Err(e) => {
             c.errors += 1;
-            app.log(LogLevel::Error, format!("Загрузка файлов: {e:#}"));
+            app.log(LogLevel::Error, t!(log.downloads_failed, e = format_args!("{e:#}")));
         }
     }
 
@@ -110,7 +111,7 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
     });
     app.log(
         LogLevel::Info,
-        format!("Синхронизация завершена: новых постов {}, файлов {}, ошибок {}", c.new_posts, c.new_files, c.errors),
+        t!(log.sync_done, posts = c.new_posts, files = c.new_files, errors = c.errors),
     );
 }
 
@@ -143,7 +144,7 @@ async fn fetch_source(app: &App, settings: &Settings, provider: &dyn Provider, s
     loop {
         let page = match provider.fetch_page(source, cursor.clone()).await {
             Err(ProviderError::RateLimited(wait)) if wait <= Duration::from_secs(900) => {
-                app.log(LogLevel::Warn, format!("{} · {}: сервис попросил подождать, повтор через {} с", source.platform().title(), source.title(), wait.as_secs()));
+                app.log(LogLevel::Warn, t!(log.rate_limited, platform = source.platform().title(), feed = source.title(), secs = wait.as_secs()));
                 tokio::time::sleep(wait).await;
                 continue;
             }
@@ -486,7 +487,7 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
     let Some((paths, accel)) = prepare(app, settings) else { return };
     app.update_status(|s| {
         if !s.classifier_ready {
-            s.classifier_message = Some("Подготовка автосортировки…".into());
+            s.classifier_message = Some(t!(components.preparing).into());
         }
     });
     let custom = settings.classifier.characters.clone();
@@ -497,15 +498,15 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
         Ok(Ok(c)) => {
             let device = match &c.gpu {
                 Some(name) => name.clone(),
-                None => "Процессор".to_string(),
+                None => "CPU".to_string(),
             };
             if let Some(e) = &c.gpu_error {
-                app.log(LogLevel::Warn, format!("Видеокарта недоступна, модели работают на процессоре: {e}"));
+                app.log(LogLevel::Warn, t!(log.gpu_unavailable, e = e));
             }
             if ANNOUNCED.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 tracing::info!("models loaded · {device}");
             } else {
-                app.log(LogLevel::Info, format!("Автосортировка готова · {device}"));
+                app.log(LogLevel::Info, t!(log.classifier_ready, device = device));
             }
             *app.classifier.lock().unwrap() = Some(c);
             app.touch_classifier();
@@ -518,9 +519,9 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
         Ok(Err(e)) => {
             app.update_status(|s| {
                 s.classifier_ready = false;
-                s.classifier_message = Some(format!("Модель не загрузилась: {e:#}"));
+                s.classifier_message = Some(t!(components.model_failed, e = format_args!("{e:#}")));
             });
-            app.log(LogLevel::Error, format!("Модель не загрузилась: {e:#}"));
+            app.log(LogLevel::Error, t!(components.model_failed, e = format_args!("{e:#}")));
         }
         Err(e) => app.log(LogLevel::Error, format!("Classifier task: {e}")),
     }
@@ -542,7 +543,7 @@ fn prepare(app: &Arc<App>, settings: &Settings) -> Option<(likes_classifier::Ass
     let accel = if cfg!(windows) && settings.classifier.gpu && likes_classifier::GpuRuntime::in_dir(&dir).runtime_present() {
         let rt = likes_classifier::GpuRuntime::in_dir(&dir);
         if likes_classifier::loaded_runtime().is_some_and(|p| p != rt.onnxruntime) {
-            app.log(LogLevel::Info, "Включаю ускорение на видеокарте: служба перезапускается");
+            app.log(LogLevel::Info, t!(log.gpu_restart));
             (app.restart)();
             return None;
         }

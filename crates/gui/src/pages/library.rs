@@ -1,5 +1,6 @@
 //! Library page: the shared view (crate::library) on top of the daemon connection.
 
+use likes_core::t;
 use gpui_kit::*;
 use likes_core::config::FolderNames;
 use likes_core::model::{MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind, TagRef};
@@ -54,15 +55,15 @@ impl Host for Shell {
         let task = self.backend.clone().copy_picture(m, cx);
         cx.spawn(async move |this, cx| {
             let r = task.await;
-            let _ = this.update(cx, |s, cx| s.notify_copied(r, "Изображение скопировано", cx));
+            let _ = this.update(cx, |s, cx| s.notify_copied(r, t!(library.picture_copied), cx));
         })
         .detach();
     }
 
     fn copy_link(&mut self, m: &MediaRecord, cx: &mut Context<Self>) {
         match crate::library::post_url(m) {
-            Some(url) => self.copy_text(&url, "Ссылка на пост скопирована", cx),
-            None => self.notify_copied(Err("У этого файла нет ссылки на пост".into()), "", cx),
+            Some(url) => self.copy_text(&url, t!(library.link_copied), cx),
+            None => self.notify_copied(Err(t!(library.no_link).into()), "", cx),
         }
     }
 

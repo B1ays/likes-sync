@@ -8,6 +8,7 @@ pub mod db;
 pub mod fingerprint;
 #[cfg(feature = "native")]
 pub mod instance;
+pub mod i18n;
 pub mod links;
 pub mod model;
 #[cfg(feature = "native")]

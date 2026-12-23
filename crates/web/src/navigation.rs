@@ -4,7 +4,9 @@ use std::rc::Rc;
 
 use gpui_kit::component::{ActiveTheme as _, IconNamed as _};
 use gpui_kit::{App, AsyncWindowContext, Entity, Hsla, Rgba, Window};
+use likes_core::i18n::{self, Lang};
 use likes_core::model::Platform;
+use likes_core::t;
 use likes_gui::palette::Palette;
 use likes_gui::shell::{NAV, Page, Shell, TabBar};
 use likes_gui::viewer::Viewer;
@@ -61,6 +63,7 @@ struct Tabs {
     bar: TabBar,
     current: Page,
     dark: bool,
+    lang: Lang,
 }
 
 fn css(color: Hsla) -> String {
@@ -71,13 +74,14 @@ fn css(color: Hsla) -> String {
 
 /// The tabs as JSON for navigation.js; empty where there are none.
 fn tabs_spec(tabs: Option<Tabs>) -> String {
-    let Some(Tabs { bar, current, dark }) = tabs else { return String::new() };
+    let Some(Tabs { bar, current, dark, .. }) = tabs else { return String::new() };
     let p = Palette::for_dark(dark);
     let items: Vec<_> = NAV
         .into_iter()
-        .map(|(page, icon, label)| serde_json::json!({ "label": label, "icon": format!("/assets/{}", icon.path()), "current": page == current }))
+        .map(|(page, icon, label)| serde_json::json!({ "label": label.get(), "icon": format!("/assets/{}", icon.path()), "current": page == current }))
         .collect();
     serde_json::json!({
+        "label": t!(nav.sections),
         "height": bar.height,
         "horizontal": bar.horizontal,
         "labelSize": bar.label_size,
@@ -122,10 +126,23 @@ fn restore(s: &mut Shell, page: &str, layer: &str, value: &str) {
     s.lib.viewer = None;
 }
 
+/// The title of the browser tab and the language of the document.
+fn name_page() {
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
+    document.set_title(t!(page.title));
+    if let Some(root) = document.document_element() {
+        let _ = root.set_attribute("lang", i18n::current().code());
+    }
+}
+
 pub fn install(entity: &Entity<Shell>, mut window: AsyncWindowContext, cx: &mut App) {
     let shown = Cell::new(None::<Tabs>);
+    let named = Cell::new(None::<Lang>);
     let frame = move |s: &Shell, y: f32, max: f32, window: &Window, cx: &App| {
-        let tabs = s.compact.then(|| Tabs { bar: TabBar::new(window), current: s.nav_page(), dark: cx.theme().is_dark() });
+        let tabs = s.compact.then(|| Tabs { bar: TabBar::new(window), current: s.nav_page(), dark: cx.theme().is_dark(), lang: i18n::current() });
+        if named.replace(Some(i18n::current())) != Some(i18n::current()) {
+            name_page();
+        }
         if shown.replace(tabs) != tabs {
             show_tabs(&tabs_spec(tabs));
         }

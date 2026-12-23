@@ -1,3 +1,4 @@
+use likes_core::t;
 use std::sync::Arc;
 
 use likes_ipc::{Event, Handler, LogLevel, Request, Response};
@@ -67,7 +68,7 @@ impl Handler for IpcHandler {
             Request::SetSettings { settings } => set_settings(app, settings).await,
             Request::RetryFailed => match app.db.lock().unwrap().reset_failed() {
                 Ok(n) => {
-                    app.log(LogLevel::Info, format!("Повторная загрузка: {n} файлов"));
+                    app.log(LogLevel::Info, t!(log.retrying, n = n));
                     app.request_sync();
                     Response::Ok
                 }
@@ -85,13 +86,13 @@ impl Handler for IpcHandler {
                 let db = app.db.lock().unwrap();
                 match db.show_copy(id).and_then(|found| if found { db.media_by_id(id) } else { Ok(None) }) {
                     Ok(Some(m)) => Response::Media(vec![m]),
-                    Ok(None) => Response::error("Нет такого файла"),
+                    Ok(None) => Response::error(t!(error.no_such_file)),
                     Err(e) => Response::error(e),
                 }
             }
             Request::SeparateCopies { id } => match app.db.lock().unwrap().separate_copies(id) {
                 Ok(true) => Response::Ok,
-                Ok(false) => Response::error("Нет такого файла"),
+                Ok(false) => Response::error(t!(error.no_such_file)),
                 Err(e) => Response::error(e),
             },
             Request::TopTags { kind, limit } => match app.db.lock().unwrap().top_tags(kind, limit.min(20_000)) {
@@ -130,6 +131,7 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
         return Response::error(format!("save settings: {e:#}"));
     }
     *app.settings.lock().unwrap() = new.clone();
+    likes_core::i18n::apply(new.language);
 
     if new.autostart != old.autostart
         && !app.is_server()

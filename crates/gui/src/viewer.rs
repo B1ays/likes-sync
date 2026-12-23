@@ -2,6 +2,7 @@
 //! the file over the whole window, fitted or zoomed and dragged, with the
 //! neighbours one arrow away.
 
+use likes_core::t;
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -434,14 +435,14 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                         .border_color(p.border)
                         .text_size(px(12.))
                         .text_color(p.muted)
-                        .child("Перетащите, чтобы сдвинуть · двойной клик — вписать"),
+                        .child(t!(viewer.zoom_hint)),
                 ),
             )
         })
         .when_some(minimap(s, p, &m, &g, z, pan, bar, compact, cx), |d, mm| d.child(mm));
 
     let name = m.path.as_deref().map(|x| x.rsplit(['/', '\\']).next().unwrap_or(x).to_string()).unwrap_or_default();
-    let counter = format!("{} из {}", i + 1, fmt::num(total));
+    let counter = t!(viewer.position, i = i + 1, total = fmt::num(total));
     let close_btn = round_button("viewer-close", p, IconName::Close, 34., cx, |s, _, _| close(s));
     let title = div()
         .flex_1()
@@ -468,7 +469,7 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     let top = if compact {
         top
     } else {
-        let zoom_label = if zoomed { format!("{}%", (z * 100.).round()) } else { "Масштаб".to_string() };
+        let zoom_label = if zoomed { format!("{}%", (z * 100.).round()) } else { t!(viewer.zoom).to_string() };
         let small = |id: &'static str, icon: IconName, active: bool, cx: &mut Context<H>, f: fn(&mut H, &Geo)| {
             div()
                 .id(id)
@@ -526,7 +527,7 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     if let Some(b) = m.size {
         meta += &format!(" · {}", fmt::bytes(b));
     }
-    meta += &format!(" · Папка: {}", ui::folder_label(s.folders(), m.category.as_deref()));
+    meta += &t!(viewer.folder_part, folder = ui::folder_label(s.folders(), m.category.as_deref()));
     let has_chips = !chips.is_empty();
     let chip_row = div().h(px(24.)).flex().flex_wrap().gap(px(6.)).overflow_hidden().children(chips);
     let bottom = div()
@@ -560,7 +561,7 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                     p,
                     Kind::Normal,
                     Some(IconName::Info),
-                    "Сведения",
+                    t!(viewer.details),
                     Box::new(cx.listener(|s: &mut H, _: &ClickEvent, _, cx| {
                         if let Some(v) = s.lib_mut().viewer.as_mut() {
                             v.info = true;
@@ -582,7 +583,7 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                 .text_size(px(12.))
                 .text_color(p.muted)
                 .child(div().flex_1().min_w_0().truncate().child(meta))
-                .child(div().flex_none().child("← → листать · колесо — масштаб · Esc — закрыть")),
+                .child(div().flex_none().child(t!(viewer.keys_hint))),
         )
     };
 
@@ -700,9 +701,9 @@ fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<
         (None, likes_core::model::Platform::X) => format!("@{}", m.author),
         (None, _) => m.platform.title().to_string(),
     };
-    let mut rows = vec![row("Откуда", format!("{place} · {}", m.source.title()))];
+    let mut rows = vec![row(t!(viewer.from), format!("{place} · {}", m.source.title()))];
     if let Some(t) = m.downloaded_at {
-        rows.push(row("Загружено", fmt::short_date(t.with_timezone(&chrono::Local))));
+        rows.push(row(t!(viewer.downloaded), fmt::short_date(t.with_timezone(&chrono::Local))));
     }
     let mut size_ = Vec::new();
     if let Some(n) = pixels {
@@ -712,9 +713,9 @@ fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<
         size_.push(fmt::bytes(b));
     }
     if !size_.is_empty() {
-        rows.push(row("Размер", size_.join(" · ")));
+        rows.push(row(t!(viewer.size), size_.join(" · ")));
     }
-    rows.push(row("Папка", ui::folder_label(s.folders(), m.category.as_deref()).to_string()));
+    rows.push(row(t!(storage.folder), ui::folder_label(s.folders(), m.category.as_deref()).to_string()));
     let actions = s.actions(m);
     div()
         .absolute()
@@ -768,8 +769,8 @@ fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<
                         ),
                 )
                 .children(crate::library::copies(p, m, true, cx))
-                .children(group("Персонажи и фэндомы", &[TagKind::Character, TagKind::Fandom]))
-                .children(group("Теги", &[TagKind::General]))
+                .children(group(t!(viewer.characters_fandoms), &[TagKind::Character, TagKind::Fandom]))
+                .children(group(t!(library.tags), &[TagKind::General]))
                 .child(div().flex().flex_col().gap(px(8.)).children(rows))
                 .child(div().flex().flex_wrap().gap(px(8.)).children(actions.into_iter().map(|a| {
                     ui::button(SharedString::from(format!("viewer-{}", a.id)), p, Kind::Normal, Some(a.icon), a.label, a.run)

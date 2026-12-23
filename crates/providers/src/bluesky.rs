@@ -4,6 +4,7 @@
 //! App passwords). It is traded once for a session token pair and never stored;
 //! the refresh token then keeps the session alive.
 
+use likes_core::t;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -200,10 +201,10 @@ pub async fn sign_in(who: &str, password: &str) -> anyhow::Result<Credential> {
     let who = identifier(who);
     let password = password.trim();
     if who.is_empty() || who.len() > 256 || who.chars().any(|c| c.is_whitespace() || c.is_control() || c == '/') {
-        bail!("Введите имя пользователя, например name.bsky.social");
+        bail!(t!(error.enter_handle));
     }
     if !is_bluesky_app_password(password) {
-        bail!(NOT_APP_PASSWORD);
+        bail!(NOT_APP_PASSWORD.get());
     }
     let http = client()?;
     let host = if who.contains('@') || who.ends_with(".bsky.social") { ENTRYWAY.to_string() } else { find_host(&http, &who).await? };
@@ -213,7 +214,7 @@ pub async fn sign_in(who: &str, password: &str) -> anyhow::Result<Credential> {
         .send()
         .await?;
     if resp.status() == StatusCode::UNAUTHORIZED {
-        bail!("Bluesky не принял имя пользователя или пароль приложения");
+        bail!(t!(error.bluesky_refused));
     }
     session(&check(resp).await?.json().await?, &host)
 }
@@ -247,7 +248,7 @@ fn jwt_expiry(jwt: &str) -> Option<i64> {
 
 /// The server that hosts an account with its own domain as the handle.
 async fn find_host(http: &reqwest::Client, handle: &str) -> anyhow::Result<String> {
-    const UNKNOWN: &str = "Такого имени пользователя нет в Bluesky. Введите его целиком, например name.bsky.social";
+    let unknown = t!(error.no_such_handle);
     let did = if handle.starts_with("did:") {
         handle.to_owned()
     } else {
@@ -257,18 +258,18 @@ async fn find_host(http: &reqwest::Client, handle: &str) -> anyhow::Result<Strin
             .send()
             .await?;
         if resp.status() == StatusCode::BAD_REQUEST {
-            bail!(UNKNOWN);
+            bail!(unknown);
         }
         let v: Value = check(resp).await?.json().await?;
-        v["did"].as_str().context(UNKNOWN)?.to_owned()
+        v["did"].as_str().context(unknown)?.to_owned()
     };
     let url = match did.strip_prefix("did:web:") {
-        Some(host) => format!("{}/.well-known/did.json", public_origin(&format!("https://{host}")).context(UNKNOWN)?),
+        Some(host) => format!("{}/.well-known/did.json", public_origin(&format!("https://{host}")).context(unknown)?),
         None if did.starts_with("did:plc:") && did[8..].chars().all(|c| c.is_ascii_alphanumeric()) => format!("https://plc.directory/{did}"),
-        None => bail!(UNKNOWN),
+        None => bail!(unknown),
     };
     let doc: Value = check(http.get(url).send().await?).await?.json().await?;
-    let host = pds_endpoint(&doc).context("Не удалось найти сервер этого аккаунта")?;
+    let host = pds_endpoint(&doc).context(t!(error.no_server))?;
     // accounts hosted by Bluesky sign in at the common address
     Ok(if host.ends_with(".host.bsky.network") { ENTRYWAY.into() } else { host })
 }

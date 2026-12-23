@@ -1,6 +1,7 @@
 //! Who a request comes from: the password, sessions, API tokens and the wait after
 //! wrong passwords.
 
+use likes_core::t;
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -74,7 +75,7 @@ fn forget_auth() {
 
 /// Argon2 hash of a new password for the web.
 pub fn hash_password(password: &str) -> Result<String> {
-    ensure!(password.chars().count() >= 8, "Пароль должен быть не короче 8 символов");
+    ensure!(password.chars().count() >= 8, t!(error.password_short));
     let salt = SaltString::generate(&mut OsRng);
     Ok(Argon2::default().hash_password(password.as_bytes(), &salt).map_err(|e| anyhow::anyhow!("hash: {e}"))?.to_string())
 }
@@ -95,8 +96,8 @@ pub fn set_password(app: &Arc<App>, password: Option<String>) -> Result<()> {
 /// A new token and what is stored of it. The token is shown once and not kept.
 pub fn new_token(name: &str, read_only: bool) -> Result<(String, ApiToken)> {
     let name = name.trim();
-    ensure!(!name.is_empty(), "Дайте токену название");
-    ensure!(name.chars().count() <= 64, "Название токена длиннее 64 символов");
+    ensure!(!name.is_empty(), t!(error.token_name_empty));
+    ensure!(name.chars().count() <= 64, t!(error.token_name_long));
     let hex = |n: usize| -> String { (0..n).map(|_| format!("{:02x}", rand::random::<u8>())).collect() };
     let token = format!("{TOKEN_PREFIX}{}", hex(24));
     let t = ApiToken { id: hex(4), name: name.to_string(), hash: blake3::hash(token.as_bytes()).to_hex().to_string(), read_only, created: Utc::now() };
@@ -126,7 +127,7 @@ pub fn create_token(app: &App, name: &str, read_only: bool) -> Result<(String, A
 
 pub fn revoke_token(app: &App, id: &str) -> Result<()> {
     if !app.secrets.remove_api_token(id)? {
-        bail!("Нет токена {id}");
+        bail!(t!(error.no_token, id = id));
     }
     forget_auth();
     LAST_USED.lock().unwrap().remove(id);
@@ -194,7 +195,7 @@ pub(super) async fn require_auth(State(ctx): State<Ctx>, mut req: Request, next:
     let path = req.uri().path().to_string();
     let Some(access) = access_of(&ctx, req.headers()) else {
         return if path.starts_with("/api/") {
-            error(StatusCode::UNAUTHORIZED, "Нужен вход: пароль или токен")
+            error(StatusCode::UNAUTHORIZED, t!(error.sign_in_needed))
         } else {
             Redirect::to("/login/").into_response()
         };
@@ -203,10 +204,10 @@ pub(super) async fn require_auth(State(ctx): State<Ctx>, mut req: Request, next:
     match &access {
         // a search is a POST, but only reads
         Access::Token { read_only: true, .. } if changes && path != "/api/v1/search" => {
-            return error(StatusCode::FORBIDDEN, "Этот токен только для чтения");
+            return error(StatusCode::FORBIDDEN, t!(error.token_read_only));
         }
         Access::Session(_) if changes && !origin_ok(&ctx.listen, req.headers()) => {
-            return error(StatusCode::FORBIDDEN, "Запрос со стороннего сайта");
+            return error(StatusCode::FORBIDDEN, t!(error.foreign_site));
         }
         _ => {}
     }
@@ -215,7 +216,7 @@ pub(super) async fn require_auth(State(ctx): State<Ctx>, mut req: Request, next:
 }
 
 fn session_only(access: &Access) -> Option<Response> {
-    (!matches!(access, Access::Session(_))).then(|| error(StatusCode::FORBIDDEN, "Только после входа по паролю, не по токену"))
+    (!matches!(access, Access::Session(_))).then(|| error(StatusCode::FORBIDDEN, t!(error.not_by_token)))
 }
 
 #[derive(Deserialize)]
@@ -228,7 +229,7 @@ fn locked_out(ip: IpAddr) -> Option<Response> {
     let f = FAILURES.lock().unwrap();
     match f.get(&ip) {
         Some((n, at)) if *n >= MAX_FAILURES && at.elapsed() < LOCKOUT => {
-            let mut res = error(StatusCode::TOO_MANY_REQUESTS, "Слишком много попыток. Подождите минуту.");
+            let mut res = error(StatusCode::TOO_MANY_REQUESTS, t!(error.too_many_attempts));
             let left = LOCKOUT.saturating_sub(at.elapsed()).as_secs() + 1;
             res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(left));
             Some(res)
@@ -255,19 +256,19 @@ async fn check_password(ctx: &Ctx, password: String) -> bool {
 
 pub(super) async fn login(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, Json(form): Json<LoginForm>) -> Response {
     if !origin_ok(&ctx.listen, &headers) {
-        return error(StatusCode::FORBIDDEN, "Запрос со стороннего сайта");
+        return error(StatusCode::FORBIDDEN, t!(error.foreign_site));
     }
     let ip = client_ip(&ctx.listen, peer.ip(), &headers);
     if let Some(r) = locked_out(ip) {
         return r;
     }
     let Some(hash) = auth_of(&ctx.app).password_hash.clone() else {
-        return error(StatusCode::UNAUTHORIZED, "Неверный пароль");
+        return error(StatusCode::UNAUTHORIZED, t!(error.wrong_password));
     };
     if !check_password(&ctx, form.password).await {
         count_failure(ip);
         // the last allowed attempt says at once how long to wait
-        return locked_out(ip).unwrap_or_else(|| error(StatusCode::UNAUTHORIZED, "Неверный пароль"));
+        return locked_out(ip).unwrap_or_else(|| error(StatusCode::UNAUTHORIZED, t!(error.wrong_password)));
     }
     FAILURES.lock().unwrap().remove(&ip);
     let id: String = (0..32).map(|_| format!("{:02x}", rand::random::<u8>())).collect();
@@ -275,10 +276,10 @@ pub(super) async fn login(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo
     match ctx.app.secrets.add_web_session(session, &hash) {
         Ok(true) => forget_auth(),
         // the password was changed meanwhile
-        Ok(false) => return error(StatusCode::UNAUTHORIZED, "Неверный пароль"),
+        Ok(false) => return error(StatusCode::UNAUTHORIZED, t!(error.wrong_password)),
         Err(e) => {
             tracing::error!("web: cannot save the session: {e:#}");
-            return error(StatusCode::INTERNAL_SERVER_ERROR, "Не удалось сохранить вход");
+            return error(StatusCode::INTERNAL_SERVER_ERROR, t!(error.session_not_saved));
         }
     }
     let secure = if secure(&ctx.listen, peer.ip(), &headers) { "; Secure" } else { "" };
@@ -293,7 +294,7 @@ pub(super) async fn logout(State(ctx): State<Ctx>, Extension(access): Extension<
         accounts::forget_tumblr(&id);
         if let Err(e) = ctx.app.secrets.remove_web_session(&id) {
             tracing::error!("web: cannot end the session: {e:#}");
-            return error(StatusCode::INTERNAL_SERVER_ERROR, "Не удалось выйти");
+            return error(StatusCode::INTERNAL_SERVER_ERROR, t!(error.sign_out_failed));
         }
         forget_auth();
     }
@@ -332,7 +333,7 @@ pub(super) async fn change_password(
     }
     if !check_password(&ctx, form.current).await {
         count_failure(ip);
-        return error(StatusCode::FORBIDDEN, "Текущий пароль неверный");
+        return error(StatusCode::FORBIDDEN, t!(error.current_password_wrong));
     }
     match set_password(&ctx.app, Some(form.new)) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),

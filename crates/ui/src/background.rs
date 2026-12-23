@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+use likes_core::protocol::Event;
+use likes_core::t;
 use likes_daemon::{App, Mode};
 
 pub fn main() -> i32 {
@@ -48,6 +50,18 @@ fn open_ui() {
     }
 }
 
+/// Waits until the settings change; false when the service is stopping.
+async fn next_settings_change(events: &mut tokio::sync::broadcast::Receiver<Event>) -> bool {
+    use tokio::sync::broadcast::error::RecvError;
+    loop {
+        match events.recv().await {
+            Ok(Event::SettingsChanged) | Err(RecvError::Lagged(_)) => return true,
+            Ok(_) => {}
+            Err(RecvError::Closed) => return false,
+        }
+    }
+}
+
 fn restart() -> bool {
     match likes_daemon::respawn(&["--background"]) {
         Ok(()) => true,
@@ -61,7 +75,7 @@ fn restart() -> bool {
 #[cfg(windows)]
 mod platform {
     use super::*;
-    use tao::event::Event;
+    use tao::event::Event as TaoEvent;
     use tao::event_loop::{ControlFlow, EventLoopBuilder};
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, MouseButton, TrayIconBuilder, TrayIconEvent};
@@ -70,6 +84,8 @@ mod platform {
         Menu(MenuEvent),
         Tray(TrayIconEvent),
         Quit,
+        /// The settings may have changed the language.
+        Relabel,
     }
 
     pub fn run() -> anyhow::Result<()> {
@@ -94,6 +110,14 @@ mod platform {
             let app = app.clone();
             rt.spawn(async move { likes_daemon::start(&app) });
         }
+        {
+            let (mut events, proxy) = (app.events.subscribe(), proxy.clone());
+            rt.spawn(async move {
+                while next_settings_change(&mut events).await {
+                    let _ = proxy.send_event(UserEvent::Relabel);
+                }
+            });
+        }
 
         let p = std::sync::Mutex::new(proxy.clone());
         MenuEvent::set_event_handler(Some(Arc::new(move |e| {
@@ -105,16 +129,16 @@ mod platform {
         }));
 
         let menu = Menu::new();
-        let open_item = MenuItem::new("Open Likes Sync", true, None);
-        let sync_item = MenuItem::new("Sync now", true, None);
-        let quit_item = MenuItem::new("Quit", true, None);
+        let open_item = MenuItem::new(t!(tray.open), true, None);
+        let sync_item = MenuItem::new(t!(tray.sync), true, None);
+        let quit_item = MenuItem::new(t!(tray.quit), true, None);
         menu.append_items(&[&open_item, &sync_item, &PredefinedMenuItem::separator(), &quit_item])?;
         let mut tray = None;
 
         event_loop.run(move |event, _, control_flow| {
             *control_flow = ControlFlow::Wait;
             match event {
-                Event::NewEvents(tao::event::StartCause::Init) => {
+                TaoEvent::NewEvents(tao::event::StartCause::Init) => {
                     tray = TrayIconBuilder::new()
                         .with_menu(Box::new(menu.clone()))
                         .with_tooltip("Likes Sync")
@@ -123,7 +147,7 @@ mod platform {
                         .map_err(|e| tracing::error!("tray icon: {e}"))
                         .ok();
                 }
-                Event::UserEvent(UserEvent::Menu(e)) => {
+                TaoEvent::UserEvent(UserEvent::Menu(e)) => {
                     if e.id == open_item.id() {
                         open_ui();
                     } else if e.id == sync_item.id() {
@@ -133,9 +157,14 @@ mod platform {
                         app.quit_all();
                     }
                 }
-                Event::UserEvent(UserEvent::Tray(TrayIconEvent::DoubleClick { button: MouseButton::Left, .. })) => open_ui(),
-                Event::UserEvent(UserEvent::Quit) => *control_flow = ControlFlow::Exit,
-                Event::LoopDestroyed => {
+                TaoEvent::UserEvent(UserEvent::Tray(TrayIconEvent::DoubleClick { button: MouseButton::Left, .. })) => open_ui(),
+                TaoEvent::UserEvent(UserEvent::Relabel) => {
+                    open_item.set_text(t!(tray.open));
+                    sync_item.set_text(t!(tray.sync));
+                    quit_item.set_text(t!(tray.quit));
+                }
+                TaoEvent::UserEvent(UserEvent::Quit) => *control_flow = ControlFlow::Exit,
+                TaoEvent::LoopDestroyed => {
                     tray.take();
                     tracing::info!("background service exiting");
                 }
@@ -174,11 +203,11 @@ mod platform {
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
             use ksni::menu::StandardItem;
             vec![
-                StandardItem { label: "Open Likes Sync".into(), activate: Box::new(|_: &mut Self| open_ui()), ..Default::default() }.into(),
-                StandardItem { label: "Sync now".into(), activate: Box::new(|t: &mut Self| t.app.request_sync()), ..Default::default() }.into(),
+                StandardItem { label: t!(tray.open).into(), activate: Box::new(|_: &mut Self| open_ui()), ..Default::default() }.into(),
+                StandardItem { label: t!(tray.sync).into(), activate: Box::new(|t: &mut Self| t.app.request_sync()), ..Default::default() }.into(),
                 ksni::MenuItem::Separator,
                 // the window closes too; quit_all ends with the app's quit, which notifies `quit`
-                StandardItem { label: "Quit".into(), activate: Box::new(|t: &mut Self| t.app.quit_all()), ..Default::default() }.into(),
+                StandardItem { label: t!(tray.quit).into(), activate: Box::new(|t: &mut Self| t.app.quit_all()), ..Default::default() }.into(),
             ]
         }
     }
@@ -200,7 +229,16 @@ mod platform {
             likes_daemon::start(&app);
             // no tray host (a desktop without one, a server): run without the icon
             let _tray = match (Tray { app: app.clone() }).spawn().await {
-                Ok(h) => Some(h),
+                Ok(h) => {
+                    let (mut events, tray) = (app.events.subscribe(), h.clone());
+                    tokio::spawn(async move {
+                        while next_settings_change(&mut events).await {
+                            // nothing to change in the state: the menu is read again
+                            tray.update(|_| {}).await;
+                        }
+                    });
+                    Some(h)
+                }
                 Err(e) => {
                     tracing::warn!("tray icon: {e}");
                     None

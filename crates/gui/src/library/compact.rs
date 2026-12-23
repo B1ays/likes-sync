@@ -1,5 +1,6 @@
 //! The phone layout: the page and the sheet that slides over it.
 
+use likes_core::t;
 use gpui_kit::component::IconName;
 use gpui_kit::component::select::Select;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -30,7 +31,7 @@ pub(super) fn compact_page<H: Host>(
         p,
         Kind::Normal,
         Some(IconName::Settings2),
-        "Фильтры",
+        t!(library.filters),
         on(cx, |s: &mut H, _, _| s.lib_mut().sheet = Some(0)),
     )
     .px(px(9.))
@@ -91,10 +92,10 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Cont
     let tabs = FACET_TITLES
         .into_iter()
         .enumerate()
-        .map(|(i, t)| (SharedString::from(t), i == tab, on(cx, move |s: &mut H, _, _| s.lib_mut().sheet = Some(i))))
+        .map(|(i, t)| (SharedString::from(t.get()), i == tab, on(cx, move |s: &mut H, _, _| s.lib_mut().sheet = Some(i))))
         .collect();
     let rows = if tab == 0 { platform_rows(s, p, true, cx) } else { tag_rows(s, p, tab - 1, 150, true, cx) };
-    let found = format!("Показать ({})", fmt::num(lib.total));
+    let found = t!(library.show_found, n = fmt::num(lib.total));
     div()
         .absolute()
         .top_0()
@@ -133,7 +134,7 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Cont
                         .px(px(16.))
                         .pt(px(6.))
                         .pb(px(10.))
-                        .child(div().flex_1().min_w_0().text_size(px(17.)).font_weight(FontWeight::BOLD).child("Фильтры"))
+                        .child(div().flex_1().min_w_0().text_size(px(17.)).font_weight(FontWeight::BOLD).child(t!(library.filters)))
                         .child(
                             div()
                                 .id("m-sheet-close")
@@ -158,7 +159,7 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Cont
                         .py(px(6.))
                         .flex()
                         .flex_col()
-                        .when(rows.is_empty(), |d| d.child(ui::sub(p, "Пока нет").pt(px(12.))))
+                        .when(rows.is_empty(), |d| d.child(ui::sub(p, t!(library.none_yet)).pt(px(12.))))
                         .children(rows),
                 )
                 .child(
@@ -171,7 +172,7 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Cont
                         .border_t_1()
                         .border_color(p.border)
                         .child(
-                            ui::button("m-reset", p, Kind::Normal, None, "Сбросить", on(cx, |s: &mut H, _, cx| {
+                            ui::button("m-reset", p, Kind::Normal, None, t!(library.reset), on(cx, |s: &mut H, _, cx| {
                                 s.lib_mut().filters.clear();
                                 s.lib_mut().platforms.clear();
                                 search(s, false, cx);

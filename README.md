@@ -35,6 +35,7 @@ icon, or on a headless server with a web interface.
   sign-in, tokens for scripts, an [HTTP API](docs/API.md) (in Russian) and an
   [OpenAPI spec](docs/openapi.yaml).
 - **Themes:** system, light and dark.
+- **Languages:** English and Russian. The texts are in [`locales`](locales/README.md).
 
 The interface is in Russian.
 
@@ -111,7 +112,7 @@ The installer checks SHA-256 for the models, tag list and runtime packages.
 4. **Настройки** (Settings) cover:
    - the schedule, download folder and sources;
    - folder names, the tag threshold and your own characters;
-   - video card acceleration, theme, autostart and the web server;
+   - video card acceleration, theme, language, autostart and the web server;
    - what opens pictures: the built-in viewer or the system program (a new tab in a
      browser).
 

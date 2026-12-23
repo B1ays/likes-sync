@@ -261,7 +261,7 @@ impl Analyzer {
             },
             None => Clip::load(&env, paths, None, false)?,
         };
-        let gpu = on_gpu.then(|| gpu::adapter_name().unwrap_or_else(|| "видеокарта".into()));
+        let gpu = on_gpu.then(|| gpu::adapter_name().unwrap_or_else(|| "GPU".into()));
         let mut looks = Vec::new();
         for (look, prompts) in LOOKS {
             let embs = clip.embed_texts(&prompts.iter().map(|s| s.to_string()).collect::<Vec<_>>())?;

@@ -1,4 +1,5 @@
 //! Desktop loopback page. A redirect alone never submits a code to the provider.
+use likes_core::t;
 use anyhow::{Context, Result};
 use axum::{
     Json, Router,
@@ -7,6 +8,7 @@ use axum::{
     response::Html,
     routing::{get, post},
 };
+use likes_core::i18n;
 use likes_core::model::Platform;
 use likes_providers::oauth::{PendingLogin, REDIRECT_PORT};
 use serde::Deserialize;
@@ -43,7 +45,7 @@ impl Receiver {
             return Ok(());
         }
         let socket = std::net::TcpListener::bind(("127.0.0.1", REDIRECT_PORT))
-            .with_context(|| format!("Порт {REDIRECT_PORT} занят"))?;
+            .with_context(|| t!(error.port_busy, port = REDIRECT_PORT))?;
         socket.set_nonblocking(true)?;
         let listener = tokio::net::TcpListener::from_std(socket)?;
         let app = router(self.pending.clone());
@@ -67,8 +69,8 @@ impl Receiver {
             open::that_detached(&login.url).context("open browser")?;
             tokio::time::timeout(Duration::from_secs(600), result)
                 .await
-                .context("Истекло время подтверждения входа")?
-                .context("Вход прерван")
+                .context(t!(error.confirm_timeout))?
+                .context(t!(error.sign_in_interrupted))
         }
         .await;
         self.pending.lock().unwrap().take();
@@ -133,7 +135,7 @@ async fn page(
         "expired"
     };
     // Only a constant mode enters HTML. Never reflect the URL, state or code.
-    let html = include_str!("callback.html").replace("{{mode}}", mode);
+    let html = i18n::with(crate::web::language_of(&headers), || i18n::fill_page(&include_str!("callback.html").replace("{{mode}}", mode)));
     ([
         ("cache-control","no-store"),
         ("referrer-policy","no-referrer"),

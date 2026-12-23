@@ -1,5 +1,6 @@
 //! The daemon's web API, and the browser pieces the client needs.
 
+use likes_core::t;
 use std::collections::BTreeMap;
 
 use likes_core::model::Platform;
@@ -94,7 +95,7 @@ pub async fn fetch(method: &str, path: &str, body: Option<String>) -> Result<(u1
         let text = JsFuture::from(res.text()?).await?.as_string().unwrap_or_default();
         Ok::<_, JsValue>((res.status(), text))
     };
-    inner.await.map_err(|_| "Нет связи с программой".to_string())
+    inner.await.map_err(|_| t!(error.no_link_to_program).to_string())
 }
 
 /// A request whose answer must be a success; a lost session goes to sign-in.
@@ -102,16 +103,16 @@ pub async fn send(method: &str, path: &str, body: Option<String>) -> Result<Stri
     let (status, text) = fetch(method, path, body).await?;
     if status == 401 {
         to_login();
-        return Err("Нужно войти снова".into());
+        return Err(t!(error.sign_in_needed_again).into());
     }
     if !(200..300).contains(&status) {
-        return Err(serde_json::from_str::<ErrorBody>(&text).map(|e| e.error).unwrap_or_else(|_| format!("Ошибка программы ({status})")));
+        return Err(serde_json::from_str::<ErrorBody>(&text).map(|e| e.error).unwrap_or_else(|_| t!(error.program_error, status = status)));
     }
     Ok(text)
 }
 
 fn parse<T: DeserializeOwned>(text: &str) -> Result<T, String> {
-    serde_json::from_str(text).map_err(|e| format!("Непонятный ответ программы: {e}"))
+    serde_json::from_str(text).map_err(|e| t!(error.bad_answer, e = e))
 }
 
 pub async fn get<T: DeserializeOwned>(path: &str) -> Result<T, String> {
@@ -196,7 +197,7 @@ pub async fn call(req: Request) -> Result<Response, String> {
             Response::Ok
         }
         Request::StartTumblrLogin { .. } | Request::SetWebPassword { .. } | Request::Subscribe | Request::Shutdown => {
-            return Err("Недоступно в браузере".into());
+            return Err(t!(error.not_in_browser).into());
         }
     })
 }
@@ -207,7 +208,7 @@ pub async fn tumblr_start(client_id: String) -> Result<String, String> {
     let body = json!({ "client_id": client_id });
     let link: Link = parse(&send("POST", "/api/v1/accounts/tumblr/oauth/start", Some(body.to_string())).await?)?;
     if !link.url.starts_with("https://www.tumblr.com/oauth2/authorize?") {
-        return Err("Некорректная ссылка Tumblr".into());
+        return Err(t!(error.bad_tumblr_link).into());
     }
     Ok(link.url)
 }

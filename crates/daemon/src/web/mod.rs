@@ -22,10 +22,12 @@ mod events;
 mod files;
 mod guard;
 
+use likes_core::t;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
@@ -38,6 +40,7 @@ use crate::app::App;
 use config::{Listen, wanted};
 
 pub use auth::{TOKEN_PREFIX, create_token, hash_password, list_tokens, new_token, revoke_token, set_password, token_info};
+pub(crate) use guard::language_of;
 pub use config::{ENV_LISTEN, ENV_PUBLIC_URL, ENV_TRUSTED_PROXIES, IpNet, PublicUrl, ServerConfig};
 
 struct Running {
@@ -71,7 +74,7 @@ pub fn apply(app: &Arc<App>) {
     }
     let mut status = likes_core::model::WebStatus { password_set, ..Default::default() };
     if want.is_some() && !password_set {
-        status.error = Some("Задайте пароль".into());
+        status.error = Some(t!(error.set_password).into());
     }
     if let Some(listen) = want.filter(|_| should_run) {
         let addr = listen.addr;
@@ -98,7 +101,7 @@ pub fn apply(app: &Arc<App>) {
             }
             Err(e) => {
                 tracing::error!("web server: bind {addr}: {e}");
-                status.error = Some(format!("Порт {} занят или недоступен", addr.port()));
+                status.error = Some(t!(error.port_unavailable, port = addr.port()));
             }
         }
     }
@@ -150,18 +153,26 @@ fn make_router(ctx: Ctx) -> Router {
         .precompressed_gzip()
         .precompressed_br();
     // the sign-in page is plain HTML (crates/web/static/login), open to everyone
-    let login_page = tower_http::services::ServeDir::new(ctx.files.join("login")).append_index_html_on_directories(true);
+    let login_files = tower_http::services::ServeDir::new(&ctx.files).append_index_html_on_directories(false);
+    let login = || get(|State(ctx): State<Ctx>| files::page(ctx, "login/index.html"));
+    let index = || get(|State(ctx): State<Ctx>| files::page(ctx, "index.html"));
     let protected = Router::new()
         .nest("/api/v1", api::routes())
-        .route("/api/{*rest}", any(|| async { error(StatusCode::NOT_FOUND, "Нет такого адреса API") }))
+        .route("/api/{*rest}", any(|| async { error(StatusCode::NOT_FOUND, t!(error.no_such_api)) }))
+        .route("/", index())
+        .route("/index.html", index())
         .fallback_service(files)
         .layer(middleware::from_fn_with_state(ctx.clone(), auth::require_auth));
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/v1/auth/login", post(auth::login))
-        .nest_service("/login", login_page)
+        .route("/login", login())
+        .route("/login/", login())
+        .route("/login/index.html", login())
+        .route_service("/login/{*rest}", login_files)
         .merge(protected)
         .layer(tower_http::compression::CompressionLayer::new())
+        .layer(middleware::from_fn(guard::language))
         .layer(middleware::from_fn_with_state(ctx.clone(), guard::guard))
         .with_state(ctx)
 }

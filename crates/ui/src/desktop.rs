@@ -1,5 +1,6 @@
 //! The window's side of the shared interface: the daemon on this computer over IPC.
 
+use likes_core::t;
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::component::IconName;
 use gpui_kit::*;
@@ -48,11 +49,11 @@ impl Backend for Desktop {
         let path = m.path.clone().unwrap_or_default();
         let (p1, p2) = (path.clone(), path);
         let mut out = vec![
-            Action { id: "lib-open", icon: IconName::File, label: "Открыть", run: Box::new(move |_, _, _| ui::open_file(&p1)) },
-            Action { id: "lib-folder", icon: IconName::Folder, label: "В папке", run: Box::new(move |_, _, _| ui::show_in_folder(&p2)) },
+            Action { id: "lib-open", icon: IconName::File, label: t!(common.open), run: Box::new(move |_, _, _| ui::open_file(&p1)) },
+            Action { id: "lib-folder", icon: IconName::Folder, label: t!(library.in_folder), run: Box::new(move |_, _, _| ui::show_in_folder(&p2)) },
         ];
         if let Some(link) = likes_gui::library::post_url(m) {
-            out.push(Action { id: "lib-post", icon: IconName::ExternalLink, label: "Пост", run: Box::new(move |_, _, _| ui::open_file(&link)) });
+            out.push(Action { id: "lib-post", icon: IconName::ExternalLink, label: t!(library.post), run: Box::new(move |_, _, _| ui::open_file(&link)) });
         }
         out
     }
@@ -62,7 +63,7 @@ impl Backend for Desktop {
     }
 
     fn copy_picture(&self, m: &MediaRecord, cx: &mut App) -> Task<Result<(), String>> {
-        let Some(path) = m.path.clone() else { return Task::ready(Err("Файл ещё не скачан".into())) };
+        let Some(path) = m.path.clone() else { return Task::ready(Err(t!(library.not_downloaded).into())) };
         let ticket = clipboard::next();
         cx.background_executor().spawn(async move { clipboard::copy_picture(&path, ticket) })
     }

@@ -9,12 +9,14 @@ mod events;
 mod http;
 mod navigation;
 
+use likes_core::t;
 use std::borrow::Cow;
 use std::rc::Rc;
 
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::*;
-use likes_core::config::Settings;
+use likes_core::config::{LanguageChoice, Settings};
+use likes_core::i18n;
 use likes_gui::backend::Caps;
 use likes_gui::palette::Palette;
 use likes_gui::shell::{Page, Shell};
@@ -87,9 +89,9 @@ impl Root {
                             install_viewer_input(shell.downgrade(), input_cx);
                             View::Full(shell)
                         }
-                        Err(_) => View::Failed("Программа ответила непонятно. Обновите страницу"),
+                        Err(_) => View::Failed(t!(error.bad_answer_reload)),
                     },
-                    _ => View::Failed("Нет связи с программой. Обновите страницу"),
+                    _ => View::Failed(t!(error.no_connection_reload)),
                 };
                 cx.notify();
             });
@@ -135,6 +137,9 @@ pub fn start(fonts: js_sys::Array) {
     let fonts: Vec<Cow<'static, [u8]>> = fonts.iter()
         .map(|buffer| Cow::Owned(js_sys::Uint8Array::new(&buffer).to_vec()))
         .collect();
+    let languages = web_sys::window().map(|w| w.navigator().languages().join(",")).unwrap_or_default();
+    i18n::set_browser(&String::from(languages));
+    i18n::apply(LanguageChoice::System);
     gpui_kit::platform::web_init();
     let platform = std::rc::Rc::new(gpui_platform_web::WebPlatform::new(false));
     let http = std::sync::Arc::new(platform.fetch_http_client());

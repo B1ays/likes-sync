@@ -1,5 +1,6 @@
 //! Theme, viewer, download folder and autostart.
 
+use likes_core::t;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -26,13 +27,13 @@ impl SettingsPage {
             )
         };
         let theme_items = vec![
-            theme_item("Системная", ThemeChoice::System, cx),
-            theme_item("Тёмная", ThemeChoice::Dark, cx),
-            theme_item("Светлая", ThemeChoice::Light, cx),
+            theme_item(t!(settings.theme_system), ThemeChoice::System, cx),
+            theme_item(t!(settings.theme_dark), ThemeChoice::Dark, cx),
+            theme_item(t!(settings.theme_light), ThemeChoice::Light, cx),
         ];
-        section(p, "Оформление")
+        section(p, t!(settings.appearance))
             .gap(px(12.))
-            .child(field(p, "Тема", div().w_full().max_w(px(330.)).child(ui::segmented(p, "theme", theme_items))))
+            .child(field(p, t!(settings.theme), div().w_full().max_w(px(330.)).child(ui::segmented(p, "theme", theme_items))))
     }
 
     pub(super) fn viewing_section(&self, p: &Palette, compact: bool, cx: &mut Context<Self>) -> Div {
@@ -47,31 +48,31 @@ impl SettingsPage {
             )
         };
         let viewer_items = vec![
-            viewer_item(if compact { "Встроенный" } else { "Встроенный просмотрщик" }, ViewerChoice::Builtin, cx),
-            viewer_item(if compact && !self.caps.local { "Новая вкладка" } else if compact { "Системный" } else { "Системная программа" }, ViewerChoice::System, cx),
+            viewer_item(if compact { t!(settings.viewer_builtin_short) } else { t!(settings.viewer_builtin) }, ViewerChoice::Builtin, cx),
+            viewer_item(if compact && !self.caps.local { t!(settings.viewer_tab) } else if compact { t!(settings.viewer_system_short) } else { t!(settings.viewer_system) }, ViewerChoice::System, cx),
         ];
-        section(p, "Просмотр").gap(px(12.)).child(
-            field(p, "Открывать картинки", div().w_full().max_w(px(420.)).child(ui::segmented(p, "viewer", viewer_items))).child(
+        section(p, t!(settings.viewing)).gap(px(12.)).child(
+            field(p, t!(settings.open_pictures), div().w_full().max_w(px(420.)).child(ui::segmented(p, "viewer", viewer_items))).child(
                 div()
                     .text_size(px(12.))
                     .text_color(p.muted)
-                    .child("Двойной клик, Enter и кнопка «Открыть» в библиотеке. В браузере вместо системной программы открывается новая вкладка с оригиналом."),
+                    .child(t!(settings.viewer_note)),
             ),
         )
     }
 
     pub(super) fn general_section(&self, p: &Palette, compact: bool, cx: &mut Context<Self>) -> Div {
         let root_path = self.root.read(cx).value();
-        section(p, "Общие")
+        section(p, t!(settings.general))
             .child(field(
                 p,
-                "Папка загрузок",
+                t!(settings.download_folder),
                 div()
                     .flex()
                     .gap(px(8.))
                     .child(div().flex_1().min_w_0().child(Input::new(&self.root)))
                     .when(self.caps.local, |d| {
-                        d.child(ui::button("browse", p, Kind::Normal, None, "Обзор…", Self::on(cx, |this, window, cx| this.browse(window, cx))))
+                        d.child(ui::button("browse", p, Kind::Normal, None, t!(settings.browse), Self::on(cx, |this, window, cx| this.browse(window, cx))))
                     }),
             ).when(compact && root_path.chars().count() > 22, |field| {
                 field.child(div().text_size(px(12.)).text_color(p.muted).whitespace_normal().child(root_path.to_string()))
@@ -85,12 +86,12 @@ impl SettingsPage {
                         this.draft.autostart = *v;
                         cx.notify();
                     })))
-                    .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(if cfg!(windows) { "Запускать вместе с Windows" } else { "Запускать при входе в систему" })),
+                    .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(if cfg!(windows) { t!(settings.autostart_windows) } else { t!(settings.autostart_other) })),
             ))
     }
 
     fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Выбрать".into()) });
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t!(settings.choose).into()) });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
                 && let Some(dir) = paths.into_iter().next()

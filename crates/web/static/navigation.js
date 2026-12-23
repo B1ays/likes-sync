@@ -35,11 +35,10 @@ window.showTabs = spec => {
         tabs = undefined;
         return;
     }
-    const { height, horizontal, labelSize, background, border, color, active, items } = JSON.parse(spec);
+    const { label, height, horizontal, labelSize, background, border, color, active, items } = JSON.parse(spec);
     if (!tabs) {
         tabs = document.createElement("nav");
         tabs.id = "tabs";
-        tabs.setAttribute("aria-label", "Разделы");
         // GPUI reads keys from its own field: a tap here must not take the focus.
         tabs.addEventListener("mousedown", event => event.preventDefault());
         items.forEach((item, i) => {
@@ -56,8 +55,10 @@ window.showTabs = spec => {
     root.classList.toggle("tabs-tall", !horizontal);
     tabs.className = horizontal ? "horizontal" : "";
     Object.assign(tabs.style, { height: height + "px", fontSize: labelSize + "px", background, borderColor: border });
+    tabs.setAttribute("aria-label", label);
     items.forEach((item, i) => {
         const button = tabs.children[i];
+        button.lastChild.textContent = item.label;
         button.style.color = item.current ? active : color;
         if (item.current) button.setAttribute("aria-current", "page");
         else button.removeAttribute("aria-current");

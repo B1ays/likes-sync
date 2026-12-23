@@ -1,3 +1,5 @@
+use likes_core::i18n::retell;
+use likes_core::t;
 use chrono::{Duration, Local, Utc};
 use gpui_kit::component::IconName;
 use gpui_kit::*;
@@ -15,7 +17,7 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
     let mut actions = Vec::new();
     if s.caps.local {
         actions.push(
-            ui::button("open-folder", p, Kind::Normal, Some(IconName::FolderOpen), "Открыть папку", Shell::on(cx, |s, _, _| s.open_storage()))
+            ui::button("open-folder", p, Kind::Normal, Some(IconName::FolderOpen), t!(common.open_folder), Shell::on(cx, |s, _, _| s.open_storage()))
                 .into_any_element(),
         );
     }
@@ -25,7 +27,7 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
             p,
             Kind::Primary,
             Some(IconName::RefreshCw),
-            if busy { "Идёт синхронизация…" } else { "Синхронизировать сейчас" },
+            if busy { t!(overview.syncing) } else { t!(overview.sync_now) },
             Shell::on(cx, move |s, _, cx| {
                 if !s.is_busy() {
                     s.send(Request::SyncNow, cx);
@@ -36,13 +38,13 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
     );
 
     super::frame_for(s.compact)
-        .child(super::header(p, "Обзор", "Состояние синхронизации и последние загрузки", actions))
+        .child(super::header(p, t!(nav.overview), t!(overview.subtitle), actions))
         .children(s.status.as_ref().and_then(|st| st.components.as_ref()).and_then(|state| {
             let block = crate::components::progress(p, state).or_else(|| {
-                state.error.as_ref().map(|message| ui::sub(p, message.clone()).text_color(p.danger))
+                state.error.as_ref().map(|message| ui::sub(p, retell(message)).text_color(p.danger))
             })?;
             Some(ui::card(p).p(px(16.)).flex().flex_col().gap(px(8.)).child(block)
-                .child(div().flex().child(ui::link("components-settings", p, "Компоненты в настройках", Shell::go(cx, Page::Settings)))))
+                .child(div().flex().child(ui::link("components-settings", p, t!(overview.components_link), Shell::go(cx, Page::Settings)))))
         }))
         .child(status_card(s, p))
         .child(kpis(s, p, cx))
@@ -58,46 +60,46 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
 fn status_card(s: &Shell, p: &Palette) -> Div {
     let st = s.status.clone();
     let (tag, line, frac) = match &st {
-        None => ("Нет связи", "Подключаемся к фоновой службе…".to_string(), None),
+        None => (t!(overview.no_connection), t!(overview.connecting).to_string(), None),
         Some(st) => match st.phase {
-            SyncPhase::Idle => ("Ожидание", "Всё загружено".to_string(), None),
+            SyncPhase::Idle => (t!(overview.idle), t!(overview.all_done).to_string(), None),
             SyncPhase::Fetching => (
-                "Получение постов",
+                t!(overview.fetching),
                 match st.current_source {
-                    Some(src) => format!("{} · {}: просмотрено {} постов", src.platform().title(), src.title(), fmt::num(st.progress_done)),
-                    None => "Получаем список постов…".into(),
+                    Some(src) => t!(overview.posts_seen, platform = src.platform().title(), feed = src.title(), n = fmt::num(st.progress_done)),
+                    None => t!(overview.fetching_note).into(),
                 },
                 None,
             ),
             SyncPhase::Downloading => (
-                "Загрузка",
-                format!("{} из {} файлов", fmt::num(st.progress_done), fmt::num(st.progress_total)),
+                t!(overview.downloading),
+                t!(overview.files_done, done = fmt::num(st.progress_done), total = fmt::num(st.progress_total)),
                 Some(st.progress_done as f32 / st.progress_total.max(1) as f32),
             ),
             SyncPhase::Classifying => (
-                "Сортировка",
-                format!("{} из {} файлов", fmt::num(st.progress_done), fmt::num(st.progress_total)),
+                t!(overview.sorting),
+                t!(overview.files_done, done = fmt::num(st.progress_done), total = fmt::num(st.progress_total)),
                 Some(st.progress_done as f32 / st.progress_total.max(1) as f32),
             ),
         },
     };
-    let last = st.as_ref().and_then(|s| s.last_sync).map(fmt::when).unwrap_or_else(|| "Ещё не было".into());
+    let last = st.as_ref().and_then(|s| s.last_sync).map(fmt::when).unwrap_or_else(|| t!(overview.never).into());
     let interval = s.settings.sync_interval_minutes;
     let next = match st.as_ref().and_then(|s| s.next_sync) {
         Some(t) => format!("{} · {}", fmt::when(t), fmt::interval(interval).to_lowercase()),
-        None => "По кнопке".into(),
+        None => t!(overview.by_button).into(),
     };
     let cls = &s.settings.classifier;
     let (ok, sort_text) = if !cls.enabled {
-        (false, "Выключена".to_string())
-    } else if let Some(msg) = st.as_ref().filter(|s| !s.classifier_ready).and_then(|s| s.classifier_message.clone()) {
+        (false, t!(overview.sorting_off).to_string())
+    } else if let Some(msg) = st.as_ref().filter(|s| !s.classifier_ready).and_then(|s| s.classifier_message.as_deref().map(retell)) {
         (false, msg)
     } else {
         let device = st.as_ref().and_then(|s| s.classifier_device.clone()).filter(|_| cls.gpu);
-        let mut t = "Включена · теги и 6 папок".to_string();
+        let mut t = t!(overview.sorting_on).to_string();
         if let Some(sorting) = st.as_ref().filter(|s| s.sorting_total > 0) {
-            t = format!("Разбор файлов: {} из {}", fmt::num(sorting.sorting_done), fmt::num(sorting.sorting_total));
-        } else if let Some(d) = device.filter(|d| d != "Процессор") {
+            t = t!(overview.analysing, done = fmt::num(sorting.sorting_done), total = fmt::num(sorting.sorting_total));
+        } else if let Some(d) = device.filter(|d| d != "CPU") {
             t.push_str(if s.compact { "\n" } else { " · " });
             t.push_str(&d);
         }
@@ -139,11 +141,11 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
                 .gap_x(px(32.))
                 .gap_y(px(12.))
                 .text_size(px(13.))
-                .child(fact(p, "Последняя синхронизация", div().child(last)))
-                .child(fact(p, "Следующая", div().child(next)))
+                .child(fact(p, t!(overview.last_sync), div().child(last)))
+                .child(fact(p, t!(overview.next_sync), div().child(next)))
                 .child(fact(
                     p,
-                    "Автосортировка",
+                    t!(overview.auto_sorting),
                     div()
                         .flex()
                         .items_start()
@@ -178,26 +180,26 @@ fn kpis(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         .rsplit(['/', '\\'])
         .next()
         .filter(|n| !n.is_empty())
-        .unwrap_or("загрузок")
+        .unwrap_or(t!(overview.downloads_folder))
         .to_string();
     let note = |t: String| div().text_size(px(12.)).text_color(p.muted).child(t);
     div()
         .flex()
         .flex_wrap()
         .gap(px(14.))
-        .child(ui::kpi(p, "Всего файлов", fmt::num(st.total_files), note(format!("+{} за 7 дней", fmt::num(week)))))
-        .child(ui::kpi(p, "Объём", fmt::bytes(st.total_bytes), note(format!("в папке {folder}"))))
-        .child(ui::kpi(p, "Повторы", fmt::num(st.duplicates), note("не сохранялись второй раз".into())))
+        .child(ui::kpi(p, t!(overview.total_files), fmt::num(st.total_files), note(t!(overview.week, n = fmt::num(week)))))
+        .child(ui::kpi(p, t!(common.size), fmt::bytes(st.total_bytes), note(t!(overview.in_folder, folder = folder))))
+        .child(ui::kpi(p, t!(overview.repeats), fmt::num(st.duplicates), note(t!(overview.repeats_note).into())))
         .child(ui::kpi(
             p,
-            "Не загрузились",
+            t!(common.failed_files),
             fmt::num(st.failed),
             if st.failed > 0 {
-                ui::link("retry", p, "Повторить", Shell::on(cx, |s, _, cx| s.send(Request::RetryFailed, cx)))
+                ui::link("retry", p, t!(common.retry_files), Shell::on(cx, |s, _, cx| s.send(Request::RetryFailed, cx)))
                     .text_size(px(12.))
                     .into_any_element()
             } else {
-                note("всё загружено".into()).into_any_element()
+                note(t!(common.nothing_failed).into()).into_any_element()
             },
         ))
 }
@@ -219,10 +221,10 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .gap_x(px(10.))
                 .gap_y(px(4.))
                 .items_center()
-                .child(ui::h2("Последние загрузки"))
-                .child(ui::link("all-files", p, "Открыть библиотеку", Shell::go(cx, Page::Library))),
+                .child(ui::h2(t!(overview.recent)))
+                .child(ui::link("all-files", p, t!(overview.open_library), Shell::go(cx, Page::Library))),
         )
-        .when(empty, |d| d.child(ui::sub(p, "Пока ничего не загружено. Подключите аккаунт и запустите синхронизацию.")))
+        .when(empty, |d| d.child(ui::sub(p, t!(overview.empty))))
         .children(items.into_iter().enumerate().map(|(i, m)| {
             let name = m
                 .path
@@ -251,7 +253,7 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .overflow_hidden()
                 .when_some(preview, |d, path| d.child(img(path).size_full().object_fit(ObjectFit::Cover)));
             let badge = if m.status == MediaStatus::Failed {
-                ui::tag("ошибка", p.danger, p.warn_bg)
+                ui::tag(t!(overview.error_tag), p.danger, p.warn_bg)
             } else {
                 ui::folder_pill(p, ui::folder_label(&s.settings.classifier.folders, m.category.as_deref()))
             };
@@ -307,11 +309,11 @@ fn journal(s: &Shell, p: &Palette) -> Div {
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(ui::h2("Журнал"))
-        .when(s.journal.is_empty(), |d| d.child(ui::sub(p, "Записей пока нет")))
+        .child(ui::h2(t!(overview.journal)))
+        .when(s.journal.is_empty(), |d| d.child(ui::sub(p, t!(overview.journal_empty))))
         .children(s.journal.iter().take(9).map(|l| {
             let (mark, color) = match l.level {
-                LogLevel::Info => ("ок", p.ok),
+                LogLevel::Info => (t!(overview.level_ok), p.ok),
                 LogLevel::Warn => ("!", p.warn),
                 LogLevel::Error => ("×", p.danger),
             };

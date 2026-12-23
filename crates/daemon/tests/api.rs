@@ -43,7 +43,9 @@ impl Client {
 #[tokio::test]
 async fn api_flow() {
     let dir = std::env::temp_dir().join(format!("likes-api-test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(dir.join("config")).unwrap();
+    // the messages must not depend on the language of this computer
+    std::fs::write(dir.join("config/settings.toml"), "language = \"ru\"").unwrap();
     // SAFETY: set before anything reads them, in the only test of this binary
     unsafe {
         std::env::set_var(likes_core::paths::ENV_CONFIG_DIR, dir.join("config"));
@@ -78,6 +80,22 @@ async fn api_flow() {
     assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict") && cookie.contains("Secure"));
     let session = cookie.split(';').next().unwrap().to_string();
     let me = [("cookie", session.as_str())];
+
+    // a chosen language is the same for everyone; without one each browser gets its own
+    let english = ("accept-language", "en-US,en;q=0.9");
+    let wrong = || Some(json!({ "password": "wrong password" }));
+    let (_, _, e) = c.send("POST", "/api/v1/auth/login", &[english], wrong()).await;
+    assert_eq!(e["error"], "Неверный пароль");
+    assert_eq!(c.send("PATCH", "/api/v1/settings", &me, Some(json!({ "language": "system" }))).await.0, StatusCode::NO_CONTENT);
+    for (accept, text) in [("en-US,en;q=0.9", "Wrong password"), ("ru", "Неверный пароль")] {
+        let from = [("accept-language", accept), ("x-forwarded-for", "198.51.100.7")];
+        assert_eq!(c.send("POST", "/api/v1/auth/login", &from, wrong()).await.2["error"], text);
+    }
+    std::fs::create_dir_all(dir.join("web/login")).unwrap();
+    std::fs::write(dir.join("web/login/index.html"), "\"{{lang}} {{login.submit}}\"").unwrap();
+    assert_eq!(c.send("GET", "/login/", &[english], None).await.2, "en Sign in");
+    assert_eq!(c.send("GET", "/login/", &[("accept-language", "ru-RU,ru")], None).await.2, "ru Войти");
+    assert_eq!(c.send("PATCH", "/api/v1/settings", &me, Some(json!({ "language": "ru" }))).await.0, StatusCode::NO_CONTENT);
 
     // Only successful versioned assets are immutable. Login redirects and
     // the entry point must be revalidated after deployment.

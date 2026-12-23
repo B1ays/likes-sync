@@ -852,7 +852,7 @@ components:
         classifier_message: { type: [string, "null"] }
         classifier_device:
           type: [string, "null"]
-          description: What the models run on, e.g. a video card name or "Процессор"
+          description: What the models run on, the name of the video card or "CPU"
         sorting_done: { type: integer, description: Progress of a pass over stored files }
         sorting_total: { type: integer }
         web: { $ref: "#/components/schemas/WebStatus" }
@@ -1117,6 +1117,13 @@ components:
         pixiv: { $ref: "#/components/schemas/PlatformSettings", description: "Site sign-in only (PHPSESSID cookie); mode is always cookie." }
         classifier: { $ref: "#/components/schemas/ClassifierSettings" }
         theme: { type: string, enum: [system, dark, light], default: system }
+        language:
+          type: string
+          enum: [system, ru, en]
+          default: system
+          description: >
+            Language of the interface and of the messages. With system, the program uses the
+            language of the computer, and the web API answers in the language of Accept-Language.
         viewer:
           type: string
           enum: [builtin, system]

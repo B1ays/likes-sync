@@ -2,6 +2,7 @@
 //! and serves the web API and the web interface; meant to sit behind a reverse proxy
 //! that adds HTTPS. See docs/SERVER.md.
 
+use likes_core::t;
 use std::io::{BufRead, IsTerminal, Write};
 use std::sync::Arc;
 
@@ -10,37 +11,12 @@ use likes_core::secrets::SecretStore;
 use likes_daemon::web::{self, ServerConfig};
 use likes_daemon::{App, Mode};
 
-const USAGE: &str = "\
-likes-sync server — Likes Sync на сервере, без экрана
-
-Команды:
-  likes-sync server [serve]              запустить (синхронизация и веб-API)
-  likes-sync server password             задать пароль для входа в браузере
-                                         (спросит в терминале или прочитает строку из stdin)
-  likes-sync server token create <название> [--read-only]
-                                         создать токен для скриптов; он показывается один раз
-  likes-sync server token list           список токенов
-  likes-sync server token revoke <id>    отозвать токен
-  likes-sync server check                проверить настройки и выйти
-  likes-sync server health               проверить, что запущенный сервер отвечает (для Docker)
-
-Переменные окружения:
-  LIKES_SYNC_LISTEN            адрес и порт, по умолчанию 127.0.0.1:8790
-  LIKES_SYNC_PUBLIC_URL        адрес, который открывают пользователи, например https://likes.example.com
-  LIKES_SYNC_TRUSTED_PROXIES   прокси, которым верить в X-Forwarded-For, по умолчанию 127.0.0.0/8,::1
-  LIKES_SYNC_CONFIG_DIR        папка настроек (settings.toml)
-  LIKES_SYNC_DATA_DIR          папка данных: база, секреты, модели
-  LIKES_SYNC_STORAGE_DIR       папка для картинок по умолчанию
-  LIKES_SYNC_SECRET_KEY_FILE   файл ключа для шифрования секретов (Linux)
-  RUST_LOG                     подробность журнала, например info или debug
-";
-
 /// `args`: what follows `server` on the command line. Returns the exit code.
 pub fn main(args: &[String]) -> i32 {
     match run(args) {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("Ошибка: {e:#}");
+            eprintln!("{}", t!(cli.error, e = format_args!("{e:#}")));
             1
         }
     }
@@ -57,21 +33,21 @@ fn run(args: &[String]) -> Result<()> {
             let read_only = match rest {
                 [] => false,
                 ["--read-only"] => true,
-                _ => bail!("неизвестные параметры: {}", rest.join(" ")),
+                _ => bail!(t!(cli.bad_options, options = rest.join(" "))),
             };
             token_create(name, read_only)
         }
         ["token", "list"] => token_list(),
         ["token", "revoke", id] => token_revoke(id),
         ["-h" | "--help" | "help"] => {
-            print!("{USAGE}");
+            print!("{}", t!(cli.server_usage));
             Ok(())
         }
         ["-V" | "--version"] => {
             println!("likes-sync {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        _ => bail!("неизвестная команда: server {}\n\n{USAGE}", args.join(" ")),
+        _ => bail!("{}\n\n{}", t!(cli.unknown_command, command = args.join(" ")), t!(cli.server_usage)),
     }
 }
 
@@ -83,15 +59,25 @@ fn secrets() -> Result<SecretStore> {
 fn check() -> Result<()> {
     let cfg = ServerConfig::from_env()?;
     let settings = likes_core::config::Settings::load()?;
-    println!("Адрес:        {}", cfg.listen);
-    println!("Публичный:    {}", cfg.public_url.as_ref().map_or("не задан", |p| p.url.as_str()));
-    println!("Прокси:       {}", if cfg.trusted_proxies.is_empty() { "нет".to_string() } else { format!("{} шт.", cfg.trusted_proxies.len()) });
-    println!("Настройки:    {}", likes_core::paths::config_file()?.display());
-    println!("Данные:       {}", likes_core::paths::data_dir()?.display());
-    println!("Картинки:     {}", settings.storage_root.display());
     let auth = secrets()?.web_auth()?;
-    println!("Пароль:       {}", if auth.password_hash.is_some() { "задан" } else { "не задан (likes-sync server password)" });
-    println!("Токены:       {}", auth.tokens.len());
+    let proxies = match cfg.trusted_proxies.len() {
+        0 => t!(cli.none).to_string(),
+        n => t!(cli.proxies, count = n),
+    };
+    println!(
+        "{}",
+        t!(
+            cli.check,
+            listen = cfg.listen,
+            public = cfg.public_url.as_ref().map_or(t!(cli.not_set), |p| p.url.as_str()),
+            proxies = proxies,
+            config = likes_core::paths::config_file()?.display(),
+            data = likes_core::paths::data_dir()?.display(),
+            storage = settings.storage_root.display(),
+            password = if auth.password_hash.is_some() { t!(cli.password_set) } else { t!(cli.password_unset) },
+            tokens = auth.tokens.len(),
+        )
+    );
     Ok(())
 }
 
@@ -104,13 +90,13 @@ fn health() -> Result<()> {
         addr.set_ip(if addr.is_ipv4() { [127, 0, 0, 1].into() } else { std::net::Ipv6Addr::LOCALHOST.into() });
     }
     let timeout = std::time::Duration::from_secs(5);
-    let mut s = std::net::TcpStream::connect_timeout(&addr, timeout).with_context(|| format!("нет ответа на {addr}"))?;
+    let mut s = std::net::TcpStream::connect_timeout(&addr, timeout).with_context(|| t!(cli.no_answer, addr = addr))?;
     s.set_read_timeout(Some(timeout))?;
     write!(s, "GET /healthz HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n")?;
     let mut answer = String::new();
     s.read_to_string(&mut answer)?;
     if !answer.starts_with("HTTP/1.1 200") {
-        bail!("сервер ответил: {}", answer.lines().next().unwrap_or(""));
+        bail!(t!(cli.server_answered, answer = answer.lines().next().unwrap_or("")));
     }
     println!("ok");
     Ok(())
@@ -125,10 +111,10 @@ fn serve() -> Result<()> {
         tracing::warn!("listening on {} without LIKES_SYNC_PUBLIC_URL: put it behind a proxy with HTTPS", cfg.listen);
     }
     let Some(_instance) = likes_core::instance::SingleInstance::acquire("likes-sync-daemon") else {
-        bail!("с этой папкой данных ({}) уже работает другая копия", likes_core::paths::data_dir()?.display());
+        bail!(t!(cli.already_running, dir = likes_core::paths::data_dir()?.display()));
     };
     if secrets()?.web_password_hash()?.is_none() {
-        bail!("пароль не задан. Задайте его командой: likes-sync server password");
+        bail!(t!(cli.password_needed));
     }
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let code = rt.block_on(async move {
@@ -146,7 +132,7 @@ fn serve() -> Result<()> {
         )?;
         likes_daemon::start(&app);
         if !app.status().web.running {
-            bail!("веб-сервер не запустился: {}", app.status().web.error.unwrap_or_default());
+            bail!(t!(cli.web_failed, error = app.status().web.error.unwrap_or_default()));
         }
         tracing::info!("likes-sync {} started in server mode", env!("CARGO_PKG_VERSION"));
         tokio::select! {
@@ -179,10 +165,10 @@ async fn shutdown_signal() {
 /// Asks in a terminal without echo; reads one line from stdin otherwise.
 fn read_password() -> Result<String> {
     if std::io::stdin().is_terminal() {
-        let p = rpassword::prompt_password("Новый пароль: ")?;
-        let again = rpassword::prompt_password("Ещё раз: ")?;
+        let p = rpassword::prompt_password(t!(cli.new_password))?;
+        let again = rpassword::prompt_password(t!(cli.repeat_password))?;
         if p != again {
-            bail!("пароли не совпадают");
+            bail!(t!(cli.passwords_differ));
         }
         return Ok(p);
     }
@@ -195,7 +181,7 @@ fn password() -> Result<()> {
     let p = read_password()?;
     let hash = web::hash_password(&p)?;
     secrets()?.set_web_password_hash(Some(hash))?;
-    println!("Пароль задан. Если сервер запущен, всем нужно войти заново.");
+    println!("{}", t!(cli.password_saved));
     Ok(())
 }
 
@@ -203,27 +189,28 @@ fn token_create(name: &str, read_only: bool) -> Result<()> {
     let (token, t) = web::new_token(name, read_only)?;
     secrets()?.add_api_token(t.clone())?;
     let mut out = std::io::stdout().lock();
-    writeln!(out, "Токен «{}» (id {}){}:", t.name, t.id, if read_only { ", только чтение" } else { "" })?;
+    let title = if read_only { t!(cli.token_line_read_only, name = t.name, id = t.id) } else { t!(cli.token_line, name = t.name, id = t.id) };
+    writeln!(out, "{title}")?;
     writeln!(out, "{token}")?;
-    writeln!(out, "Сохраните его: показать ещё раз не получится. Заголовок запроса: Authorization: Bearer <токен>")?;
+    writeln!(out, "{}", t!(cli.token_keep))?;
     Ok(())
 }
 
 fn token_list() -> Result<()> {
     let tokens = secrets()?.api_tokens()?;
     if tokens.is_empty() {
-        println!("Токенов нет.");
+        println!("{}", t!(cli.no_tokens));
     }
     for t in tokens {
-        println!("{}  {}  {}  {}", t.id, t.created.format("%Y-%m-%d"), if t.read_only { "чтение" } else { "полный " }, t.name);
+        println!("{}  {}  {:<8}{}", t.id, t.created.format("%Y-%m-%d"), if t.read_only { t!(cli.access_read) } else { t!(cli.access_full) }, t.name);
     }
     Ok(())
 }
 
 fn token_revoke(id: &str) -> Result<()> {
     if !secrets()?.remove_api_token(id)? {
-        bail!("нет токена {id}");
+        bail!(t!(cli.no_token, id = id));
     }
-    println!("Токен {id} отозван.");
+    println!("{}", t!(cli.token_revoked, id = id));
     Ok(())
 }

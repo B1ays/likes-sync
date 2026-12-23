@@ -1,5 +1,6 @@
 //! The web password and API tokens.
 
+use likes_core::t;
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
@@ -23,7 +24,7 @@ impl SettingsPage {
     fn create_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.token_name.read(cx).value().trim().to_string();
         if name.is_empty() {
-            self.token_error = Some("Введите название токена".into());
+            self.token_error = Some(t!(access.enter_token_name).into());
             cx.notify();
             return;
         }
@@ -54,12 +55,12 @@ impl SettingsPage {
         let current = self.current_password.read(cx).value().to_string();
         let new = self.web_password.read(cx).value().to_string();
         if current.is_empty() {
-            self.web_password_result = Some(Err("Введите текущий пароль".into()));
+            self.web_password_result = Some(Err(t!(access.enter_current).into()));
             cx.notify();
             return;
         }
         if new.chars().count() < 8 {
-            self.web_password_result = Some(Err("Новый пароль должен быть не короче 8 символов".into()));
+            self.web_password_result = Some(Err(t!(access.new_short).into()));
             cx.notify();
             return;
         }
@@ -81,7 +82,7 @@ impl SettingsPage {
     pub(super) fn set_web_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let password = self.web_password.read(cx).value().to_string();
         if password.chars().count() < 8 {
-            self.web_password_result = Some(Err("Пароль должен быть не короче 8 символов".into()));
+            self.web_password_result = Some(Err(t!(error.password_short).into()));
             cx.notify();
             return;
         }
@@ -95,23 +96,23 @@ impl SettingsPage {
     pub(super) fn password_section(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
         let (note, color) = match &self.web_password_result {
             Some(Err(e)) => (e.clone(), p.danger),
-            Some(Ok(())) => ("Пароль изменён. Войдите снова".to_string(), p.ok),
-            None => ("После смены пароля нужно будет войти снова на всех устройствах".to_string(), p.muted),
+            Some(Ok(())) => (t!(access.password_changed).to_string(), p.ok),
+            None => (t!(access.password_note).to_string(), p.muted),
         };
-        section(p, "Пароль для входа")
+        section(p, t!(access.password_title))
             .gap(px(10.))
             .child(Input::new(&self.current_password).mask_toggle())
             .child(Input::new(&self.web_password).mask_toggle())
             .child(div().text_size(px(12.)).text_color(color).child(note))
-            .child(div().flex().child(ui::button("change-password", p, Kind::Normal, None, "Сменить пароль", Self::on(cx, |this, window, cx| this.change_password(window, cx)))))
+            .child(div().flex().child(ui::button("change-password", p, Kind::Normal, None, t!(access.change_password), Self::on(cx, |this, window, cx| this.change_password(window, cx)))))
     }
 
     /// Tokens for scripts and other programs that use the web API.
     pub(super) fn tokens_section(&self, p: &Palette, compact: bool, cx: &mut Context<Self>) -> Div {
         let mut card =
-            section(p, "Токены для скриптов").gap(px(10.)).child(
+            section(p, t!(access.tokens)).gap(px(10.)).child(
                 div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(
-                    "Для программ, которые работают с API программы: заголовок Authorization: Bearer и токен. Токен с правом только на чтение не может запускать синхронизацию и менять настройки",
+                    t!(access.tokens_note),
                 ),
             );
         if let Some(token) = &self.new_token {
@@ -126,7 +127,7 @@ impl SettingsPage {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(div().text_size(px(12.)).text_color(p.ok).child("Токен создан. Скопируйте его сейчас: потом его не показать"))
+                    .child(div().text_size(px(12.)).text_color(p.ok).child(t!(access.token_created)))
                     .child(div().text_size(px(13.)).font_family("monospace").whitespace_normal().child(token.clone()))
                     .child(
                         div()
@@ -138,9 +139,9 @@ impl SettingsPage {
                                 p,
                                 Kind::Normal,
                                 Some(IconName::Copy),
-                                "Копировать",
+                                t!(common.copy),
                                 Self::on(cx, move |this, _, cx| {
-                                    let _ = this.shell.update(cx, |s, cx| s.copy_text(&t, "Токен скопирован", cx));
+                                    let _ = this.shell.update(cx, |s, cx| s.copy_text(&t, t!(access.token_copied), cx));
                                 }),
                             ))
                             .child(ui::button(
@@ -148,7 +149,7 @@ impl SettingsPage {
                                 p,
                                 Kind::Normal,
                                 None,
-                                "Готово",
+                                t!(common.done),
                                 Self::on(cx, |this, _, cx| {
                                     this.new_token = None;
                                     cx.notify();
@@ -160,8 +161,8 @@ impl SettingsPage {
         card = card.children(self.tokens.iter().map(|t| {
             let id = t.id.clone();
             let used = match t.last_used {
-                Some(at) => format!("использован {}", crate::fmt::ago(at)),
-                None => "ещё не использовался".to_string(),
+                Some(at) => t!(access.token_used, when = crate::fmt::ago(at)),
+                None => t!(access.token_unused).to_string(),
             };
             ui::row_divider(p)
                 .pt(px(10.))
@@ -180,9 +181,9 @@ impl SettingsPage {
                                 .flex_wrap()
                                 .gap(px(8.))
                                 .child(div().max_w_full().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(t.name.clone()))
-                                .when(t.read_only, |d| d.child(ui::tag("только чтение", p.muted, p.read_only))),
+                                .when(t.read_only, |d| d.child(ui::tag(t!(access.read_only_tag), p.muted, p.read_only))),
                         )
-                        .child(div().text_size(px(12.)).text_color(p.muted).child(format!("создан {} · {used}", crate::fmt::when(t.created)))),
+                        .child(div().text_size(px(12.)).text_color(p.muted).child(t!(access.token_line, created = crate::fmt::when(t.created), used = used))),
                 )
                 .child(
                     ui::button(
@@ -190,7 +191,7 @@ impl SettingsPage {
                         p,
                         Kind::Danger,
                         None,
-                        "Отозвать",
+                        t!(access.revoke),
                         Self::on(cx, move |this, _, cx| this.revoke_token(id.clone(), cx)),
                     )
                     .when(compact, |d| d.self_start()),
@@ -213,7 +214,7 @@ impl SettingsPage {
                             p,
                             Kind::Normal,
                             Some(IconName::Plus),
-                            "Создать",
+                            t!(access.create),
                             Self::on(cx, |this, window, cx| this.create_token(window, cx)),
                         )),
                 )
@@ -226,7 +227,7 @@ impl SettingsPage {
                             this.token_read_only = *v;
                             cx.notify();
                         })))
-                        .child(div().text_size(px(13.)).child("Только чтение")),
+                        .child(div().text_size(px(13.)).child(t!(access.read_only))),
                 )
                 .when_some(self.token_error.clone(), |d, e| d.child(div().text_size(px(12.)).text_color(p.danger).child(e))),
         )

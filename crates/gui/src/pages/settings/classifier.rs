@@ -1,5 +1,7 @@
 //! Tags, folders and the user's own characters.
 
+use likes_core::i18n::Msg;
+use likes_core::{msg, t};
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::slider::Slider;
@@ -21,13 +23,13 @@ pub(super) struct CharRow {
     aliases: Entity<InputState>,
 }
 
-const FOLDER_HINTS: [(FolderKind, &str); 6] = [
-    (FolderKind::Art, "Рисунки и иллюстрации"),
-    (FolderKind::Comics, "Есть теги comic, 4koma и похожие"),
-    (FolderKind::Memes, "Есть тег meme или подпись поверх картинки"),
-    (FolderKind::Photos, "Фотографии без рисованных персонажей"),
-    (FolderKind::Screenshots, "Снимки экрана, текст"),
-    (FolderKind::Other, "Не удалось определить"),
+const FOLDER_HINTS: [(FolderKind, Msg); 6] = [
+    (FolderKind::Art, msg!(sorting.art)),
+    (FolderKind::Comics, msg!(sorting.comics)),
+    (FolderKind::Memes, msg!(sorting.memes)),
+    (FolderKind::Photos, msg!(sorting.photos)),
+    (FolderKind::Screenshots, msg!(sorting.screenshots)),
+    (FolderKind::Other, msg!(sorting.other)),
 ];
 
 fn split_aliases(s: &str) -> Vec<String> {
@@ -57,11 +59,11 @@ impl SettingsPage {
                 )
         };
         let gpu_note = match (&device, cls.gpu) {
-            (Some(dev), true) if dev != "Процессор" => format!("Сейчас: {dev} — разбор примерно в 8 раз быстрее"),
-            (_, true) => "Видеокарта сейчас не используется, разбор идёт на процессоре".to_string(),
-            (_, false) => "Для ускорения нужен DirectML. Его можно скачать в разделе «Компоненты»".to_string(),
+            (Some(dev), true) if dev != "CPU" => t!(sorting.gpu_on, dev = dev),
+            (_, true) => t!(sorting.gpu_unused).to_string(),
+            (_, false) => t!(sorting.gpu_needs).to_string(),
         };
-        section(p, "Теги")
+        section(p, t!(library.tags))
             .child(
                 div()
                     .flex()
@@ -71,20 +73,20 @@ impl SettingsPage {
                         div()
                             .flex()
                             .justify_between()
-                            .child(ui::lbl(p, "Уверенность"))
+                            .child(ui::lbl(p, t!(sorting.confidence)))
                             .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(format!("{:.2}", cls.tag_threshold).replace('.', ","))),
                     )
                     .child(Slider::new(&self.threshold))
-                    .child(div().text_size(px(12.)).text_color(p.muted).child("Ниже — больше тегов, выше — меньше, но точнее. Персонажи всегда с уверенностью от 0,75")),
+                    .child(div().text_size(px(12.)).text_color(p.muted).child(t!(sorting.confidence_note))),
             )
             .child(toggle(
                 "write-tags",
                 cls.write_tags,
-                "Записывать теги в файлы",
+                t!(sorting.write_tags),
                 if self.caps.windows {
-                    "Персонажи, фэндом и теги видны в Проводнике в поле «Теги» и находятся поиском".into()
+                    t!(sorting.write_tags_windows).into()
                 } else {
-                    "Персонажи, фэндом и теги записываются в метаданные XMP: их видят digiKam, Shotwell и другие программы для фото".into()
+                    t!(sorting.write_tags_other).into()
                 },
                 |s, v| s.classifier.write_tags = v,
                 cx,
@@ -92,13 +94,13 @@ impl SettingsPage {
             .child(toggle(
                 "nsfw-image",
                 cls.nsfw_from_image,
-                "Определять 18+ по картинке",
-                "Считать 18+ и откровенные картинки из постов без отметки автора. Работает вместе с переключателем 18+ на странице сервиса".into(),
+                t!(sorting.detect_nsfw),
+                t!(sorting.detect_nsfw_note).into(),
                 |s, v| s.classifier.nsfw_from_image = v,
                 cx,
             ))
             // DirectML is Windows only; on Linux the models run on the processor
-            .when(self.caps.windows, |d| d.child(toggle("gpu", cls.gpu, "Ускорять на видеокарте", gpu_note, |s, v| s.classifier.gpu = v, cx)))
+            .when(self.caps.windows, |d| d.child(toggle("gpu", cls.gpu, t!(sorting.use_gpu), gpu_note, |s, v| s.classifier.gpu = v, cx)))
     }
 
     pub(super) fn sorting_section(&self, p: &Palette, compact: bool, cx: &mut Context<Self>) -> Div {
@@ -114,15 +116,15 @@ impl SettingsPage {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(ui::h2("Сортировка по папкам"))
+                    .child(ui::h2(t!(sorting.folders)))
                     .child(Switch::new("cls-enabled").checked(cls.enabled).on_click(cx.listener(|this, v: &bool, _, cx| {
                         this.draft.classifier.enabled = *v;
                         cx.notify();
                     }))),
             )
-            .child(div().text_size(px(12.)).text_color(p.muted).child("Папку выбирает программа по тегам. Названия папок можно поменять"))
+            .child(div().text_size(px(12.)).text_color(p.muted).child(t!(sorting.folders_note)))
             .children(self.folders.iter().map(|(k, input)| {
-                let hint = FOLDER_HINTS.iter().find(|h| h.0 == *k).map(|h| h.1).unwrap_or("");
+                let hint = FOLDER_HINTS.iter().find(|h| h.0 == *k).map_or("", |h| h.1.get());
                 ui::row_divider(p)
                     .flex()
                     .when(compact, |d| d.flex_col().gap(px(4.)))
@@ -136,7 +138,7 @@ impl SettingsPage {
                 p,
                 Kind::Normal,
                 Some(IconName::RefreshCw),
-                "Пересортировать все файлы",
+                t!(sorting.resort_all),
                 {
                     let shell = self.shell.clone();
                     Box::new(move |_, _, cx| {
@@ -160,9 +162,9 @@ impl SettingsPage {
                 .when(compact, |d| d.flex_col().border_t_1().border_color(p.divider).pt(px(8.)))
                 .when(!compact, |d| d.items_center())
                 .gap(px(8.))
-                .child(char_field("Имя", &r.name))
-                .child(char_field("Фэндом", &r.fandom))
-                .child(char_field("Другие написания", &r.aliases))
+                .child(char_field(t!(sorting.name), &r.name))
+                .child(char_field(t!(library.fandom), &r.fandom))
+                .child(char_field(t!(sorting.aliases), &r.aliases))
                 .child(
                     div()
                         .id(SharedString::from(format!("char-rm-{i}")))
@@ -193,13 +195,13 @@ impl SettingsPage {
                     .flex_wrap()
                     .gap(px(8.))
                     .justify_between()
-                    .child(ui::h2("Персонажи по тексту поста"))
+                    .child(ui::h2(t!(sorting.characters_title)))
                     .child(ui::button(
                         "char-add",
                         p,
                         Kind::Normal,
                         Some(IconName::Plus),
-                        "Добавить",
+                        t!(common.add),
                         Self::on(cx, |this, window, cx| {
                             this.char_row(&CustomCharacter::default(), window, cx);
                             cx.notify();
@@ -210,22 +212,22 @@ impl SettingsPage {
                 div()
                     .text_size(px(12.))
                     .text_color(p.muted)
-                    .child("Для новых персонажей, которых программа не узнаёт по картинке. Если имя есть в названии поста или хэштегах, персонаж добавится в теги"),
+                    .child(t!(sorting.characters_note)),
             )
             .when(!compact && !self.chars.is_empty(), |d| {
                 d.child(
                     div()
                         .flex()
                         .gap(px(8.))
-                        .child(col_head("Имя"))
-                        .child(col_head("Фэндом"))
-                        .child(col_head("Другие написания"))
+                        .child(col_head(t!(sorting.name)))
+                        .child(col_head(t!(library.fandom)))
+                        .child(col_head(t!(sorting.aliases)))
                         .child(div().w(px(21.))),
                 )
             })
             .children(char_rows)
             .child(div().text_size(px(12.)).text_color(p.muted).child(
-                "Персонажей, которых программа уже знает (около 2 750), можно не добавлять: их имена тоже ищутся в тексте поста",
+                t!(sorting.characters_known),
             ))
     }
 
@@ -235,9 +237,9 @@ impl SettingsPage {
             cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v))
         };
         let row = CharRow {
-            name: mk(c.name.clone(), "Имя", window, cx),
-            fandom: mk(c.fandom.clone(), "Фэндом", window, cx),
-            aliases: mk(c.aliases.join(", "), "Через запятую", window, cx),
+            name: mk(c.name.clone(), t!(sorting.name), window, cx),
+            fandom: mk(c.fandom.clone(), t!(library.fandom), window, cx),
+            aliases: mk(c.aliases.join(", "), t!(sorting.comma_separated), window, cx),
         };
         for input in [&row.name, &row.fandom, &row.aliases] {
             self.char_subs.push(cx.subscribe(input, |this, _, ev: &InputEvent, cx| {

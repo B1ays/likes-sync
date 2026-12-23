@@ -49,6 +49,7 @@ impl App {
             tracing::error!("settings unreadable, using defaults: {e:#}");
             Settings::default()
         });
+        likes_core::i18n::apply(settings.language);
         let mut db = Db::open(&likes_core::paths::db_file()?)?;
         db.set_tag_threshold(settings.classifier.tag_threshold);
         let last_sync = db.last_finished_run().ok().flatten();
