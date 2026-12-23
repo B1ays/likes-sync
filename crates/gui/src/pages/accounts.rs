@@ -12,11 +12,12 @@ use crate::ui;
 /// The service's logo (Simple Icons, white on transparent), as a vector image.
 fn logo(pl: Platform) -> Arc<Image> {
     thread_local! {
-        static LOGOS: [Arc<Image>; 4] = [
+        static LOGOS: [Arc<Image>; 5] = [
             include_bytes!("../../assets/brands/reddit.svg").as_slice(),
             include_bytes!("../../assets/brands/tumblr.svg").as_slice(),
             include_bytes!("../../assets/brands/x.svg").as_slice(),
             include_bytes!("../../assets/brands/bluesky.svg").as_slice(),
+            include_bytes!("../../assets/brands/pixiv.svg").as_slice(),
         ]
         .map(|svg| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec())));
     }
@@ -25,6 +26,7 @@ fn logo(pl: Platform) -> Arc<Image> {
         Platform::Tumblr => 1,
         Platform::X => 2,
         Platform::Bluesky => 3,
+        Platform::Pixiv => 4,
     };
     LOGOS.with(|l| l[i].clone())
 }
@@ -36,6 +38,7 @@ pub fn badge(pl: Platform, size: f32) -> Div {
         Platform::Tumblr => (rgb(0x36465D), 0.56),
         Platform::X => (rgb(0x000000), 0.5),
         Platform::Bluesky => (rgb(0x1185FE), 0.58),
+        Platform::Pixiv => (rgb(0x0096FA), 0.77),
     };
     let glyph = size * scale;
     div()
@@ -63,6 +66,8 @@ pub fn connection(s: &Shell, pl: Platform) -> Conn {
         Some(a) if a.connected => Conn::Connected(match (&a.username, pl) {
             (Some(u), Platform::Reddit) => format!("u/{u}"),
             (Some(u), Platform::X | Platform::Tumblr | Platform::Bluesky) => format!("@{u}"),
+            // a display name, not a handle
+            (Some(u), Platform::Pixiv) => u.clone(),
             (None, _) => String::new(),
         }),
         _ => Conn::Disconnected,
@@ -161,7 +166,8 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
     while it.peek().is_some() {
         let mut row: Vec<AnyElement> = it.by_ref().take(per_row).collect();
         while row.len() < per_row {
-            row.push(div().flex_1().into_any_element());
+            // as wide as a card with nothing in it: its padding and border
+            row.push(div().flex_1().min_w_0().px(px(19.)).into_any_element());
         }
         rows.push(div().flex().gap(px(16.)).children(row));
     }

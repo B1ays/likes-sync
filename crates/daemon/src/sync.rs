@@ -401,7 +401,25 @@ async fn download(http: &reqwest::Client, m: &PendingMedia) -> Result<axum::body
             Err(e) => tracing::debug!("media {}: no original: {e:#}", m.id),
         }
     }
+    if m.platform == Platform::Pixiv {
+        return download_pixiv(http, &m.url).await;
+    }
     get(&m.url).await
+}
+
+/// Pixiv's listing doesn't tell the file type: only a missing file moves on to the next address.
+async fn download_pixiv(http: &reqwest::Client, url: &str) -> Result<axum::body::Bytes> {
+    use likes_providers::pixiv;
+    let mut missing = None;
+    for url in pixiv::original_urls(url) {
+        let resp = http.get(&url).header(reqwest::header::REFERER, pixiv::FILE_REFERER).send().await?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            missing = Some(resp.error_for_status().unwrap_err());
+            continue;
+        }
+        return Ok(resp.error_for_status()?.bytes().await?);
+    }
+    Err(missing.context("no address")?.into())
 }
 
 pub fn sniff_ext(b: &[u8]) -> Option<&'static str> {

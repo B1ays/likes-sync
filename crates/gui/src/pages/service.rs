@@ -42,6 +42,7 @@ pub struct ServiceInputs {
 fn required_cookies(pl: Platform) -> &'static [&'static str] {
     match pl {
         Platform::Reddit => &["reddit_session"],
+        Platform::Pixiv => &["PHPSESSID"],
         Platform::Tumblr | Platform::Bluesky => &[],
         Platform::X => &["auth_token", "ct0"],
     }
@@ -52,6 +53,7 @@ fn site(pl: Platform) -> &'static str {
         Platform::Reddit => "reddit.com",
         Platform::Tumblr => "tumblr.com",
         Platform::Bluesky => "bsky.app",
+        Platform::Pixiv => "pixiv.net",
         Platform::X => "x.com",
     }
 }
@@ -170,6 +172,7 @@ fn feeds_phrase(pl: Platform) -> &'static str {
         Platform::Reddit => "голосов и сохранённых постов",
         Platform::Tumblr => "лайков",
         Platform::X | Platform::Bluesky => "лайков и закладок",
+        Platform::Pixiv => "закладок",
     }
 }
 
@@ -178,6 +181,7 @@ fn nsfw_note(pl: Platform) -> &'static str {
         Platform::Reddit => "Посты с отметкой NSFW",
         Platform::Tumblr => "Посты с отметкой для взрослых",
         Platform::Bluesky => "Посты с меткой для взрослых",
+        Platform::Pixiv => "Работы с отметкой R-18 и R-18G",
         Platform::X => "Твиты, отмеченные как чувствительный контент",
     }
 }
@@ -189,6 +193,7 @@ fn mode_note(pl: Platform, mode: AuthMode) -> &'static str {
         (Platform::Reddit, AuthMode::OAuth) => "Нужно ваше приложение Reddit с типом «installed app». Вход откроется в браузере.",
         (Platform::Tumblr, _) => "Зарегистрируйте приложение на www.tumblr.com/oauth/apps и укажите адрес возврата OAuth 2. Введите ключи и нажмите «Войти».",
         (Platform::Bluesky, _) => "Вход по имени пользователя и паролю приложения. Основной пароль от аккаунта не нужен, а доступ можно отозвать в любой момент.",
+        (Platform::Pixiv, _) => "Вход в окне Pixiv, как в браузере. Официального API для программ у Pixiv нет.",
         (Platform::X, AuthMode::OAuth) => "Нужен ваш аккаунт разработчика X с платным тарифом. Вход откроется в браузере.",
     }
 }
@@ -296,7 +301,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
     };
     let mut conn_card = section(p, "Подключение")
         .gap(px(12.))
-        .when(!matches!(pl, Platform::Tumblr | Platform::Bluesky), |d| d.child(
+        .when(!matches!(pl, Platform::Tumblr | Platform::Bluesky | Platform::Pixiv), |d| d.child(
             div().w_full().max_w(px(320.)).child(ui::segmented(
                 p,
                 &format!("mode-{}", pl.as_str()),
@@ -314,6 +319,8 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
             }
         } else if pl == Platform::Tumblr && matches!(conn, Conn::Connected(_)) {
             "Tumblr подключён через официальный API. Доступ обновляется автоматически."
+        } else if pl == Platform::Pixiv && matches!(conn, Conn::Connected(_)) {
+            "Pixiv подключён через сайт. Когда срок входа истечёт, программа попросит войти снова."
         } else if s.caps.server && pl == Platform::Tumblr {
             "В настройках приложения Tumblr укажите адрес возврата OAuth 2 http://localhost:65010/callback. Входите через HTTPS или локальное подключение."
         } else if !window_login && pl == Platform::Tumblr {
@@ -421,7 +428,16 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
                 });
             },
         )
-    }));
+    }))
+    .when(pl == Platform::Pixiv, |d| {
+        d.child(
+            div()
+                .text_size(px(12.))
+                .line_height(relative(1.5))
+                .text_color(p.muted)
+                .child("Скачиваются иллюстрации, все страницы. Манга и анимации пропускаются."),
+        )
+    });
 
     let shell = cx.entity().downgrade();
     let params = section(p, "Параметры").child(switch_row(

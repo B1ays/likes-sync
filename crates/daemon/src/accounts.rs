@@ -96,6 +96,7 @@ pub fn required_cookies(platform: Platform) -> &'static [&'static str] {
     match platform {
         Platform::Reddit => &["reddit_session"],
         Platform::X => &["auth_token", "ct0"],
+        Platform::Pixiv => &["PHPSESSID"],
         Platform::Tumblr | Platform::Bluesky => &[],
     }
 }
@@ -127,6 +128,9 @@ pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: B
     let missing: Vec<&str> = required_cookies(platform).iter().copied().filter(|n| !clean.contains_key(*n)).collect();
     if !missing.is_empty() {
         bail!("не хватает cookie: {}", missing.join(", "));
+    }
+    if platform == Platform::Pixiv && clean.get("PHPSESSID").is_some_and(|v| likes_core::links::pixiv_user_id(v).is_none()) {
+        bail!("это cookie гостя, а не вошедшего аккаунта: войдите в Pixiv в браузере и скопируйте PHPSESSID снова (она начинается с номера и знака _)");
     }
     let name = finish(app, platform, AuthMode::Cookie, Credential { cookies: clean, ..Default::default() })
         .await

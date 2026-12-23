@@ -31,9 +31,24 @@ pub fn is_bluesky_app_password(s: &str) -> bool {
 /// What to say when it is not one.
 pub const NOT_APP_PASSWORD: &str = "Нужен пароль приложения вида xxxx-xxxx-xxxx-xxxx, а не пароль от аккаунта";
 
+/// The account's number from Pixiv's PHPSESSID cookie ("12345_…"). Pixiv sets the
+/// cookie for visitors too, without the number: None = not signed in.
+pub fn pixiv_user_id(session: &str) -> Option<&str> {
+    let (id, rest) = session.split_once('_')?;
+    (!id.is_empty() && !rest.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_bluesky_app_password, reddit_magic_link};
+    use super::{is_bluesky_app_password, pixiv_user_id, reddit_magic_link};
+
+    #[test]
+    fn pixiv_sessions() {
+        assert_eq!(pixiv_user_id("12345_AbC_d"), Some("12345"));
+        for guest in ["", "abcdef0123", "_abc", "12345_", "12345", "12a_bc"] {
+            assert_eq!(pixiv_user_id(guest), None, "{guest}");
+        }
+    }
 
     #[test]
     fn app_passwords() {

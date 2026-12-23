@@ -195,6 +195,12 @@ async fn api_flow() {
     let bluesky = accounts.as_array().unwrap().iter().find(|a| a["platform"] == "bluesky").unwrap();
     assert_eq!((bluesky["mode"].as_str(), bluesky["connected"].as_bool()), (Some("o_auth"), Some(false)));
 
+    // Pixiv: a visitor's cookie is refused before any request, and never echoed
+    let guest = Some(json!({ "cookies": { "PHPSESSID": "guestvalue123" } }));
+    let (s, _, e) = c.send("PUT", "/api/v1/accounts/pixiv/cookies", &me, guest).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(e["error"].as_str().unwrap().contains("PHPSESSID") && !e.to_string().contains("guestvalue"), "{e}");
+
     // tokens: shown once, hashed, read-only ones cannot change anything
     let (s, _, made) = c.send("POST", "/api/v1/tokens", &me, Some(json!({ "name": "backup", "read_only": true }))).await;
     assert_eq!(s, StatusCode::CREATED);

@@ -26,6 +26,7 @@ pub struct Settings {
     pub x: PlatformSettings,
     pub tumblr: PlatformSettings,
     pub bluesky: PlatformSettings,
+    pub pixiv: PlatformSettings,
     pub classifier: ClassifierSettings,
     pub theme: ThemeChoice,
     /// How the library opens a picture: its own viewer or the system's program
@@ -84,6 +85,7 @@ impl Default for Settings {
             x: PlatformSettings::default(),
             tumblr: PlatformSettings { mode: AuthMode::OAuth, ..Default::default() },
             bluesky: PlatformSettings { mode: AuthMode::OAuth, ..Default::default() },
+            pixiv: PlatformSettings::default(),
             classifier: ClassifierSettings::default(),
             theme: ThemeChoice::System,
             viewer: ViewerChoice::Builtin,
@@ -103,6 +105,8 @@ pub struct SourceToggles {
     pub tumblr_likes: bool,
     pub bluesky_likes: bool,
     pub bluesky_bookmarks: bool,
+    pub pixiv_bookmarks: bool,
+    pub pixiv_private_bookmarks: bool,
 }
 
 impl Default for SourceToggles {
@@ -115,6 +119,8 @@ impl Default for SourceToggles {
             tumblr_likes: true,
             bluesky_likes: true,
             bluesky_bookmarks: true,
+            pixiv_bookmarks: true,
+            pixiv_private_bookmarks: true,
         }
     }
 }
@@ -129,6 +135,8 @@ impl SourceToggles {
             Source::TumblrLikes => self.tumblr_likes,
             Source::BlueskyLikes => self.bluesky_likes,
             Source::BlueskyBookmarks => self.bluesky_bookmarks,
+            Source::PixivBookmarks => self.pixiv_bookmarks,
+            Source::PixivPrivateBookmarks => self.pixiv_private_bookmarks,
         }
     }
 
@@ -141,6 +149,8 @@ impl SourceToggles {
             Source::TumblrLikes => self.tumblr_likes = v,
             Source::BlueskyLikes => self.bluesky_likes = v,
             Source::BlueskyBookmarks => self.bluesky_bookmarks = v,
+            Source::PixivBookmarks => self.pixiv_bookmarks = v,
+            Source::PixivPrivateBookmarks => self.pixiv_private_bookmarks = v,
         }
     }
 }
@@ -252,6 +262,7 @@ impl Settings {
             Platform::X => &self.x,
             Platform::Tumblr => &self.tumblr,
             Platform::Bluesky => &self.bluesky,
+            Platform::Pixiv => &self.pixiv,
         }
     }
 
@@ -261,6 +272,7 @@ impl Settings {
             Platform::X => &mut self.x,
             Platform::Tumblr => &mut self.tumblr,
             Platform::Bluesky => &mut self.bluesky,
+            Platform::Pixiv => &mut self.pixiv,
         }
     }
 
@@ -299,6 +311,7 @@ impl Settings {
     pub fn normalized(mut self) -> Self {
         self.tumblr.mode = AuthMode::OAuth;
         self.bluesky.mode = AuthMode::OAuth;
+        self.pixiv.mode = AuthMode::Cookie;
         self.max_parallel_downloads = self.max_parallel_downloads.clamp(1, 16);
         self.download_delay_ms = self.download_delay_ms.min(60_000);
         let c = &mut self.classifier;
@@ -356,6 +369,8 @@ mod tests {
         assert!(settings.sources.enabled(Source::TumblrLikes));
         assert_eq!(settings.platform(Platform::Bluesky).mode, AuthMode::OAuth);
         assert!(settings.sources.enabled(Source::BlueskyLikes) && settings.sources.enabled(Source::BlueskyBookmarks));
+        assert_eq!(settings.platform(Platform::Pixiv).mode, AuthMode::Cookie);
+        assert!(settings.sources.enabled(Source::PixivBookmarks) && settings.sources.enabled(Source::PixivPrivateBookmarks));
         assert!(!settings.sources.enabled(Source::XLikes));
         settings.sources.set(Source::TumblrLikes, false);
         assert!(!settings.sources.enabled(Source::TumblrLikes));

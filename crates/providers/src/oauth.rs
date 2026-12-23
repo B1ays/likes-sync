@@ -65,6 +65,7 @@ fn build_login(platform: Platform, client_id: &str, state: String) -> Result<Pen
             ],
         )?,
         Platform::Bluesky => bail!("Bluesky signs in with an app password"),
+        Platform::Pixiv => bail!("Pixiv has no official API"),
         Platform::X => url::Url::parse_with_params(
             "https://x.com/i/oauth2/authorize",
             &[
@@ -132,6 +133,7 @@ async fn token_request(platform: Platform, client_id: &str, secret: Option<&str>
             http.post("https://api.tumblr.com/v2/oauth2/token").form(&f)
         }
         Platform::Bluesky => bail!("Bluesky signs in with an app password"),
+        Platform::Pixiv => bail!("Pixiv has no official API"),
         Platform::X => {
             let mut f = form.to_vec();
             f.push(("client_id", client_id));

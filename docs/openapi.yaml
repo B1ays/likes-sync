@@ -745,10 +745,10 @@ components:
 
     Platform:
       type: string
-      enum: [reddit, x, tumblr, bluesky]
+      enum: [reddit, x, tumblr, bluesky, pixiv]
     Source:
       type: string
-      enum: [reddit_upvoted, reddit_saved, x_likes, x_bookmarks, tumblr_likes, bluesky_likes, bluesky_bookmarks]
+      enum: [reddit_upvoted, reddit_saved, x_likes, x_bookmarks, tumblr_likes, bluesky_likes, bluesky_bookmarks, pixiv_bookmarks, pixiv_private_bookmarks]
     AuthMode:
       type: string
       enum: [cookie, o_auth]
@@ -1047,6 +1047,8 @@ components:
         tumblr_likes: { type: boolean, default: true }
         bluesky_likes: { type: boolean, default: true }
         bluesky_bookmarks: { type: boolean, default: true }
+        pixiv_bookmarks: { type: boolean, default: true }
+        pixiv_private_bookmarks: { type: boolean, default: true }
 
     PlatformSettings:
       type: object
@@ -1112,6 +1114,7 @@ components:
         x: { $ref: "#/components/schemas/PlatformSettings" }
         tumblr: { $ref: "#/components/schemas/PlatformSettings", description: "OAuth only. Desktop confirmation or manual callback in server mode." }
         bluesky: { $ref: "#/components/schemas/PlatformSettings", description: "App password only; mode is always o_auth." }
+        pixiv: { $ref: "#/components/schemas/PlatformSettings", description: "Site sign-in only (PHPSESSID cookie); mode is always cookie." }
         classifier: { $ref: "#/components/schemas/ClassifierSettings" }
         theme: { type: string, enum: [system, dark, light], default: system }
         viewer:

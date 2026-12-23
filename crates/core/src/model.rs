@@ -8,6 +8,7 @@ pub enum Platform {
     X,
     Tumblr,
     Bluesky,
+    Pixiv,
 }
 
 impl Platform {
@@ -15,11 +16,11 @@ impl Platform {
     pub fn oauth_redirect_uri(self) -> &'static str {
         match self {
             Platform::Tumblr => "http://localhost:65010/callback",
-            Platform::Reddit | Platform::X | Platform::Bluesky => "http://127.0.0.1:65010/callback",
+            Platform::Reddit | Platform::X | Platform::Bluesky | Platform::Pixiv => "http://127.0.0.1:65010/callback",
         }
     }
 
-    pub const ALL: [Platform; 4] = [Platform::Reddit, Platform::X, Platform::Tumblr, Platform::Bluesky];
+    pub const ALL: [Platform; 5] = [Platform::Reddit, Platform::X, Platform::Tumblr, Platform::Bluesky, Platform::Pixiv];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -27,6 +28,7 @@ impl Platform {
             Platform::X => "x",
             Platform::Tumblr => "tumblr",
             Platform::Bluesky => "bluesky",
+            Platform::Pixiv => "pixiv",
         }
     }
 
@@ -36,6 +38,7 @@ impl Platform {
             "x" => Some(Platform::X),
             "tumblr" => Some(Platform::Tumblr),
             "bluesky" => Some(Platform::Bluesky),
+            "pixiv" => Some(Platform::Pixiv),
             _ => None,
         }
     }
@@ -46,6 +49,7 @@ impl Platform {
             Platform::X => "X",
             Platform::Tumblr => "Tumblr",
             Platform::Bluesky => "Bluesky",
+            Platform::Pixiv => "Pixiv",
         }
     }
 
@@ -55,6 +59,7 @@ impl Platform {
             Platform::X => &[Source::XLikes, Source::XBookmarks],
             Platform::Tumblr => &[Source::TumblrLikes],
             Platform::Bluesky => &[Source::BlueskyLikes, Source::BlueskyBookmarks],
+            Platform::Pixiv => &[Source::PixivBookmarks, Source::PixivPrivateBookmarks],
         }
     }
 }
@@ -70,10 +75,12 @@ pub enum Source {
     TumblrLikes,
     BlueskyLikes,
     BlueskyBookmarks,
+    PixivBookmarks,
+    PixivPrivateBookmarks,
 }
 
 impl Source {
-    pub const ALL: [Source; 7] = [
+    pub const ALL: [Source; 9] = [
         Source::RedditUpvoted,
         Source::RedditSaved,
         Source::XLikes,
@@ -81,6 +88,8 @@ impl Source {
         Source::TumblrLikes,
         Source::BlueskyLikes,
         Source::BlueskyBookmarks,
+        Source::PixivBookmarks,
+        Source::PixivPrivateBookmarks,
     ];
 
     pub fn platform(self) -> Platform {
@@ -89,6 +98,7 @@ impl Source {
             Source::XLikes | Source::XBookmarks => Platform::X,
             Source::TumblrLikes => Platform::Tumblr,
             Source::BlueskyLikes | Source::BlueskyBookmarks => Platform::Bluesky,
+            Source::PixivBookmarks | Source::PixivPrivateBookmarks => Platform::Pixiv,
         }
     }
 
@@ -101,6 +111,8 @@ impl Source {
             Source::TumblrLikes => "tumblr_likes",
             Source::BlueskyLikes => "bluesky_likes",
             Source::BlueskyBookmarks => "bluesky_bookmarks",
+            Source::PixivBookmarks => "pixiv_bookmarks",
+            Source::PixivPrivateBookmarks => "pixiv_private_bookmarks",
         }
     }
 
@@ -117,6 +129,8 @@ impl Source {
             Source::TumblrLikes => "Likes",
             Source::BlueskyLikes => "Likes",
             Source::BlueskyBookmarks => "Bookmarks",
+            Source::PixivBookmarks => "Открытые закладки",
+            Source::PixivPrivateBookmarks => "Скрытые закладки",
         }
     }
 }

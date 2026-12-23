@@ -1,7 +1,7 @@
 //! Login helper: shows the platform's login page in a WebView2 window, waits until
 //! the session cookies appear, prints them as one JSON line to stdout and exits.
-//! Started by the background service: `likes-sync --login <reddit|x> [--link-stdin]` on Windows,
-//! the separate `likes-login <reddit|x> [--link-stdin]` on Linux, where WebKitGTK must stay
+//! Started by the background service: `likes-sync --login <reddit|x|pixiv> [--link-stdin]` on Windows,
+//! the separate `likes-login <reddit|x|pixiv> [--link-stdin]` on Linux, where WebKitGTK must stay
 //! out of the main program so it runs on servers without it. Exit code 2 = window closed.
 //! With `--link-stdin` the first stdin line is a Reddit one-time sign-in link that is
 //! opened instead of the login page.
@@ -23,6 +23,11 @@ struct Target {
     required: &'static [&'static str],
 }
 
+/// Pixiv gives the session cookie to visitors too; it counts once it names an account.
+fn signed_in(p: Platform, jar: &BTreeMap<String, String>) -> bool {
+    p != Platform::Pixiv || jar.get("PHPSESSID").is_some_and(|v| likes_core::links::pixiv_user_id(v).is_some())
+}
+
 fn target(p: Platform) -> anyhow::Result<Target> {
     Ok(match p {
         Platform::Tumblr | Platform::Bluesky => anyhow::bail!("{} does not sign in through a window", p.title()),
@@ -35,6 +40,11 @@ fn target(p: Platform) -> anyhow::Result<Target> {
             login_url: "https://x.com/i/flow/login",
             cookie_urls: &["https://x.com/"],
             required: &["auth_token", "ct0", "twid"],
+        },
+        Platform::Pixiv => Target {
+            login_url: "https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F",
+            cookie_urls: &["https://www.pixiv.net/"],
+            required: &["PHPSESSID"],
         },
     })
 }
@@ -54,7 +64,7 @@ fn window_icon() -> Option<Icon> {
 /// `args`: the platform, then optionally `--link-stdin`.
 pub fn run(args: &[String]) -> anyhow::Result<()> {
     let arg = args.first().cloned().unwrap_or_default();
-    let platform = Platform::parse(&arg).ok_or_else(|| anyhow::anyhow!("usage: --login <reddit|x> [--link-stdin]"))?;
+    let platform = Platform::parse(&arg).ok_or_else(|| anyhow::anyhow!("usage: --login <reddit|x|pixiv> [--link-stdin]"))?;
     let t = target(platform)?;
     let start_url = if args.get(1).map(String::as_str) == Some("--link-stdin") {
         let mut line = String::new();
@@ -106,7 +116,7 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
                         }
                     }
                 }
-                if t.required.iter().all(|k| jar.get(*k).is_some_and(|v| !v.is_empty())) {
+                if t.required.iter().all(|k| jar.get(*k).is_some_and(|v| !v.is_empty())) && signed_in(platform, &jar) {
                     let line = serde_json::json!({ "platform": platform, "cookies": jar });
                     let mut out = std::io::stdout();
                     let _ = writeln!(out, "{line}");

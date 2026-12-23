@@ -4,6 +4,7 @@ pub mod bluesky;
 mod error;
 mod http;
 pub mod oauth;
+pub mod pixiv;
 pub mod reddit;
 mod tumblr;
 pub mod x_api;
@@ -39,6 +40,8 @@ pub fn build(platform: Platform, mode: AuthMode, cred: Credential) -> anyhow::Re
     Ok(match (platform, mode) {
         (Platform::Bluesky, AuthMode::OAuth) => Arc::new(bluesky::Bluesky::new(cred)?),
         (Platform::Bluesky, AuthMode::Cookie) => anyhow::bail!("Bluesky requires an app password"),
+        (Platform::Pixiv, AuthMode::Cookie) => Arc::new(pixiv::Pixiv::new(cred)?),
+        (Platform::Pixiv, AuthMode::OAuth) => anyhow::bail!("Pixiv has no official API"),
         (Platform::Tumblr, AuthMode::OAuth) => Arc::new(tumblr::Tumblr::new(cred)?),
         (Platform::Tumblr, AuthMode::Cookie) => anyhow::bail!("Tumblr requires OAuth"),
         (Platform::Reddit, AuthMode::Cookie) => Arc::new(reddit::RedditClient::cookie(cred)?),

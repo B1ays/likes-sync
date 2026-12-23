@@ -4,15 +4,15 @@
 
 **English** · [Русский](README.ru.md)
 
-Likes Sync downloads the pictures from posts you liked or saved on Reddit, X, Tumblr and
-Bluesky and sorts them into folders with tags: characters, fandoms, what is in the picture. It runs
+Likes Sync downloads the pictures from posts you liked or saved on Reddit, X, Tumblr,
+Bluesky and Pixiv and sorts them into folders with tags: characters, fandoms, what is in the picture. It runs
 on Windows and Linux: as a regular windowed program, in the background with a tray
 icon, or on a headless server with a web interface.
 
 ## Features
 
-- **Sources:** Reddit (Upvoted, Saved), X (Likes, Bookmarks), Tumblr (Likes) and
-  Bluesky (Likes, Bookmarks).
+- **Sources:** Reddit (Upvoted, Saved), X (Likes, Bookmarks), Tumblr (Likes),
+  Bluesky (Likes, Bookmarks) and Pixiv (public and private bookmarks).
 - **Sync** on a schedule and on demand. Posts already fetched are skipped, and
   identical files are stored once. The delay between downloads and the number of
   parallel downloads can be set.
@@ -103,7 +103,7 @@ The installer checks SHA-256 for the models, tag list and runtime packages.
 
 1. **Аккаунты** (Accounts) → choose a service → sign in. Reddit and X work through the
    site, or through the official API if you have your own app (client_id). See below for
-   [Tumblr](#tumblr) and [Bluesky](#bluesky).
+   [Tumblr](#tumblr), [Bluesky](#bluesky) and [Pixiv](#pixiv).
 2. **Обзор** (Overview) → «Синхронизировать сейчас» (Sync now). After that the
    schedule from the settings takes over (hourly by default).
 3. **Библиотека** (Library): search by characters, fandoms and tags. Double-click a
@@ -169,6 +169,17 @@ Create an app password in Bluesky: Settings → Privacy and security →
 and enter your handle and that password. It works the same in the window and in the web
 interface, also on a headless server. The password is not stored, and you can revoke it
 in Bluesky at any time. The program refuses your main account password.
+
+### Pixiv
+
+Pixiv has no official API for other programs, so the only way in is through the site.
+In the desktop app, open **Аккаунты → Pixiv** and click **Войти**. In the web interface,
+also on a headless server, paste the `PHPSESSID` cookie from a browser where you are
+signed in. If the sign-in window refuses to sign in with Google, use the cookie too.
+
+Public and private bookmarks are separate feeds, each with its own switch. Illustrations
+are downloaded with all their pages; manga and animations (ugoira) are skipped. R-18 works
+need the program's 18+ switch and must also be allowed in your Pixiv account settings.
 
 ### Web server on a desktop
 
@@ -238,7 +249,7 @@ cargo test --workspace --exclude likes-web
 | `crates/gui` | interface pages shared by the window and the browser |
 | `crates/web` | the web interface: the same pages built for WebAssembly |
 | `crates/core` | data model, settings, SQLite database, secrets, previews, XMP |
-| `crates/providers` | Reddit and X (site and API), Tumblr and Bluesky (API) |
+| `crates/providers` | Reddit and X (site and API), Tumblr and Bluesky (API), Pixiv (site) |
 | `crates/classifier` | WD Tagger and CLIP on ONNX Runtime |
 | `crates/ipc` | protocol between the window and the background part (named pipe / Unix socket) |
 | `crates/login` | the sign-in window (WebView2 / WebKitGTK); on Linux the separate `likes-login` |
