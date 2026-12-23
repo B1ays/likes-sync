@@ -1,0 +1,423 @@
+//! Library: search stored files by characters, fandoms, tags and folder. The state is
+//! here; the other files draw it or change it.
+
+mod compact;
+mod detail;
+mod facets;
+mod grid;
+mod keys;
+mod search;
+
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
+use gpui_kit::component::{IconName, IndexPath};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use likes_core::config::FolderNames;
+use likes_core::model::{FolderKind, MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind, TagRef};
+
+use crate::palette::Palette;
+use crate::ui::{self, on};
+
+use compact::compact_page;
+use detail::detail;
+use facets::facets;
+use grid::{columns, grid};
+use keys::keys;
+use search::{add_tags, parse_query, pick, suggestions};
+
+pub use compact::overlay;
+pub use detail::post_url;
+pub use search::{refresh_facets, search, toggle};
+pub(crate) use detail::copies;
+pub(crate) use grid::reveal;
+
+/// Preview sizes a host is asked for.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Thumb {
+    /// Overview rows.
+    Small,
+    Grid,
+    Detail,
+    /// The file itself, for the viewer.
+    Original,
+}
+
+pub type Then<H, T> = Box<dyn FnOnce(&mut H, Option<T>, &mut Context<H>)>;
+
+/// What the page needs from the window or the browser client around it.
+pub trait Host: Sized + 'static {
+    fn lib(&self) -> &Library;
+    fn lib_mut(&mut self) -> &mut Library;
+    fn folders(&self) -> &FolderNames;
+    fn platform_files(&self, platform: Platform) -> Option<u64>;
+    /// Runs the search; `then` gets None when it failed.
+    fn search(&mut self, query: MediaQuery, cx: &mut Context<Self>, then: Then<Self, SearchResult>);
+    fn top_tags(&mut self, kind: TagKind, limit: usize, cx: &mut Context<Self>, then: Then<Self, Vec<TagCount>>);
+    /// The picture to draw for a file, or None while it is not ready.
+    fn preview(&self, m: &MediaRecord, size: Thumb, cx: &mut Context<Self>) -> Option<ImageSource>;
+    /// Buttons under the file details (open, show in folder, post).
+    fn actions(&self, m: &MediaRecord) -> Vec<Action>;
+    fn open_url(&self, url: &str);
+    /// Copies the original picture and says so.
+    fn copy_picture(&mut self, m: &MediaRecord, cx: &mut Context<Self>);
+    /// Copies the address of the post the picture came from.
+    fn copy_link(&mut self, m: &MediaRecord, cx: &mut Context<Self>);
+    /// Shows this copy of a picture instead of the current one; `then` gets its record.
+    fn show_copy(&mut self, id: i64, cx: &mut Context<Self>, then: Then<Self, MediaRecord>);
+    /// Gives every copy of a picture its own card; `then` gets None when it failed.
+    fn separate_copies(&mut self, id: i64, cx: &mut Context<Self>, then: Then<Self, ()>);
+    /// Width taken by everything beside the grid: sidebar, padding, panels.
+    fn reserved_width(&self) -> f32;
+    /// Pictures open in the library's own viewer, not the system's program.
+    fn builtin_viewer(&self) -> bool {
+        true
+    }
+    /// Size in pixels of a picture once it has loaded.
+    fn image_size(&self, _src: &ImageSource, _cx: &App) -> Option<Size<DevicePixels>> {
+        None
+    }
+    /// The page's scroll area keeps the side panels in view while scrolling.
+    fn scroll(&self) -> Option<ScrollHandle> {
+        None
+    }
+    /// Whether a narrow window gets the phone layout (only the browser has one).
+    fn compact_ok(&self) -> bool {
+        false
+    }
+    /// A touch screen: a low landscape window is a phone on its side.
+    fn touch(&self) -> bool {
+        false
+    }
+}
+
+/// A button under a file (open it, show the post…), laid out by the view.
+pub struct Action {
+    pub id: &'static str,
+    pub icon: IconName,
+    pub label: &'static str,
+    pub run: ui::Handler,
+}
+
+/// Below this width (in CSS px) the browser shows the phone layout.
+const COMPACT_BELOW: f32 = 700.;
+
+/// Space between the top of the window and the two pinned panels.
+const STICKY_GAP: f32 = 16.;
+
+pub fn is_compact<H: Host>(s: &H, window: &Window) -> bool {
+    s.compact_ok() && (f32::from(window.viewport_size().width) < COMPACT_BELOW || (s.touch() && phone_landscape(window)))
+}
+
+pub(crate) fn phone_landscape(window: &Window) -> bool {
+    let viewport = window.viewport_size();
+    let (w, h) = (f32::from(viewport.width), f32::from(viewport.height));
+    w > h && h <= 500. && w <= 1024.
+}
+
+const KINDS: [TagKind; 3] = [TagKind::Character, TagKind::Fandom, TagKind::General];
+
+const FACET_TITLES: [&str; 4] = ["Сервисы", "Персонажи", "Фэндомы", "Теги"];
+
+const SORTS: [&str; 2] = ["Сначала новые", "Сначала старые"];
+
+/// Folders offered in the filter, as in the mockup.
+const FOLDERS: [Option<FolderKind>; 5] =
+    [None, Some(FolderKind::Art), Some(FolderKind::Comics), Some(FolderKind::Memes), Some(FolderKind::Photos)];
+
+pub struct Library {
+    pub filters: Vec<TagRef>,
+    pub folder: Option<FolderKind>,
+    pub oldest_first: bool,
+    pub(crate) platforms: Vec<Platform>,
+    pub items: Vec<MediaRecord>,
+    pub total: u64,
+    pub selected: Option<i64>,
+    /// Characters, fandoms, content tags: most used first.
+    pub facets: [Vec<TagCount>; 3],
+    pub expanded: [bool; 3],
+    /// Search results and facets need reloading.
+    pub stale: bool,
+    /// Phone layout: the filters sheet is open on this tab.
+    pub sheet: Option<usize>,
+    /// Tags recognised in the search field after Enter, and the text left over;
+    /// applied in render, which has the window.
+    pending: Option<(Vec<TagRef>, String)>,
+    /// A suggestion clicked in the search field; applied in render.
+    pub pick: Option<TagRef>,
+    pub(crate) loading: bool,
+    /// The picture open in the library's own viewer.
+    pub viewer: Option<crate::viewer::Viewer>,
+    /// Bumped by every new search; answers to older ones are dropped, so a
+    /// slow reply for one tag cannot overwrite the results for two.
+    generation: u64,
+    /// Results row top and height in scroll content coordinates.
+    sticky_row: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
+    facets_height: std::rc::Rc<std::cell::Cell<f32>>,
+    detail_height: std::rc::Rc<std::cell::Cell<f32>>,
+    pub facets_scroll: ScrollHandle,
+    /// Measured on the last frame: top of the cards in the scrolled content and their
+    /// height. Cards far from the view are drawn without their picture, so the
+    /// window does not keep every picture of a long list decoded.
+    cards_box: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
+    /// Columns of the grid on the last frame, for moving up and down with the arrows.
+    cols: std::cell::Cell<u16>,
+    /// The page itself: arrows and Enter work while it has the focus (not the search field).
+    pub(crate) focus: FocusHandle,
+    input: Entity<InputState>,
+    sort: Entity<SelectState<SearchableVec<SharedString>>>,
+    _subs: Vec<Subscription>,
+}
+
+impl Library {
+    pub fn new<H: Host>(window: &mut Window, cx: &mut Context<H>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Персонаж или тег…"));
+        let sort = cx.new(|cx| {
+            SelectState::new(SearchableVec::new(SORTS.iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>()), Some(IndexPath::new(0)), window, cx)
+        });
+        let subs = vec![
+            cx.subscribe(&input, |s: &mut H, _, ev: &InputEvent, cx| match ev {
+                InputEvent::PressEnter { .. } => {
+                    let text = s.lib().input.read(cx).value().to_string();
+                    let (tags, rest) = parse_query(s, &text);
+                    if !tags.is_empty() {
+                        s.lib_mut().pending = Some((tags, rest));
+                    }
+                    cx.notify();
+                }
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            }),
+            cx.subscribe(&sort, |s: &mut H, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
+                let SelectEvent::Confirm(Some(v)) = ev else { return };
+                s.lib_mut().oldest_first = v.as_ref() == SORTS[1];
+                search(s, false, cx);
+            }),
+        ];
+        Self {
+            filters: Vec::new(),
+            folder: None,
+            oldest_first: false,
+            platforms: Vec::new(),
+            items: Vec::new(),
+            total: 0,
+            selected: None,
+            facets: Default::default(),
+            expanded: [false; 3],
+            stale: true,
+            sheet: None,
+            pending: None,
+            pick: None,
+            loading: false,
+            viewer: None,
+            generation: 0,
+            sticky_row: Default::default(),
+            facets_height: Default::default(),
+            detail_height: Default::default(),
+            facets_scroll: ScrollHandle::new(),
+            cards_box: Default::default(),
+            cols: std::cell::Cell::new(1),
+            focus: cx.focus_handle(),
+            input,
+            sort,
+            _subs: subs,
+        }
+    }
+
+    pub fn has(&self, t: &TagRef) -> bool {
+        self.filters.iter().any(|f| f.kind == t.kind && f.name.eq_ignore_ascii_case(&t.name))
+    }
+}
+
+pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
+    if let Some(t) = s.lib_mut().pick.take() {
+        pick(s, t, window, cx);
+    }
+    if let Some((tags, rest)) = s.lib_mut().pending.take() {
+        add_tags(s, tags, rest, window, cx);
+    }
+    if s.lib().stale && !s.lib().loading {
+        search(s, false, cx);
+        refresh_facets(s, cx);
+    }
+    let sugg = suggestions(s, cx);
+    let compact = is_compact(s, window);
+
+    let chips: Vec<_> = s.lib().filters.iter().map(|f| {
+        let t = f.clone();
+        ui::tag_chip(p, f.kind, f.name.clone())
+            .self_center()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .py(px(2.))
+            .child(
+                div()
+                    .id(SharedString::from(format!("rm-{}-{}", f.kind.as_str(), f.name)))
+                    .cursor_pointer()
+                    .child(ui::icon(IconName::Close, 11., p.muted))
+                    .on_click(on(cx, move |s, _, cx| toggle(s, t.clone(), cx))),
+            )
+    }).collect();
+    let search_box = div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .child(
+            ui::card(p)
+                .min_h(px(38.))
+                .px(px(10.))
+                .py(px(4.))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .child(ui::icon(IconName::Search, 15., p.muted))
+                .children(chips)
+                .child(div().flex_1().min_w(px(if compact { 80. } else { 120. })).child(Input::new(&s.lib().input).appearance(false))),
+        )
+        .when(!sugg.is_empty(), |d| {
+            d.child(deferred(
+                ui::card(p)
+                    .absolute()
+                    .top(px(42.))
+                    .left_0()
+                    .when(compact, |d| d.right_0())
+                    .when(!compact, |d| d.w(px(320.)))
+                    .py(px(4.))
+                    .shadow_md()
+                    .children(sugg.into_iter().enumerate().map(|(i, t)| {
+                        let kind = match t.kind {
+                            TagKind::Character => "персонаж",
+                            TagKind::Fandom => "фэндом",
+                            TagKind::General => "тег",
+                        };
+                        let tt = t.clone();
+                        div()
+                            .id(SharedString::from(format!("sugg-{i}")))
+                            .px(px(12.))
+                            .py(px(6.))
+                            .flex()
+                            .justify_between()
+                            .cursor_pointer()
+                            .hover(|d| d.bg(p.seg))
+                            .child(div().text_size(px(13.)).child(t.name.clone()))
+                            .child(div().text_size(px(12.)).text_color(p.muted).child(kind))
+                            .on_click(on(cx, move |s: &mut H, _, _| s.lib_mut().pick = Some(tt.clone())))
+                    })),
+            ))
+        });
+
+    let folder_items = FOLDERS
+        .iter()
+        .map(|f| {
+            let label: SharedString = match f {
+                None => "Все".into(),
+                Some(k) => s.folders().get(*k).to_string().into(),
+            };
+            let f = *f;
+            let h = on(cx, move |s: &mut H, _, cx| {
+                s.lib_mut().folder = f;
+                search(s, false, cx);
+            });
+            (label, s.lib().folder == f, h)
+        })
+        .collect();
+
+    // keys work as soon as the page opens, unless something else has the focus
+    if window.focused(cx).is_none() {
+        s.lib().focus.focus(window, cx);
+    }
+    if compact {
+        let page = compact_page(s, p, search_box, folder_items, window, cx);
+        return keys(s, page, cx).into_any_element();
+    }
+
+    let toolbar = div()
+        .flex()
+        .gap(px(12.))
+        .items_center()
+        .child(search_box)
+        .child(div().w(px(340.)).flex_none().child(ui::segmented(p, "lib-folder", folder_items)))
+        .child(div().w(px(160.)).flex_none().child(Select::new(&s.lib().sort)));
+
+    // Both panels pin at the same top edge but reach the row bottom independently.
+    let sticky = s.lib().sticky_row.clone();
+    let scroll = s.scroll();
+    let [top, row_h] = sticky.get();
+    let shift = scroll.as_ref().map_or(0., |h| {
+        // Clamp overscroll before layout to avoid a one-frame jump at the end.
+        let scrolled = (-f32::from(h.offset().y)).clamp(0., f32::from(h.max_offset().y).max(0.));
+        (scrolled + STICKY_GAP - top).max(0.)
+    });
+    let measure_row = {
+        let sticky = sticky.clone();
+        canvas(
+            move |b, window, _| {
+                let Some(h) = scroll else { return };
+                let top = f32::from(b.origin.y) - f32::from(h.bounds().origin.y) - f32::from(h.offset().y);
+                let [old_top, old_h] = sticky.get();
+                let row_h = f32::from(b.size.height);
+                if (old_top - top).abs() > 0.5 || (old_h - row_h).abs() > 0.5 {
+                    sticky.set([top, row_h]);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    };
+    let tags = &s.lib().facets_scroll;
+    // Reserve the page's bottom padding and the two 1px card borders.
+    let max_height = (f32::from(window.viewport_size().height) - STICKY_GAP - crate::page::FRAME_PADDING_Y - 2.).max(1.);
+    let facets = ui::card(p)
+        .w(px(210.))
+        .flex_none()
+        .child(
+            div().id("library-facets")
+                .max_h(px(max_height))
+                .overflow_y_scroll()
+                .track_scroll(tags)
+                .child(facets(s, p, cx)),
+        )
+        .child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(tags)));
+    let body = div()
+        .relative()
+        .flex()
+        .gap(px(14.))
+        .items_start()
+        .child(measure_row)
+        .child(sticky_panel(facets, shift, row_h, s.lib().facets_height.clone()))
+        .child(grid(s, p, columns(window, s.reserved_width()), false, cx))
+        .child(sticky_panel(detail(s, p, cx), shift, row_h, s.lib().detail_height.clone()));
+
+    let page = crate::page::frame()
+        .child(crate::page::header(p, "Библиотека", "Поиск по персонажам, фэндомам и тегам", Vec::new()))
+        .child(toolbar)
+        .child(body);
+    keys(s, page, cx).into_any_element()
+}
+
+fn sticky_panel(panel: Div, shift: f32, row_h: f32, height: std::rc::Rc<std::cell::Cell<f32>>) -> Div {
+    let offset = shift.min((row_h - height.get()).max(0.));
+    panel.relative().top(px(offset)).child(
+        canvas(
+            move |b, window, _| {
+                let measured = f32::from(b.size.height);
+                if (height.get() - measured).abs() > 0.5 {
+                    height.set(measured);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    )
+}

@@ -1,0 +1,92 @@
+//! Moving through the grid with the keyboard.
+
+use gpui_kit::*;
+
+use super::Host;
+use super::grid::reveal;
+use super::search::search;
+
+/// Arrows move the selection, Enter opens the selected file, Ctrl+C copies it and
+/// Ctrl+Shift+C the link to its post. Only while the page itself has the focus: in
+/// the search field the same keys work on the text.
+pub(super) fn keys<H: Host>(s: &H, page: Div, cx: &mut Context<H>) -> Div {
+    let focus = s.lib().focus.clone();
+    page.track_focus(&focus).on_key_down(cx.listener(move |s: &mut H, e: &KeyDownEvent, window, cx| {
+        if !focus.is_focused(window) {
+            return;
+        }
+        let mods = e.keystroke.modifiers;
+        let key = e.keystroke.key.as_str();
+        // the browser names the key by its letter in the current layout: Cyrillic "с" too
+        if matches!(key, "c" | "с") && mods.secondary(cx) && !mods.alt {
+            let lib = s.lib();
+            let id = lib.viewer.as_ref().map(|v| v.id).or(lib.selected);
+            let Some(m) = lib.items.iter().find(|m| Some(m.id) == id).cloned() else { return };
+            if !e.is_held {
+                if mods.shift { s.copy_link(&m, cx) } else { s.copy_picture(&m, cx) }
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if s.lib().viewer.is_some() {
+            // shift is part of "+" on many layouts
+            if mods.alt || mods.platform || !crate::viewer::key(s, key, window, cx) {
+                return;
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if mods.modified() {
+            return;
+        }
+        if key == "enter" {
+            let lib = s.lib();
+            let Some(id) = lib.selected.filter(|id| lib.items.iter().any(|m| m.id == *id)) else { return };
+            crate::viewer::open(s, id, window, cx);
+        } else if !step(s, key, cx) {
+            return;
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }))
+}
+
+/// Moves the selection by one card (left, right) or one row (up, down) and
+/// scrolls it into view. Going down past the loaded cards loads the next page.
+fn step<H: Host>(s: &mut H, key: &str, cx: &mut Context<H>) -> bool {
+    let lib = s.lib();
+    let n = lib.items.len();
+    let cols = lib.cols.get().max(1) as usize;
+    let delta: isize = match key {
+        "left" => -1,
+        "right" => 1,
+        "up" => -(cols as isize),
+        "down" => cols as isize,
+        _ => return false,
+    };
+    if n == 0 {
+        return true;
+    }
+    let next = match lib.items.iter().position(|m| Some(m.id) == lib.selected) {
+        None => 0,
+        Some(i) => {
+            let j = i as isize + delta;
+            if j < 0 {
+                i
+            } else if j as usize >= n {
+                // last row is short: down goes to the last card; more to load: load it
+                if (n as u64) < lib.total && !lib.loading {
+                    search(s, true, cx);
+                }
+                if delta > 1 { n - 1 } else { i }
+            } else {
+                j as usize
+            }
+        }
+    };
+    let id = s.lib().items[next].id;
+    s.lib_mut().selected = Some(id);
+    reveal(s, next);
+    true
+}

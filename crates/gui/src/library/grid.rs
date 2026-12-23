@@ -1,0 +1,239 @@
+//! The grid of cards.
+
+use gpui_kit::component::IconName;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use likes_core::model::{MediaRecord, TagKind};
+
+use crate::fmt;
+use crate::palette::Palette;
+use crate::ui::{self, Kind, on};
+use super::search::search;
+use super::{Host, Thumb};
+
+const CARD_GAP: f32 = 10.;
+
+/// Cards about 170–230 px wide, however wide the window is.
+pub(super) fn columns(window: &Window, reserved: f32) -> u16 {
+    // page padding, facets, detail panel and the gaps between them, plus the host's own
+    let side = reserved + 64. + 210. + 270. + 28.;
+    let w = f32::from(window.viewport_size().width) - side;
+    ((w + 10.) / 210.).floor().clamp(2., 8.) as u16
+}
+
+pub(super) fn grid<H: Host>(s: &H, p: &Palette, cols: u16, compact: bool, cx: &mut Context<H>) -> Div {
+    let lib = s.lib();
+    let found = format!("{} {}", fmt::num(lib.total), fmt::plural(lib.total, ["файл", "файла", "файлов"]));
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(
+            div()
+                .flex()
+                .gap(px(4.))
+                .text_size(px(13.))
+                .text_color(p.muted)
+                .child("Найдено")
+                .child(div().font_weight(FontWeight::BOLD).text_color(p.text).child(found)),
+        )
+        .when(lib.items.is_empty() && !lib.loading, |d| d.child(ui::sub(p, "Ничего не нашлось. Уберите часть фильтров.")))
+        .child({
+            lib.cols.set(cols);
+            let near = near_view(s, cols);
+            let cards_box = lib.cards_box.clone();
+            let scroll = s.scroll();
+            // The opaque viewer covers the entire grid. Keep its scroll extent
+            // without rebuilding every card on each animation frame.
+            let height = cards_box.get()[1];
+            let sliding = height > 0. && lib.viewer.as_ref().is_some_and(|v| v.sliding());
+            div()
+                .relative()
+                .child(if sliding {
+                    div().h(px(height))
+                } else {
+                    div()
+                        .grid()
+                        .grid_cols(cols)
+                        .gap(px(CARD_GAP))
+                        .children(lib.items.iter().enumerate().map(|(i, m)| card(s, p, i, m, compact, near(i), cx)))
+                })
+                .child(
+                    canvas(
+                        move |b, window, _| {
+                            let Some(h) = scroll else { return };
+                            let top = f32::from(b.origin.y) - f32::from(h.bounds().origin.y) - f32::from(h.offset().y);
+                            let height = f32::from(b.size.height);
+                            let [old_top, old_h] = cards_box.get();
+                            if (old_top - top).abs() > 0.5 || (old_h - height).abs() > 0.5 {
+                                cards_box.set([top, height]);
+                                window.refresh();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+        })
+        .when((lib.items.len() as u64) < lib.total, |d| {
+            d.child(div().flex().justify_center().child(ui::button(
+                "lib-more",
+                p,
+                Kind::Normal,
+                None,
+                format!("Показать ещё ({})", fmt::num(lib.total - lib.items.len() as u64)),
+                on(cx, |s: &mut H, _, cx| search(s, true, cx)),
+            )))
+        })
+}
+
+/// Which cards are within a screen of the view, judged from the last frame's
+/// layout; before the first measurement, the first rows.
+fn near_view<H: Host>(s: &H, cols: u16) -> impl Fn(usize) -> bool + use<H> {
+    let cols = cols.max(1) as usize;
+    let n = s.lib().items.len();
+    let rows = n.div_ceil(cols).max(1);
+    let [top, height] = s.lib().cards_box.get();
+    let view = s.scroll().filter(|_| height > 0.).map(|h| {
+        let view_h = f32::from(h.bounds().size.height);
+        let scrolled = -f32::from(h.offset().y);
+        let row_h = (height + CARD_GAP) / rows as f32;
+        let first = ((scrolled - view_h - top) / row_h).floor().max(0.) as usize;
+        let last = ((scrolled + 2. * view_h - top) / row_h).ceil().max(0.) as usize;
+        (first, last)
+    });
+    move |i| match view {
+        Some((first, last)) => (first..=last).contains(&(i / cols)),
+        None => i < cols * 6,
+    }
+}
+
+fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, near: bool, cx: &mut Context<H>) -> Stateful<Div> {
+    let selected = !compact && s.lib().selected == Some(m.id);
+    let id = m.id;
+    let folder = ui::folder_label(s.folders(), m.category.as_deref());
+    let preview = if near { s.preview(m, Thumb::Grid, cx) } else { None };
+    let chars: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::Character).take(2).collect();
+    let general: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::General).take(if chars.is_empty() { 3 } else { 2 }).collect();
+    // double click opens the file like the "Открыть" button (phone: one tap opens the file page)
+    let focus = s.lib().focus.clone();
+    div()
+        .id(SharedString::from(format!("card-{id}")))
+        .min_w_0()
+        .p(px(6.))
+        .rounded(px(10.))
+        .bg(p.surf)
+        .border_1()
+        .border_color(if selected { p.accent } else { p.border })
+        .when(selected, |d| d.border_2().p(px(5.)))
+        .cursor_pointer()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .aspect_ratio(0.8)
+                .rounded(px(6.))
+                .overflow_hidden()
+                .bg(p.thumbs[i % p.thumbs.len()])
+                .when_some(preview, |d, path| d.child(img(path).size_full().object_fit(ObjectFit::Cover)))
+                .when(!compact, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(6.))
+                            .left(px(6.))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .px(px(7.))
+                            .py(px(1.))
+                            .rounded_full()
+                            .bg(p.surf)
+                            .text_color(p.text)
+                            .child(folder.clone()),
+                    )
+                })
+                .when(m.copies.len() > 1, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(6.))
+                            .right(px(6.))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .px(px(7.))
+                            .py(px(1.))
+                            .rounded_full()
+                            .bg(p.surf)
+                            .text_color(p.text)
+                            .child(ui::icon(IconName::Copy, 11., p.text))
+                            .child(m.copies.len().to_string()),
+                    )
+                }),
+        )
+        .when(compact, |d| d.child(div().px(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(folder)))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .content_start()
+                .gap(px(4.))
+                .px(px(2.))
+                // two whole rows of chips; what does not fit is not shown
+                .when(!compact, |d| d.overflow_hidden().h(px(44.)).mb(px(2.)))
+                .children(
+                    chars
+                        .into_iter()
+                        .chain(general)
+                        .map(|t| ui::wrapping_tag_chip(p, t.kind, t.name.clone()).when(!compact, |d| d.truncate())),
+                ),
+        )
+        .on_click(cx.listener(move |s: &mut H, e: &ClickEvent, window, cx| {
+            s.lib_mut().selected = Some(id);
+            // the arrows go on from here, also after typing in the search field
+            focus.focus(window, cx);
+            // a phone has no selection to look at: a tap opens the file
+            if compact || e.click_count() == 2 {
+                crate::viewer::open(s, id, window, cx);
+            }
+            cx.notify();
+        }))
+}
+
+/// Scrolls the page so the card's row is fully in view, measured from the last frame.
+pub(crate) fn reveal<H: Host>(s: &H, i: usize) {
+    let Some(h) = s.scroll() else { return };
+    let lib = s.lib();
+    let cols = lib.cols.get().max(1) as usize;
+    let rows = lib.items.len().div_ceil(cols).max(1);
+    let [top, height] = lib.cards_box.get();
+    if height <= 0. {
+        return;
+    }
+    let row_h = (height + CARD_GAP) / rows as f32;
+    let y0 = top + (i / cols) as f32 * row_h;
+    let y1 = y0 + row_h - CARD_GAP;
+    let view_h = f32::from(h.bounds().size.height);
+    let scrolled = -f32::from(h.offset().y);
+    const PAD: f32 = 16.;
+    let want = if y0 - PAD < scrolled {
+        y0 - PAD
+    } else if y1 + PAD > scrolled + view_h {
+        y1 + PAD - view_h
+    } else {
+        return;
+    };
+    let max = f32::from(h.max_offset().y).max(0.);
+    h.set_offset(point(h.offset().x, px(-want.clamp(0., max))));
+}
