@@ -282,7 +282,7 @@ async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settin
         return Ok(false);
     }
     pacer.wait().await;
-    let bytes = download(http, likes_providers::file_requests(m.platform, &m.url)).await?;
+    let bytes = download(http, likes_providers::file_requests(m.platform, &m.url), OPTIONAL_WAIT).await?;
     let hash = blake3::hash(&bytes).to_hex().to_string();
     {
         let db = app.db.lock().unwrap();
@@ -388,8 +388,12 @@ async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settin
     Ok(true)
 }
 
-/// Tries the addresses in turn (see [`FileRequest`]).
-async fn download(http: &reqwest::Client, requests: Vec<FileRequest>) -> Result<axum::body::Bytes> {
+/// How long an optional address may take to start answering.
+const OPTIONAL_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Tries the addresses in turn (see [`FileRequest`]). `wait` limits the time to
+/// the first bytes of an optional one, not the transfer of a large file.
+async fn download(http: &reqwest::Client, requests: Vec<FileRequest>, wait: std::time::Duration) -> Result<axum::body::Bytes> {
     let mut failed = None;
     for r in requests {
         let get = async {
@@ -397,18 +401,27 @@ async fn download(http: &reqwest::Client, requests: Vec<FileRequest>) -> Result<
             if let Some(referer) = r.referer {
                 req = req.header(reqwest::header::REFERER, referer);
             }
-            req.send().await?.error_for_status()?.bytes().await
+            let resp = if r.optional {
+                tokio::time::timeout(wait, req.send()).await.with_context(|| format!("no answer in {} s", wait.as_secs()))??
+            } else {
+                req.send().await?
+            };
+            Ok::<_, anyhow::Error>(resp.error_for_status()?.bytes().await?)
         };
         let error = match get.await {
             Ok(b) if !r.optional || sniff_ext(&b).is_some() => return Ok(b),
             Ok(_) => anyhow::anyhow!("the answer is not a known image"),
-            Err(e) if r.optional || e.status() == Some(reqwest::StatusCode::NOT_FOUND) => e.into(),
-            Err(e) => return Err(e.into()),
+            Err(e) if r.optional || not_found(&e) => e,
+            Err(e) => return Err(e),
         };
         tracing::debug!("trying the next address: {error:#}");
         failed = Some(error);
     }
     Err(failed.context("no address")?)
+}
+
+fn not_found(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<reqwest::Error>().and_then(|e| e.status()) == Some(reqwest::StatusCode::NOT_FOUND)
 }
 
 pub fn sniff_ext(b: &[u8]) -> Option<&'static str> {
@@ -578,6 +591,7 @@ mod download_tests {
     async fn moves_on_only_when_it_may() {
         let app = axum::Router::new()
             .route("/ok", get(|| async { PNG }))
+            .route("/slow", get(|| async { tokio::time::sleep(std::time::Duration::from_secs(3)).await; PNG }))
             .route("/page", get(|| async { "<html>" }))
             .route("/broken", get(|| async { StatusCode::INTERNAL_SERVER_ERROR }))
             .route("/guarded", get(|h: HeaderMap| async move { if h.contains_key("referer") { Ok(PNG) } else { Err(StatusCode::FORBIDDEN) } }));
@@ -586,7 +600,7 @@ mod download_tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let req = |path: &str, optional| FileRequest { url: format!("{base}{path}"), referer: None, optional };
-        let run = async |list: Vec<FileRequest>| download(&http, list).await.map(|b| b.to_vec());
+        let run = async |list: Vec<FileRequest>| download(&http, list, std::time::Duration::from_secs(1)).await.map(|b| b.to_vec());
 
         // a vital address: only "not found" moves on
         assert_eq!(run(vec![req("/none", false), req("/ok", false)]).await.unwrap(), PNG);
@@ -596,6 +610,11 @@ mod download_tests {
         for first in ["/none", "/broken", "/page"] {
             assert_eq!(run(vec![req(first, true), req("/ok", false)]).await.unwrap(), PNG, "{first}");
         }
+        // a silent optional address is left early, a vital one is waited for
+        let started = std::time::Instant::now();
+        assert_eq!(run(vec![req("/slow", true), req("/ok", false)]).await.unwrap(), PNG);
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        assert_eq!(run(vec![req("/slow", false)]).await.unwrap(), PNG);
         assert!(run(vec![req("/guarded", false)]).await.is_err());
         assert_eq!(run(vec![FileRequest { referer: Some("https://example.com/"), ..req("/guarded", false) }]).await.unwrap(), PNG);
         assert!(run(vec![]).await.is_err());
