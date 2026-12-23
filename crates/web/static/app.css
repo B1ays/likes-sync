@@ -1,5 +1,7 @@
 html, body { margin: 0; height: 100%; background: #15171C; }
-html { overflow-anchor: none; }
+/* GPUI sets the pointer cursor on the whole body, so a phone browser takes the page for
+   one big link and flashes all of it on a tap. The app draws its own pressed states. */
+html { overflow-anchor: none; -webkit-tap-highlight-color: transparent; }
 body { height: calc(100% + var(--scroll-range, 0px)); }
 body > canvas { position: fixed; inset: 0; }
 html:not(.overlay) body > canvas { touch-action: pan-y !important; }
