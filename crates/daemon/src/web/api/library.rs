@@ -1,0 +1,44 @@
+//! Searching the library and showing its files.
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use likes_core::model::{MediaQuery, TagKind};
+use likes_ipc::{Handler, Request as IpcRequest, Response as IpcResponse};
+use serde::Deserialize;
+
+use super::{call, for_client, reply};
+use crate::handler::IpcHandler;
+use crate::web::{Ctx, error};
+
+pub(super) async fn search(State(ctx): State<Ctx>, Json(mut q): Json<MediaQuery>) -> Response {
+    q.limit = q.limit.clamp(1, 200);
+    call(&ctx, IpcRequest::Search { query: q }).await
+}
+
+#[derive(Deserialize)]
+pub(super) struct TagsQuery {
+    kind: Option<TagKind>,
+    limit: Option<usize>,
+}
+
+pub(super) async fn tags(State(ctx): State<Ctx>, Query(q): Query<TagsQuery>) -> Response {
+    call(&ctx, IpcRequest::TopTags { kind: q.kind, limit: q.limit.unwrap_or(100) }).await
+}
+
+pub(super) async fn media_one(State(ctx): State<Ctx>, Path(id): Path<i64>) -> Response {
+    let m = ctx.app.db.lock().unwrap().media_by_id(id);
+    match m {
+        Ok(Some(m)) => Json(for_client(m)).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, "Нет такого файла"),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
+    }
+}
+
+pub(super) async fn show_copy(State(ctx): State<Ctx>, Path(id): Path<i64>) -> Response {
+    match IpcHandler(ctx.app.clone()).handle(IpcRequest::ShowCopy { id }).await {
+        IpcResponse::Media(mut m) if m.len() == 1 => Json(for_client(m.remove(0))).into_response(),
+        r => reply(r),
+    }
+}

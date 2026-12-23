@@ -1,0 +1,70 @@
+//! Changing the settings, whole or in part.
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::Response;
+use likes_core::config::Settings;
+use likes_ipc::Request as IpcRequest;
+use serde_json::Value;
+
+use super::call;
+use crate::web::{Ctx, error};
+
+/// Keeps what only this computer may change: web access and autostart.
+fn keep_local(ctx: &Ctx, mut s: Settings) -> Settings {
+    let cur = ctx.app.settings();
+    s.web = cur.web;
+    s.autostart = cur.autostart;
+    s
+}
+
+pub(super) async fn put_settings(State(ctx): State<Ctx>, Json(s): Json<Settings>) -> Response {
+    let settings = keep_local(&ctx, s);
+    call(&ctx, IpcRequest::SetSettings { settings }).await
+}
+
+/// JSON Merge Patch (RFC 7396): objects merge, null removes, anything else replaces.
+fn merge(target: &mut Value, patch: &Value) {
+    let Value::Object(p) = patch else {
+        *target = patch.clone();
+        return;
+    };
+    if !target.is_object() {
+        *target = Value::Object(Default::default());
+    }
+    let t = target.as_object_mut().expect("object");
+    for (k, v) in p {
+        if v.is_null() {
+            t.remove(k);
+        } else {
+            merge(t.entry(k.clone()).or_insert(Value::Null), v);
+        }
+    }
+}
+
+pub(super) async fn patch_settings(State(ctx): State<Ctx>, Json(patch): Json<Value>) -> Response {
+    let mut cur = serde_json::to_value(ctx.app.settings()).unwrap_or_default();
+    merge(&mut cur, &patch);
+    match serde_json::from_value::<Settings>(cur) {
+        Ok(s) => {
+            let settings = keep_local(&ctx, s);
+            call(&ctx, IpcRequest::SetSettings { settings }).await
+        }
+        Err(e) => error(StatusCode::BAD_REQUEST, &format!("Настройки: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    
+    use super::*;
+
+    #[test]
+    fn merge_patch() {
+        let mut v = json!({ "a": 1, "b": { "c": 2, "d": 3 } });
+        merge(&mut v, &json!({ "b": { "c": null, "e": 4 }, "f": [1] }));
+        assert_eq!(v, json!({ "a": 1, "b": { "d": 3, "e": 4 }, "f": [1] }));
+    }
+}
