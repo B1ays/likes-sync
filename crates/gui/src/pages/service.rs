@@ -38,16 +38,6 @@ pub struct ServiceInputs {
     _subs: Vec<Subscription>,
 }
 
-/// Cookies a service needs to recognize the signed-in account.
-fn required_cookies(pl: Platform) -> &'static [&'static str] {
-    match pl {
-        Platform::Reddit => &["reddit_session"],
-        Platform::Pixiv => &["PHPSESSID"],
-        Platform::Tumblr | Platform::Bluesky => &[],
-        Platform::X => &["auth_token", "ct0"],
-    }
-}
-
 fn site(pl: Platform) -> &'static str {
     match pl {
         Platform::Reddit => "reddit.com",
@@ -91,7 +81,7 @@ impl ServiceInputs {
         }));
         let mut cookies = Vec::new();
         for &pl in Platform::ALL.iter() {
-            for &name in required_cookies(pl) {
+            for &name in pl.required_cookies() {
                 let input = cx.new(|cx| InputState::new(window, cx).placeholder("Значение cookie").masked(true));
                 subs.push(cx.subscribe(&input, move |shell: &mut Shell, _, ev: &InputEvent, cx| {
                     if matches!(ev, InputEvent::Change) && shell.service_inputs.cookie_result.as_ref().is_some_and(|r| r.0 == pl && r.1.is_err()) {
@@ -665,7 +655,10 @@ fn cookie_form(s: &Shell, pl: Platform, p: &Palette, cx: &mut Context<Shell>) ->
             ))
             .when_some(result.filter(|r| r.is_ok()), |d, _| d.child(div().text_size(px(12.)).text_color(p.ok).child("Вход выполнен")));
     }
-    let names = required_cookies(pl).join(" и ");
+    let names = match pl.required_cookies() {
+        [first @ .., last] if !first.is_empty() => format!("{} и {last}", first.join(", ")),
+        one => one.concat(),
+    };
     let inputs = s.service_inputs.cookies.iter().filter(|c| c.0 == pl).map(|(_, name, input)| {
         div()
             .flex()

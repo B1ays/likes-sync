@@ -61,7 +61,7 @@ impl XGraphql {
         };
         let user_id = get("twid")
             .and_then(|t| user_id_from_twid(&t))
-            .ok_or_else(|| anyhow::anyhow!("twid cookie is missing; log in again"))?;
+            .ok_or_else(|| anyhow::anyhow!("the twid cookie is missing or has no account number; log in again"))?;
         let username = match cred.username.clone() {
             Some(u) => OnceCell::new_with(Some(u)),
             None => OnceCell::new(),

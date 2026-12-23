@@ -91,16 +91,6 @@ pub(crate) async fn finish(app: &App, platform: Platform, mode: AuthMode, mut cr
     Ok(name.unwrap_or_else(|| "имя пользователя пока не получено".into()))
 }
 
-/// Cookies each service needs for a session.
-pub fn required_cookies(platform: Platform) -> &'static [&'static str] {
-    match platform {
-        Platform::Reddit => &["reddit_session"],
-        Platform::X => &["auth_token", "ct0"],
-        Platform::Pixiv => &["PHPSESSID"],
-        Platform::Tumblr | Platform::Bluesky => &[],
-    }
-}
-
 /// Signs in with cookies copied from a browser. They are checked with the
 /// service first; their values are never logged.
 pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: BTreeMap<String, String>) -> Result<String> {
@@ -125,7 +115,7 @@ pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: B
         }
         clean.insert(name.to_string(), value.to_string());
     }
-    let missing: Vec<&str> = required_cookies(platform).iter().copied().filter(|n| !clean.contains_key(*n)).collect();
+    let missing: Vec<&str> = platform.required_cookies().iter().copied().filter(|n| !clean.contains_key(*n)).collect();
     if !missing.is_empty() {
         bail!("не хватает cookie: {}", missing.join(", "));
     }

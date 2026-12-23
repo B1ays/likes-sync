@@ -195,6 +195,12 @@ async fn api_flow() {
     let bluesky = accounts.as_array().unwrap().iter().find(|a| a["platform"] == "bluesky").unwrap();
     assert_eq!((bluesky["mode"].as_str(), bluesky["connected"].as_bool()), (Some("o_auth"), Some(false)));
 
+    // X: without twid the account is unknown; refused before any request, values not echoed
+    let no_twid = Some(json!({ "cookies": { "auth_token": "xsecret1", "ct0": "xsecret2" } }));
+    let (s, _, e) = c.send("PUT", "/api/v1/accounts/x/cookies", &me, no_twid).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(e["error"].as_str().unwrap().contains("twid") && !e.to_string().contains("xsecret"), "{e}");
+
     // Pixiv: a visitor's cookie is refused before any request, and never echoed
     let guest = Some(json!({ "cookies": { "PHPSESSID": "guestvalue123" } }));
     let (s, _, e) = c.send("PUT", "/api/v1/accounts/pixiv/cookies", &me, guest).await;

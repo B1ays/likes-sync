@@ -609,8 +609,8 @@ paths:
       summary: Sign in with cookies copied from a browser
       description: |
         Works in site sign-in mode (`mode: cookie`). Needed cookies — Reddit:
-        `reddit_session`; X: `auth_token` and `ct0`. The program asks the service for the
-        user name first; if the service rejects the cookies, nothing is stored (400).
+        `reddit_session`; X: `auth_token`, `ct0` and `twid`; Pixiv: `PHPSESSID` of a
+        signed-in account. The program asks the service for the user name first; if the service rejects the cookies, nothing is stored (400).
         Cookie values never reach the log.
       parameters:
         - $ref: "#/components/parameters/PlatformPath"
@@ -625,11 +625,11 @@ paths:
                 cookies:
                   type: object
                   additionalProperties: { type: string }
-                  examples: [{ auth_token: "…", ct0: "…" }]
+                  examples: [{ auth_token: "…", ct0: "…", twid: "…" }]
                 cookie_header:
                   type: string
                   description: A Cookie header as browser developer tools show it
-                  examples: ["auth_token=…; ct0=…"]
+                  examples: ["auth_token=…; ct0=…; twid=…"]
       responses:
         "204": { description: Signed in }
         "400": { $ref: "#/components/responses/BadRequest" }

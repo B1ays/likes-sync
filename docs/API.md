@@ -138,7 +138,8 @@
 сервиса). Нужные cookie:
 
 - **Reddit:** `reddit_session`;
-- **X:** `auth_token` и `ct0`.
+- **X:** `auth_token`, `ct0` и `twid`;
+- **Pixiv:** `PHPSESSID` вошедшего аккаунта.
 
 Перед сохранением программа спрашивает у сервиса имя пользователя. Если сервис
 отверг cookie, ответ 400 и ничего не сохраняется.
@@ -200,6 +201,6 @@ curl -N -H "$H" https://likes.example.com/api/v1/events
 
 # вход в X по cookie из браузера
 curl -H "$H" -X PUT -H "Content-Type: application/json" \
-  -d '{"cookie_header":"auth_token=…; ct0=…"}' \
+  -d '{"cookie_header":"auth_token=…; ct0=…; twid=…"}' \
   https://likes.example.com/api/v1/accounts/x/cookies
 ```

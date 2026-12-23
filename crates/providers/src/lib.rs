@@ -54,3 +54,19 @@ pub fn build(platform: Platform, mode: AuthMode, cred: Credential) -> anyhow::Re
 /// Headers/UA that look like the desktop browser the session cookies came from.
 pub const BROWSER_UA: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the paste form asks for must be enough to build the provider.
+    #[test]
+    fn required_cookies_are_enough() {
+        for p in Platform::ALL.into_iter().filter(|p| !p.required_cookies().is_empty()) {
+            let value = |name: &str| if name == "twid" { "u%3D12345" } else { "12345_value" };
+            let cookies = p.required_cookies().iter().map(|n| (n.to_string(), value(n).to_string())).collect();
+            let built = build(p, AuthMode::Cookie, Credential { cookies, ..Default::default() });
+            assert!(built.is_ok(), "{}: {:#}", p.title(), built.err().unwrap());
+        }
+    }
+}

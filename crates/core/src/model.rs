@@ -62,6 +62,18 @@ impl Platform {
             Platform::Pixiv => &[Source::PixivBookmarks, Source::PixivPrivateBookmarks],
         }
     }
+
+    /// Cookies of the site that make up a signed-in session: the login window waits
+    /// for them, the paste form and the API ask for them. Empty: no cookie sign-in.
+    pub fn required_cookies(self) -> &'static [&'static str] {
+        match self {
+            Platform::Reddit => &["reddit_session"],
+            // twid carries the account number that the likes request needs
+            Platform::X => &["auth_token", "ct0", "twid"],
+            Platform::Pixiv => &["PHPSESSID"],
+            Platform::Tumblr | Platform::Bluesky => &[],
+        }
+    }
 }
 
 /// A feed of "liked" posts on a platform.

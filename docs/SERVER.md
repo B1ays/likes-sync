@@ -138,7 +138,7 @@ Basic auth на прокси не нужен: всё, кроме `/healthz` и �
 2. Откройте инструменты разработчика (F12) → «Приложение» (Application) → Cookies.
 3. Скопируйте значения:
    - Reddit: `reddit_session`;
-   - X: `auth_token` и `ct0`;
+   - X: `auth_token`, `ct0` и `twid`;
    - Pixiv: `PHPSESSID` (у вошедшего аккаунта начинается с номера и знака `_`).
 4. Вставьте их в веб-интерфейсе: «Аккаунты» → сервис → «Вход с cookie из браузера».
    Или отправьте программе сами:
@@ -146,7 +146,7 @@ Basic auth на прокси не нужен: всё, кроме `/healthz` и �
 ```bash
 curl -X PUT https://likes.example.com/api/v1/accounts/x/cookies \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"cookies": {"auth_token": "…", "ct0": "…"}}'
+  -d '{"cookies": {"auth_token": "…", "ct0": "…", "twid": "…"}}'
 ```
 
 Программа сначала спросит у сервиса имя пользователя. Если сервис отверг cookie,

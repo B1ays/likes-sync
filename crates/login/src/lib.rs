@@ -20,7 +20,6 @@ use wry::{WebContext, WebViewBuilder};
 struct Target {
     login_url: &'static str,
     cookie_urls: &'static [&'static str],
-    required: &'static [&'static str],
 }
 
 /// Pixiv gives the session cookie to visitors too; it counts once it names an account.
@@ -34,17 +33,14 @@ fn target(p: Platform) -> anyhow::Result<Target> {
         Platform::Reddit => Target {
             login_url: "https://www.reddit.com/login/",
             cookie_urls: &["https://www.reddit.com/"],
-            required: &["reddit_session"],
         },
         Platform::X => Target {
             login_url: "https://x.com/i/flow/login",
             cookie_urls: &["https://x.com/"],
-            required: &["auth_token", "ct0", "twid"],
         },
         Platform::Pixiv => Target {
             login_url: "https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F",
             cookie_urls: &["https://www.pixiv.net/"],
-            required: &["PHPSESSID"],
         },
     })
 }
@@ -116,7 +112,7 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
                         }
                     }
                 }
-                if t.required.iter().all(|k| jar.get(*k).is_some_and(|v| !v.is_empty())) && signed_in(platform, &jar) {
+                if platform.required_cookies().iter().all(|k| jar.get(*k).is_some_and(|v| !v.is_empty())) && signed_in(platform, &jar) {
                     let line = serde_json::json!({ "platform": platform, "cookies": jar });
                     let mut out = std::io::stdout();
                     let _ = writeln!(out, "{line}");
