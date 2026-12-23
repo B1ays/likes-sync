@@ -518,7 +518,7 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         s.lib().focus.focus(window, cx);
     }
     if compact {
-        let page = compact_page(s, p, search_box, window, cx);
+        let page = compact_page(s, p, search_box, folder_items, window, cx);
         return keys(s, page, cx).into_any_element();
     }
 
@@ -723,42 +723,15 @@ pub(crate) fn reveal<H: Host>(s: &H, i: usize) {
 }
 
 /// The phone layout: search, folders, a filters button, two columns of cards.
-fn compact_page<H: Host>(s: &mut H, p: &Palette, search_box: Div, window: &Window, cx: &mut Context<H>) -> Div {
-    let folders = std::iter::once(None).chain(FolderKind::ALL.iter().map(|k| Some(*k))).enumerate().map(|(i, f)| {
-        let label: SharedString = match f {
-            None => "Все".into(),
-            Some(k) => s.folders().get(k).to_string().into(),
-        };
-        let on_now = s.lib().folder == f;
-        div()
-            .id(SharedString::from(format!("m-folder-{i}")))
-            .flex_grow(1.)
-            .min_w_0()
-            .max_w_full()
-            .min_h(px(32.))
-            .px(px(8.))
-            .justify_center()
-            .flex()
-            .items_center()
-            .rounded(px(6.))
-            .text_size(px(13.))
-            .font_weight(if on_now { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-            .cursor_pointer()
-            .when(on_now, |d| d.bg(p.surf).text_color(p.text).border_1().border_color(p.border))
-            .when(!on_now, |d| d.text_color(p.muted))
-            .child(label)
-            .on_click(on(cx, move |s: &mut H, _, cx| {
-                s.lib_mut().folder = f;
-                search(s, false, cx);
-            }))
-    });
-    let strip = div()
-        .id("m-folders")
-        .flex_none()
-        .w_full()
-        .rounded(px(8.))
-        .bg(p.seg)
-        .child(div().flex().flex_wrap().p(px(3.)).gap(px(2.)).children(folders));
+fn compact_page<H: Host>(
+    s: &mut H,
+    p: &Palette,
+    search_box: Div,
+    folder_items: Vec<(SharedString, bool, ui::Handler)>,
+    window: &Window,
+    cx: &mut Context<H>,
+) -> Div {
+    let strip = ui::segmented_wrap(p, "m-folder", folder_items);
 
     let n = s.lib().filters.len() + s.lib().platforms.len();
     let filters = ui::button(

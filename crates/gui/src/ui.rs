@@ -147,6 +147,19 @@ fn slide(id: &str, selected: usize) -> (usize, usize, usize) {
     })
 }
 
+/// The slide is over: a control that is drawn anew later must not replay it.
+fn settle(id: &str) {
+    SLIDES.with(|m| {
+        if let Some(s) = m.borrow_mut().get_mut(id) {
+            s.previous = s.current;
+        }
+    });
+}
+
+fn slide_animation() -> Animation {
+    Animation::new(std::time::Duration::from_millis(220)).with_easing(ease_out_quint())
+}
+
 /// Segmented control; `cols` > 0 lays the segments out in a grid of that many
 /// columns. The highlight slides to the chosen segment.
 pub fn segmented_grid(p: &Palette, id: &str, items: Vec<(SharedString, bool, Handler)>, cols: usize) -> Div {
@@ -158,6 +171,7 @@ pub fn segmented_grid(p: &Palette, id: &str, items: Vec<(SharedString, bool, Han
     let pill = selected.map(|to| {
         let (from, to, epoch) = slide(id, to);
         let (a, b) = (place(from), place(to));
+        let key = id.to_string();
         div()
             .absolute()
             .w(relative(1. / cols as f32))
@@ -168,8 +182,13 @@ pub fn segmented_grid(p: &Palette, id: &str, items: Vec<(SharedString, bool, Han
             .border_color(p.border)
             .with_animation(
                 ElementId::NamedInteger(SharedString::from(format!("{id}-pill")), epoch as u64),
-                Animation::new(std::time::Duration::from_millis(220)).with_easing(ease_out_quint()),
-                move |d, t| d.left(relative(a.0 + (b.0 - a.0) * t)).top(relative(a.1 + (b.1 - a.1) * t)),
+                slide_animation(),
+                move |d, t| {
+                    if t >= 1. {
+                        settle(&key);
+                    }
+                    d.left(relative(a.0 + (b.0 - a.0) * t)).top(relative(a.1 + (b.1 - a.1) * t))
+                },
             )
     });
     let segments = items.into_iter().enumerate().map(|(i, (label, on, h))| {
@@ -190,6 +209,72 @@ pub fn segmented_grid(p: &Palette, id: &str, items: Vec<(SharedString, bool, Han
     let inner = div().relative().w_full().children(pill);
     let inner = if cols == n { inner.flex().children(segments) } else { inner.grid().grid_cols(cols as u16).children(segments) };
     div().p(px(3.)).rounded(px(8.)).bg(p.seg).child(inner)
+}
+
+/// Segmented control whose segments are as wide as their labels need and wrap to the
+/// next line on a narrow phone. The highlight is painted from the places the segments
+/// got in the same frame, so it also slides between lines and between widths.
+pub fn segmented_wrap(p: &Palette, id: &str, items: Vec<(SharedString, bool, Handler)>) -> Div {
+    let places: std::rc::Rc<std::cell::RefCell<Vec<Bounds<Pixels>>>> = Default::default();
+    let selected = items.iter().position(|(_, on, _)| *on).unwrap_or(0);
+    let (from, to, epoch) = slide(id, selected);
+    let (key, seen, bg, border) = (id.to_string(), places.clone(), p.surf, p.border);
+    let pill = div().absolute().top_0().left_0().size_full().with_animation(
+        ElementId::NamedInteger(SharedString::from(format!("{id}-pill")), epoch as u64),
+        slide_animation(),
+        move |d, t| {
+            if t >= 1. {
+                settle(&key);
+            }
+            let seen = seen.clone();
+            d.child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        let seen = seen.borrow();
+                        let (Some(a), Some(b)) = (seen.get(from), seen.get(to)) else { return };
+                        let mix = |a: Pixels, b: Pixels| a + (b - a) * t;
+                        let at = Bounds::new(
+                            point(mix(a.origin.x, b.origin.x), mix(a.origin.y, b.origin.y)),
+                            size(mix(a.size.width, b.size.width), mix(a.size.height, b.size.height)),
+                        );
+                        window.paint_quad(quad(at, px(6.), bg, px(1.), border, BorderStyle::Solid));
+                    },
+                )
+                .size_full(),
+            )
+        },
+    );
+    let segments = items.into_iter().enumerate().map(|(i, (label, on, h))| {
+        div()
+            .id(SharedString::from(format!("{id}-{i}")))
+            .flex_grow(1.)
+            .min_w_0()
+            .max_w_full()
+            .min_h(px(32.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .text_color(if on { p.text } else { p.muted })
+            .child(label)
+            .on_click(h)
+    });
+    div().flex_none().w_full().rounded(px(8.)).bg(p.seg).child(
+        div()
+            .relative()
+            .flex()
+            .flex_wrap()
+            .p(px(3.))
+            .gap(px(2.))
+            // the first child is the highlight itself
+            .on_children_prepainted(move |b, _, _| *places.borrow_mut() = b.into_iter().skip(1).collect())
+            .child(pill)
+            .children(segments),
+    )
 }
 
 pub fn row_divider(p: &Palette) -> Div {
