@@ -1,87 +1,91 @@
-# Likes Sync на сервере
+# Likes Sync on a server
 
-Режим сервера — та же программа `likes-sync`, запущенная командой `likes-sync server`:
-без окна и без значка в трее, поэтому графическое окружение не нужно. Она синхронизирует лайки по расписанию, сортирует картинки и отдаёт [веб-API](API.md)
-и веб-интерфейс: те же страницы, что в окне программы (обзор, библиотека, аккаунты,
-хранилище, настройки), с раскладкой для телефона. В настройках браузерной версии
-меняется пароль и создаются токены для скриптов.
+**English** · [Русский](SERVER.ru.md)
 
-Программа говорит только по HTTP. Ставьте её за nginx, Caddy или другой прокси с
-HTTPS. Вход закрыт паролем и токенами самой программы, отдельная авторизация на
-прокси не нужна.
+Server mode is the same `likes-sync` program started as `likes-sync server`: it has no
+window and no tray icon, so it needs no graphical environment. It syncs your likes on a
+schedule, sorts the pictures and serves a [web API](API.md) and a web interface with the
+same pages as the program's window (overview, library, accounts, storage, settings) and a
+phone layout. The settings page in the browser also changes the password and creates
+tokens for scripts.
 
-## Что нужно
+The program speaks plain HTTP only. Put it behind nginx, Caddy or another proxy with
+HTTPS. The program has its own password and tokens, so the proxy needs no authentication
+of its own.
 
-- Linux x86_64 с glibc 2.39 или новее: Debian 13, Ubuntu 24.04 и новее. Либо Docker.
-- Архив `LikesSync-<версия>-linux-x64.tar.gz` — тот же, что для компьютера.
-- Пакеты `ca-certificates`, `libdbus-1-3`, `libxcb1`, `libxkbcommon0` и
-  `libxkbcommon-x11-0`. Последние три — небольшие библиотеки, нужные окну
-  программы. Без них она не запустится даже в режиме сервера; X-сервер, GTK и
-  WebKit не нужны.
-- До 1 ГБ на диске под модели. Объём загрузки зависит от выбранных ИИ-функций:
-  ничего, ~170 МБ (базовые) или ~690 МБ (полные), с HuggingFace и GitHub.
+## What you need
 
-## Настройка через окружение
+- Linux x86_64 with glibc 2.39 or newer: Debian 13, Ubuntu 24.04 or later. Or Docker.
+- The archive `LikesSync-<version>-linux-x64.tar.gz`, the same one as for a desktop.
+- The packages `ca-certificates`, `libdbus-1-3`, `libxcb1`, `libxkbcommon0` and
+  `libxkbcommon-x11-0`. The last three are small libraries for the program's window.
+  Without them it does not start even in server mode. An X server, GTK and WebKit are not
+  needed.
+- Up to 1 GB of disk space for the models. The download depends on the AI features you
+  choose: nothing, about 170 MB (basic) or about 690 MB (full), from HuggingFace and GitHub.
 
-| Переменная | По умолчанию | Что задаёт |
+## Environment variables
+
+| Variable | Default | What it sets |
 |---|---|---|
-| `LIKES_SYNC_LISTEN` | `127.0.0.1:8790` | адрес и порт |
-| `LIKES_SYNC_PUBLIC_URL` | — | адрес, который открывают люди, например `https://likes.example.com`. За прокси обязателен: без него программа отклонит запросы с этим именем (421). С `https` cookie сессии получает флаг Secure |
-| `LIKES_SYNC_TRUSTED_PROXIES` | `127.0.0.0/8,::1` | прокси, от которых программа верит `X-Forwarded-For` и `X-Forwarded-Proto`. Нужно, чтобы блокировка после неверных паролей касалась одного клиента, а не всех |
-| `LIKES_SYNC_CONFIG_DIR` | `~/.config/likes-sync` | папка с `settings.toml` |
-| `LIKES_SYNC_DATA_DIR` | `~/.local/share/likes-sync` | база, секреты, модели |
-| `LIKES_SYNC_STORAGE_DIR` | `~/Pictures/LikesSync` | папка для картинок, пока она не задана в настройках |
-| `LIKES_SYNC_SECRET_KEY_FILE` | — | файл ключа, которым шифруются токены сервисов, cookie и пароль (`secrets.bin`). Если файла нет, программа создаст его с правами 0600 |
-| `RUST_LOG` | `info` | подробность журнала |
+| `LIKES_SYNC_LISTEN` | `127.0.0.1:8790` | address and port |
+| `LIKES_SYNC_PUBLIC_URL` | — | the address people open, for example `https://likes.example.com`. Required behind a proxy: without it the program refuses requests to that name (421). With `https` the session cookie gets the Secure flag |
+| `LIKES_SYNC_TRUSTED_PROXIES` | `127.0.0.0/8,::1` | proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` the program believes. With this, wrong passwords lock out one client and not everyone |
+| `LIKES_SYNC_CONFIG_DIR` | `~/.config/likes-sync` | folder with `settings.toml` |
+| `LIKES_SYNC_DATA_DIR` | `~/.local/share/likes-sync` | database, secrets, models |
+| `LIKES_SYNC_STORAGE_DIR` | `~/Pictures/LikesSync` | folder for the pictures until one is chosen in the settings |
+| `LIKES_SYNC_SECRET_KEY_FILE` | — | file with the key that encrypts the service tokens, cookies and the password (`secrets.bin`). If the file does not exist, the program creates it with mode 0600 |
+| `RUST_LOG` | `info` | how detailed the log is |
 
-Журнал пишется в stderr, то есть в journald или `docker logs`. Пароли, токены и
-cookie в журнал не попадают.
+The log goes to stderr, which means journald or `docker logs`. Passwords, tokens and
+cookies are never logged.
 
-На сервере обычно нет хранилища паролей (GNOME Keyring). Без
-`LIKES_SYNC_SECRET_KEY_FILE` файл `secrets.bin` хранится незашифрованным, с доступом
-только для владельца, и программа предупреждает об этом в журнале. Ключ надёжнее
-держать отдельно от данных: в systemd через `LoadCredential`, в Docker через secrets.
+A server usually has no password store (GNOME Keyring). Without
+`LIKES_SYNC_SECRET_KEY_FILE` the file `secrets.bin` is kept unencrypted, readable only by
+its owner, and the program warns about it in the log. It is safer to keep the key apart
+from the data: with `LoadCredential` in systemd, with secrets in Docker.
 
-`likes-sync server check` показывает, какие адреса и папки программа возьмёт.
+`likes-sync server check` shows which addresses and folders the program will use.
 
-## Пароль и токены
+## Password and tokens
 
 ```bash
-likes-sync server password                    # спросит пароль в терминале
-printf '%s\n' "$PASS" | likes-sync server password   # или прочитает строку из stdin
-likes-sync server token create backup --read-only     # токен покажется один раз
+likes-sync server password                    # asks for the password in the terminal
+printf '%s\n' "$PASS" | likes-sync server password   # or reads a line from stdin
+likes-sync server token create backup --read-only     # the token is shown once
 likes-sync server token list
 likes-sync server token revoke 1a2b3c4d
 ```
 
-Без пароля `likes-sync server` не запустится. Команды меняют `secrets.bin`, и
-запущенный сервер сразу это видит. Новый пароль завершает все сессии в браузерах.
+`likes-sync server` does not start without a password. The commands change `secrets.bin`,
+and a running server sees the change at once. A new password ends every browser session.
 
-Команды должны работать с теми же переменными окружения, что и сервер (папка
-данных и файл ключа).
+Run the commands with the same environment variables as the server (the data folder and
+the key file).
 
-## Первый запуск
+## First start
 
-Откройте веб-интерфейс и войдите. На новой установке он проведёт по трём шагам:
-знакомство, вход в сервис и выбор ИИ-функций (нет, базовые, полные). Пока шаги не
-пройдены, сервер ничего не скачивает и не синхронизирует по расписанию. Без
-браузера то же делает запрос к API, см. [API.md](API.md#настройки).
+Open the web interface and sign in. On a new installation it leads you through three
+steps: a short introduction, signing in to a service and choosing the AI features (none,
+basic or full). Until the steps are done, the server downloads nothing and does not sync
+on a schedule. Without a browser, a request to the API does the same, see
+[API.md](API.md#settings).
 
-Если настройки, вход в сервисы или картинки уже есть, шагов не будет.
+If there already are settings, a connected service or pictures, the steps are skipped.
 
 ## Windows
 
-Режим сервера работает и в Windows: `likes-sync.exe server`. Программа оконная,
-поэтому командная строка не ждёт её завершения и вывод смешивается с приглашением.
-Запускайте команды так, чтобы она ждала:
+Server mode works on Windows too: `likes-sync.exe server`. It is a windowed program, so
+the command line does not wait for it to finish, and its output mixes with the prompt.
+Start the commands so that the command line waits:
 
 ```bat
 start /wait likes-sync.exe server password
 ```
 
-В PowerShell: `Start-Process likes-sync.exe -ArgumentList "server","password" -Wait -NoNewWindow`.
+In PowerShell: `Start-Process likes-sync.exe -ArgumentList "server","password" -Wait -NoNewWindow`.
 
-Журнал сервера в Windows пишется в `%LOCALAPPDATA%\likes-sync\logs`.
+On Windows the server writes its log to `%LOCALAPPDATA%\likes-sync\logs`.
 
 ## systemd
 
@@ -94,7 +98,7 @@ sudo cp /opt/likes-sync/server/server.env.example /etc/likes-sync/server.env
 sudoedit /etc/likes-sync/server.env              # LIKES_SYNC_PUBLIC_URL
 sudo systemctl daemon-reload
 
-# пароль: от имени пользователя службы, с её папками
+# the password: as the user of the service, with its folders
 sudo systemd-run --pty --uid=likes-sync -p StateDirectory=likes-sync \
   -E LIKES_SYNC_DATA_DIR=/var/lib/likes-sync/data \
   -E LIKES_SYNC_SECRET_KEY_FILE=/var/lib/likes-sync/secret.key \
@@ -104,53 +108,53 @@ sudo systemctl enable --now likes-sync
 journalctl -u likes-sync -f
 ```
 
-Все данные лежат в `/var/lib/likes-sync`: `config`, `data`, `pictures` и ключ.
-Чтобы хранить картинки в другом месте, добавьте папку в `ReadWritePaths=` в файле
-службы и укажите её в настройках.
+All data is in `/var/lib/likes-sync`: `config`, `data`, `pictures` and the key. To keep
+the pictures elsewhere, add the folder to `ReadWritePaths=` in the unit file and choose it
+in the settings.
 
 ## Docker
 
 ```bash
-cd likes-sync            # корень репозитория
+cd likes-sync            # the root of the repository
 docker compose -f packaging/server/docker-compose.yml build
 docker compose -f packaging/server/docker-compose.yml run --rm likes-sync password
 docker compose -f packaging/server/docker-compose.yml up -d
 ```
 
-Перед запуском поменяйте `LIKES_SYNC_PUBLIC_URL` в `docker-compose.yml`. Данные
-хранятся в томах `likes-data` (`/data`) и `likes-pictures` (`/pictures`). Порт
-открыт только для этой машины (`127.0.0.1:8790`): к нему подключается прокси.
-Программа в контейнере работает от пользователя с uid 10001. Если монтируете свою
-папку для картинок, дайте этому пользователю права на запись в неё.
+Change `LIKES_SYNC_PUBLIC_URL` in `docker-compose.yml` before you start it. The data is in
+the volumes `likes-data` (`/data`) and `likes-pictures` (`/pictures`). The port is open
+only to this machine (`127.0.0.1:8790`): the proxy connects to it. In the container the
+program runs as the user with uid 10001. If you mount your own folder for the pictures,
+give this user write access to it.
 
-Токены в Docker: `docker compose … exec likes-sync likes-sync server token create cron`.
+Tokens in Docker: `docker compose … exec likes-sync likes-sync server token create cron`.
 
-## Прокси
+## Proxy
 
-Примеры: `nginx.conf` и `Caddyfile` (в архиве лежат в папке `server`,
-в репозитории — в `packaging/server`). Прокси должен:
+There are examples: `nginx.conf` and `Caddyfile` (in the `server` folder of the archive,
+in `packaging/server` of the repository). The proxy has to:
 
-- передавать имя сервера (`Host`);
-- передавать `X-Forwarded-For` и `X-Forwarded-Proto`;
-- не буферизовать `/api/v1/events`: в nginx `proxy_buffering off`, хотя программа
-  и так отвечает `X-Accel-Buffering: no`.
+- pass the host name (`Host`);
+- pass `X-Forwarded-For` and `X-Forwarded-Proto`;
+- not buffer `/api/v1/events`: `proxy_buffering off` in nginx, although the program also
+  answers with `X-Accel-Buffering: no`.
 
-Basic auth на прокси не нужен: всё, кроме `/healthz` и страницы входа, требует
-пароль или токен.
+The proxy needs no basic auth: everything except `/healthz` and the sign-in page requires
+a password or a token.
 
-## Вход в Reddit, X и Pixiv
+## Signing in to Reddit, X and Pixiv
 
-На сервере нет окна, где можно войти в аккаунт. Поэтому вход выполняется через cookie
-из браузера, где вы уже вошли:
+A server has no window where you could sign in to an account. Instead you give it cookies
+from a browser where you are already signed in:
 
-1. Откройте reddit.com, x.com или pixiv.net в браузере на своём компьютере и войдите.
-2. Откройте инструменты разработчика (F12) → «Приложение» (Application) → Cookies.
-3. Скопируйте значения:
+1. Open reddit.com, x.com or pixiv.net in a browser on your computer and sign in.
+2. Open the developer tools (F12) → Application → Cookies.
+3. Copy the values:
    - Reddit: `reddit_session`;
-   - X: `auth_token`, `ct0` и `twid`;
-   - Pixiv: `PHPSESSID` (у вошедшего аккаунта начинается с номера и знака `_`).
-4. Вставьте их в веб-интерфейсе: «Аккаунты» → сервис → «Вход с cookie из браузера».
-   Или отправьте программе сами:
+   - X: `auth_token`, `ct0` and `twid`;
+   - Pixiv: `PHPSESSID` (for a signed-in account it starts with a number and `_`).
+4. Paste them in the web interface: **Accounts** → the service → **Sign in with cookies
+   from a browser**. Or send them to the program yourself:
 
 ```bash
 curl -X PUT https://likes.example.com/api/v1/accounts/x/cookies \
@@ -158,45 +162,46 @@ curl -X PUT https://likes.example.com/api/v1/accounts/x/cookies \
   -d '{"cookies": {"auth_token": "…", "ct0": "…", "twid": "…"}}'
 ```
 
-Программа сначала спросит у сервиса имя пользователя. Если сервис отверг cookie,
-они не сохранятся и вы получите ошибку. Если сервис не ответил по другой причине
-(сеть, изменения на его стороне), cookie сохранятся, а имя появится позже.
-Эти cookie дают полный доступ к аккаунту, поэтому передавайте их только по HTTPS.
-Когда вы выйдете из аккаунта в браузере, они перестанут работать: для сервера
-удобнее войти в отдельном окне браузера (приватном) и закрыть его, не выходя.
+The program first asks the service for the user name. If the service rejects the cookies,
+they are not saved and you get an error. If the service does not answer for another reason
+(the network, changes on its side), the cookies are saved and the name appears later.
+These cookies give full access to the account, so send them only over HTTPS. They stop
+working when you sign out in the browser. For a server it is easier to sign in in a
+separate private window and close it without signing out.
 
-Ограничения:
+Limits:
 
-- **Одноразовые ссылки Reddit** на сервере не работают. Страница входа по ссылке
-  выполняет скрипты и проверку от ботов, а без браузера их не пройти. Откройте
-  ссылку в своём браузере и передайте cookie, как описано выше.
-- Для Reddit и X вход через OAuth доступен только на компьютере с браузером.
+- **Reddit's one-time links** do not work on a server. The page behind the link runs
+  scripts and a bot check that cannot be passed without a browser. Open the link in your
+  own browser and send the cookies as described above.
+- For Reddit and X, signing in through OAuth is only available on a computer with a
+  browser.
 
-## Вход в Tumblr
+## Signing in to Tumblr
 
-Браузер нужен только на устройстве пользователя. Серверу не нужен публичный адрес
-возврата. Открывать порт 65010 на сервере не требуется.
+Only your own device needs a browser. The server needs no public return address, and you
+do not have to open port 65010 on it.
 
-1. В [настройках приложения Tumblr](https://www.tumblr.com/oauth/apps) укажите
-   `http://localhost:65010/callback` как адрес перенаправления OAuth 2.
-2. Откройте веб-интерфейс Likes Sync по HTTPS или через локальный туннель,
-   войдите по паролю и перейдите в **Аккаунты → Tumblr**.
-3. Введите OAuth Consumer Key, нажмите **Получить ссылку**, затем **Открыть Tumblr**.
-4. Разрешите доступ. Если на этом компьютере запущен обновлённый Likes Sync,
-   нажмите **Скопировать URL возврата**. Если браузер не смог открыть localhost,
-   скопируйте адрес целиком из адресной строки, включая параметры после `?`.
-5. Вернитесь в исходную вкладку, вставьте URL возврата и Secret Key,
-   нажмите **Подключить Tumblr**. Убедитесь, что в карточке появился статус
-   «Подключён».
+1. In the [Tumblr app settings](https://www.tumblr.com/oauth/apps), set the OAuth 2
+   redirect URL to `http://localhost:65010/callback`.
+2. Open the Likes Sync web interface over HTTPS or a local tunnel, sign in with the
+   password and go to **Accounts → Tumblr**.
+3. Enter the OAuth Consumer Key, press **Get the link**, then **Open Tumblr**.
+4. Allow access. If an up-to-date Likes Sync is running on this computer, press
+   **Copy the return URL**. If the browser could not open localhost, copy the whole
+   address from the address bar, including everything after `?`.
+5. Go back to the first tab, paste the return URL and the Secret Key and press
+   **Connect Tumblr**. The card should now say “Connected”.
 
-Ссылка привязана к сессии, действует 10 минут и заменяется при получении новой.
-Если срок истёк или обмен кода не удался, нажмите **Начать заново** и получите
-новую ссылку. Не отправляйте URL и Secret Key другим людям. После входа сервер
-обновляет токены самостоятельно.
+The link belongs to your session, works for 10 minutes and is replaced when you get a new
+one. If it has expired or the code exchange failed, press **Start again** and get a new
+link. Do not send the URL or the Secret Key to other people. After you sign in, the server
+renews the tokens itself.
 
-## Программа на компьютере
+## The program on a computer
 
-Веб-сервер есть и в обычном режиме: «Настройки» → «Веб-сервер». Там он выключен
-по умолчанию, слушает только этот компьютер, а с включённым «Доступ из домашней
-сети» — и другие устройства в сети. После входа по паролю доступно всё, как на
-сервере, но по HTTP без шифрования: включайте доступ из сети только дома.
+The ordinary mode has a web server too: **Settings** → **Web server**. There it is off by
+default and listens only to this computer, or also to other devices on the network with
+**Access from the home network** turned on. After you sign in with the password, everything
+is available as on a server, but over unencrypted HTTP: allow access from the network only
+at home.

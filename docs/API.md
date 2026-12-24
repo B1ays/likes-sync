@@ -1,163 +1,184 @@
-# Likes Sync: веб-API
+# Likes Sync: web API
 
-Все возможности программы доступны по HTTP: состояние, синхронизация, аккаунты,
-библиотека, файлы, настройки, токены и поток событий. API работает в двух местах:
+**English** · [Русский](API.ru.md)
 
-- **режим сервера** (`likes-sync server`, см. [SERVER.md](SERVER.md)): всегда включён;
-- **программа на компьютере**: когда в настройках включён «Веб-сервер». Слушает
-  127.0.0.1, а с «Доступом из домашней сети» — и другие устройства. Возможности
-  везде одинаковые.
+Everything the program does is available over HTTP: state, sync, accounts, library, files,
+settings, tokens and a stream of events. The API runs in two places:
 
-Окно программы и API работают через один и тот же обработчик, поэтому возможности
-у них одинаковые. Адреса начинаются с `/api/v1`. Ответы в JSON, время в UTC (RFC 3339).
+- **server mode** (`likes-sync server`, see [SERVER.md](SERVER.md)): always on;
+- **the program on a computer**: when **Web server** is turned on in the settings. It
+  listens on 127.0.0.1, and with **Access from the home network** also to other devices.
 
-Машиночитаемое описание всех адресов и схем: [openapi.yaml](openapi.yaml) (OpenAPI 3.1).
+The program's window and the API use the same handler, so both can do the same things.
+Addresses start with `/api/v1`. Answers are JSON, times are UTC (RFC 3339).
 
-## Вход
+A machine-readable description of all addresses and schemas: [openapi.yaml](openapi.yaml)
+(OpenAPI 3.1).
 
-Два способа:
+## Authentication
 
-| Способ | Для чего | Как |
+There are two ways:
+
+| Way | For | How |
 |---|---|---|
-| Сессия | браузер | `POST /api/v1/auth/login` с паролем; ответ ставит cookie `ls_session` (HttpOnly, SameSite=Strict, Secure при HTTPS) на 30 дней, вход сохраняется и после перезапуска программы |
-| Токен | скрипты и программы | заголовок `Authorization: Bearer lsk_…` |
+| Session | browsers | `POST /api/v1/auth/login` with the password; the answer sets the cookie `ls_session` (HttpOnly, SameSite=Strict, Secure over HTTPS) for 30 days, and the session survives a restart of the program |
+| Token | scripts and programs | the header `Authorization: Bearer lsk_…` |
 
-- Токен создают после входа по паролю (`POST /api/v1/tokens`) или на сервере командой
-  `likes-sync server token create`. Токен показывается **один раз**, программа хранит только его хэш.
-- Токен «только для чтения» может читать всё и искать (`POST /api/v1/search`), но
-  не может ничего менять.
-- Токены не могут менять пароль и управлять токенами — для этого нужна сессия.
-- Новый пароль завершает все сессии. Токены продолжают работать, пока их не отзовут.
-- После 5 неверных паролей с одного адреса вход для него закрывается на минуту:
-  ответ 429 с заголовком `Retry-After` (сколько секунд ждать).
-  За прокси адрес берётся из `X-Forwarded-For`, но только от доверенных прокси.
+- You create a token after signing in with the password (`POST /api/v1/tokens`) or on the
+  server with `likes-sync server token create`. It is shown **once**: the program keeps only
+  its hash.
+- A read-only token can read everything and search (`POST /api/v1/search`), but cannot
+  change anything.
+- Tokens cannot change the password or manage tokens: that needs a session.
+- A new password ends every session. Tokens keep working until they are revoked.
+- After 5 wrong passwords from one address, signing in from it is blocked for a minute: the
+  answer is 429 with the header `Retry-After` (how many seconds to wait). Behind a proxy
+  the address comes from `X-Forwarded-For`, but only from trusted proxies.
 
-**Защита от CSRF.** Если запрос, который что-то меняет, пришёл с cookie сессии и
-у него есть заголовок `Origin`, этот адрес должен совпадать с адресом программы.
-Иначе ответ 403. Запросы с токеном не проверяются: браузер не подставляет токен сам.
+**CSRF protection.** If a request that changes something comes with the session cookie and
+has an `Origin` header, that address must be the program's own. Otherwise the answer is
+403. Requests with a token are not checked: a browser never adds a token by itself.
 
-**Имя сервера.** Принимаются только запросы к `127.0.0.1`/`localhost`, к IP-адресам
-(когда программа слушает сеть) и к имени из `LIKES_SYNC_PUBLIC_URL`. На другие имена
-ответ 421: это защита от DNS rebinding.
+**Host name.** Only requests to `127.0.0.1`/`localhost`, to IP addresses (when the program
+listens on the network) and to the name from `LIKES_SYNC_PUBLIC_URL` are accepted. Other
+names get 421: this protects against DNS rebinding.
 
-## Ошибки
+## Errors
 
-| Код | Значение |
+| Code | Meaning |
 |---|---|
-| 200, 201 | данные в теле |
-| 204 | выполнено, тела нет |
-| 400 | неверный запрос или операция не удалась: `{"error": "текст"}` |
-| 401 | нужен вход (нет сессии или неверный токен) |
-| 403 | нельзя: токен только для чтения, нужна сессия, чужой Origin, неверный текущий пароль |
-| 404 | нет такого файла или адреса API |
-| 421 | неизвестное имя сервера |
-| 429 | слишком много неверных паролей |
+| 200, 201 | the data is in the body |
+| 204 | done, no body |
+| 400 | a wrong request, or the operation failed: `{"error": "text"}` |
+| 401 | sign-in needed (no session or a wrong token) |
+| 403 | not allowed: a read-only token, a session is needed, a foreign Origin, a wrong current password |
+| 404 | no such file or API address |
+| 421 | unknown host name |
+| 429 | too many wrong passwords |
 
-Текст ошибок на русском, он годится для показа пользователю.
+Error texts are meant to be shown to people. They are in the language chosen in the
+settings (`language`: `ru` or `en`). With `system`, the `Accept-Language` header of the request
+decides, and without it the language of the computer.
 
-## Адреса
+## Addresses
 
-### Вход и токены
+### Sign-in and tokens
 
-| Метод и адрес | Тело | Ответ |
+| Method and address | Body | Answer |
 |---|---|---|
-| `POST /api/v1/auth/login` | `{"password": "…"}` | 204 и cookie |
+| `POST /api/v1/auth/login` | `{"password": "…"}` | 204 and a cookie |
 | `POST /api/v1/auth/logout` | — | 204 |
-| `GET /api/v1/auth/session` | — | `{"kind": "session"}` или `{"kind": "token", "token_id": "…", "read_only": true}` |
-| `POST /api/v1/auth/password` (сессия) | `{"current": "…", "new": "…"}` | 204; после этого нужно войти заново |
-| `GET /api/v1/tokens` (сессия) | — | `[ApiTokenInfo]` |
-| `POST /api/v1/tokens` (сессия) | `{"name": "backup", "read_only": true}` | 201 `{"token": "lsk_…", "info": ApiTokenInfo}` |
-| `DELETE /api/v1/tokens/{id}` (сессия) | — | 204 |
+| `GET /api/v1/auth/session` | — | `{"kind": "session"}` or `{"kind": "token", "token_id": "…", "read_only": true}` |
+| `POST /api/v1/auth/password` (session) | `{"current": "…", "new": "…"}` | 204; you have to sign in again afterwards |
+| `GET /api/v1/tokens` (session) | — | `[ApiTokenInfo]` |
+| `POST /api/v1/tokens` (session) | `{"name": "backup", "read_only": true}` | 201 `{"token": "lsk_…", "info": ApiTokenInfo}` |
+| `DELETE /api/v1/tokens/{id}` (session) | — | 204 |
 
-`ApiTokenInfo`: `id`, `name`, `read_only`, `created`, `last_used`. `last_used` хранится
-только с момента запуска программы.
+`ApiTokenInfo`: `id`, `name`, `read_only`, `created`, `last_used`. `last_used` is only known
+since the program started.
 
-### Состояние и события
+### State and events
 
-| Метод и адрес | Ответ |
+| Method and address | Answer |
 |---|---|
-| `GET /healthz` (без входа) | `ok` |
+| `GET /healthz` (no sign-in) | `ok` |
 | `GET /api/v1/info` | `{"version", "mode": "server"\|"desktop", "os": "windows"\|"linux"\|…, "folders"}` |
-| `GET /api/v1/status` | `DaemonStatus`: фаза синхронизации, прогресс, последняя и следующая синхронизация, классификатор, веб |
-| `GET /api/v1/events` | поток Server-Sent Events, см. ниже |
-| `GET /api/v1/stats` | статистика хранилища |
-| `GET /api/v1/runs?limit=20` | последние синхронизации |
+| `GET /api/v1/status` | `DaemonStatus`: sync phase, progress, last and next sync, classifier, web |
+| `GET /api/v1/events` | a stream of Server-Sent Events, see below |
+| `GET /api/v1/stats` | storage statistics |
+| `GET /api/v1/runs?limit=20` | the latest syncs |
 
-### Синхронизация и библиотека
+### Sync and library
 
-| Метод и адрес | Тело | Ответ |
+| Method and address | Body | Answer |
 |---|---|---|
-| `POST /api/v1/sync` | пусто или `{"platform": "reddit"\|"x"\|"tumblr"\|"bluesky"\|"pixiv"}` | 204, синхронизация запущена |
-| `POST /api/v1/media/retry-failed` | — | 204, повторить неудачные загрузки |
-| `POST /api/v1/components/download` | `{"component":"clip"}` или `{}` | 204, скачать один компонент (`clip`, `tagger`, `ocr`, `runtime`, `direct_ml`) или все недостающие для текущих настроек. Состояние доступно в `components` ответа `/api/v1/status` и событий `status` |
-| `POST /api/v1/library/reclassify` | — | 204, заново разобрать и разложить все файлы |
+| `POST /api/v1/sync` | empty or `{"platform": "reddit"\|"x"\|"tumblr"\|"bluesky"\|"pixiv"}` | 204, the sync has started |
+| `POST /api/v1/media/retry-failed` | — | 204, retry the failed downloads |
+| `POST /api/v1/components/download` | `{"component":"clip"}` or `{}` | 204, download one component (`clip`, `tagger`, `ocr`, `runtime`, `direct_ml`) or everything the current settings still need. The state is in `components` of `/api/v1/status` and of the `status` events |
+| `POST /api/v1/library/reclassify` | — | 204, analyse and sort all files again |
 | `POST /api/v1/search` | `MediaQuery` | `{"total", "items": [MediaRecord]}` |
-| `GET /api/v1/tags?kind=character&limit=100` | — | `[{"kind", "name", "files"}]`; `kind`: `character`, `fandom`, `general` или нет |
+| `GET /api/v1/tags?kind=character&limit=100` | — | `[{"kind", "name", "files"}]`; `kind`: `character`, `fandom`, `general` or none |
 | `GET /api/v1/media/recent?limit=50` | — | `[MediaRecord]` |
 | `GET /api/v1/media/{id}` | — | `MediaRecord` |
-| `GET /api/v1/media/{id}/preview/{size}` | — | картинка-превью |
-| `GET /api/v1/media/{id}/file` | — | исходный файл |
-| `POST /api/v1/media/{id}/show` | — | `MediaRecord`; показывать в библиотеке эту копию картинки |
-| `POST /api/v1/media/{id}/separate` | — | 204, показывать копии картинки отдельными карточками; больше они не объединяются |
+| `GET /api/v1/media/{id}/preview/{size}` | — | a preview picture |
+| `GET /api/v1/media/{id}/file` | — | the original file |
+| `POST /api/v1/media/{id}/show` | — | `MediaRecord`; show this copy of the picture in the library |
+| `POST /api/v1/media/{id}/separate` | — | 204, show the copies of the picture as separate cards; they are not joined again |
 
-Копии одной картинки (в том числе из разных сервисов) поиск отдаёт одной записью. Все её
-посты перечислены в `copies`; запись находится по тегам, папке и сервису любой копии.
+A search returns the copies of one picture (from different services too) as one record. All
+its posts are listed in `copies`; the record is found by the tags, folder and service of any
+copy.
 
 `MediaQuery`:
 
 ```json
 {
-  "tags": [{"kind": "character", "name": "hatsune miku"}],
-  "text": ["so hungry"],
+  "tags": [{"kind": "character", "name": "alice"}],
+  "text": ["down the rabbit hole"],
   "folder": "art",
-  "platform": "reddit",
+  "platforms": ["reddit", "x"],
   "oldest_first": false,
   "limit": 60,
   "offset": 0
 }
 ```
 
-Порядок — как в лентах сервисов: сверху самые новые лайки, а не последние скачанные
-файлы; `oldest_first` переворачивает его. Все теги должны совпасть, все фразы из `text` — найтись в
-тексте на картинке (в длинных прощаются одна-две неверные буквы). Прочитанный текст — в `MediaRecord.text`.
-`folder` и `platform` необязательны, `limit` от 1 до 200.
-В `MediaRecord.path` только имя файла: где файл лежит на диске, API не сообщает.
+The order is that of the services' feeds: the newest likes first, not the files downloaded
+last. `oldest_first` reverses it. Every tag must match, and every phrase from `text` must be
+in the text on the picture (one or two wrong letters are forgiven in long phrases). The
+recognised text is in `MediaRecord.text`. `folder` and `platforms` are optional: an empty
+`platforms` means every service. Older clients can send a single `platform` instead. `limit`
+is from 1 to 200. `MediaRecord.path` holds only the file name: the API does not tell where
+the file is on the disk.
 
-### Аккаунты
+### Accounts
 
-| Метод и адрес | Тело | Ответ |
+| Method and address | Body | Answer |
 |---|---|---|
 | `GET /api/v1/accounts` | — | `[{"platform", "mode", "connected", "username", "last_error"}]` |
-| `PUT /api/v1/accounts/{platform}/cookies` | `{"cookies": {"name": "value"}}` или `{"cookie_header": "a=1; b=2"}` | 204 после проверки у сервиса |
-| `POST /api/v1/accounts/{platform}/login` | пусто или `{"link": "…"}` | 204; только на компьютере: открывает окно входа там, где запущена программа |
-| `PUT /api/v1/accounts/bluesky/app-password` | `{"identifier": "name.bsky.social", "password": "xxxx-xxxx-xxxx-xxxx"}` | 204 после проверки у сервиса |
-| `POST /api/v1/accounts/tumblr/oauth/start` | `{"client_id":"…"}` | 200, `{"url":"…"}` для открытия в браузере |
-| `POST /api/v1/accounts/tumblr/oauth/finish` | `{"callback_url":"…","client_secret":"…"}` | 204, подключение Tumblr завершено |
-| `DELETE /api/v1/accounts/{platform}` | — | 204, выход |
+| `PUT /api/v1/accounts/{platform}/cookies` | `{"cookies": {"name": "value"}}` or `{"cookie_header": "a=1; b=2"}` | 204 after a check with the service |
+| `POST /api/v1/accounts/{platform}/login` | empty or `{"link": "…"}` | 204; only on a computer: opens the sign-in window where the program runs |
+| `PUT /api/v1/accounts/bluesky/app-password` | `{"identifier": "name.bsky.social", "password": "xxxx-xxxx-xxxx-xxxx"}` | 204 after a check with the service |
+| `POST /api/v1/accounts/tumblr/oauth/start` | `{"client_id":"…"}` | 200, `{"url":"…"}` to open in a browser |
+| `POST /api/v1/accounts/tumblr/oauth/finish` | `{"callback_url":"…","client_secret":"…"}` | 204, Tumblr is connected |
+| `DELETE /api/v1/accounts/{platform}` | — | 204, signed out |
 
-`platform`: `reddit`, `x`, `tumblr`, `bluesky` или `pixiv`. Для Pixiv доступны ленты `pixiv_bookmarks` и `pixiv_private_bookmarks` (открытые и скрытые закладки); вход только через сайт, нужна cookie `PHPSESSID` вошедшего аккаунта. Для Bluesky доступны ленты `bluesky_likes` и `bluesky_bookmarks`; нужен пароль приложения, основной пароль аккаунта программа не принимает. Пароль не сохраняется, хранятся только токены сессии. Для Tumblr доступна лента `tumblr_likes`. Для входа на сервере используйте два запроса из одной сессии с паролем. Через 10 минут или при получении новой ссылки предыдущая попытка истекает. Передавайте адрес и секрет только в теле запроса по защищённому соединению. `mode`: `cookie` (вход через сайт) или `o_auth` (официальный API).
+`platform`: `reddit`, `x`, `tumblr`, `bluesky` or `pixiv`. `mode`: `cookie` (sign-in on the
+site) or `o_auth` (the official API).
 
-Вставка cookie работает в режиме «Вход через сайт» (`mode: "cookie"` в настройках
-сервиса). Нужные cookie:
+- **Pixiv** has the feeds `pixiv_bookmarks` and `pixiv_private_bookmarks` (public and private
+  bookmarks). You can only sign in through the site, with the `PHPSESSID` cookie of a
+  signed-in account.
+- **Bluesky** has the feeds `bluesky_likes` and `bluesky_bookmarks`. It needs an app password:
+  the program does not accept the main password of the account. The password is not saved,
+  only the session tokens are.
+- **Tumblr** has the feed `tumblr_likes`. To sign in on a server, send the two `oauth`
+  requests from one password session. An attempt expires after 10 minutes or when you get a
+  new link. Send the address and the secret only in the request body over a secure
+  connection.
+
+Pasting cookies works in the “Sign in on the site” mode (`mode: "cookie"` in the settings
+of the service). The cookies needed:
 
 - **Reddit:** `reddit_session`;
-- **X:** `auth_token`, `ct0` и `twid`;
-- **Pixiv:** `PHPSESSID` вошедшего аккаунта.
+- **X:** `auth_token`, `ct0` and `twid`;
+- **Pixiv:** `PHPSESSID` of a signed-in account.
 
-Перед сохранением программа спрашивает у сервиса имя пользователя. Если сервис
-отверг cookie, ответ 400 и ничего не сохраняется.
-Значения cookie не попадают в журнал. Как их скопировать, написано в [SERVER.md](SERVER.md#вход-в-reddit-x-и-pixiv).
+Before saving, the program asks the service for the user name. If the service rejects the
+cookies, the answer is 400 and nothing is saved. Cookie values are never logged.
+[SERVER.md](SERVER.md#signing-in-to-reddit-x-and-pixiv) explains how to copy them.
 
-### Настройки
+### Settings
 
-| Метод и адрес | Тело | Ответ |
+| Method and address | Body | Answer |
 |---|---|---|
 | `GET /api/v1/settings` | — | `Settings` |
-| `PUT /api/v1/settings` | `Settings` целиком | 204 |
+| `PUT /api/v1/settings` | the whole `Settings` | 204 |
 | `PATCH /api/v1/settings` | JSON Merge Patch (RFC 7396) | 204 |
 
-Через API нельзя менять `web` (доступ через браузер) и `autostart`: эти поля остаются
-как были. На сервере их задают переменные окружения, на компьютере — окно программы.
+The API cannot change `web` (access from a browser) and `autostart`: these fields stay as
+they were. On a server they are set by environment variables, on a computer in the
+program's window.
 
 ```bash
 curl -X PATCH https://likes.example.com/api/v1/settings \
@@ -165,12 +186,14 @@ curl -X PATCH https://likes.example.com/api/v1/settings \
   -d '{"sync_interval_minutes": 120, "x": {"download_nsfw": false}}'
 ```
 
-`classifier.ai` задаёт ИИ-функции: `none` (картинки только скачиваются), `basic`
-(CLIP раскладывает их по папкам) или `full` (ещё персонажи, фэндомы, теги и текст на
-картинках). При переходе на больший вариант недостающие компоненты скачиваются сами.
+`classifier.ai` sets the AI features: `none` (pictures are only downloaded), `basic` (CLIP
+sorts them into folders) or `full` (also characters, fandoms, tags and the text on
+pictures). When you switch to a larger choice, the missing components download by
+themselves.
 
-`onboarding: true` — новая установка, первые шаги ещё не пройдены: компоненты не
-скачиваются и расписание не работает. Без веб-интерфейса их можно завершить так:
+`onboarding: true` means a new installation where the first steps are not done yet:
+components are not downloaded and the schedule does not run. Without the web interface you
+can finish them like this:
 
 ```bash
 curl -X PATCH https://likes.example.com/api/v1/settings \
@@ -178,10 +201,10 @@ curl -X PATCH https://likes.example.com/api/v1/settings \
   -d '{"onboarding": false, "classifier": {"ai": "basic"}}'
 ```
 
-## Поток событий
+## Event stream
 
-`GET /api/v1/events` отдаёт `text/event-stream`. Первое событие — текущий `status`,
-дальше события приходят по мере появления:
+`GET /api/v1/events` returns `text/event-stream`. The first event is the current `status`,
+the others come as they happen:
 
 | `event:` | `data:` |
 |---|---|
@@ -191,17 +214,17 @@ curl -X PATCH https://likes.example.com/api/v1/settings \
 | `accounts_changed` | `null` |
 | `settings_changed` | `null` |
 | `log` | `{"level": "info"\|"warn"\|"error", "message"}` |
-| `quitting` | `null`: программу закрыли (значок в трее или `Shutdown`), поток сейчас закроется |
+| `quitting` | `null`: the program was closed (from the tray icon or by `Shutdown`), the stream is about to end |
 
-Поток закрывается при выходе, смене пароля или отзыве токена. Каждые 15 секунд
-приходит комментарий, чтобы соединение не закрылось. В браузере удобно использовать
-`new EventSource("/api/v1/events")`. Ответ содержит `X-Accel-Buffering: no`, чтобы
-nginx не буферизовал поток.
+The stream ends when you sign out, change the password or revoke the token. A comment comes
+every 15 seconds to keep the connection open. In a browser, use
+`new EventSource("/api/v1/events")`. The answer has `X-Accel-Buffering: no` so that nginx
+does not buffer the stream.
 
-## Примеры
+## Examples
 
 ```bash
-# вход по паролю и токен для скриптов
+# sign in with the password and create a token for scripts
 curl -c jar -H "Content-Type: application/json" -d '{"password":"…"}' https://likes.example.com/api/v1/auth/login
 curl -b jar -H "Content-Type: application/json" -d '{"name":"cron"}' https://likes.example.com/api/v1/tokens
 
@@ -210,12 +233,12 @@ H="Authorization: Bearer $TOKEN"
 curl -H "$H" https://likes.example.com/api/v1/status
 curl -H "$H" -X POST https://likes.example.com/api/v1/sync
 curl -H "$H" -H "Content-Type: application/json" \
-  -d '{"tags":[{"kind":"fandom","name":"genshin impact"}],"limit":20}' \
+  -d '{"tags":[{"kind":"fandom","name":"alice in wonderland"}],"limit":20}' \
   https://likes.example.com/api/v1/search
 curl -H "$H" -o picture.jpg https://likes.example.com/api/v1/media/42/file
 curl -N -H "$H" https://likes.example.com/api/v1/events
 
-# вход в X по cookie из браузера
+# sign in to X with cookies from a browser
 curl -H "$H" -X PUT -H "Content-Type: application/json" \
   -d '{"cookie_header":"auth_token=…; ct0=…; twid=…"}' \
   https://likes.example.com/api/v1/accounts/x/cookies

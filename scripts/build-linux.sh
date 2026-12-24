@@ -59,7 +59,7 @@ done
 install -m 644 packaging/linux/likes-sync.png packaging/linux/likes-sync.desktop "$STAGE/"
 # server mode: systemd unit, proxy examples, docs
 mkdir -p "$STAGE/server"
-cp packaging/server/likes-sync.service packaging/server/server.env.example packaging/server/nginx.conf packaging/server/Caddyfile docs/SERVER.md docs/API.md "$STAGE/server/"
+cp packaging/server/likes-sync.service packaging/server/server.env.example packaging/server/nginx.conf packaging/server/Caddyfile docs/SERVER.md docs/SERVER.ru.md docs/API.md docs/API.ru.md "$STAGE/server/"
 cp LICENSE "$STAGE/licenses/Likes-Sync.txt"
 cp crates/web/fonts/Inter-LICENSE.txt "$STAGE/licenses/Inter-OFL.txt"
 cp crates/web/fonts/DejaVu-LICENSE.txt "$STAGE/licenses/DejaVu.txt"

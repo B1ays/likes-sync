@@ -44,7 +44,7 @@ icon, or on a headless server with a web interface.
   - through the site (a browser window, a Reddit one-time link, or pasted cookies);
   - through the official API (OAuth, with your own app).
 - **Web interface:** the whole program in a browser, with a phone layout. Password
-  sign-in, tokens for scripts, an [HTTP API](docs/API.md) (in Russian) and an
+  sign-in, tokens for scripts, an [HTTP API](docs/API.md) and an
   [OpenAPI spec](docs/openapi.yaml).
 - **Themes:** system, light and dark.
 - **Languages:** English and Russian. The texts are in [`locales`](locales/README.md).
@@ -287,13 +287,13 @@ puts them into a draft release.
 
 ## Documentation
 
-- [docs/SERVER.md](docs/SERVER.md): server mode, systemd, Docker, proxies, cookie sign-in (Russian).
-- [docs/API.md](docs/API.md): the HTTP API (Russian).
-- [docs/openapi.yaml](docs/openapi.yaml): the OpenAPI 3.1 spec (English).
-- [docs/WEB-BUILD.md](docs/WEB-BUILD.md): building the web client (Russian).
-- [docs/DESKTOP-BENCH.md](docs/DESKTOP-BENCH.md): size and speed of the desktop build profiles (Russian).
-- [CONTRIBUTING.md](CONTRIBUTING.md): reporting problems and sending changes (English).
-- [SECURITY.md](SECURITY.md): how to report a vulnerability (English).
+- [docs/SERVER.md](docs/SERVER.md): server mode, systemd, Docker, proxies, cookie sign-in.
+- [docs/API.md](docs/API.md): the HTTP API.
+- [docs/openapi.yaml](docs/openapi.yaml): the OpenAPI 3.1 spec.
+- [docs/WEB-BUILD.md](docs/WEB-BUILD.md): building the web client.
+- [docs/DESKTOP-BENCH.md](docs/DESKTOP-BENCH.md): size and speed of the desktop build profiles.
+- [CONTRIBUTING.md](CONTRIBUTING.md): reporting problems and sending changes.
+- [SECURITY.md](SECURITY.md): how to report a vulnerability.
 
 ## License
 

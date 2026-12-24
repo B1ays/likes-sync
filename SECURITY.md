@@ -45,7 +45,7 @@ These are how the program works, not vulnerabilities:
 - **Linux without a system keyring or `LIKES_SYNC_SECRET_KEY_FILE`** (often a server) keeps
   `secrets.bin` unencrypted, readable only by its owner.
 - **The web interface speaks plain HTTP.** Put it behind a proxy with HTTPS, as
-  [docs/SERVER.md](docs/SERVER.md) (in Russian) describes. Turn on access from the local
+  [docs/SERVER.md](docs/SERVER.md) describes. Turn on access from the local
   network only in a network you trust.
 - **The web password and ordinary API tokens give full access** to the program, including
   managing the connected accounts. Give scripts that only read a read-only token.

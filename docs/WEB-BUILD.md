@@ -1,36 +1,34 @@
-# Сборка веб-клиента
+# Building the web client
 
-Для сборки нужны Rust с целью `wasm32-unknown-unknown`, Node.js 18 или новее и npm.
-На машине, где работает готовое приложение, Node.js не нужен.
+**English** · [Русский](WEB-BUILD.ru.md)
 
-В Windows запустите `powershell -ExecutionPolicy Bypass -File scripts/build-web.ps1`,
-в Linux — `bash scripts/build-web.sh release`. Скрипты устанавливают подходящую
-версию wasm-bindgen в `tools` и при первой сборке получают Binaryen через npm
-по файлу `scripts/wasm/package-lock.json`. Чтобы ускорить сборку, можно задать
-переменную окружения `WASM_OPT` с путём к нативному исполняемому файлу
-`wasm-opt` версии 132. Тогда установка Binaryen через npm пропускается.
+You need Rust with the `wasm32-unknown-unknown` target, Node.js 18 or newer and npm. The
+machine that runs the finished program does not need Node.js.
 
-Профиль Cargo `web-release` используется только для браузерного клиента.
-Сборка удаляет отладочные имена, применяет `wasm-opt -Os`, проверяет модуль
-и создаёт версии ресурсов для gzip и Brotli с наибольшим сжатием, это занимает
-около минуты. В `index.html` добавляются подсказки, по которым браузер
-загружает модуль и шрифты сразу, не дожидаясь `main.js`. В каталог `assets`
-попадают только иконки из набора компонентов, как в настольной программе.
-Для отладки используйте
-`-Profile debug` в Windows или `bash scripts/build-web.sh debug`.
+On Windows run `powershell -ExecutionPolicy Bypass -File scripts/build-web.ps1`, on Linux
+`bash scripts/build-web.sh release`. The scripts install the matching version of
+wasm-bindgen into `tools`, and on the first build they get Binaryen through npm from
+`scripts/wasm/package-lock.json`. To build faster, set the environment variable `WASM_OPT`
+to the path of a native `wasm-opt` executable, version 132. Binaryen is then not installed
+through npm.
 
-Развёртывайте весь каталог `target/release/web` рядом с программой.
-Файлы `index.html` и `main.js` проверяются при каждом открытии страницы.
-Имена модуля, его JS-обвязки и шрифтов содержат хеш содержимого.
-Браузер может использовать их из своего кэша до года. Сжатые копии
-`.gz` и `.br` лежат рядом с оригиналами. Сервер выбирает одну версию
-по заголовку `Accept-Encoding`.
+The Cargo profile `web-release` is only for the browser client. The build removes debug
+names, applies `wasm-opt -Os`, validates the module and makes gzip and Brotli versions of
+the resources at the highest compression, which takes about a minute. It adds hints to
+`index.html` that let the browser load the module and the fonts at once, without waiting for
+`main.js`. Only icons from the component set go into the `assets` folder, as in the desktop
+program. For debugging use `-Profile debug` on Windows or `bash scripts/build-web.sh debug`.
 
-## Как сравнить сборки
+Deploy the whole folder `target/release/web` next to the program. `index.html` and `main.js`
+are checked every time the page opens. The names of the module, its JS glue and the fonts
+contain a hash of their content, so the browser can use them from its cache for up to a
+year. The compressed `.gz` and `.br` copies are next to the originals. The server picks one
+version by the `Accept-Encoding` header.
 
-Для размера на диске сравнивайте сами файлы `pkg/*.wasm`. Чтобы оценить
-первую загрузку, суммируйте размеры `pkg/*.gz` или `pkg/*.br` по отдельности.
-Это включает JS-обвязку и шрифты. Иконки, данные API и картинки библиотеки
-загружаются отдельно. В Chrome DevTools на вкладке Network проверьте
-`Content-Encoding` и объём передачи при первом открытии, затем повторите
-загрузку с включённым кэшированием браузера.
+## Comparing builds
+
+For the size on disk, compare the `pkg/*.wasm` files themselves. To estimate the first
+load, add up the sizes of `pkg/*.gz` or of `pkg/*.br` separately. This includes the JS glue
+and the fonts. Icons, API data and library pictures load separately. On the Network tab of
+Chrome DevTools, check `Content-Encoding` and the amount transferred on the first visit,
+then load the page again with the browser cache on.

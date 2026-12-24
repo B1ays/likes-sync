@@ -8,11 +8,12 @@ info:
     window can do is available here. The API runs:
 
     - in server mode (`likes-sync server`) — always on;
-    - on a desktop — when "Веб-сервер" is turned on in the settings.
+    - on a desktop — when "Web server" is turned on in the settings.
 
     All paths except `/healthz` and `/api/v1/auth/login` need a session cookie or a
-    bearer token. Times are UTC, RFC 3339. Error texts are in Russian and meant to
-    be shown to people.
+    bearer token. Times are UTC, RFC 3339. Error texts are meant
+    to be shown to people. They are in the language chosen in the settings; with
+    `system`, the `Accept-Language` header decides.
 
     **CSRF.** A changing request that carries the session cookie and an `Origin`
     header must come from the program's own address, otherwise 403. Requests with
@@ -977,7 +978,7 @@ components:
         limit: { type: integer, minimum: 1, maximum: 200, default: 60 }
         offset: { type: integer, minimum: 0, default: 0 }
       example:
-        tags: [{ kind: character, name: hatsune miku }]
+        tags: [{ kind: character, name: alice }]
         folder: art
         platform: reddit
         limit: 60
@@ -1070,7 +1071,7 @@ components:
 
     FolderNames:
       type: object
-      description: Folder names on disk per folder kind; empty restores the default
+      description: Folder names on disk per folder kind; empty restores the default. A new installation starts with names in the language of the program (Art, Comics, Memes, Photos, Screenshots, Other)
       properties:
         art: { type: string, default: Арт }
         comics: { type: string, default: Комиксы }

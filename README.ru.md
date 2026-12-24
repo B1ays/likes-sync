@@ -44,7 +44,7 @@ Likes Sync скачивает картинки из постов, которые
   - через сайт (окно браузера, одноразовая ссылка Reddit или вставка cookie);
   - через официальный API (OAuth, нужно своё приложение).
 - **Веб-интерфейс:** вся программа в браузере, с раскладкой для телефона. Вход по
-  паролю, токены для скриптов, [HTTP API](docs/API.md) и
+  паролю, токены для скриптов, [HTTP API](docs/API.ru.md) и
   [спецификация OpenAPI](docs/openapi.yaml).
 - **Темы:** системная, светлая и тёмная.
 - **Языки:** русский и английский. Тексты лежат в [`locales`](locales/README.md).
@@ -62,7 +62,7 @@ Likes Sync скачивает картинки из постов, которые
 |---|---|
 | `likes-sync` | окно программы; фоновая часть запускается сама |
 | `likes-sync --background` | только фоновая работа, со значком в области уведомлений |
-| `likes-sync server` | сервер без экрана: только веб-интерфейс и API, см. [docs/SERVER.md](docs/SERVER.md) |
+| `likes-sync server` | сервер без экрана: только веб-интерфейс и API, см. [docs/SERVER.ru.md](docs/SERVER.ru.md) |
 | `likes-sync server --help` | команды сервера: `password`, `token create/list/revoke`, `check`, `health` |
 
 Синхронизацию ведёт фоновая часть. Окно можно закрыть, а работа продолжится.
@@ -96,7 +96,7 @@ Likes Sync скачивает картинки из постов, которые
 ### Сервер
 
 Есть установка через systemd и через Docker, а также примеры настройки nginx и Caddy.
-Всё это описано в [docs/SERVER.md](docs/SERVER.md).
+Всё это описано в [docs/SERVER.ru.md](docs/SERVER.ru.md).
 
 ### Первый запуск
 
@@ -174,7 +174,7 @@ Likes Sync скачивает картинки из постов, которые
 нужны для чтения лайков и автоматического обновления токена.
 После подключения в веб-интерфейсе доступны синхронизация и фильтр по сервису.
 На компьютере подтвердите вход на странице возврата в браузере.
-В [серверном режиме](docs/SERVER.md#вход-в-tumblr) откройте **Аккаунты → Tumblr**
+В [серверном режиме](docs/SERVER.ru.md#вход-в-tumblr) откройте **Аккаунты → Tumblr**
 в веб-интерфейсе и перенесите URL возврата вручную.
 
 ### Bluesky
@@ -283,11 +283,11 @@ GitHub Actions при каждом push и pull request проверяют фо�
 
 ## Документация
 
-- [docs/SERVER.md](docs/SERVER.md): режим сервера, systemd, Docker, прокси, вход по cookie.
-- [docs/API.md](docs/API.md): HTTP API.
-- [docs/openapi.yaml](docs/openapi.yaml): спецификация OpenAPI 3.1.
-- [docs/WEB-BUILD.md](docs/WEB-BUILD.md): сборка веб-клиента.
-- [docs/DESKTOP-BENCH.md](docs/DESKTOP-BENCH.md): размер и скорость профилей настольной сборки.
+- [docs/SERVER.ru.md](docs/SERVER.ru.md): режим сервера, systemd, Docker, прокси, вход по cookie.
+- [docs/API.ru.md](docs/API.ru.md): HTTP API.
+- [docs/openapi.yaml](docs/openapi.yaml): спецификация OpenAPI 3.1 (на английском).
+- [docs/WEB-BUILD.ru.md](docs/WEB-BUILD.ru.md): сборка веб-клиента.
+- [docs/DESKTOP-BENCH.ru.md](docs/DESKTOP-BENCH.ru.md): размер и скорость профилей настольной сборки.
 - [CONTRIBUTING.md](CONTRIBUTING.md): как сообщить об ошибке и прислать изменения (на английском).
 - [SECURITY.md](SECURITY.md): как сообщить об уязвимости (на английском).
 

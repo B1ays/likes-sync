@@ -15,7 +15,7 @@ Bluesky и Pixiv и раскладывает их по папкам с тега�
   Для запуска нужен libfuse2 (в Ubuntu 24.04: sudo apt install libfuse2t64).
 * LikesSync-{VERSION}-linux-x64.tar.gz — папка с программой: распакуйте и
   запустите ./likes-sync. Этот же архив — для сервера без экрана
-  (likes-sync server), см. server/SERVER.md.
+  (likes-sync server), см. server/SERVER.ru.md.
 
 Режимы запуска
 --------------
