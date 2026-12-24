@@ -1,13 +1,14 @@
 //! The selected file: its data, tags and copies.
 
 use gpui_kit::component::IconName;
+use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::model::{MediaCopy, MediaRecord, TagKind};
 use likes_core::t;
 
 use super::search::{refresh_facets, reload};
-use super::{Host, Thumb};
+use super::{Host, PictureText, Thumb};
 use crate::fmt;
 use crate::palette::Palette;
 use crate::ui::{self, Kind, on};
@@ -15,6 +16,7 @@ use crate::ui::{self, Kind, on};
 pub(super) fn detail<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
     let panel = ui::card(p).w(px(270.)).flex_none().p(px(14.)).flex().flex_col().gap(px(10.));
     let lib = s.lib();
+    lib.picture_text.shown.set(false);
     let Some(m) = lib.items.iter().find(|m| Some(m.id) == lib.selected).cloned() else {
         return panel.child(ui::sub(p, t!(library.pick_file)));
     };
@@ -111,7 +113,7 @@ fn file_info<H: Host>(
     out
 }
 
-/// The text read from the picture, with what is searched for marked.
+/// The text read from the picture, folded until asked for or found by the search.
 pub(crate) fn picture_text<H: Host>(
     s: &H,
     p: &Palette,
@@ -119,6 +121,12 @@ pub(crate) fn picture_text<H: Host>(
     compact: bool,
     cx: &mut Context<H>,
 ) -> Option<Div> {
+    let view = &s.lib().picture_text;
+    if view.id.replace(Some(m.id)) != Some(m.id) {
+        view.open.set(None);
+        view.revealed.set(None);
+        view.scroll.set_offset(Point::default());
+    }
     let text = m.text.clone()?;
     let mut marks: Vec<_> =
         s.lib().texts.iter().filter_map(|q| likes_core::text::find(&text, q)).collect();
@@ -130,7 +138,28 @@ pub(crate) fn picture_text<H: Host>(
         end = end.max(r.end);
         apart
     });
-    let size = if compact { 14. } else { 12.5 };
+    let open = view.open.get().unwrap_or(!marks.is_empty());
+    let toggle = div()
+        .id("picture-text-toggle")
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .ml(px(-4.))
+        .when(compact, |d| d.py(px(6.)))
+        .text_size(px(if compact { 12. } else { 13. }))
+        .font_weight(FontWeight::SEMIBOLD)
+        .when(compact, |d| d.text_color(p.muted))
+        .cursor_pointer()
+        .child(ui::icon(
+            if open { IconName::ChevronDown } else { IconName::ChevronRight },
+            15.,
+            p.muted,
+        ))
+        .child(t!(library.picture_text))
+        .on_click(on(cx, move |s: &mut H, _, cx| {
+            s.lib_mut().picture_text.open.set(Some(!open));
+            cx.notify();
+        }));
     let copied = text.clone();
     let copy = div()
         .id("copy-text")
@@ -149,33 +178,93 @@ pub(crate) fn picture_text<H: Host>(
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(if compact { 12. } else { 13. }))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .when(compact, |d| d.text_color(p.muted))
-                            .child(t!(library.picture_text)),
-                    )
-                    .child(copy),
-            )
-            .child(
-                div()
-                    .id("picture-text")
-                    // a page of a comic may have a lot of it
-                    .when(!compact, |d| d.max_h(px(200.)).overflow_y_scroll())
-                    .border_l_2()
-                    .border_color(p.border)
-                    .pl(px(9.))
-                    .text_size(px(size))
-                    .line_height(relative(1.5))
-                    .child(ui::marked(p, text, marks)),
-            ),
+            .child(div().flex().items_center().justify_between().child(toggle).child(copy))
+            .when(open, |d| d.child(text_box(p, view, text, marks, compact))),
     )
+}
+
+/// On the side panel a long text scrolls inside the box; on a phone the whole sheet does.
+fn text_box(
+    p: &Palette,
+    view: &PictureText,
+    text: String,
+    marks: Vec<std::ops::Range<usize>>,
+    compact: bool,
+) -> Div {
+    let found = marks.first().map(|r| r.start);
+    let text = ui::marked(p, text, marks);
+    let frame = div()
+        .relative()
+        .border_1()
+        .border_color(p.border)
+        .rounded(px(8.))
+        .overflow_hidden()
+        .line_height(relative(1.5));
+    if compact {
+        return frame.px(px(10.)).py(px(8.)).text_size(px(14.)).child(text);
+    }
+    view.shown.set(true);
+    let scroll = &view.scroll;
+    // the page under the box stays where it is while the box itself moves
+    let (handle, before) = (scroll.clone(), scroll.offset());
+    frame
+        .text_size(px(12.5))
+        .on_scroll(move |_, _, cx| {
+            if handle.offset() != before {
+                cx.stop_propagation();
+            }
+        })
+        .child(
+            div()
+                .id("picture-text")
+                .max_h(px(200.))
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .child(
+                    div()
+                        .relative()
+                        .pl(px(10.))
+                        .pr(px(16.))
+                        .py(px(8.))
+                        .children(found.map(|at| reveal_found(view, text.layout().clone(), at)))
+                        .child(text),
+                ),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .child(Scrollbar::vertical(scroll)),
+        )
+}
+
+/// Scrolls the box once to the found place if it is below the visible part.
+fn reveal_found(view: &PictureText, layout: TextLayout, at: usize) -> impl IntoElement + use<> {
+    let (scroll, revealed) = (view.scroll.clone(), view.revealed.clone());
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            if revealed.get() == Some(at) {
+                return;
+            }
+            // the text is laid out by now, and the box has its size
+            window.on_next_frame(move |window, _| {
+                let Some(place) = layout.position_for_index(at) else { return };
+                revealed.set(Some(at));
+                let (area, offset) = (scroll.bounds(), scroll.offset());
+                if place.y + layout.line_height() > area.bottom() {
+                    let y = offset.y - (place.y - area.top() - area.size.height / 3.);
+                    scroll.set_offset(point(offset.x, y.max(-scroll.max_offset().y)));
+                    window.refresh();
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// Every post a picture came from, with a choice of the one to show.

@@ -8,6 +8,9 @@ mod grid;
 mod keys;
 mod search;
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
@@ -148,6 +151,20 @@ const FOLDERS: [Option<FolderKind>; 5] = [
     Some(FolderKind::Photos),
 ];
 
+/// The block with the text of the selected picture.
+#[derive(Default)]
+pub(crate) struct PictureText {
+    /// The picture the rest is about: another one starts folded again.
+    id: Cell<Option<i64>>,
+    /// Folded or unfolded by the user; until then it is open for a found text only.
+    open: Cell<Option<bool>>,
+    /// The found place already scrolled to.
+    revealed: Rc<Cell<Option<usize>>>,
+    /// The unfolded block is on the side panel.
+    shown: Cell<bool>,
+    scroll: ScrollHandle,
+}
+
 pub struct Library {
     pub filters: Vec<TagRef>,
     /// Phrases looked for in the text on pictures.
@@ -181,16 +198,17 @@ pub struct Library {
     /// slow reply for one tag cannot overwrite the results for two.
     generation: u64,
     /// Results row top and height in scroll content coordinates.
-    sticky_row: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
-    facets_height: std::rc::Rc<std::cell::Cell<f32>>,
-    detail_height: std::rc::Rc<std::cell::Cell<f32>>,
+    sticky_row: Rc<Cell<[f32; 2]>>,
+    facets_height: Rc<Cell<f32>>,
+    detail_height: Rc<Cell<f32>>,
     pub facets_scroll: ScrollHandle,
+    pub(crate) picture_text: PictureText,
     /// Measured on the last frame: top of the cards in the scrolled content and their
     /// height. Cards far from the view are drawn without their picture, so the
     /// window does not keep every picture of a long list decoded.
-    cards_box: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
+    cards_box: Rc<Cell<[f32; 2]>>,
     /// Columns of the grid on the last frame, for moving up and down with the arrows.
-    cols: std::cell::Cell<u16>,
+    cols: Cell<u16>,
     /// The page itself: arrows and Enter work while it has the focus (not the search field).
     pub(crate) focus: FocusHandle,
     input: Entity<InputState>,
@@ -262,13 +280,20 @@ impl Library {
             facets_height: Default::default(),
             detail_height: Default::default(),
             facets_scroll: ScrollHandle::new(),
+            picture_text: PictureText::default(),
             cards_box: Default::default(),
-            cols: std::cell::Cell::new(1),
+            cols: Cell::new(1),
             focus: cx.focus_handle(),
             input,
             sort,
             _subs: subs,
         }
+    }
+
+    /// Parts of the page that scroll on their own, beside the page itself.
+    pub fn scroll_areas(&self) -> impl Iterator<Item = &ScrollHandle> {
+        let text = &self.picture_text;
+        [Some(&self.facets_scroll), text.shown.get().then_some(&text.scroll)].into_iter().flatten()
     }
 
     pub fn has(&self, t: &TagRef) -> bool {
@@ -547,12 +572,7 @@ pub fn render<H: Host>(
     keys(s, page, cx).into_any_element()
 }
 
-fn sticky_panel(
-    panel: Div,
-    shift: f32,
-    row_h: f32,
-    height: std::rc::Rc<std::cell::Cell<f32>>,
-) -> Div {
+fn sticky_panel(panel: Div, shift: f32, row_h: f32, height: Rc<Cell<f32>>) -> Div {
     let offset = shift.min((row_h - height.get()).max(0.));
     panel.relative().top(px(offset)).child(
         canvas(

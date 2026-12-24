@@ -7,15 +7,20 @@ let restoring = false;
 let closing = false;
 let range = 0;
 let lastY = 0;
-let facets;
+// Parts of the library that GPUI scrolls itself: the tags, the text of a picture.
+let areas = [];
 
-window.libraryFacets = (x, y, width, height, offset, max) => {
-    facets = max > 0 ? { x, y, width, height, offset, max } : null;
+window.libraryAreas = numbers => {
+    areas = [];
+    for (let i = 0; i < numbers.length; i += 6) {
+        const [x, y, width, height, offset, max] = numbers.subarray(i, i + 6);
+        if (max > 0) areas.push({ x, y, width, height, offset, max });
+    }
 };
 
-function overFacets({ clientX: x, clientY: y }) {
-    return current?.page === "library" && !current.layer && facets &&
-        x >= facets.x && x < facets.x + facets.width && y >= facets.y && y < facets.y + facets.height;
+function areaUnder({ clientX: x, clientY: y }) {
+    if (current?.page !== "library" || current.layer) return undefined;
+    return areas.find(a => x >= a.x && x < a.x + a.width && y >= a.y && y < a.y + a.height);
 }
 
 function entry(page, layer, value, y, parent) {
@@ -102,20 +107,21 @@ window.installNavigation = (change, open) => {
         change("", "", "", y);
     }, { passive: true });
 
-    // Let GPUI scroll the tags until the list reaches its edge.
+    // Let GPUI scroll such a part until it reaches its edge.
     // The rest of the canvas uses native document scrolling.
     window.addEventListener("wheel", event => {
         if (current?.layer || !(event.target instanceof HTMLCanvasElement)) return;
-        if (overFacets(event) && (event.deltaY < 0 ? facets.offset > 0 : facets.offset < facets.max)) return;
+        const area = areaUnder(event);
+        if (area && (event.deltaY < 0 ? area.offset > 0 : area.offset < area.max)) return;
         event.stopPropagation();
     }, { capture: true, passive: true });
 
-    // A wide touchscreen uses the same pinned list. Keep the document's
+    // A wide touchscreen scrolls the same parts. Keep the document's
     // pan-y gesture everywhere else, including the compact library.
     const keepTouch = event => event.preventDefault();
     window.addEventListener("touchstart", event => {
         window.removeEventListener("touchmove", keepTouch);
-        if (event.touches.length === 1 && overFacets(event.touches[0])) {
+        if (event.touches.length === 1 && areaUnder(event.touches[0])) {
             window.addEventListener("touchmove", keepTouch, { passive: false });
         }
     }, { passive: true });

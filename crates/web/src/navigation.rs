@@ -18,8 +18,8 @@ extern "C" {
     fn install_navigation(change: &js_sys::Function, open: &js_sys::Function);
     #[wasm_bindgen(js_namespace = window, js_name = navigationFrame)]
     fn frame(page: &str, layer: &str, value: &str, y: f32, max: f32);
-    #[wasm_bindgen(js_namespace = window, js_name = libraryFacets)]
-    fn library_facets(x: f32, y: f32, width: f32, height: f32, offset: f32, max: f32);
+    #[wasm_bindgen(js_namespace = window, js_name = libraryAreas)]
+    fn library_areas(areas: &[f32]);
     #[wasm_bindgen(js_namespace = window, js_name = showTabs)]
     fn show_tabs(spec: &str);
 }
@@ -55,16 +55,25 @@ fn publish(s: &Shell, y: f32, max: f32) {
         {
             return frame(page, "filters", &tab.to_string(), y, max);
         }
-        let tags = &s.lib.facets_scroll;
-        let b = tags.bounds();
-        library_facets(
-            b.origin.x.into(),
-            b.origin.y.into(),
-            b.size.width.into(),
-            b.size.height.into(),
-            -f32::from(tags.offset().y),
-            if s.compact { 0. } else { tags.max_offset().y.into() },
-        );
+        // place, size, offset and range of each
+        let areas: Vec<f32> = s
+            .lib
+            .scroll_areas()
+            .filter(|_| !s.compact)
+            .flat_map(|a| {
+                let b = a.bounds();
+                [
+                    b.origin.x,
+                    b.origin.y,
+                    b.size.width,
+                    b.size.height,
+                    -a.offset().y,
+                    a.max_offset().y,
+                ]
+            })
+            .map(f32::from)
+            .collect();
+        library_areas(&areas);
     }
     frame(page, "", "", y, max);
 }

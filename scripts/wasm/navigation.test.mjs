@@ -38,7 +38,7 @@ function browser(ime = null) {
     return { window, history, changes, paint, scroll: listeners.scroll, wheel: listeners.wheel };
 }
 
-test("only scrollable library facets take wheel input from the document", () => {
+test("only scrollable library areas take wheel input from the document", () => {
     const { window, paint, wheel } = browser();
     window.HTMLCanvasElement = class {};
     const target = new window.HTMLCanvasElement();
@@ -48,13 +48,18 @@ test("only scrollable library facets take wheel input from the document", () => 
         return native;
     };
     paint("library");
-    window.libraryFacets(250, 16, 210, 600, 0, 400);
+    // the tags, then the text of a picture that fits its frame
+    window.libraryAreas(new Float32Array([250, 16, 210, 600, 0, 400, 600, 16, 200, 300, 0, 0]));
     assert.equal(documentScrolls(300, 10), false);
     assert.equal(documentScrolls(300, -10), true);
     assert.equal(documentScrolls(500, 10), true);
-    window.libraryFacets(250, 16, 210, 600, 400, 400);
+    assert.equal(documentScrolls(650, 10), true);
+    // the tags are at their end, the text is long and at its start
+    window.libraryAreas(new Float32Array([250, 16, 210, 600, 400, 400, 600, 16, 200, 300, 0, 150]));
     assert.equal(documentScrolls(300, 10), true);
     assert.equal(documentScrolls(300, -10), false);
+    assert.equal(documentScrolls(650, 10), false);
+    assert.equal(documentScrolls(650, -10), true);
     paint("overview");
     assert.equal(documentScrolls(300, -10), true);
 });
