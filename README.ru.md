@@ -245,8 +245,11 @@ cargo test --workspace --exclude likes-web
 
 ### Проверки и выпуск версий
 
-GitHub Actions при каждом push и pull request запускают clippy и тесты в Windows и Linux
-и собирают веб-клиент ([ci.yml](.github/workflows/ci.yml)); раз в неделю зависимости
+Перед коммитом отформатируйте код командой `cargo fmt --all`, правила лежат в
+[rustfmt.toml](rustfmt.toml).
+
+GitHub Actions при каждом push и pull request проверяют форматирование, запускают clippy и
+тесты в Windows и Linux и собирают веб-клиент ([ci.yml](.github/workflows/ci.yml)); раз в неделю зависимости
 проверяются на известные уязвимости. Чтобы выпустить версию, укажите её в `Cargo.toml` и
 отправьте тег `v<версия>`: [release.yml](.github/workflows/release.yml) соберёт все пакеты
 и положит их в черновик релиза.

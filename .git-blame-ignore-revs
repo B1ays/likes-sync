@@ -1,0 +1,3 @@
+# Commits that only reformat the code. GitHub skips them in blame by itself; locally:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+d3ab20e05ae7114c60c8c12574e70dc41a2fdb4a

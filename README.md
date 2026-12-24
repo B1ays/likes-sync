@@ -249,8 +249,11 @@ cargo test --workspace --exclude likes-web
 
 ### Checks and releases
 
-GitHub Actions run clippy and the tests on Windows and Linux and build the web client for
-every push and pull request ([ci.yml](.github/workflows/ci.yml)); dependencies are checked
+Format the code with `cargo fmt --all` before a commit; the rules are in
+[rustfmt.toml](rustfmt.toml).
+
+GitHub Actions check the formatting, run clippy and the tests on Windows and Linux and
+build the web client for every push and pull request ([ci.yml](.github/workflows/ci.yml)); dependencies are checked
 for known vulnerabilities weekly. To release, set the version in `Cargo.toml` and push the
 tag `v<version>`: [release.yml](.github/workflows/release.yml) builds all the packages and
 puts them into a draft release.

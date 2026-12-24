@@ -20,6 +20,21 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  format:
+    name: Formatting
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt
+          rustup default "$RUST_VERSION"
+      - run: cargo fmt --all --check
+      - run: cargo fmt --manifest-path scripts/icon/Cargo.toml --check
+
   windows:
     name: Windows
     runs-on: windows-2025
