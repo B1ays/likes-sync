@@ -30,6 +30,7 @@ pub struct Settings {
     pub tumblr: PlatformSettings,
     pub bluesky: PlatformSettings,
     pub pixiv: PlatformSettings,
+    pub google_photos: PlatformSettings,
     pub classifier: ClassifierSettings,
     pub theme: ThemeChoice,
     pub language: LanguageChoice,
@@ -103,6 +104,7 @@ impl Default for Settings {
             tumblr: PlatformSettings { mode: AuthMode::OAuth, ..Default::default() },
             bluesky: PlatformSettings { mode: AuthMode::OAuth, ..Default::default() },
             pixiv: PlatformSettings::default(),
+            google_photos: PlatformSettings { download_nsfw: true, ..Default::default() },
             classifier: ClassifierSettings::default(),
             theme: ThemeChoice::System,
             language: LanguageChoice::System,
@@ -126,6 +128,7 @@ pub struct SourceToggles {
     pub bluesky_bookmarks: bool,
     pub pixiv_bookmarks: bool,
     pub pixiv_private_bookmarks: bool,
+    pub google_photos_library: bool,
 }
 
 impl Default for SourceToggles {
@@ -140,6 +143,7 @@ impl Default for SourceToggles {
             bluesky_bookmarks: true,
             pixiv_bookmarks: true,
             pixiv_private_bookmarks: true,
+            google_photos_library: true,
         }
     }
 }
@@ -156,6 +160,7 @@ impl SourceToggles {
             Source::BlueskyBookmarks => self.bluesky_bookmarks,
             Source::PixivBookmarks => self.pixiv_bookmarks,
             Source::PixivPrivateBookmarks => self.pixiv_private_bookmarks,
+            Source::GooglePhotosLibrary => self.google_photos_library,
         }
     }
 
@@ -170,6 +175,7 @@ impl SourceToggles {
             Source::BlueskyBookmarks => self.bluesky_bookmarks = v,
             Source::PixivBookmarks => self.pixiv_bookmarks = v,
             Source::PixivPrivateBookmarks => self.pixiv_private_bookmarks = v,
+            Source::GooglePhotosLibrary => self.google_photos_library = v,
         }
     }
 }
@@ -307,6 +313,7 @@ impl Settings {
             Platform::Tumblr => &self.tumblr,
             Platform::Bluesky => &self.bluesky,
             Platform::Pixiv => &self.pixiv,
+            Platform::GooglePhotos => &self.google_photos,
         }
     }
 
@@ -317,6 +324,7 @@ impl Settings {
             Platform::Tumblr => &mut self.tumblr,
             Platform::Bluesky => &mut self.bluesky,
             Platform::Pixiv => &mut self.pixiv,
+            Platform::GooglePhotos => &mut self.google_photos,
         }
     }
 

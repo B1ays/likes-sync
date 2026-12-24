@@ -746,10 +746,10 @@ components:
 
     Platform:
       type: string
-      enum: [reddit, x, tumblr, bluesky, pixiv]
+      enum: [reddit, x, tumblr, bluesky, pixiv, google_photos]
     Source:
       type: string
-      enum: [reddit_upvoted, reddit_saved, x_likes, x_bookmarks, tumblr_likes, bluesky_likes, bluesky_bookmarks, pixiv_bookmarks, pixiv_private_bookmarks]
+      enum: [reddit_upvoted, reddit_saved, x_likes, x_bookmarks, tumblr_likes, bluesky_likes, bluesky_bookmarks, pixiv_bookmarks, pixiv_private_bookmarks, google_photos_library]
     AuthMode:
       type: string
       enum: [cookie, o_auth]
@@ -1061,6 +1061,7 @@ components:
         bluesky_bookmarks: { type: boolean, default: true }
         pixiv_bookmarks: { type: boolean, default: true }
         pixiv_private_bookmarks: { type: boolean, default: true }
+        google_photos_library: { type: boolean, default: true }
 
     PlatformSettings:
       type: object

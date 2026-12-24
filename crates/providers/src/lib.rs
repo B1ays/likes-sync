@@ -2,6 +2,7 @@
 
 pub mod bluesky;
 mod error;
+pub mod google_photos;
 mod http;
 pub mod oauth;
 pub mod pixiv;
@@ -50,8 +51,11 @@ pub fn build(
         (Platform::Tumblr, AuthMode::OAuth) => Arc::new(tumblr::Tumblr::new(cred)?),
         (Platform::Bluesky, AuthMode::OAuth) => Arc::new(bluesky::Bluesky::new(cred)?),
         (Platform::Pixiv, AuthMode::Cookie) => Arc::new(pixiv::Pixiv::new(cred)?),
+        (Platform::GooglePhotos, AuthMode::Cookie) => {
+            Arc::new(google_photos::GooglePhotos::new(cred)?)
+        }
         (Platform::Tumblr | Platform::Bluesky, AuthMode::Cookie)
-        | (Platform::Pixiv, AuthMode::OAuth) => {
+        | (Platform::Pixiv | Platform::GooglePhotos, AuthMode::OAuth) => {
             anyhow::bail!("{} has no such sign-in", platform.title())
         }
     })
@@ -65,7 +69,11 @@ pub async fn sign_in_with_app_password(
 ) -> anyhow::Result<Credential> {
     match platform {
         Platform::Bluesky => bluesky::sign_in(name, password).await,
-        Platform::Reddit | Platform::X | Platform::Tumblr | Platform::Pixiv => {
+        Platform::Reddit
+        | Platform::X
+        | Platform::Tumblr
+        | Platform::Pixiv
+        | Platform::GooglePhotos => {
             anyhow::bail!(t!(error.no_app_password, platform = platform.title()))
         }
     }
@@ -92,7 +100,9 @@ pub fn file_requests(platform: Platform, url: &str) -> Vec<FileRequest> {
     match platform {
         Platform::Bluesky => bluesky::file_requests(url),
         Platform::Pixiv => pixiv::file_requests(url),
-        Platform::Reddit | Platform::X | Platform::Tumblr => vec![FileRequest::plain(url)],
+        Platform::Reddit | Platform::X | Platform::Tumblr | Platform::GooglePhotos => {
+            vec![FileRequest::plain(url)]
+        }
     }
 }
 

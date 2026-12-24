@@ -1,7 +1,7 @@
 //! Login helper: shows the platform's login page in a WebView2 window, waits until
 //! the session cookies appear, prints them as one JSON line to stdout and exits.
-//! Started by the background service: `likes-sync --login <reddit|x|pixiv> [--link-stdin]` on Windows,
-//! the separate `likes-login <reddit|x|pixiv> [--link-stdin]` on Linux, where WebKitGTK must stay
+//! Started by the background service: `likes-sync --login <reddit|x|pixiv|google_photos> [--link-stdin]` on Windows,
+//! the separate `likes-login <reddit|x|pixiv|google_photos> [--link-stdin]` on Linux, where WebKitGTK must stay
 //! out of the main program so it runs on servers without it. Exit code 2 = window closed.
 //! With `--link-stdin` the first stdin line is a Reddit one-time sign-in link that is
 //! opened instead of the login page.
@@ -32,8 +32,9 @@ fn window_icon() -> Option<Icon> {
 /// `args`: the platform, then optionally `--link-stdin`.
 pub fn run(args: &[String]) -> anyhow::Result<()> {
     let arg = args.first().cloned().unwrap_or_default();
-    let platform = Platform::parse(&arg)
-        .ok_or_else(|| anyhow::anyhow!("usage: --login <reddit|x|pixiv> [--link-stdin]"))?;
+    let platform = Platform::parse(&arg).ok_or_else(|| {
+        anyhow::anyhow!("usage: --login <reddit|x|pixiv|google_photos> [--link-stdin]")
+    })?;
     let site = platform
         .site_login()
         .ok_or_else(|| anyhow::anyhow!("{} does not sign in through a window", platform.title()))?;
@@ -86,7 +87,12 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
                 let mut jar = BTreeMap::new();
                 if let Ok(cookies) = webview.cookies_for_url(site.cookie_url) {
                     for c in cookies {
-                        jar.insert(c.name().to_string(), c.value().to_string());
+                        if platform != Platform::GooglePhotos
+                            || site.cookies.contains(&c.name())
+                            || site.optional_cookies.contains(&c.name())
+                        {
+                            jar.insert(c.name().to_string(), c.value().to_string());
+                        }
                     }
                 }
                 if site.signed_in(&jar) {

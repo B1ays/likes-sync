@@ -10,6 +10,7 @@ pub enum Platform {
     Tumblr,
     Bluesky,
     Pixiv,
+    GooglePhotos,
 }
 
 /// A feed of "liked" posts on a platform.
@@ -25,10 +26,11 @@ pub enum Source {
     BlueskyBookmarks,
     PixivBookmarks,
     PixivPrivateBookmarks,
+    GooglePhotosLibrary,
 }
 
 impl Source {
-    pub const ALL: [Source; 9] = [
+    pub const ALL: [Source; 10] = [
         Source::RedditUpvoted,
         Source::RedditSaved,
         Source::XLikes,
@@ -38,6 +40,7 @@ impl Source {
         Source::BlueskyBookmarks,
         Source::PixivBookmarks,
         Source::PixivPrivateBookmarks,
+        Source::GooglePhotosLibrary,
     ];
 
     /// Service, name in the database, settings and API (never change it), title.
@@ -54,6 +57,9 @@ impl Source {
             }
             Source::PixivBookmarks => {
                 (Platform::Pixiv, "pixiv_bookmarks", t!(feeds.pixiv_bookmarks))
+            }
+            Source::GooglePhotosLibrary => {
+                (Platform::GooglePhotos, "google_photos_library", t!(feeds.google_photos_library))
             }
             Source::PixivPrivateBookmarks => {
                 (Platform::Pixiv, "pixiv_private_bookmarks", t!(feeds.pixiv_private_bookmarks))

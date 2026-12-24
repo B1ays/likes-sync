@@ -84,7 +84,12 @@ impl ServiceInputs {
         ));
         let mut cookies = Vec::new();
         for &pl in Platform::ALL.iter() {
-            for &name in pl.site_login().map_or(&[][..], |s| s.cookies) {
+            for name in pl
+                .site_login()
+                .into_iter()
+                .flat_map(|s| s.cookies.iter().chain(s.optional_cookies))
+                .copied()
+            {
                 let input = cx.new(|cx| {
                     InputState::new(window, cx).placeholder(t!(service.cookie_value)).masked(true)
                 });
@@ -1100,6 +1105,7 @@ fn cookie_form(
     cx: &mut Context<Shell>,
 ) -> Div {
     let open = !s.caps.local || s.service_inputs.cookies_open;
+    let across = across && pl != Platform::GooglePhotos;
     let result = s.service_inputs.cookie_result.as_ref().filter(|r| r.0 == pl).map(|r| r.1.clone());
     let block = ui::row_divider(p).pt(px(12.)).flex().flex_col().gap(px(8.));
     if !open {
@@ -1128,6 +1134,7 @@ fn cookie_fields(
     p: &Palette,
     cx: &mut Context<Shell>,
 ) -> Div {
+    let across = across && pl != Platform::GooglePhotos;
     let result = s.service_inputs.cookie_result.as_ref().filter(|r| r.0 == pl).map(|r| r.1.clone());
     let names = match site.cookies {
         [first @ .., last] if !first.is_empty() => {
@@ -1141,7 +1148,14 @@ fn cookie_fields(
             .flex_col()
             .gap(px(4.))
             .when(across, |d| d.flex_1().min_w_0())
-            .child(ui::lbl(p, name.to_string()))
+            .child(ui::lbl(
+                p,
+                if site.optional_cookies.contains(name) {
+                    format!("{} ({})", name, t!(service.cookie_optional))
+                } else {
+                    name.to_string()
+                },
+            ))
             .child(Input::new(input).mask_toggle())
     });
     let (note, color) = match &result {

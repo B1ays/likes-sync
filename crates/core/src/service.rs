@@ -40,6 +40,7 @@ pub struct SiteLogin {
     pub cookie_url: &'static str,
     /// The window waits for these cookies, the paste form and the API ask for them.
     pub cookies: &'static [&'static str],
+    pub optional_cookies: &'static [&'static str],
     /// Set when the site gives the session cookie to visitors too.
     pub account_cookie: Option<AccountCookie>,
     /// Checks a one-time sign-in link from the service's email and returns it normalized.
@@ -102,6 +103,7 @@ static REDDIT: Service = Service {
             login_url: "https://www.reddit.com/login/",
             cookie_url: "https://www.reddit.com/",
             cookies: &["reddit_session"],
+            optional_cookies: &[],
             account_cookie: None,
             mail_link: Some(links::reddit_magic_link),
         }),
@@ -121,6 +123,7 @@ static X: Service = Service {
             cookie_url: "https://x.com/",
             // twid carries the account number that the likes request needs
             cookies: &["auth_token", "ct0", "twid"],
+            optional_cookies: &[],
             account_cookie: None,
             mail_link: None,
         }),
@@ -160,6 +163,7 @@ static PIXIV: Service = Service {
         login_url: "https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F",
         cookie_url: "https://www.pixiv.net/",
         cookies: &["PHPSESSID"],
+        optional_cookies: &[],
         account_cookie: Some(AccountCookie {
             name: "PHPSESSID",
             is_account: |v| links::pixiv_user_id(v).is_some(),
@@ -169,9 +173,41 @@ static PIXIV: Service = Service {
     })],
 };
 
+static GOOGLE_PHOTOS: Service = Service {
+    key: "google_photos",
+    title: "Google Photos",
+    site: "photos.google.com",
+    name_prefix: "",
+    feeds: &[Source::GooglePhotosLibrary],
+    sign_in: &[SignIn::Site(SiteLogin {
+        login_url: "https://photos.google.com/",
+        cookie_url: "https://photos.google.com/",
+        cookies: &["SID", "HSID", "SSID", "APISID", "SAPISID"],
+        optional_cookies: &[
+            "__Secure-1PSID",
+            "__Secure-3PSID",
+            "__Secure-1PAPISID",
+            "__Secure-3PAPISID",
+            "SIDCC",
+            "__Secure-1PSIDCC",
+            "__Secure-3PSIDCC",
+            "__Secure-1PSIDTS",
+            "__Secure-3PSIDTS",
+        ],
+        account_cookie: None,
+        mail_link: None,
+    })],
+};
+
 impl Platform {
-    pub const ALL: [Platform; 5] =
-        [Platform::Reddit, Platform::X, Platform::Tumblr, Platform::Bluesky, Platform::Pixiv];
+    pub const ALL: [Platform; 6] = [
+        Platform::Reddit,
+        Platform::X,
+        Platform::Tumblr,
+        Platform::Bluesky,
+        Platform::Pixiv,
+        Platform::GooglePhotos,
+    ];
 
     pub fn service(self) -> &'static Service {
         match self {
@@ -180,6 +216,7 @@ impl Platform {
             Platform::Tumblr => &TUMBLR,
             Platform::Bluesky => &BLUESKY,
             Platform::Pixiv => &PIXIV,
+            Platform::GooglePhotos => &GOOGLE_PHOTOS,
         }
     }
 

@@ -162,13 +162,17 @@ async fn fetch_source(
     source: Source,
 ) -> Result<u64> {
     let initial = !app.db.lock().unwrap().initial_done(source)?;
-    let limit = if initial && settings.initial_limit > 0 {
+    // Google Photos is an archive, not a likes feed: scan the whole timeline,
+    // including media newly uploaded with an old capture date.
+    let full_library = source == Source::GooglePhotosLibrary;
+    let limit = if !full_library && initial && settings.initial_limit > 0 {
         settings.initial_limit as u64
     } else {
         u64::MAX
     };
     let started = chrono::Utc::now().timestamp_micros();
     let mut cursor = None;
+    let mut used_cursors = std::collections::HashSet::new();
     let mut new_posts = 0u64;
     let mut seen = 0u64;
     loop {
@@ -203,9 +207,12 @@ async fn fetch_source(
         app.update_status(|s| s.progress_done = seen);
 
         // Feeds are newest-first: a page without anything new means we caught up.
-        let caught_up = !initial && !page.posts.is_empty() && new_on_page == 0;
+        let caught_up = !full_library && !initial && !page.posts.is_empty() && new_on_page == 0;
         if caught_up || page.next.is_none() || page.posts.is_empty() || seen >= limit {
             break;
+        }
+        if full_library && !used_cursors.insert(page.next.clone().unwrap_or_default()) {
+            anyhow::bail!("Google Photos repeated a pagination cursor");
         }
         cursor = page.next;
     }
@@ -270,6 +277,15 @@ pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u6
         .user_agent(likes_providers::BROWSER_UA)
         .timeout(Duration::from_secs(120))
         .build()?;
+    let google_photos = if pending.iter().any(|m| m.platform == Platform::GooglePhotos) {
+        app.secrets
+            .get(Platform::GooglePhotos, AuthMode::Cookie)?
+            .map(likes_providers::google_photos::GooglePhotos::new)
+            .transpose()?
+            .map(Arc::new)
+    } else {
+        None
+    };
     let parallel = settings.max_parallel_downloads.max(1) as usize;
     let pacer = Arc::new(Pacer::new(Duration::from_millis(settings.download_delay_ms as u64)));
 
@@ -277,9 +293,11 @@ pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u6
         .map(|m| {
             let (app, http, settings, pacer) =
                 (app.clone(), http.clone(), settings.clone(), pacer.clone());
+            let google_photos = google_photos.clone();
             async move {
                 let id = m.id;
-                let r = process_media(&app, &http, &settings, &pacer, m).await;
+                let r = process_media(&app, &http, &settings, &pacer, google_photos.as_deref(), m)
+                    .await;
                 if let Err(e) = &r {
                     let _ = app.db.lock().unwrap().mark_attempt_failed(id, &format!("{e:#}"));
                     tracing::warn!("media {id}: {e:#}");
@@ -325,6 +343,7 @@ async fn process_media(
     http: &reqwest::Client,
     settings: &Settings,
     pacer: &Pacer,
+    google_photos: Option<&likes_providers::google_photos::GooglePhotos>,
     m: PendingMedia,
 ) -> Result<bool> {
     if m.kind == MediaKind::Video || (m.kind == MediaKind::Gif && m.url.contains(".mp4")) {
@@ -332,8 +351,12 @@ async fn process_media(
         return Ok(false);
     }
     pacer.wait().await;
-    let bytes =
-        download(http, likes_providers::file_requests(m.platform, &m.url), OPTIONAL_WAIT).await?;
+    let bytes = if m.platform == Platform::GooglePhotos {
+        let google = google_photos.context("connect Google Photos to download the library")?;
+        axum::body::Bytes::from(google.download_original(&m.post_id).await?)
+    } else {
+        download(http, likes_providers::file_requests(m.platform, &m.url), OPTIONAL_WAIT).await?
+    };
     let hash = blake3::hash(&bytes).to_hex().to_string();
     {
         let db = app.db.lock().unwrap();
