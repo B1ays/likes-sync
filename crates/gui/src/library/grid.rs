@@ -156,7 +156,7 @@ fn card<H: Host>(
         .id(SharedString::from(format!("card-{id}")))
         .min_w_0()
         .p(px(6.))
-        .rounded(px(10.))
+        .rounded(px(p.card_radius()))
         .bg(p.surf)
         .border_1()
         .border_color(if selected { p.accent } else { p.border })

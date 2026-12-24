@@ -117,8 +117,8 @@ impl Shell {
 
         let font = caps.font;
         let subs = vec![cx.observe_window_appearance(window, move |this, window, cx| {
-            if this.settings.theme == ThemeChoice::System {
-                apply_theme(ThemeChoice::System, font, window, cx);
+            if this.settings.theme.forced_dark().is_none() {
+                apply_theme(this.settings.theme, font, window, cx);
             }
         })];
         apply_theme(settings.theme, font, window, cx);
@@ -174,8 +174,8 @@ impl Shell {
         }
     }
 
-    pub fn palette(cx: &App) -> Palette {
-        Palette::for_dark(cx.theme().is_dark())
+    pub fn palette(choice: ThemeChoice, cx: &App) -> Palette {
+        Palette::for_choice(choice, cx.theme().is_dark())
     }
 
     // ---- daemon plumbing -------------------------------------------------
@@ -721,7 +721,7 @@ impl Render for Shell {
             self.main_scroll.set_offset(point(px(0.), px(0.)));
         }
         self.compact = crate::library::is_compact(self, window);
-        let p = Self::palette(cx);
+        let p = Self::palette(self.settings.theme, cx);
         let first_run = self.first_run();
         let page: AnyElement = match self.page {
             // a window without saved settings: the daemon knows whether the program is new
@@ -873,11 +873,11 @@ pub fn apply_language(choice: LanguageChoice) -> bool {
 
 /// Switches the component theme and paints it with the mockup palette.
 pub fn apply_theme(choice: ThemeChoice, font: &str, window: &mut Window, cx: &mut App) {
-    match choice {
-        ThemeChoice::System => Theme::sync_system_appearance(Some(window), cx),
-        ThemeChoice::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
-        ThemeChoice::Light => Theme::change(ThemeMode::Light, Some(window), cx),
+    match choice.forced_dark() {
+        None => Theme::sync_system_appearance(Some(window), cx),
+        Some(true) => Theme::change(ThemeMode::Dark, Some(window), cx),
+        Some(false) => Theme::change(ThemeMode::Light, Some(window), cx),
     }
-    Theme::update(cx, |t| crate::palette::paint_theme(t, font));
+    Theme::update(cx, |t| crate::palette::paint_theme(t, font, choice));
     window.refresh();
 }

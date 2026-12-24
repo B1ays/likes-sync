@@ -46,12 +46,22 @@ impl SettingsPage {
             theme_item(t!(settings.theme_dark), ThemeChoice::Dark, cx),
             theme_item(t!(settings.theme_light), ThemeChoice::Light, cx),
         ];
+        let ember_items = vec![
+            theme_item(t!(settings.theme_system), ThemeChoice::Ember, cx),
+            theme_item(t!(settings.theme_dark), ThemeChoice::EmberDark, cx),
+            theme_item(t!(settings.theme_light), ThemeChoice::EmberLight, cx),
+        ];
         section(p, t!(settings.appearance))
             .gap(px(12.))
             .child(field(
                 p,
                 t!(settings.theme),
                 div().w_full().max_w(px(330.)).child(ui::segmented(p, "theme", theme_items)),
+            ))
+            .child(field(
+                p,
+                "Ember",
+                div().w_full().max_w(px(330.)).child(ui::segmented(p, "ember-theme", ember_items)),
             ))
             .child(field(
                 p,

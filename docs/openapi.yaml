@@ -1145,7 +1145,7 @@ components:
         bluesky: { $ref: "#/components/schemas/PlatformSettings", description: "App password only; mode is always o_auth." }
         pixiv: { $ref: "#/components/schemas/PlatformSettings", description: "Site sign-in only (PHPSESSID cookie); mode is always cookie." }
         classifier: { $ref: "#/components/schemas/ClassifierSettings" }
-        theme: { type: string, enum: [system, dark, light], default: system }
+        theme: { type: string, enum: [system, dark, light, ember, ember_dark, ember_light], default: system }
         language:
           type: string
           enum: [system, ru, en]

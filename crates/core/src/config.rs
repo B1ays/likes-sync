@@ -67,6 +67,24 @@ pub enum ThemeChoice {
     System,
     Dark,
     Light,
+    /// Ember follows the operating system, just like the original LuCI Ember.
+    Ember,
+    EmberDark,
+    EmberLight,
+}
+
+impl ThemeChoice {
+    pub fn is_ember(self) -> bool {
+        matches!(self, Self::Ember | Self::EmberDark | Self::EmberLight)
+    }
+
+    pub fn forced_dark(self) -> Option<bool> {
+        match self {
+            Self::System | Self::Ember => None,
+            Self::Dark | Self::EmberDark => Some(true),
+            Self::Light | Self::EmberLight => Some(false),
+        }
+    }
 }
 
 /// The language of the texts: as in the system (or the browser), or always this one.
@@ -518,5 +536,27 @@ mod tests {
         assert_eq!(sanitize_component("a/b:c?"), "a_b_c_");
         assert_eq!(sanitize_component("con"), "_con");
         assert_eq!(sanitize_component("x. "), "x");
+    }
+}
+
+#[cfg(test)]
+mod ember_theme_tests {
+    use super::{Settings, ThemeChoice};
+    #[test]
+    fn all_ember_choices_roundtrip_and_old_values_stay_compatible() {
+        for (choice, name) in [
+            (ThemeChoice::Ember, "ember"),
+            (ThemeChoice::EmberDark, "ember_dark"),
+            (ThemeChoice::EmberLight, "ember_light"),
+            (ThemeChoice::Dark, "dark"),
+            (ThemeChoice::Light, "light"),
+            (ThemeChoice::System, "system"),
+        ] {
+            let settings: Settings = toml::from_str(&format!("theme = \"{name}\"\n")).unwrap();
+            assert_eq!(settings.theme, choice);
+            assert_eq!(serde_json::to_value(choice).unwrap(), name);
+            let encoded = toml::to_string(&settings).unwrap();
+            assert_eq!(toml::from_str::<Settings>(&encoded).unwrap().theme, choice);
+        }
     }
 }

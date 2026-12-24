@@ -9,7 +9,7 @@ use crate::palette::Palette;
 pub type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 pub fn card(p: &Palette) -> Div {
-    div().bg(p.surf).border_1().border_color(p.border).rounded(px(10.))
+    div().bg(p.surf).border_1().border_color(p.border).rounded(px(p.card_radius()))
 }
 
 pub fn lbl(p: &Palette, text: impl Into<SharedString>) -> Div {
@@ -79,7 +79,7 @@ pub fn button(
         .flex_none()
         .h(px(34.))
         .px(px(14.))
-        .rounded(px(7.))
+        .rounded(px(p.button_radius()))
         .border_1()
         .border_color(border)
         .bg(bg)
@@ -90,7 +90,9 @@ pub fn button(
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .hover(|s| s.opacity(0.88))
+        .hover(|s| {
+            if p.ember && kind == Kind::Primary { s.bg(p.accent_hover) } else { s.opacity(0.88) }
+        })
         .when_some(ic, |d, i| d.child(icon(i, 16., fg)))
         .child(label.into())
         .on_click(on_click)
@@ -190,8 +192,8 @@ pub fn segmented_grid(
             .absolute()
             .w(relative(1. / cols as f32))
             .h(relative(1. / rows as f32))
-            .rounded(px(6.))
-            .bg(p.surf)
+            .rounded(px(p.segment_radius()))
+            .bg(if p.ember { p.accent_soft } else { p.surf })
             .border_1()
             .border_color(p.border)
             .with_animation(
@@ -216,7 +218,13 @@ pub fn segmented_grid(
             .text_size(px(13.))
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
-            .text_color(if on { p.text } else { p.muted })
+            .text_color(if on && p.ember {
+                p.accent_text
+            } else if on {
+                p.text
+            } else {
+                p.muted
+            })
             .child(label)
             .on_click(h)
     });
@@ -236,7 +244,13 @@ pub fn segmented_wrap(p: &Palette, id: &str, items: Vec<(SharedString, bool, Han
     let places: std::rc::Rc<std::cell::RefCell<Vec<Bounds<Pixels>>>> = Default::default();
     let selected = items.iter().position(|(_, on, _)| *on).unwrap_or(0);
     let (from, to, epoch) = slide(id, selected);
-    let (key, seen, bg, border) = (id.to_string(), places.clone(), p.surf, p.border);
+    let (key, seen, bg, border, radius) = (
+        id.to_string(),
+        places.clone(),
+        if p.ember { p.accent_soft } else { p.surf },
+        p.border,
+        p.segment_radius(),
+    );
     let pill = div().absolute().top_0().left_0().size_full().with_animation(
         ElementId::NamedInteger(SharedString::from(format!("{id}-pill")), epoch as u64),
         slide_animation(),
@@ -259,7 +273,14 @@ pub fn segmented_wrap(p: &Palette, id: &str, items: Vec<(SharedString, bool, Han
                                 mix(a.size.height, b.size.height),
                             ),
                         );
-                        window.paint_quad(quad(at, px(6.), bg, px(1.), border, BorderStyle::Solid));
+                        window.paint_quad(quad(
+                            at,
+                            px(radius),
+                            bg,
+                            px(1.),
+                            border,
+                            BorderStyle::Solid,
+                        ));
                     },
                 )
                 .size_full(),
@@ -280,7 +301,13 @@ pub fn segmented_wrap(p: &Palette, id: &str, items: Vec<(SharedString, bool, Han
             .text_size(px(13.))
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
-            .text_color(if on { p.text } else { p.muted })
+            .text_color(if on && p.ember {
+                p.accent_text
+            } else if on {
+                p.text
+            } else {
+                p.muted
+            })
             .child(label)
             .on_click(h)
     });

@@ -410,7 +410,7 @@ pub fn render<H: Host>(
     let has_next = i + 1 < n || (n as u64) < lib.total;
     let total = lib.total;
     let dark = p.text.l > 0.5;
-    let backdrop: Hsla = if dark { rgb(0x0C0D10).into() } else { rgb(0xE6E8EC).into() };
+    let backdrop = p.viewer_bg;
     let bar = if dark { p.bg } else { p.surf };
 
     let offset = if zoomed { 0. } else { shift * g.w };

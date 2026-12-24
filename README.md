@@ -309,3 +309,6 @@ Open **Accounts → Google Photos** and use the website sign-in, or enter your s
 This unofficial, read-only provider scans your main and archived library without the first-sync likes limit, resolves original download addresses only when needed and sends files through the same local classification and duplicate detection pipeline. It cannot change or delete cloud photos. The current program skips video and does not support every camera format. Google may change its website, invalidating the integration. A separate account session may require reauthorization.
 
 Protocol reference: [google_photos_web_client](https://github.com/xob0t/google_photos_web_client) (MIT).
+
+
+The optional Ember, Ember Dark and Ember Light palettes adapt the design tokens and rounded shapes of [B1ays/luci-theme-ember](https://github.com/B1ays/luci-theme-ember) (Apache-2.0). Standard themes remain unchanged.

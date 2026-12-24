@@ -25,3 +25,7 @@ html.overlay #tabs { display: none; }
 #tabs.horizontal button { flex-direction: row; }
 #tabs i { flex: none; width: 20px; height: 20px; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
 @media (prefers-color-scheme: light) { html, body { background: #FBFBFC; } }
+html[data-likes-theme="dark"], html[data-likes-theme="dark"] body { background: #15171C; color-scheme: dark; }
+html[data-likes-theme="light"], html[data-likes-theme="light"] body { background: #FBFBFC; color-scheme: light; }
+html[data-likes-theme="ember-dark"], html[data-likes-theme="ember-dark"] body { background: #1F1C1A; color-scheme: dark; }
+html[data-likes-theme="ember-light"], html[data-likes-theme="ember-light"] body { background: #F5F0EB; color-scheme: light; }
