@@ -14,8 +14,8 @@ GTK and WebKit are only for `likes-login`, the sign-in window; `likes-sync` itse
 does not link them.
 
 Then `scripts/build-linux.sh` (see its header for options). The browser client
-(`web/`) is a WebAssembly build made by `scripts/build-web.ps1`; pass
-`--no-web` to leave it out.
+(`web/`) is a WebAssembly build made first by `scripts/build-web.sh release`, or on
+Windows by `scripts/build-web.ps1`; pass `--no-web` to leave it out.
 
 Under WSL2 build on the Linux disk, not under /mnt/c:
 

@@ -11,8 +11,8 @@
 #
 # Needs: Rust 1.100+, the -dev packages listed in packaging/linux/BUILD.md
 # and, for the AppImage, appimagetool (downloaded from its GitHub releases into
-# tools/ on first use). The browser client is built on Windows by
-# scripts/build-web.ps1 (target/release/web) or taken from WEB_DIR.
+# tools/ on first use). The browser client is built first by
+# scripts/build-web.sh, or build-web.ps1 on Windows (target/release/web), or taken from WEB_DIR.
 # CARGO_TARGET_DIR defaults to target/linux so a Windows build in the same
 # folder is not disturbed; under WSL point it at the Linux disk for speed, and
 # pass --out on the Linux disk too: dpkg-deb rejects the 777 modes of /mnt/c.

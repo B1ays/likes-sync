@@ -114,22 +114,27 @@ test("the phone's tabs are built once, marked and removed with the phone layout"
         setAttribute(name, value) { this.attributes[name] = value; },
         removeAttribute(name) { delete this.attributes[name]; },
         addEventListener(name, fn) { this.listeners[name] = fn; },
-        append(...nodes) { this.children.push(...nodes); },
+        // the browser turns appended strings into text nodes
+        append(...nodes) { this.children.push(...nodes.map(n => typeof n === "string" ? { textContent: n } : n)); },
+        get lastChild() { return this.children.at(-1); },
         remove() { window.document.body.children = []; },
     });
     window.document.createElement = element;
     window.document.body = element();
     const opened = [];
     window.installNavigation(() => {}, tab => opened.push(tab));
-    const spec = current => JSON.stringify({
+    const spec = (current, labels = ["a", "b"]) => JSON.stringify({
         height: 60, horizontal: false, labelSize: 11, background: "", border: "", color: "", active: "",
-        items: ["a", "b"].map((label, i) => ({ label, icon: "/i.svg", current: i === current })),
+        items: labels.map((label, i) => ({ label, icon: "/i.svg", current: i === current })),
     });
     const marked = () => window.document.body.children[0].children.map(b => b.attributes["aria-current"]);
     window.showTabs(spec(0));
     window.showTabs(spec(1));
     assert.equal(window.document.body.children.length, 1);
     assert.deepEqual(marked(), [undefined, "page"]);
+    // another language: the same buttons, new labels
+    window.showTabs(spec(1, ["c", "d"]));
+    assert.deepEqual(window.document.body.children[0].children.map(b => b.lastChild.textContent), ["c", "d"]);
     window.document.body.children[0].children[1].listeners.click();
     assert.deepEqual(opened, [1]);
     window.showTabs("");
