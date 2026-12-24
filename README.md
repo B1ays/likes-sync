@@ -304,7 +304,7 @@ The models are downloaded separately under the terms of their authors.
 
 ### Google Photos
 
-Open **Accounts → Google Photos** and use the website sign-in, or enter your session cookies locally using the masked fields. Google may reject embedded login; use the manual form in that case. These cookies grant access to your Google account: never share them or send them over unencrypted connections. On Windows the existing credential vault uses DPAPI.
+Open **Accounts → Google Photos** and use the website sign-in, or paste the complete Cookie request header from the signed-in photos.google.com document into the single masked field. Google may reject embedded login; use the manual form in that case. These cookies grant access to your Google account: never share them or send them over unencrypted connections. On Windows the existing credential vault uses DPAPI.
 
 This unofficial, read-only provider scans your main and archived library without the first-sync likes limit, resolves original download addresses only when needed and sends files through the same local classification and duplicate detection pipeline. It cannot change or delete cloud photos. The current program skips video and does not support every camera format. Google may change its website, invalidating the integration. A separate account session may require reauthorization.
 

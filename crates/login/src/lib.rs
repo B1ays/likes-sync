@@ -87,15 +87,14 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
                 let mut jar = BTreeMap::new();
                 if let Ok(cookies) = webview.cookies_for_url(site.cookie_url) {
                     for c in cookies {
-                        if platform != Platform::GooglePhotos
-                            || site.cookies.contains(&c.name())
-                            || site.optional_cookies.contains(&c.name())
-                        {
-                            jar.insert(c.name().to_string(), c.value().to_string());
-                        }
+                        jar.insert(c.name().to_string(), c.value().to_string());
                     }
                 }
-                if site.signed_in(&jar) {
+                let photo_ready = platform != Platform::GooglePhotos
+                    || ["OSID", "__Secure-OSID"]
+                        .iter()
+                        .any(|name| jar.get(*name).is_some_and(|v| !v.is_empty()));
+                if photo_ready && site.signed_in(&jar) {
                     let line = serde_json::json!({ "platform": platform, "cookies": jar });
                     let mut out = std::io::stdout();
                     let _ = writeln!(out, "{line}");

@@ -37,6 +37,47 @@ pub fn is_bluesky_app_password(s: &str) -> bool {
 /// What to say when it is not one.
 pub const NOT_APP_PASSWORD: Msg = msg!(error.not_app_password);
 
+/// Parses a Cookie request header copied from the user's signed-in Google Photos page.
+/// Accept only cookie pairs, not another HTTP header, and do not echo the input on errors.
+pub fn google_photos_cookies(raw: &str) -> Option<std::collections::BTreeMap<String, String>> {
+    let raw = raw.trim();
+    let raw = if raw.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("cookie:")) {
+        raw[7..].trim()
+    } else {
+        raw
+    };
+    if raw.is_empty()
+        || raw.len() > 32768
+        || raw.chars().any(|c| c == '\r' || c == '\n' || c.is_control())
+    {
+        return None;
+    }
+    let mut result = std::collections::BTreeMap::new();
+    for pair in raw.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+        let (key, value) = pair.split_once('=')?;
+        let key = key.trim();
+        let value = value.trim();
+        if key.is_empty()
+            || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+            || value.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return None;
+        }
+        if !value.is_empty() {
+            result.insert(key.to_owned(), value.to_owned());
+        }
+    }
+    // This is the account session cookie on the Google Photos request; a bare
+    // value, visitor cookies or the application/storage table are not a header.
+    if !result.contains_key("SID")
+        && !result.contains_key("OSID")
+        && !result.contains_key("__Secure-OSID")
+    {
+        return None;
+    }
+    Some(result)
+}
+
 /// The account's number from Pixiv's PHPSESSID cookie ("12345_…"). Pixiv sets the
 /// cookie for visitors too, without the number: None = not signed in.
 pub fn pixiv_user_id(session: &str) -> Option<&str> {
@@ -84,6 +125,31 @@ mod tests {
             "",
         ] {
             assert_eq!(reddit_magic_link(bad), None, "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod google_cookie_tests {
+    use super::google_photos_cookies;
+    #[test]
+    fn full_photo_header_preserves_service_session() {
+        let c = google_photos_cookies("Cookie: SID=synthetic; OSID=photos-only; __Secure-OSID=secure==; COMPASS=photo-ui; NID=a").unwrap();
+        assert_eq!(c["OSID"], "photos-only");
+        assert_eq!(c["__Secure-OSID"], "secure==");
+        assert_eq!(c["COMPASS"], "photo-ui");
+        assert_eq!(c.len(), 5);
+        assert!(google_photos_cookies("cookie: OSID=synthetic;").is_some());
+        for invalid in [
+            "",
+            "rawSecret",
+            "NID=visitor",
+            "SID=x\r\nAuthorization: x",
+            "SID=x; broken",
+            "SID=with space",
+            "SID=x; bad name=value",
+        ] {
+            assert!(google_photos_cookies(invalid).is_none());
         }
     }
 }

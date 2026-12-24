@@ -118,8 +118,11 @@ mod tests {
     fn required_cookies_are_enough() {
         for (p, site) in Platform::ALL.into_iter().filter_map(|p| Some((p, p.site_login()?))) {
             let value = |name: &str| if name == "twid" { "u%3D12345" } else { "12345_value" };
-            let cookies =
-                site.cookies.iter().map(|n| (n.to_string(), value(n).to_string())).collect();
+            let cookies = if p == Platform::GooglePhotos {
+                [("SID".to_string(), "synthetic-session".to_string())].into_iter().collect()
+            } else {
+                site.cookies.iter().map(|n| (n.to_string(), value(n).to_string())).collect()
+            };
             let built = build(p, AuthMode::Cookie, Credential { cookies, ..Default::default() });
             assert!(built.is_ok(), "{}: {:#}", p.title(), built.err().unwrap());
         }

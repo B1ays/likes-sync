@@ -84,12 +84,16 @@ impl ServiceInputs {
         ));
         let mut cookies = Vec::new();
         for &pl in Platform::ALL.iter() {
-            for name in pl
-                .site_login()
-                .into_iter()
-                .flat_map(|s| s.cookies.iter().chain(s.optional_cookies))
-                .copied()
-            {
+            let names: Vec<&'static str> = if pl == Platform::GooglePhotos {
+                vec!["Cookie"]
+            } else {
+                pl.site_login()
+                    .into_iter()
+                    .flat_map(|s| s.cookies.iter().chain(s.optional_cookies))
+                    .copied()
+                    .collect()
+            };
+            for name in names {
                 let input = cx.new(|cx| {
                     InputState::new(window, cx).placeholder(t!(service.cookie_value)).masked(true)
                 });
@@ -175,6 +179,15 @@ fn sign_in_with_cookies(s: &mut Shell, pl: Platform, window: &mut Window, cx: &m
     let mut cookies = std::collections::BTreeMap::new();
     for (name, input) in &inputs {
         let v = input.read(cx).value().trim().to_string();
+        if pl == Platform::GooglePhotos {
+            let Some(parsed) = likes_core::links::google_photos_cookies(&v) else {
+                s.service_inputs.cookie_result =
+                    Some((pl, Err(t!(service.google_photos_cookie_invalid).into())));
+                return;
+            };
+            cookies = parsed;
+            continue;
+        }
         if v.is_empty() && pl.site_login().is_some_and(|site| site.optional_cookies.contains(name))
         {
             continue;
@@ -1164,6 +1177,9 @@ fn cookie_fields(
     let (note, color) = match &result {
         Some(Err(e)) => (e.clone(), p.danger),
         Some(Ok(())) => (t!(service.signed_in).to_string(), p.ok),
+        None if pl == Platform::GooglePhotos => {
+            (t!(service.google_photos_cookie_steps).into(), p.muted)
+        }
         None => (t!(service.cookie_steps, site = pl.service().site, names = names), p.muted),
     };
     div()

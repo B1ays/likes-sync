@@ -1,11 +1,14 @@
 //! Read-only Google Photos website integration. Protocol based on xob0t's
 //! google_photos_web_client (MIT); no browser process is needed for sync.
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use likes_core::model::*;
 use likes_core::secrets::Credential;
-use reqwest::header::{COOKIE, HeaderValue, REFERER};
+use likes_core::t;
+use reqwest::cookie::{CookieStore, Jar};
+use reqwest::header::{COOKIE, REFERER};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
@@ -18,7 +21,8 @@ const PAGE: usize = 200;
 
 pub struct GooglePhotos {
     http: reqwest::Client,
-    cookies: HeaderValue,
+    public_http: reqwest::Client,
+    jar: Arc<Jar>,
     context: OnceCell<Context>,
 }
 
@@ -27,6 +31,7 @@ struct Context {
     build: String,
     csrf: String,
     endpoint: Url,
+    source_path: String,
     name: String,
 }
 
@@ -75,6 +80,16 @@ fn validated_download(url: &str) -> Result<Url> {
     Ok(url)
 }
 
+fn photo_cookie_jar(cookies: &std::collections::BTreeMap<String, String>) -> Arc<Jar> {
+    let jar = Arc::new(Jar::default());
+    let url = Url::parse(SITE).unwrap();
+    for (name, value) in cookies {
+        // Host-only scope prevents accidentally reusing a Google login on any other host.
+        jar.add_cookie_str(&format!("{name}={value}; Path=/; Secure"), &url);
+    }
+    jar
+}
+
 impl GooglePhotos {
     pub fn new(cred: Credential) -> anyhow::Result<Self> {
         let site = Platform::GooglePhotos.site_login().unwrap();
@@ -82,32 +97,42 @@ impl GooglePhotos {
             site.signed_in(&cred.cookies),
             ProviderError::Auth("Google Photos session missing".into())
         );
-        // Never attach Google account cookies to a CDN or follow a redirect with them.
-        let mut cookies = HeaderValue::from_str(&crate::http::cookie_header(
-            cred.cookies.iter().filter(|(k, _)| {
-                site.cookies.contains(&k.as_str()) || site.optional_cookies.contains(&k.as_str())
-            }),
-        ))
-        .map_err(|_| anyhow::anyhow!("invalid Google Photos cookies"))?;
-        cookies.set_sensitive(true);
-        let http = reqwest::Client::builder()
-            .user_agent(crate::BROWSER_UA)
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(180))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        Ok(Self { http, cookies, context: OnceCell::new() })
+        let jar = photo_cookie_jar(&cred.cookies);
+        let client = || {
+            reqwest::Client::builder()
+                .user_agent(crate::BROWSER_UA)
+                .connect_timeout(Duration::from_secs(15))
+                .timeout(Duration::from_secs(180))
+                .redirect(reqwest::redirect::Policy::none())
+        };
+        let http = client().cookie_provider(jar.clone()).build()?;
+        let public_http = client().build()?;
+        Ok(Self { http, public_http, jar, context: OnceCell::new() })
+    }
+
+    fn photo_request(
+        &self,
+        request: reqwest::RequestBuilder,
+        url: &Url,
+    ) -> reqwest::RequestBuilder {
+        // Google may set a refreshed OSID/COMPASS while the page is loaded. The jar
+        // tracks that response, and the complete header is attached only to Photos.
+        debug_assert!(photos_host(url));
+        if let Some(mut value) = self.jar.cookies(url) {
+            value.set_sensitive(true);
+            request.header(COOKIE, value)
+        } else {
+            request
+        }
     }
 
     async fn context(&self) -> Result<&Context> {
         self.context
             .get_or_try_init(|| async {
-                let mut url = Url::parse(SITE).unwrap();
+                let mut url = Url::parse("https://photos.google.com/u/0/").unwrap();
                 for _ in 0..5 {
                     let resp = self
-                        .http
-                        .get(url.clone())
-                        .header(COOKIE, self.cookies.clone())
+                        .photo_request(self.http.get(url.clone()), &url)
                         .send()
                         .await
                         .map_err(|e| e.without_url())?;
@@ -120,7 +145,7 @@ impl GooglePhotos {
                             .ok_or_else(|| parse_error("redirect without address"))?;
                         if !photos_host(&location) {
                             return Err(ProviderError::Auth(
-                                "sign in again to Google Photos".into(),
+                                t!(error.google_photos_session).into(),
                             ));
                         }
                         url = location;
@@ -128,7 +153,7 @@ impl GooglePhotos {
                     }
                     let resp = status(resp)?;
                     let page = resp.text().await.map_err(|e| e.without_url())?;
-                    return parse_context(&page);
+                    return parse_context(&page, url.path());
                 }
                 Err(parse_error("too many redirects"))
             })
@@ -139,13 +164,11 @@ impl GooglePhotos {
         let c = self.context().await?;
         let payload = json!([[[rpc, data.to_string(), null, "generic"]]]).to_string();
         let response = self
-            .http
-            .post(c.endpoint.clone())
-            .header(COOKIE, self.cookies.clone())
+            .photo_request(self.http.post(c.endpoint.clone()), &c.endpoint)
             .header(REFERER, format!("{SITE}/"))
             .query(&[
                 ("rpcids", rpc),
-                ("source-path", "/"),
+                ("source-path", c.source_path.as_str()),
                 ("f.sid", &c.sid),
                 ("bl", &c.build),
                 ("rt", "c"),
@@ -167,10 +190,13 @@ impl GooglePhotos {
         let data = self.rpc("VrseUb", json!([key, null, null, null, null])).await?;
         let mut url = original_address(&data)?;
         for _ in 0..6 {
-            let mut req = self.http.get(url.clone()).header(REFERER, format!("{SITE}/"));
-            if photos_host(&url) {
-                req = req.header(COOKIE, self.cookies.clone());
+            let req = if photos_host(&url) {
+                self.photo_request(self.http.get(url.clone()), &url)
+            } else {
+                // The CDN client has no cookie jar at all.
+                self.public_http.get(url.clone())
             }
+            .header(REFERER, format!("{SITE}/"));
             let resp = req.send().await.map_err(|e| e.without_url())?;
             if resp.status().is_redirection() {
                 let next = resp
@@ -222,7 +248,7 @@ fn status(resp: reqwest::Response) -> Result<reqwest::Response> {
     Err(ProviderError::Other(anyhow::anyhow!("Google Photos HTTP {status}")))
 }
 
-fn parse_context(page: &str) -> Result<Context> {
+fn parse_context(page: &str, source_path: &str) -> Result<Context> {
     let start = page
         .find("window.WIZ_global_data")
         .ok_or_else(|| parse_error("sign-in page or changed website"))?;
@@ -248,6 +274,7 @@ fn parse_context(page: &str) -> Result<Context> {
         build: field("cfb2h")?,
         csrf: field("SNlM0e")?,
         endpoint,
+        source_path: source_path.to_owned(),
         name: field("oPEP7c")?,
     })
 }
@@ -396,12 +423,31 @@ mod tests {
         }
     }
     #[test]
+    fn full_session_is_scoped_and_keeps_photo_cookies() {
+        let cookies = [
+            ("SID".into(), "test".into()),
+            ("OSID".into(), "photo".into()),
+            ("COMPASS".into(), "ui".into()),
+            ("__Secure-OSID".into(), "secure".into()),
+        ]
+        .into_iter()
+        .collect();
+        let jar = photo_cookie_jar(&cookies);
+        let header = jar.cookies(&Url::parse("https://photos.google.com/u/0/").unwrap()).unwrap();
+        let header = header.to_str().unwrap();
+        for pair in ["SID=test", "OSID=photo", "COMPASS=ui", "__Secure-OSID=secure"] {
+            assert!(header.contains(pair));
+        }
+        assert!(jar.cookies(&Url::parse("https://accounts.google.com/").unwrap()).is_none());
+        assert!(jar.cookies(&Url::parse("https://lh3.googleusercontent.com/").unwrap()).is_none());
+    }
+    #[test]
     fn context_is_parsed_without_evaluating_script() {
         let html = "<script>window.WIZ_global_data = {\"FdrFJe\":\"sid\",\"cfb2h\":\"build\",\"SNlM0e\":\"csrf\",\"Im6cmf\":\"/u/0/_\",\"oPEP7c\":\"name\"};</script>";
-        let c = parse_context(html).unwrap();
+        let c = parse_context(html, "/u/0/").unwrap();
         assert_eq!(c.name, "name");
         assert_eq!(c.endpoint.as_str(), "https://photos.google.com/u/0/_/data/batchexecute");
-        assert!(parse_context("<html>login</html>").is_err());
-        assert!(parse_context(&html.replace("/u/0/_", "//malicious.example")).is_err());
+        assert!(parse_context("<html>login</html>", "/").is_err());
+        assert!(parse_context(&html.replace("/u/0/_", "//malicious.example"), "/").is_err());
     }
 }

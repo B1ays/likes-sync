@@ -110,12 +110,6 @@ pub(crate) async fn finish(
     mode: AuthMode,
     mut cred: Credential,
 ) -> Result<String> {
-    if platform == Platform::GooglePhotos {
-        let site = platform.site_login().unwrap();
-        cred.cookies.retain(|name, _| {
-            site.cookies.contains(&name.as_str()) || site.optional_cookies.contains(&name.as_str())
-        });
-    }
     let provider = likes_providers::build(platform, mode, cred.clone())?;
     // Only a session the service rejects is a failed login; any other error while
     // reading the user name (API changes, network) must not throw the session away.

@@ -80,8 +80,15 @@ impl SignIn {
 impl SiteLogin {
     /// The cookies belong to a signed-in account.
     pub fn signed_in(&self, jar: &BTreeMap<String, String>) -> bool {
-        self.cookies.iter().all(|k| jar.get(*k).is_some_and(|v| !v.is_empty()))
-            && self.visitor(jar).is_none()
+        let required = if self.cookie_url == "https://photos.google.com/" {
+            // Wait for a real account session, not the visitor's cookies.
+            ["SID", "OSID", "__Secure-OSID"]
+                .iter()
+                .any(|k| jar.get(*k).is_some_and(|v| !v.is_empty()))
+        } else {
+            self.cookies.iter().all(|k| jar.get(*k).is_some_and(|v| !v.is_empty()))
+        };
+        required && self.visitor(jar).is_none()
     }
 
     /// The cookie that shows a visitor's session, if it is one.
@@ -182,18 +189,10 @@ static GOOGLE_PHOTOS: Service = Service {
     sign_in: &[SignIn::Site(SiteLogin {
         login_url: "https://photos.google.com/",
         cookie_url: "https://photos.google.com/",
-        cookies: &["SID", "HSID", "SSID", "APISID", "SAPISID"],
-        optional_cookies: &[
-            "__Secure-1PSID",
-            "__Secure-3PSID",
-            "__Secure-1PAPISID",
-            "__Secure-3PAPISID",
-            "SIDCC",
-            "__Secure-1PSIDCC",
-            "__Secure-3PSIDCC",
-            "__Secure-1PSIDTS",
-            "__Secure-3PSIDTS",
-        ],
+        // A session captured from photos.google.com needs service-specific cookies
+        // as well as the general Google ones. Do not prescribe a list to the user.
+        cookies: &[],
+        optional_cookies: &[],
         account_cookie: None,
         mail_link: None,
     })],
