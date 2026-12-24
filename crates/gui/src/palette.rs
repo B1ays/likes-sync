@@ -25,6 +25,9 @@ pub struct Palette {
     pub switch_off: Hsla,
     pub seg: Hsla,
     pub read_only: Hsla,
+    /// Text marked as found.
+    pub mark: Hsla,
+    pub mark_bg: Hsla,
     pub thumbs: [Hsla; 5],
 }
 
@@ -56,6 +59,8 @@ impl Palette {
             switch_off: c(0xC9CDD6),
             seg: c(0xEEF0F3),
             read_only: c(0xF6F7F9),
+            mark: c(0x1B1E24),
+            mark_bg: c(0xFFE9A8),
             thumbs: [c(0xC9D6F2), c(0xE9D3C3), c(0xCFE4D6), c(0xE6D2E8), c(0xD9DCE3)],
         }
     }
@@ -83,6 +88,8 @@ impl Palette {
             switch_off: c(0x3A3F4A),
             seg: c(0x252831),
             read_only: c(0x181A20),
+            mark: c(0xFFE9A8),
+            mark_bg: c(0x5C4A16),
             thumbs: [c(0x2C3A5C), c(0x4A3A2F), c(0x2E4536), c(0x45334A), c(0x363A44)],
         }
     }

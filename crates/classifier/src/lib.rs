@@ -5,13 +5,16 @@ pub mod assets;
 mod clip;
 pub mod gpu;
 pub mod names;
+mod ocr;
 pub mod tagger;
 
 use std::collections::HashSet;
 use std::path::Path;
 
 pub use assets::{AssetPaths, GpuRuntime, ensure_assets, ensure_gpu_runtime};
+pub use assets::OcrPaths;
 pub use clip::Clip;
+pub use ocr::TextReader;
 
 use anyhow::{Result, anyhow};
 use likes_core::config::CustomCharacter;

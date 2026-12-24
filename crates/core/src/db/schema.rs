@@ -121,6 +121,10 @@ pub(super) const SCHEMA: &[&str] = &[
         PRIMARY KEY (a, b)
     ) WITHOUT ROWID;
     ",
+    // v6: text read from the picture. NULL = not read yet, empty = there is none.
+    r"
+    ALTER TABLE media ADD COLUMN text TEXT;
+    ",
 ];
 
 /// Brings a database of any earlier version up to date.

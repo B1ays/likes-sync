@@ -6,7 +6,7 @@ use likes_classifier::assets;
 use likes_core::model::{Component, ComponentDownload, ComponentStatus, DaemonStatus};
 use likes_ipc::{LogLevel, Response};
 
-use crate::{App, library, sync};
+use crate::{App, library, reading, sync};
 
 pub fn inventory(gpu: bool) -> ComponentStatus {
     let mut state = ComponentStatus {
@@ -25,8 +25,9 @@ pub fn inventory(gpu: bool) -> ComponentStatus {
     state
 }
 
+/// Everything for sorting is there; reading text and the graphics card are apart.
 fn base_ready(state: &ComponentStatus) -> bool {
-    !state.missing().any(|c| c != Component::DirectMl)
+    !state.missing().any(|c| !matches!(c, Component::DirectMl | Component::Ocr))
 }
 
 pub fn refresh(app: &App) {
@@ -74,6 +75,7 @@ pub fn initialize(app: &Arc<App>) {
         app.update_status(|s| s.classifier_ready = true);
         library::spawn(app, library::Pass::Missing);
     }
+    reading::spawn(app);
 }
 
 fn pending(component: Component) -> ComponentDownload {
@@ -179,4 +181,5 @@ async fn install(app: &Arc<App>, queue: Vec<Component>) {
         }
         library::spawn(app, library::Pass::Missing);
     }
+    reading::spawn(app);
 }

@@ -67,6 +67,10 @@ impl Host for Shell {
         }
     }
 
+    fn copy_picture_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.copy_text(text, t!(library.text_copied), cx);
+    }
+
     fn show_copy(&mut self, id: i64, cx: &mut Context<Self>, then: Then<Self, MediaRecord>) {
         self.request(Request::ShowCopy { id }, cx, move |s, r, cx| {
             then(s, if let Response::Media(mut m) = r { m.pop() } else { None }, cx)

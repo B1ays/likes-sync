@@ -4,7 +4,7 @@ use chrono::{Duration, Local, Utc};
 use gpui_kit::component::IconName;
 use gpui_kit::*;
 use gpui_kit::prelude::FluentBuilder as _;
-use likes_core::model::{MediaStatus, SyncPhase};
+use likes_core::model::{Component, MediaStatus, SyncPhase};
 use likes_core::protocol::{LogLevel, Request};
 
 use crate::fmt;
@@ -105,6 +105,16 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
         }
         (true, t)
     };
+    let missing = |c| st.as_ref().and_then(|s| s.components.as_ref()).is_some_and(|x| !x.installed.contains(&c));
+    let (text_ok, text_state) = if !cls.read_text {
+        (false, t!(overview.reading_off).to_string())
+    } else if missing(Component::Ocr) || missing(Component::Runtime) {
+        (false, t!(overview.reading_needs).to_string())
+    } else if let Some(s) = st.as_ref().filter(|s| s.reading_total > 0) {
+        (true, t!(overview.reading, done = fmt::num(s.reading_done), total = fmt::num(s.reading_total)))
+    } else {
+        (true, t!(overview.reading_on).to_string())
+    };
 
     ui::card(p)
         .px(px(20.))
@@ -143,19 +153,21 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
                 .text_size(px(13.))
                 .child(fact(p, t!(overview.last_sync), div().child(last)))
                 .child(fact(p, t!(overview.next_sync), div().child(next)))
-                .child(fact(
-                    p,
-                    t!(overview.auto_sorting),
-                    div()
-                        .flex()
-                        .items_start()
-                        .min_w_0()
-                        .max_w_full()
-                        .gap(px(6.))
-                        .when(ok, |d| d.child(div().flex_none().mt(px(2.)).child(ui::icon(IconName::Check, 14., p.ok))))
-                        .child(div().min_w_0().whitespace_normal().child(sort_text)),
-                )),
+                .child(fact(p, t!(overview.auto_sorting), checked(p, ok, sort_text)))
+                .child(fact(p, t!(overview.picture_text), checked(p, text_ok, text_state))),
         )
+}
+
+/// A value with a check mark when all is well.
+fn checked(p: &Palette, ok: bool, text: String) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .min_w_0()
+        .max_w_full()
+        .gap(px(6.))
+        .when(ok, |d| d.child(div().flex_none().mt(px(2.)).child(ui::icon(IconName::Check, 14., p.ok))))
+        .child(div().min_w_0().whitespace_normal().child(text))
 }
 
 fn fact(p: &Palette, label: &str, value: Div) -> Div {

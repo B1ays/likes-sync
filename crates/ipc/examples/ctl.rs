@@ -67,6 +67,7 @@ fn main() -> anyhow::Result<()> {
                         Some(TagRef { kind: TagKind::parse(k)?, name: n.to_string() })
                     })
                     .collect(),
+                text: std::env::args().skip(2).filter_map(|a| a.strip_prefix("text:").map(String::from)).collect(),
                 limit: 5,
                 ..Default::default()
             },

@@ -174,6 +174,7 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Cont
                         .child(
                             ui::button("m-reset", p, Kind::Normal, None, t!(library.reset), on(cx, |s: &mut H, _, cx| {
                                 s.lib_mut().filters.clear();
+                                s.lib_mut().texts.clear();
                                 s.lib_mut().platforms.clear();
                                 search(s, false, cx);
                             }))

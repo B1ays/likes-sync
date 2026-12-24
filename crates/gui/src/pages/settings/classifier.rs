@@ -63,7 +63,7 @@ impl SettingsPage {
             (_, true) => t!(sorting.gpu_unused).to_string(),
             (_, false) => t!(sorting.gpu_needs).to_string(),
         };
-        section(p, t!(library.tags))
+        section(p, t!(sorting.tags_and_text))
             .child(
                 div()
                     .flex()
@@ -97,6 +97,14 @@ impl SettingsPage {
                 t!(sorting.detect_nsfw),
                 t!(sorting.detect_nsfw_note).into(),
                 |s, v| s.classifier.nsfw_from_image = v,
+                cx,
+            ))
+            .child(toggle(
+                "read-text",
+                cls.read_text,
+                t!(sorting.read_text),
+                t!(sorting.read_text_note).into(),
+                |s, v| s.classifier.read_text = v,
                 cx,
             ))
             // DirectML is Windows only; on Linux the models run on the processor

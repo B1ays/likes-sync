@@ -15,6 +15,7 @@ fn title(c: Component) -> &'static str {
     match c {
         Component::Clip => "CLIP ViT-B/32",
         Component::Tagger => "WD ViT Tagger v3",
+        Component::Ocr => "PP-OCRv6",
         Component::Runtime => "ONNX Runtime",
         Component::DirectMl => "DirectML",
     }
@@ -24,6 +25,7 @@ fn description(c: Component) -> &'static str {
     match c {
         Component::Clip => t!(components.clip),
         Component::Tagger => t!(components.tagger),
+        Component::Ocr => t!(components.ocr),
         Component::Runtime => t!(components.runtime),
         Component::DirectMl => t!(components.directml),
     }
@@ -34,6 +36,7 @@ fn size_mb(c: Component) -> u32 {
     match c {
         Component::Clip => 156,
         Component::Tagger => 379,
+        Component::Ocr => 147,
         Component::Runtime => 10,
         Component::DirectMl => 520,
     }

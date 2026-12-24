@@ -73,10 +73,71 @@ fn file_info<H: Host>(s: &H, p: &Palette, m: &MediaRecord, title_size: f32, cx: 
             .child(div().child(t!(library.folder, folder = ui::folder_label(s.folders(), m.category.as_deref())))),
     ];
     out.extend(copies(p, m, false, cx));
+    out.extend(picture_text(s, p, m, false, cx));
     out.extend(group(t!(library.characters), TagKind::Character, 12));
     out.extend(group(t!(library.fandom), TagKind::Fandom, 4));
     out.extend(group(t!(library.tags), TagKind::General, 16));
     out
+}
+
+/// The text read from the picture, with what is searched for marked.
+pub(crate) fn picture_text<H: Host>(s: &H, p: &Palette, m: &MediaRecord, compact: bool, cx: &mut Context<H>) -> Option<Div> {
+    let text = m.text.clone()?;
+    let mut marks: Vec<_> = s.lib().texts.iter().filter_map(|q| likes_core::text::find(&text, q)).collect();
+    marks.sort_by_key(|r| r.start);
+    // marks may not overlap
+    let mut end = 0;
+    marks.retain(|r| {
+        let apart = r.start >= end;
+        end = end.max(r.end);
+        apart
+    });
+    let size = if compact { 14. } else { 12.5 };
+    let copied = text.clone();
+    let copy = div()
+        .id("copy-text")
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .text_size(px(if compact { 13. } else { 12. }))
+        .text_color(p.accent_text)
+        .cursor_pointer()
+        .hover(|d| d.underline())
+        .child(ui::icon(IconName::Copy, 13., p.accent_text))
+        .child(t!(library.copy_text))
+        .on_click(on(cx, move |s: &mut H, _, cx| s.copy_picture_text(&copied, cx)));
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(if compact { 12. } else { 13. }))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .when(compact, |d| d.text_color(p.muted))
+                            .child(t!(library.picture_text)),
+                    )
+                    .child(copy),
+            )
+            .child(
+                div()
+                    .id("picture-text")
+                    // a page of a comic may have a lot of it
+                    .when(!compact, |d| d.max_h(px(200.)).overflow_y_scroll())
+                    .border_l_2()
+                    .border_color(p.border)
+                    .pl(px(9.))
+                    .text_size(px(size))
+                    .line_height(relative(1.5))
+                    .child(ui::marked(p, text, marks)),
+            ),
+    )
 }
 
 /// Every post a picture came from, with a choice of the one to show.

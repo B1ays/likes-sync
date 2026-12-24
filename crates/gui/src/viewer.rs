@@ -769,6 +769,7 @@ fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<
                         ),
                 )
                 .children(crate::library::copies(p, m, true, cx))
+                .children(crate::library::picture_text(s, p, m, true, cx))
                 .children(group(t!(viewer.characters_fandoms), &[TagKind::Character, TagKind::Fandom]))
                 .children(group(t!(library.tags), &[TagKind::General]))
                 .child(div().flex().flex_col().gap(px(8.)).children(rows))

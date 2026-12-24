@@ -113,6 +113,7 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
         LogLevel::Info,
         t!(log.sync_done, posts = c.new_posts, files = c.new_files, errors = c.errors),
     );
+    crate::reading::spawn(app);
 }
 
 /// Builds a provider from the stored credential, refreshing OAuth tokens when needed.
@@ -540,18 +541,25 @@ fn prepare(app: &Arc<App>, settings: &Settings) -> Option<(likes_classifier::Ass
         crate::components::refresh(app);
         return None;
     }
-    let accel = if cfg!(windows) && settings.classifier.gpu && likes_classifier::GpuRuntime::in_dir(&dir).runtime_present() {
-        let rt = likes_classifier::GpuRuntime::in_dir(&dir);
-        if likes_classifier::loaded_runtime().is_some_and(|p| p != rt.onnxruntime) {
-            app.log(LogLevel::Info, t!(log.gpu_restart));
-            (app.restart)();
-            return None;
-        }
+    let accel = accel(settings, &dir);
+    if let likes_classifier::Accel::Gpu(rt) = &accel
+        && likes_classifier::loaded_runtime().is_some_and(|p| p != rt.onnxruntime)
+    {
+        app.log(LogLevel::Info, t!(log.gpu_restart));
+        (app.restart)();
+        return None;
+    }
+    Some((paths, accel))
+}
+
+/// Where the models are to run by the settings and the installed components.
+pub(crate) fn accel(settings: &Settings, models: &std::path::Path) -> likes_classifier::Accel {
+    let rt = likes_classifier::GpuRuntime::in_dir(models);
+    if cfg!(windows) && settings.classifier.gpu && rt.runtime_present() {
         likes_classifier::Accel::Gpu(rt)
     } else {
         likes_classifier::Accel::Cpu
-    };
-    Some((paths, accel))
+    }
 }
 
 /// Drops the loaded models and loads them again with the current settings.

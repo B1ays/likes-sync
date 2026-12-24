@@ -41,6 +41,7 @@ fn load<H: Host>(s: &mut H, offset: usize, limit: usize, cx: &mut Context<H>) {
     let generation = lib.generation;
     let query = MediaQuery {
         tags: lib.filters.clone(),
+        text: lib.texts.clone(),
         folder: lib.folder,
         oldest_first: lib.oldest_first,
         // Keep single selections compatible with an already running older daemon.
@@ -107,6 +108,76 @@ pub fn refresh_facets<H: Host>(s: &mut H, cx: &mut Context<H>) {
 pub(super) fn suggestions<H: Host>(s: &H, cx: &App) -> Vec<TagRef> {
     let text = s.lib().input.read(cx).value().to_string();
     matches(s, text.rsplit(',').next().unwrap_or(""), 6)
+}
+
+/// The phrase being typed, when the text on some pictures has it, and how many do.
+pub(super) fn text_suggestion<H: Host>(s: &H, cx: &App) -> Option<(String, u64)> {
+    let typed = phrase(&s.lib().input.read(cx).value());
+    s.lib().text_hits.clone().filter(|(q, n)| *n > 0 && *q == typed && !s.lib().texts.contains(q))
+}
+
+/// The last comma-separated part of the search field.
+fn phrase(text: &str) -> String {
+    text.rsplit(',').next().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Asks how many pictures have the typed phrase in their text.
+pub(super) fn count_text<H: Host>(s: &mut H, cx: &mut Context<H>) {
+    let q = phrase(&s.lib().input.read(cx).value());
+    let long_enough = q.chars().count() >= 2 || q.chars().any(likes_core::text::is_wide);
+    if !long_enough || !likes_core::text::searchable(&q) {
+        s.lib_mut().text_hits = None;
+        return;
+    }
+    let query = MediaQuery { text: vec![q.clone()], limit: 1, ..Default::default() };
+    s.search(
+        query,
+        cx,
+        Box::new(move |s, res, cx| {
+            // the answer to an older phrase is of no use
+            if phrase(&s.lib().input.read(cx).value()) == q {
+                s.lib_mut().text_hits = res.map(|r| (q, r.total));
+                cx.notify();
+            }
+        }),
+    );
+}
+
+/// Enter in the search field: the known tags in it, or the whole phrase as text on the
+/// pictures when it is there or no tag matches.
+pub(super) fn enter<H: Host>(s: &mut H, text: &str) {
+    let (tags, rest) = parse_query(s, text);
+    let typed = phrase(text);
+    let on_pictures = s.lib().text_hits.as_ref().is_some_and(|(q, n)| *n > 0 && *q == typed);
+    let lib = s.lib_mut();
+    if !rest.is_empty() && (on_pictures || tags.is_empty()) && likes_core::text::searchable(&typed) {
+        lib.pick_text = Some(typed);
+    } else if !tags.is_empty() {
+        lib.pending = Some((tags, rest));
+    }
+}
+
+/// Called from render, which has the window: looks for the phrase on the pictures.
+pub(super) fn pick_text<H: Host>(s: &mut H, phrase: String, window: &mut Window, cx: &mut Context<H>) {
+    let (tags, rest) = before_last_part(s, cx);
+    let lib = s.lib_mut();
+    lib.text_hits = None;
+    if !lib.texts.contains(&phrase) {
+        lib.texts.push(phrase);
+    }
+    add_tags(s, tags, rest, window, cx);
+}
+
+pub(super) fn remove_text<H: Host>(s: &mut H, phrase: &str, cx: &mut Context<H>) {
+    s.lib_mut().texts.retain(|t| t != phrase);
+    search(s, false, cx);
+}
+
+/// Tags and unknown words typed before the last comma: a suggestion replaces only
+/// what comes after it.
+fn before_last_part<H: Host>(s: &H, cx: &App) -> (Vec<TagRef>, String) {
+    let text = s.lib().input.read(cx).value().to_string();
+    parse_query(s, text.rsplit_once(',').map_or("", |(a, _)| a))
 }
 
 fn norm(x: &str) -> String {
@@ -197,10 +268,7 @@ fn parse_with(text: &str, exact: &HashMap<String, TagRef>, fallback: impl Fn(&st
 
 /// Called from render, which has the window: adds the tag chosen in the search field.
 pub(super) fn pick<H: Host>(s: &mut H, t: TagRef, window: &mut Window, cx: &mut Context<H>) {
-    // a suggestion replaces the part being typed; earlier comma-separated parts stay
-    let text = s.lib().input.read(cx).value().to_string();
-    let keep = text.rsplit_once(',').map(|(a, _)| format!("{}, ", a.trim_end())).unwrap_or_default();
-    let (mut tags, rest) = parse_query(s, keep.trim_end_matches([',', ' ']));
+    let (mut tags, rest) = before_last_part(s, cx);
     tags.push(t);
     add_tags(s, tags, rest, window, cx);
 }

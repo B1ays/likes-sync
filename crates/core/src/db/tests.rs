@@ -309,3 +309,25 @@ fn runs_and_state() {
     db.set_source_synced(Source::XLikes).unwrap();
     assert!(db.initial_done(Source::XLikes).unwrap());
 }
+
+#[test]
+fn pictures_are_found_by_their_text() {
+    let mut db = Db::open_in_memory().unwrap();
+    let a = stored(&mut db, Platform::Reddit, "a", 3, 1000, [0; 32]);
+    let b = stored(&mut db, Platform::X, "b", 2, 900, [0; 32]);
+    let c = stored(&mut db, Platform::Reddit, "c", 1, 900, [0xff; 32]);
+    assert_eq!(db.without_text().unwrap(), [a, b, c]);
+    db.set_text(b, "SO HUNGRY\nlet's eat").unwrap();
+    db.set_text(c, "").unwrap();
+    assert_eq!(db.without_text().unwrap(), [a]);
+
+    let q = |t: &[&str]| MediaQuery { text: t.iter().map(|x| x.to_string()).collect(), ..Default::default() };
+    // a and b are copies: the card of both is found by the text of either
+    assert_eq!(found(&db, q(&["hungry"])), [a]);
+    assert_eq!(found(&db, q(&["hungry", "lets eat"])), [a]);
+    assert!(found(&db, q(&["hungry", "sleepy"])).is_empty());
+    // nothing to look for is no filter
+    assert_eq!(found(&db, q(&["?"])).len(), 2);
+    assert_eq!(db.media_by_id(b).unwrap().unwrap().text.as_deref(), Some("SO HUNGRY\nlet's eat"));
+    assert_eq!(db.media_by_id(c).unwrap().unwrap().text, None);
+}

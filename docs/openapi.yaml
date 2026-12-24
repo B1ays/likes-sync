@@ -811,7 +811,7 @@ components:
 
     Component:
       type: string
-      enum: [clip, tagger, runtime, direct_ml]
+      enum: [clip, tagger, ocr, runtime, direct_ml]
 
     ComponentStatus:
       type: object
@@ -855,6 +855,8 @@ components:
           description: What the models run on, the name of the video card or "CPU"
         sorting_done: { type: integer, description: Progress of a pass over stored files }
         sorting_total: { type: integer }
+        reading_done: { type: integer, description: Progress of reading the text of pictures }
+        reading_total: { type: integer, description: 0 when nothing is being read }
         web: { $ref: "#/components/schemas/WebStatus" }
 
     AccountStatus:
@@ -910,6 +912,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/MediaCopy" }
           description: Every post this picture came from, the shown file first. Empty when there is only one.
+        text: { type: [string, "null"], description: "Text read from the picture, a block per line. Empty when there is none or it has not been read yet" }
 
     MediaCopy:
       type: object
@@ -945,6 +948,10 @@ components:
     MediaQuery:
       type: object
       properties:
+        text:
+          type: array
+          items: { type: string }
+          description: Every phrase must be in the text on the picture. A few wrong letters are forgiven in longer phrases.
         tags:
           type: array
           items: { $ref: "#/components/schemas/TagRef" }
@@ -1090,6 +1097,7 @@ components:
         characters:
           type: array
           items: { $ref: "#/components/schemas/CustomCharacter" }
+        read_text: { type: boolean, default: true, description: Read the text on pictures so they can be found by it }
         gpu: { type: boolean, default: false, description: Run the models on the video card (DirectML, Windows) }
 
     WebSettings:

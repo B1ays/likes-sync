@@ -121,6 +121,8 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
     let preview = if near { s.preview(m, Thumb::Grid, cx) } else { None };
     let chars: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::Character).take(2).collect();
     let general: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::General).take(if chars.is_empty() { 3 } else { 2 }).collect();
+    let searching = !s.lib().texts.is_empty();
+    let found_text = m.text.as_deref().and_then(|t| s.lib().texts.iter().find_map(|q| likes_core::text::snippet(t, q)));
     // double click opens the file like the "Открыть" button (phone: one tap opens the file page)
     let focus = s.lib().focus.clone();
     div()
@@ -183,6 +185,19 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
                 }),
         )
         .when(compact, |d| d.child(div().px(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(folder)))
+        .when(searching, |d| {
+            // the row is there on every card, so the rows of the grid stay even
+            d.child(div().h(px(18.)).px(px(2.)).children(found_text.map(|(line, hit)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .child(ui::text_icon(p, 12.).flex_none())
+                    .child(div().flex_1().min_w_0().truncate().child(ui::marked(p, line, vec![hit])))
+            })))
+        })
         .child(
             div()
                 .flex()
@@ -192,7 +207,8 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
                 .gap(px(4.))
                 .px(px(2.))
                 // two whole rows of chips; what does not fit is not shown
-                .when(!compact, |d| d.overflow_hidden().h(px(44.)).mb(px(2.)))
+                // (one while searching the text on pictures)
+                .when(!compact, |d| d.overflow_hidden().h(px(if searching { 20. } else { 44. })).mb(px(2.)))
                 .children(
                     chars
                         .into_iter()

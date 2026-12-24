@@ -89,7 +89,7 @@
 |---|---|---|
 | `POST /api/v1/sync` | пусто или `{"platform": "reddit"\|"x"\|"tumblr"\|"bluesky"\|"pixiv"}` | 204, синхронизация запущена |
 | `POST /api/v1/media/retry-failed` | — | 204, повторить неудачные загрузки |
-| `POST /api/v1/components/download` | `{"component":"clip"}` или `{}` | 204, скачать один компонент (`clip`, `tagger`, `runtime`, `direct_ml`) или все недостающие для текущих настроек. Состояние доступно в `components` ответа `/api/v1/status` и событий `status` |
+| `POST /api/v1/components/download` | `{"component":"clip"}` или `{}` | 204, скачать один компонент (`clip`, `tagger`, `ocr`, `runtime`, `direct_ml`) или все недостающие для текущих настроек. Состояние доступно в `components` ответа `/api/v1/status` и событий `status` |
 | `POST /api/v1/library/reclassify` | — | 204, заново разобрать и разложить все файлы |
 | `POST /api/v1/search` | `MediaQuery` | `{"total", "items": [MediaRecord]}` |
 | `GET /api/v1/tags?kind=character&limit=100` | — | `[{"kind", "name", "files"}]`; `kind`: `character`, `fandom`, `general` или нет |
@@ -108,6 +108,7 @@
 ```json
 {
   "tags": [{"kind": "character", "name": "hatsune miku"}],
+  "text": ["so hungry"],
   "folder": "art",
   "platform": "reddit",
   "oldest_first": false,
@@ -117,7 +118,9 @@
 ```
 
 Порядок — как в лентах сервисов: сверху самые новые лайки, а не последние скачанные
-файлы; `oldest_first` переворачивает его. Все теги должны совпасть. `folder` и `platform` необязательны, `limit` от 1 до 200.
+файлы; `oldest_first` переворачивает его. Все теги должны совпасть, все фразы из `text` — найтись в
+тексте на картинке (в длинных прощаются одна-две неверные буквы). Прочитанный текст — в `MediaRecord.text`.
+`folder` и `platform` необязательны, `limit` от 1 до 200.
 В `MediaRecord.path` только имя файла: где файл лежит на диске, API не сообщает.
 
 ### Аккаунты

@@ -27,12 +27,12 @@ use detail::detail;
 use facets::facets;
 use grid::{columns, grid};
 use keys::keys;
-use search::{add_tags, parse_query, pick, suggestions};
+use search::{add_tags, count_text, enter, pick, pick_text, remove_text, suggestions, text_suggestion};
 
 pub use compact::overlay;
 pub use detail::post_url;
 pub use search::{refresh_facets, search, toggle};
-pub(crate) use detail::copies;
+pub(crate) use detail::{copies, picture_text};
 pub(crate) use grid::reveal;
 
 /// Preview sizes a host is asked for.
@@ -66,6 +66,8 @@ pub trait Host: Sized + 'static {
     fn copy_picture(&mut self, m: &MediaRecord, cx: &mut Context<Self>);
     /// Copies the address of the post the picture came from.
     fn copy_link(&mut self, m: &MediaRecord, cx: &mut Context<Self>);
+    /// The text read from the picture.
+    fn copy_picture_text(&mut self, text: &str, cx: &mut Context<Self>);
     /// Shows this copy of a picture instead of the current one; `then` gets its record.
     fn show_copy(&mut self, id: i64, cx: &mut Context<Self>, then: Then<Self, MediaRecord>);
     /// Gives every copy of a picture its own card; `then` gets None when it failed.
@@ -130,6 +132,10 @@ const FOLDERS: [Option<FolderKind>; 5] =
 
 pub struct Library {
     pub filters: Vec<TagRef>,
+    /// Phrases looked for in the text on pictures.
+    pub texts: Vec<String>,
+    /// How many pictures have the phrase being typed.
+    text_hits: Option<(String, u64)>,
     pub folder: Option<FolderKind>,
     pub oldest_first: bool,
     pub(crate) platforms: Vec<Platform>,
@@ -148,6 +154,8 @@ pub struct Library {
     pending: Option<(Vec<TagRef>, String)>,
     /// A suggestion clicked in the search field; applied in render.
     pub pick: Option<TagRef>,
+    /// The same for the typed phrase itself.
+    pick_text: Option<String>,
     pub(crate) loading: bool,
     /// The picture open in the library's own viewer.
     pub viewer: Option<crate::viewer::Viewer>,
@@ -194,13 +202,13 @@ impl Library {
             cx.subscribe(&input, |s: &mut H, _, ev: &InputEvent, cx| match ev {
                 InputEvent::PressEnter { .. } => {
                     let text = s.lib().input.read(cx).value().to_string();
-                    let (tags, rest) = parse_query(s, &text);
-                    if !tags.is_empty() {
-                        s.lib_mut().pending = Some((tags, rest));
-                    }
+                    enter(s, &text);
                     cx.notify();
                 }
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change => {
+                    count_text(s, cx);
+                    cx.notify();
+                }
                 _ => {}
             }),
             cx.subscribe(&sort, |s: &mut H, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
@@ -211,6 +219,8 @@ impl Library {
         ];
         Self {
             filters: Vec::new(),
+            texts: Vec::new(),
+            text_hits: None,
             folder: None,
             oldest_first: false,
             platforms: Vec::new(),
@@ -223,6 +233,7 @@ impl Library {
             sheet: None,
             pending: None,
             pick: None,
+            pick_text: None,
             loading: false,
             viewer: None,
             generation: 0,
@@ -248,6 +259,9 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     if let Some(t) = s.lib_mut().pick.take() {
         pick(s, t, window, cx);
     }
+    if let Some(t) = s.lib_mut().pick_text.take() {
+        pick_text(s, t, window, cx);
+    }
     if let Some((tags, rest)) = s.lib_mut().pending.take() {
         add_tags(s, tags, rest, window, cx);
     }
@@ -255,7 +269,9 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         search(s, false, cx);
         refresh_facets(s, cx);
     }
-    let sugg = suggestions(s, cx);
+    // the list is drawn over everything, the open picture included
+    let (sugg, text_sugg) =
+        if s.lib().viewer.is_some() { Default::default() } else { (suggestions(s, cx), text_suggestion(s, cx)) };
     let compact = is_compact(s, window);
 
     let chips: Vec<_> = s.lib().filters.iter().map(|f| {
@@ -274,6 +290,21 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                     .on_click(on(cx, move |s, _, cx| toggle(s, t.clone(), cx))),
             )
     }).collect();
+    let texts: Vec<_> = s.lib().texts.iter().enumerate().map(|(i, t)| {
+        let t = t.clone();
+        ui::text_chip(p, format!("«{t}»"))
+            .self_center()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(
+                div()
+                    .id(("rm-text", i))
+                    .cursor_pointer()
+                    .child(ui::icon(IconName::Close, 11., p.muted))
+                    .on_click(on(cx, move |s, _, cx| remove_text(s, &t, cx))),
+            )
+    }).collect();
     let search_box = div()
         .relative()
         .flex_1()
@@ -289,18 +320,41 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                 .gap(px(6.))
                 .child(ui::icon(IconName::Search, 15., p.muted))
                 .children(chips)
+                .children(texts)
                 .child(div().flex_1().min_w(px(if compact { 80. } else { 120. })).child(Input::new(&s.lib().input).appearance(false))),
         )
-        .when(!sugg.is_empty(), |d| {
+        .when(!sugg.is_empty() || text_sugg.is_some(), |d| {
             d.child(deferred(
                 ui::card(p)
                     .absolute()
                     .top(px(42.))
                     .left_0()
-                    .when(compact, |d| d.right_0())
-                    .when(!compact, |d| d.w(px(320.)))
+                    .right_0()
+                    // or the click also reaches what is under the list
+                    .occlude()
                     .py(px(4.))
                     .shadow_md()
+                    .children(text_sugg.map(|(phrase, n)| {
+                        let t = phrase.clone();
+                        div()
+                            .when(!sugg.is_empty(), |d| d.pb(px(4.)).mb(px(4.)).border_b_1().border_color(p.divider))
+                            .child(
+                                div()
+                                    .id("sugg-text")
+                                    .px(px(12.))
+                                    .py(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .cursor_pointer()
+                                    .hover(|d| d.bg(p.seg))
+                                    .child(ui::text_icon(p, 14.))
+                                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).child(format!("«{phrase}»")))
+                                    .child(div().flex_none().text_size(px(12.)).text_color(p.muted).child(t!(library.kind_text)))
+                                    .child(div().flex_none().text_size(px(12.)).text_color(p.muted).child(crate::fmt::num(n)))
+                                    .on_click(on(cx, move |s: &mut H, _, _| s.lib_mut().pick_text = Some(t.clone()))),
+                            )
+                    }))
                     .children(sugg.into_iter().enumerate().map(|(i, t)| {
                         let kind = match t.kind {
                             TagKind::Character => t!(library.kind_character),

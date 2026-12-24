@@ -9,6 +9,7 @@ mod callback;
 pub mod autostart;
 pub mod handler;
 pub mod library;
+mod reading;
 pub mod sync;
 pub mod web;
 

@@ -1,6 +1,7 @@
 //! Model and runtime files, downloaded on first use:
 //! * CLIP ViT-B/32 ONNX export (quantized) from HuggingFace (Xenova/clip-vit-base-patch32);
 //! * WD ViT Tagger v3 (SmilingWolf/wd-vit-tagger-v3, pinned commit) for tags and characters;
+//! * PP-OCRv6 and the PP-OCRv5 reader for Cyrillic (PaddlePaddle, pinned commits) for text in pictures;
 //! * ONNX Runtime DLL from the official GitHub release (microsoft/onnxruntime);
 //! * for the graphics card option only: the DirectML build of ONNX Runtime and
 //!   DirectML.dll from Microsoft's NuGet packages (not published on GitHub).
@@ -64,6 +65,42 @@ const TAGGER_TAGS: Asset = Asset {
     url: "selected_tags.csv",
     file: "wd-vit-tagger-v3-tags.csv",
     sha256: "298633d94d0031d2081c0893f29c82eab7f0df00b08483ba8f29d1e979441217",
+};
+
+/// Finds lines of text.
+const OCR_LINES: Asset = Asset {
+    base: "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx/resolve/61323801669c338b7891481ec7bac61ce31b576a",
+    url: "inference.onnx",
+    file: "ppocr-v6-lines.onnx",
+    sha256: "eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1",
+};
+const OCR_MAIN: &str = "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx/resolve/50c7eacafc52fa7bcf4194e8cd08e46f8558504b";
+/// Reads Latin, Japanese and Chinese scripts.
+const OCR_READER: Asset = Asset {
+    base: OCR_MAIN,
+    url: "inference.onnx",
+    file: "ppocr-v6-reader.onnx",
+    sha256: "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba",
+};
+/// Its configuration has the list of characters.
+const OCR_READER_CHARS: Asset = Asset {
+    base: OCR_MAIN,
+    url: "inference.yml",
+    file: "ppocr-v6-reader.yml",
+    sha256: "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129",
+};
+const OCR_ESLAV: &str = "https://huggingface.co/PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx/resolve/9a32171fc5718746875e1a261818884517975013";
+const OCR_CYRILLIC: Asset = Asset {
+    base: OCR_ESLAV,
+    url: "inference.onnx",
+    file: "ppocr-v5-cyrillic.onnx",
+    sha256: "b3018ef2b09a0250b6e0c8e871c927098363e5fd4df890cc68e8358eb0aaf1bd",
+};
+const OCR_CYRILLIC_CHARS: Asset = Asset {
+    base: OCR_ESLAV,
+    url: "inference.yml",
+    file: "ppocr-v5-cyrillic.yml",
+    sha256: "025039bac23eb4a308efcefa4d58eab3af440767815c6ba6938468bf6353ee5a",
 };
 
 #[cfg(windows)]
@@ -218,6 +255,28 @@ impl AssetPaths {
     }
 }
 
+/// Files of the text reader.
+#[derive(Debug, Clone)]
+pub struct OcrPaths {
+    pub lines: PathBuf,
+    pub main: PathBuf,
+    pub main_chars: PathBuf,
+    pub cyrillic: PathBuf,
+    pub cyrillic_chars: PathBuf,
+}
+
+impl OcrPaths {
+    pub fn in_dir(dir: &Path) -> Self {
+        Self {
+            lines: dir.join(OCR_LINES.file),
+            main: dir.join(OCR_READER.file),
+            main_chars: dir.join(OCR_READER_CHARS.file),
+            cyrillic: dir.join(OCR_CYRILLIC.file),
+            cyrillic_chars: dir.join(OCR_CYRILLIC_CHARS.file),
+        }
+    }
+}
+
 /// Downloads missing files into `dir`. `progress` receives human readable status lines.
 pub async fn ensure_assets(dir: &Path, progress: impl Fn(String)) -> Result<AssetPaths> {
     for component in [Component::Clip, Component::Tagger, Component::Runtime] {
@@ -234,6 +293,7 @@ fn model_files(component: Component) -> &'static [Asset] {
     match component {
         Component::Clip => &[VISION, TEXT, TOKENIZER],
         Component::Tagger => &[TAGGER_TAGS, TAGGER],
+        Component::Ocr => &[OCR_READER_CHARS, OCR_CYRILLIC_CHARS, OCR_CYRILLIC, OCR_LINES, OCR_READER],
         _ => &[],
     }
 }

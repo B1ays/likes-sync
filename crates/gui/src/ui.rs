@@ -331,6 +331,44 @@ pub fn wrapping_tag_chip(p: &Palette, kind: likes_core::model::TagKind, name: im
     }
 }
 
+/// A phrase looked for on the pictures: outlined, so it is not taken for a tag.
+pub fn text_chip(p: &Palette, phrase: impl Into<SharedString>) -> Div {
+    div()
+        .max_w_full()
+        .text_size(px(11.5))
+        .line_height(px(18.))
+        .font_weight(FontWeight::MEDIUM)
+        .px(px(7.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(p.border)
+        .text_color(p.text)
+        .child(text_icon(p, 11.).flex_none())
+        .child(div().min_w_0().truncate().child(phrase.into()))
+}
+
+/// The sign of text on a picture.
+pub fn text_icon(p: &Palette, size: f32) -> Div {
+    // a "T" of plain bars: the shipped set of icons has none
+    let line = (size / 9.).max(1.);
+    let bar = || div().absolute().bg(p.muted).rounded(px(line / 2.));
+    let (edge, inner) = (size * 0.14, size * 0.72);
+    div()
+        .relative()
+        .flex_none()
+        .size(px(size))
+        .child(bar().left(px(edge)).top(px(edge)).w(px(inner)).h(px(line)))
+        .child(bar().left(px(edge)).top(px(edge)).w(px(line)).h(px(size * 0.22)))
+        .child(bar().left(px(edge + inner - line)).top(px(edge)).w(px(line)).h(px(size * 0.22)))
+        .child(bar().left(px((size - line) / 2.)).top(px(edge)).w(px(line)).h(px(inner)))
+}
+
+/// Text with parts of it marked, as with a highlighter.
+pub fn marked(p: &Palette, text: impl Into<SharedString>, parts: Vec<std::ops::Range<usize>>) -> StyledText {
+    let style = HighlightStyle { background_color: Some(p.mark_bg), color: Some(p.mark), ..Default::default() };
+    StyledText::new(text).with_highlights(parts.into_iter().map(|r| (r, style)))
+}
+
 /// Folder name shown to the user for a stored category key.
 pub fn folder_label(folders: &likes_core::config::FolderNames, key: Option<&str>) -> String {
     match key.and_then(likes_core::model::FolderKind::parse) {

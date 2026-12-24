@@ -17,6 +17,7 @@ pub mod paths;
 pub mod preview;
 pub mod protocol;
 pub mod service;
+pub mod text;
 #[cfg(feature = "native")]
 pub mod secrets;
 #[cfg(feature = "native")]

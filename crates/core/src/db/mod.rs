@@ -7,6 +7,7 @@ mod queue;
 mod runs;
 mod schema;
 mod tags;
+mod text;
 #[cfg(test)]
 mod tests;
 

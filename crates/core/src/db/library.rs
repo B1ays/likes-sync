@@ -7,7 +7,7 @@ use super::{Db, parse_ts};
 use crate::model::*;
 
 const MEDIA_SELECT: &str = "SELECT m.id, m.platform, m.source, m.post_id, p.author, p.title, m.url, m.path,
-    m.category, m.score, m.size, m.status, m.error, m.downloaded_at, p.community, p.permalink, m.width, m.height
+    m.category, m.score, m.size, m.status, m.error, m.downloaded_at, p.community, p.permalink, m.width, m.height, m.text
     FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id";
 
 fn media_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaRecord> {
@@ -32,11 +32,12 @@ fn media_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaRecord> {
         width: r.get(16)?,
         height: r.get(17)?,
         copies: Vec::new(),
+        text: r.get::<_, Option<String>>(18)?.filter(|t| !t.is_empty()),
     })
 }
 
 impl Db {
-    /// Stored files matching every tag of the query, copies of a picture as one: it is
+    /// Stored files matching every tag and phrase of the query, copies of a picture as one: it is
     /// found by the tags, folder and service of any copy and stands where the newest is.
     pub fn search(&self, q: &MediaQuery) -> Result<SearchResult> {
         let mut cond = String::from("m.status = 'done' AND m.hidden = 0");
@@ -52,6 +53,11 @@ impl Db {
                 args.len(),
                 self.visible()
             );
+        }
+        let phrases: Vec<String> = q.text.iter().filter(|t| crate::text::searchable(t)).cloned().collect();
+        if !phrases.is_empty() {
+            args.push(self.groups_with_text(&phrases)?.into());
+            cond += &format!(" AND m.group_id IN (SELECT value FROM json_each(?{}))", args.len());
         }
         if let Some(f) = q.folder {
             args.push(f.key().to_string().into());

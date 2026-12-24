@@ -166,6 +166,9 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
             tokio::spawn(async move { crate::sync::reload_classifier(&app).await });
         }
     }
+    if nc.read_text && !oc.read_text {
+        crate::reading::spawn(app);
+    }
     if nc.characters != oc.characters {
         let clf = app.classifier.clone();
         let custom = nc.characters.clone();

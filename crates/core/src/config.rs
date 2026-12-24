@@ -197,6 +197,8 @@ pub struct ClassifierSettings {
     pub characters: Vec<CustomCharacter>,
     /// Run the models on the graphics card (DirectML).
     pub gpu: bool,
+    /// Read the text on pictures, so they can be found by it.
+    pub read_text: bool,
 }
 
 impl Default for ClassifierSettings {
@@ -209,6 +211,7 @@ impl Default for ClassifierSettings {
             nsfw_from_image: false,
             characters: Vec::new(),
             gpu: false,
+            read_text: true,
         }
     }
 }

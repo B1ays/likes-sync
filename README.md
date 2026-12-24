@@ -21,10 +21,12 @@ icon, or on a headless server with a web interface.
     characters, fandoms and tags;
   - [CLIP](https://huggingface.co/Xenova/clip-vit-base-patch32) decides the kind of
     picture (art, comic, meme, photo, screenshot) and the folder it goes to.
+  - [PP-OCRv6](https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx) reads the
+    text on pictures (Latin, Japanese and Chinese scripts; Russian with PP-OCRv5).
   - The models run on [ONNX Runtime](https://github.com/microsoft/onnxruntime).
   - On Windows the analysis can use the video card (DirectML).
 - **Tags in files (XMP):** they show up in Explorer's "Tags" field and in search.
-- **Library:** search by several tags, filters by folder and service, arrow keys, and a
+- **Library:** search by several tags and by the text on pictures, filters by folder and service, arrow keys, and a
   built-in viewer with zoom. It follows the order of your likes, newest or oldest first.
 - **Copies on one card:** the same picture from several posts, even resized or
   recompressed, is one card that lists every source.
@@ -93,7 +95,7 @@ server downloads missing components automatically.
 
 Approximate downloads include
 
-- the models, about 520 MB from HuggingFace;
+- the models, about 670 MB from HuggingFace;
 - ONNX Runtime, about 10 MB from GitHub;
 - about 520 MB more for optional GPU acceleration on Windows: DirectML from
   nuget.org and the fp16 CLIP from Hugging Face.
@@ -107,7 +109,7 @@ The installer checks SHA-256 for the models, tag list and runtime packages.
    [Tumblr](#tumblr), [Bluesky](#bluesky) and [Pixiv](#pixiv).
 2. **Обзор** (Overview) → «Синхронизировать сейчас» (Sync now). After that the
    schedule from the settings takes over (hourly by default).
-3. **Библиотека** (Library): search by characters, fandoms and tags. Double-click a
+3. **Библиотека** (Library): search by characters, fandoms, tags and the text on pictures. Double-click a
    file, or tap it on a phone, to open it.
 4. **Настройки** (Settings) cover:
    - the schedule, download folder and sources;
@@ -251,7 +253,7 @@ cargo test --workspace --exclude likes-web
 | `crates/web` | the web interface: the same pages built for WebAssembly |
 | `crates/core` | data model, settings, SQLite database, secrets, previews, XMP |
 | `crates/providers` | Reddit and X (site and API), Tumblr and Bluesky (API), Pixiv (site) |
-| `crates/classifier` | WD Tagger and CLIP on ONNX Runtime |
+| `crates/classifier` | WD Tagger, CLIP and PP-OCR on ONNX Runtime |
 | `crates/ipc` | protocol between the window and the background part (named pipe / Unix socket) |
 | `crates/login` | the sign-in window (WebView2 / WebKitGTK); on Linux the separate `likes-login` |
 

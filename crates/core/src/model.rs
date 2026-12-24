@@ -135,12 +135,13 @@ pub enum SyncPhase {
 pub enum Component {
     Clip,
     Tagger,
+    Ocr,
     Runtime,
     DirectMl,
 }
 
 impl Component {
-    pub const ALL: [Self; 4] = [Self::Clip, Self::Tagger, Self::Runtime, Self::DirectMl];
+    pub const ALL: [Self; 5] = [Self::Clip, Self::Tagger, Self::Ocr, Self::Runtime, Self::DirectMl];
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -186,6 +187,11 @@ pub struct DaemonStatus {
     pub sorting_done: u64,
     #[serde(default)]
     pub sorting_total: u64,
+    /// Progress of reading the text of pictures; the total is 0 when nothing is being read.
+    #[serde(default)]
+    pub reading_done: u64,
+    #[serde(default)]
+    pub reading_total: u64,
     /// The library in a browser (experimental).
     #[serde(default)]
     pub web: WebStatus,
@@ -244,6 +250,10 @@ pub struct MediaRecord {
     /// Every post this picture came from, this file first. Empty when there is only one.
     #[serde(default)]
     pub copies: Vec<MediaCopy>,
+    /// Text read from the picture, a block per line. Empty when there is none or it has
+    /// not been read yet.
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 /// One of several copies of a picture shown as one card.
@@ -470,6 +480,8 @@ pub struct TagRef {
 pub struct MediaQuery {
     /// Every tag must match.
     pub tags: Vec<TagRef>,
+    /// Every phrase must be in the text on the picture.
+    pub text: Vec<String>,
     pub folder: Option<FolderKind>,
     /// Single-service filter used by older clients.
     pub platform: Option<Platform>,
@@ -483,7 +495,7 @@ pub struct MediaQuery {
 impl Default for MediaQuery {
     fn default() -> Self {
         Self {
-            tags: Vec::new(), folder: None, platform: None, platforms: Vec::new(),
+            tags: Vec::new(), text: Vec::new(), folder: None, platform: None, platforms: Vec::new(),
             oldest_first: false, limit: 60, offset: 0,
         }
     }
