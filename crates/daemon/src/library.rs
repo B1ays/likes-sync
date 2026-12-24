@@ -49,10 +49,18 @@ pub fn spawn(app: &Arc<App>, pass: Pass) {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
         let r = run(&app, pass).await;
-        app.resort_running.store(false, Ordering::SeqCst);
         if let Err(e) = r {
-            app.log(LogLevel::Error, t!(log.sorting_failed, e = format_args!("{e:#}")));
+            let message = t!(log.sorting_failed, e = format_args!("{e:#}"));
+            app.update_status(|s| {
+                s.sorting_done = 0;
+                s.sorting_total = 0;
+                if pass == Pass::All {
+                    s.sorting_result = Some(message.clone());
+                }
+            });
+            app.log(LogLevel::Error, message);
         }
+        app.resort_running.store(false, Ordering::SeqCst);
     });
 }
 
@@ -60,7 +68,13 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
     let settings = app.settings();
     let ai = settings.ai();
     // without AI features stored files stay as they are; names are looked up by the tagger
+    if pass == Pass::All {
+        app.update_status(|s| s.sorting_result = None);
+    }
     if ai == AiLevel::None || (pass == Pass::Text && ai != AiLevel::Full) {
+        if pass == Pass::All {
+            app.update_status(|s| s.sorting_result = Some(t!(overview.sorting_off).into()));
+        }
         return Ok(());
     }
     let which = match (pass, ai) {
@@ -70,16 +84,34 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
     };
     let targets = app.db.lock().unwrap().analysis_targets(which)?;
     if targets.is_empty() {
+        if pass == Pass::All {
+            app.update_status(|s| s.sorting_result = Some(t!(log.sorted, total = 0, moved = 0)));
+        }
         return Ok(());
     }
+    let total = targets.len() as u64;
+    app.update_status(|s| {
+        s.sorting_done = 0;
+        s.sorting_total = total;
+    });
     // the models are loaded only when there is something to analyze
     if matches!(pass, Pass::Missing | Pass::All | Pass::Text) {
         ensure_classifier_ready(app, &settings).await;
         if app.classifier.lock().unwrap().is_none() {
+            app.update_status(|s| {
+                s.sorting_done = 0;
+                s.sorting_total = 0;
+                if pass == Pass::All {
+                    s.sorting_result = Some(
+                        s.classifier_message
+                            .clone()
+                            .unwrap_or_else(|| t!(sorting.models_unavailable).into()),
+                    );
+                }
+            });
             return Ok(());
         }
     }
-    let total = targets.len() as u64;
     if pass != Pass::Place || total > 50 {
         app.log(
             LogLevel::Info,
@@ -91,12 +123,8 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
             },
         );
     }
-    app.update_status(|s| {
-        s.sorting_done = 0;
-        s.sorting_total = total;
-    });
     let mut left_dirs: BTreeSet<PathBuf> = BTreeSet::new();
-    let (mut moved, mut failed) = (0u64, 0u64);
+    let (mut processed, mut moved, mut failed) = (0u64, 0u64, 0u64);
     for t in targets {
         // the settings may change during a long pass
         let settings = app.settings();
@@ -114,6 +142,7 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
                 tracing::warn!("file {}: {e:#}", t.id);
             }
         }
+        processed += 1;
         app.update_status(|s| s.sorting_done += 1);
     }
     let settings = app.settings();
@@ -125,14 +154,17 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
             let _ = std::fs::remove_dir(&dir); // only succeeds when empty
         }
     }
-    app.update_status(|s| {
-        s.sorting_done = 0;
-        s.sorting_total = 0;
-    });
-    let mut msg = t!(log.sorted, total = total, moved = moved);
+    let mut msg = t!(log.sorted, total = processed, moved = moved);
     if failed > 0 {
         msg += &t!(log.sorted_failed, failed = failed);
     }
+    app.update_status(|s| {
+        s.sorting_done = 0;
+        s.sorting_total = 0;
+        if pass == Pass::All {
+            s.sorting_result = Some(msg.clone());
+        }
+    });
     app.log(LogLevel::Info, msg);
     app.emit(likes_ipc::Event::SettingsChanged); // UI refreshes lists and stats
     Ok(())

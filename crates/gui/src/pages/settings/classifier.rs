@@ -207,6 +207,9 @@ impl SettingsPage {
     ) -> Div {
         let cls = &self.draft.classifier;
         let basic = cls.ai == AiLevel::Basic;
+        let busy = self.shell.upgrade().is_some_and(|shell| {
+            shell.read(cx).status.as_ref().is_some_and(|st| st.sorting_total > 0)
+        });
         ui::card(p)
             .px(px(18.))
             .py(px(16.))
@@ -257,19 +260,39 @@ impl SettingsPage {
                             .child(hint),
                     )
             }))
-            .child(div().pt(px(4.)).flex().child(ui::button(
-                "reclassify-all",
-                p,
-                Kind::Normal,
-                Some(IconName::RefreshCw),
-                t!(sorting.resort_all),
-                {
-                    let shell = self.shell.clone();
-                    Box::new(move |_, _, cx| {
-                        let _ = shell.update(cx, |s, cx| s.send(Request::Reclassify, cx));
-                    })
-                },
-            )))
+            .when(self.dirty(), |d| d.child(ui::sub(p, t!(sorting.save_before_resort))))
+            .when_some(
+                self.shell.upgrade().and_then(|shell| {
+                    shell
+                        .read(cx)
+                        .status
+                        .as_ref()
+                        .and_then(|st| crate::pages::storage::sorting_feedback(st, p))
+                }),
+                |d, feedback| d.child(feedback),
+            )
+            .child(
+                div().pt(px(4.)).flex().child(
+                    ui::button(
+                        "reclassify-all",
+                        p,
+                        Kind::Normal,
+                        Some(IconName::RefreshCw),
+                        t!(sorting.resort_all),
+                        {
+                            let shell = self.shell.clone();
+                            let blocked = self.dirty() || busy;
+                            Box::new(move |_, _, cx| {
+                                if !blocked {
+                                    let _ =
+                                        shell.update(cx, |s, cx| s.send(Request::Reclassify, cx));
+                                }
+                            })
+                        },
+                    )
+                    .when(self.dirty() || busy, |b| b.opacity(0.5)),
+                ),
+            )
     }
 
     pub(super) fn characters_section(

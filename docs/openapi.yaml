@@ -860,6 +860,7 @@ components:
           description: What the models run on, the name of the video card or "CPU"
         sorting_done: { type: integer, description: Progress of a pass over stored files }
         sorting_total: { type: integer }
+        sorting_result: { type: [string, "null"] }
         reading_done: { type: integer, description: Progress of reading the text of pictures }
         reading_total: { type: integer, description: 0 when nothing is being read }
         web: { $ref: "#/components/schemas/WebStatus" }

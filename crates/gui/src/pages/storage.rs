@@ -21,7 +21,8 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
     };
     let mut actions = Vec::new();
     // without AI features there is nothing to sort by
-    if s.settings.ai() != AiLevel::None {
+    if s.settings.ai() != AiLevel::None && !s.status.as_ref().is_some_and(|st| st.sorting_total > 0)
+    {
         actions.push(
             ui::button(
                 "reclassify",
@@ -52,6 +53,9 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
 
     super::frame_for(s.compact)
         .child(super::header(p, t!(nav.storage), root, actions))
+        .when_some(s.status.as_ref().and_then(|st| sorting_feedback(st, p)), |d, feedback| {
+            d.child(feedback)
+        })
         .child(
             div()
                 .flex()
@@ -116,6 +120,27 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
                 )
                 .child(cloud(&s.top_tags, p, cx).flex_1().min_w_0()),
         )
+}
+
+pub(crate) fn sorting_feedback(st: &likes_core::model::DaemonStatus, p: &Palette) -> Option<Div> {
+    if st.sorting_total > 0 {
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .child(t!(
+                    overview.analysing,
+                    done = fmt::num(st.sorting_done),
+                    total = fmt::num(st.sorting_total)
+                ))
+                .child(ui::progress(p, st.sorting_done as f32 / st.sorting_total as f32)),
+        )
+    } else {
+        st.sorting_result.as_ref().map(|message| ui::sub(p, message.clone()))
+    }
 }
 
 fn characters(list: &[TagCount], p: &Palette, compact: bool, cx: &mut Context<Shell>) -> Div {

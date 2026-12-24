@@ -140,12 +140,13 @@ const FACET_TITLES: [Msg; 4] =
 const SORTS: [Msg; 2] = [msg!(library.newest_first), msg!(library.oldest_first)];
 
 /// Folders offered in the filter, as in the mockup.
-const FOLDERS: [Option<FolderKind>; 5] = [
+const FOLDERS: [Option<FolderKind>; 6] = [
     None,
     Some(FolderKind::Art),
     Some(FolderKind::Comics),
     Some(FolderKind::Memes),
     Some(FolderKind::Photos),
+    Some(FolderKind::Screenshots),
 ];
 
 pub struct Library {
@@ -476,8 +477,13 @@ pub fn render<H: Host>(
         .flex()
         .gap(px(12.))
         .items_center()
-        .child(search_box)
-        .child(div().w(px(340.)).flex_none().child(ui::segmented(p, "lib-folder", folder_items)))
+        .flex_wrap()
+        .child(search_box.min_w(px(160.)))
+        .child(div().w(px(440.)).max_w_full().flex_none().child(ui::segmented_wrap(
+            p,
+            "lib-folder",
+            folder_items,
+        )))
         .child(div().w(px(160.)).flex_none().child(Select::new(&s.lib().sort)));
 
     // Both panels pin at the same top edge but reach the row bottom independently.
@@ -570,4 +576,14 @@ fn sticky_panel(
         .left_0()
         .size_full(),
     )
+}
+
+#[cfg(test)]
+mod folder_filter_tests {
+    use super::*;
+
+    #[test]
+    fn screenshots_have_a_library_tab() {
+        assert_eq!(FOLDERS.iter().filter(|f| **f == Some(FolderKind::Screenshots)).count(), 1);
+    }
 }

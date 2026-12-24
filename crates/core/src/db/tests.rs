@@ -407,3 +407,25 @@ fn pictures_are_found_by_their_text() {
     assert_eq!(db.media_by_id(b).unwrap().unwrap().text.as_deref(), Some("SO HUNGRY\nlet's eat"));
     assert_eq!(db.media_by_id(c).unwrap().unwrap().text, None);
 }
+
+#[test]
+fn screenshot_filter_is_independent_of_tag_confidence() {
+    let mut db = Db::open_in_memory().unwrap();
+    db.upsert_post(&post("screens", &["shot", "drawing"]), Source::RedditSaved, 0, false).unwrap();
+    let ids: Vec<_> = db.pending_media(10).unwrap().iter().map(|m| m.id).collect();
+    db.mark_done(ids[0], "screenhash", "C:/x/Screenshots/shot.png", 10, Some("screenshots"), None)
+        .unwrap();
+    db.mark_done(ids[1], "arthash", "C:/x/Art/drawing.png", 10, Some("art"), None).unwrap();
+    db.set_analysis(ids[0], &[tag(TagKind::General, "rain", "rain", 0.55)], None).unwrap();
+    let query = MediaQuery { folder: Some(FolderKind::Screenshots), ..Default::default() };
+    db.set_tag_threshold(0.5);
+    let before = db.search(&query).unwrap();
+    assert_eq!(before.total, 1);
+    assert_eq!(before.items[0].id, ids[0]);
+    assert_eq!(before.items[0].tags.len(), 1);
+    db.set_tag_threshold(0.6);
+    let after = db.search(&query).unwrap();
+    assert_eq!(after.total, 1);
+    assert_eq!(after.items[0].id, ids[0]);
+    assert!(after.items[0].tags.is_empty());
+}

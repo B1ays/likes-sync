@@ -232,6 +232,9 @@ pub struct DaemonStatus {
     pub sorting_done: u64,
     #[serde(default)]
     pub sorting_total: u64,
+    /// Outcome of the last requested full re-sort, retained until the next request.
+    #[serde(default)]
+    pub sorting_result: Option<String>,
     /// Progress of reading the text of pictures; the total is 0 when nothing is being read.
     #[serde(default)]
     pub reading_done: u64,
