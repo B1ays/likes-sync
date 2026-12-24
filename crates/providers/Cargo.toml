@@ -2,6 +2,7 @@
 name = "likes-providers"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 likes-core.workspace = true

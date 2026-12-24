@@ -39,8 +39,6 @@ icon, or on a headless server with a web interface.
 - **Themes:** system, light and dark.
 - **Languages:** English and Russian. The texts are in [`locales`](locales/README.md).
 
-The interface is in Russian.
-
 ## Modes
 
 One program, `likes-sync`. What it does depends on its arguments:
@@ -76,7 +74,7 @@ are three builds:
 - `LikesSync-<version>-x86_64.AppImage`.
 
 Required packages: `libdbus-1-3 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libvulkan1`. The sign-in
-window for Reddit and X also needs `libwebkit2gtk-4.1-0 libgtk-3-0t64`. Without them
+window for Reddit, X and Pixiv also needs `libwebkit2gtk-4.1-0 libgtk-3-0t64`. Without them
 you can sign in by pasting cookies. The tray icon shows up in desktops with
 StatusNotifierItem (KDE, GNOME with the AppIndicator extension, and others).
 
@@ -108,14 +106,14 @@ The installer checks SHA-256 for the models, tag list and runtime packages.
 
 ## Usage
 
-1. **Аккаунты** (Accounts) → choose a service → sign in. Reddit and X work through the
+1. **Accounts** → choose a service → sign in. Reddit and X work through the
    site, or through the official API if you have your own app (client_id). See below for
    [Tumblr](#tumblr), [Bluesky](#bluesky) and [Pixiv](#pixiv).
-2. **Обзор** (Overview) → «Синхронизировать сейчас» (Sync now). After that the
+2. **Overview** → **Sync now**. After that the
    schedule from the settings takes over (hourly by default).
-3. **Библиотека** (Library): search by characters, fandoms, tags and the text on pictures. Double-click a
+3. **Library**: search by characters, fandoms, tags and the text on pictures. Double-click a
    file, or tap it on a phone, to open it.
-4. **Настройки** (Settings) cover:
+4. **Settings** cover:
    - the schedule, download folder and sources;
    - folder names, the tag threshold and your own characters;
    - video card acceleration, theme, language, autostart and the web server;
@@ -123,7 +121,7 @@ The installer checks SHA-256 for the models, tag list and runtime packages.
      browser).
 
 Files go to `<download folder>/<kind folder>/`; the default is `~/Pictures/LikesSync`.
-The kind folders (Арт, Комиксы, Мемы, Фото, Скриншоты, Разное) can be renamed in the
+The kind folders (Art, Comics, Memes, Photos, Screenshots, Other) can be renamed in the
 settings.
 
 ### Library keys
@@ -150,29 +148,29 @@ On a phone, swipe between pictures and pinch to zoom.
 ### Copies
 
 When several posts have the same picture, the card shows the number of copies, and the
-file details list them with their services, authors and sizes. **Показывать эту** (Show
-this one) puts another copy on the card. **Показывать отдельно** (Show separately)
+file details list them with their services, authors and sizes. **Show this
+one** puts another copy on the card. **Show separately**
 splits them into their own cards for good; exact copies stay with their original. Copies are only grouped: the program does
 not delete files. Edited versions of a picture stay separate.
 
 ### Tumblr
 
 [Register a Tumblr app](https://www.tumblr.com/oauth/apps) with the OAuth 2 redirect
-URL `http://localhost:65010/callback`. In the desktop app, open **Аккаунты → Tumblr**,
-enter the OAuth Consumer Key and Secret Key, click **Войти** and approve access
+URL `http://localhost:65010/callback`. In the desktop app, open **Accounts → Tumblr**,
+enter the OAuth Consumer Key and Secret Key, click **Sign in** and approve access
 in the browser. The app requests `basic offline_access` to read likes and refresh
 access automatically. You can sync and filter the connected account from the web
 interface. Desktop OAuth requires a final confirmation on the local callback page.
-On a headless server, open **Аккаунты → Tumblr** in the web interface, enter
-the Consumer Key and click **Получить ссылку → Открыть Tumblr**. Approve access,
+On a headless server, open **Accounts → Tumblr** in the web interface, enter
+the Consumer Key and click **Get the link → Open Tumblr**. Approve access,
 copy the entire callback URL (even if localhost fails to load), then paste it
-and the Secret Key into the original tab and click **Подключить Tumblr**.
+and the Secret Key into the original tab and click **Connect Tumblr**.
 Use HTTPS or a local connection. The link expires after ten minutes.
 
 ### Bluesky
 
 Create an app password in Bluesky: Settings → Privacy and security →
-[App passwords](https://bsky.app/settings/app-passwords). Open **Аккаунты → Bluesky**
+[App passwords](https://bsky.app/settings/app-passwords). Open **Accounts → Bluesky**
 and enter your handle and that password. It works the same in the window and in the web
 interface, also on a headless server. The password is not stored, and you can revoke it
 in Bluesky at any time. The program refuses your main account password.
@@ -180,7 +178,7 @@ in Bluesky at any time. The program refuses your main account password.
 ### Pixiv
 
 Pixiv has no official API for other programs, so the only way in is through the site.
-In the desktop app, open **Аккаунты → Pixiv** and click **Войти**. In the web interface,
+In the desktop app, open **Accounts → Pixiv** and click **Sign in**. In the web interface,
 also on a headless server, paste the `PHPSESSID` cookie from a browser where you are
 signed in. If the sign-in window refuses to sign in with Google, use the cookie too.
 
@@ -190,9 +188,9 @@ need the program's 18+ switch and must also be allowed in your Pixiv account set
 
 ### Web server on a desktop
 
-Settings → «Веб-сервер» (Web server): set a password and turn it on. By default it
-is open only to this computer, at `http://127.0.0.1:8790`. With «Доступ из домашней
-сети» (home network access) on, other devices such as a phone or tablet can connect
+**Settings → Web server**: set a password and turn it on. By default it
+is open only to this computer, at `http://127.0.0.1:8790`. With **Access from the
+home network** on, other devices such as a phone or tablet can connect
 too. That connection is plain HTTP with no encryption, so only turn it on in a network
 you trust. A browser stays signed in for 30 days, also after the program restarts.
 Changing the password signs out every device.
@@ -216,7 +214,7 @@ Secrets never go into the logs.
 
 ## Please note
 
-- Site sign-in talks to the internal endpoints of Reddit and X the way a browser does.
+- Site sign-in talks to the internal endpoints of Reddit, X and Pixiv the way a browser does.
   This may go against the services' terms and can break when they change. The
   official API is more stable, but X charges for it and Reddit hands out keys only
   after reviewing an application.
@@ -268,3 +266,9 @@ cargo test --workspace --exclude likes-web
 - [docs/openapi.yaml](docs/openapi.yaml): the OpenAPI 3.1 spec (English).
 - [docs/WEB-BUILD.md](docs/WEB-BUILD.md): building the web client (Russian).
 - [docs/DESKTOP-BENCH.md](docs/DESKTOP-BENCH.md): size and speed of the desktop build profiles (Russian).
+
+## License
+
+Likes Sync is released under the [MIT license](LICENSE). The bundled fonts, icons and
+libraries keep their own licenses. The service logos are trademarks of their owners.
+The models are downloaded separately under the terms of their authors.

@@ -66,4 +66,5 @@ web новыми. Файлы likes-syncd.exe и likes-login.exe от стары�
 
 Сторонние компоненты
 --------------------
-Лицензии шрифтов Inter и DejaVu и значков Lucide — в папке licenses.
+Likes Sync распространяется по лицензии MIT. Её текст, а также лицензии шрифтов
+Inter и DejaVu и значков Lucide — в папке licenses.

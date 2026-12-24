@@ -58,6 +58,7 @@ install -m 644 packaging/linux/likes-sync.png packaging/linux/likes-sync.desktop
 # server mode: systemd unit, proxy examples, docs
 mkdir -p "$STAGE/server"
 cp packaging/server/likes-sync.service packaging/server/server.env.example packaging/server/nginx.conf packaging/server/Caddyfile docs/SERVER.md docs/API.md "$STAGE/server/"
+cp LICENSE "$STAGE/licenses/Likes-Sync.txt"
 cp crates/web/fonts/Inter-LICENSE.txt "$STAGE/licenses/Inter-OFL.txt"
 cp crates/web/fonts/DejaVu-LICENSE.txt "$STAGE/licenses/DejaVu.txt"
 LUCIDE="$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -path '*gpui-kit-assets-*/LICENSE-LUCIDE' 2>/dev/null | head -n1)"

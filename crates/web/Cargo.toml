@@ -2,6 +2,7 @@
 name = "likes-web"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 # The library in a browser: the shared view compiled to WebAssembly.
 # Built by scripts/build-web.ps1; does nothing on other targets.

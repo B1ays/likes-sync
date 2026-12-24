@@ -2,6 +2,7 @@
 name = "likes-ui"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 # the one program: window, background service, server (see src/main.rs)
 [[bin]]
