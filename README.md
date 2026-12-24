@@ -96,7 +96,7 @@ StatusNotifierItem (KDE, GNOME with the AppIndicator extension, and others).
 ### Server
 
 You can install it with systemd or Docker. [docs/SERVER.md](docs/SERVER.md) covers
-both, with nginx and Caddy examples (it is in Russian).
+both, with nginx and Caddy examples.
 
 ### First start
 
