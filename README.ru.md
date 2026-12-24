@@ -288,6 +288,7 @@ GitHub Actions при каждом push и pull request проверяют фо�
 - [docs/openapi.yaml](docs/openapi.yaml): спецификация OpenAPI 3.1.
 - [docs/WEB-BUILD.md](docs/WEB-BUILD.md): сборка веб-клиента.
 - [docs/DESKTOP-BENCH.md](docs/DESKTOP-BENCH.md): размер и скорость профилей настольной сборки.
+- [CONTRIBUTING.md](CONTRIBUTING.md): как сообщить об ошибке и прислать изменения (на английском).
 - [SECURITY.md](SECURITY.md): как сообщить об уязвимости (на английском).
 
 ## Лицензия
