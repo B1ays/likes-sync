@@ -580,7 +580,7 @@ fn sticky_panel(
 
 #[cfg(test)]
 mod folder_filter_tests {
-    use super::*;
+    use super::{FOLDERS, FolderKind};
 
     #[test]
     fn screenshots_have_a_library_tab() {
