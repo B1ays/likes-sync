@@ -10,9 +10,9 @@ use likes_core::t;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use likes_core::model::{AiLevel, Component, ComponentDownload};
 use anyhow::{Context, Result, bail};
 use futures::StreamExt;
+use likes_core::model::{AiLevel, Component, ComponentDownload};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
@@ -53,7 +53,8 @@ const TEXT_GPU: Asset = Asset {
     file: "clip-text-fp16.onnx",
     sha256: "df587ffbf248bf20d44fa6e16adc5ebc27ead691860e5333dbdaab5fd6bf3f6e",
 };
-const TOKENIZER: Asset = Asset { base: HF, url: "tokenizer.json", file: "clip-tokenizer.json", sha256: "" };
+const TOKENIZER: Asset =
+    Asset { base: HF, url: "tokenizer.json", file: "clip-tokenizer.json", sha256: "" };
 const TAGGER: Asset = Asset {
     base: WD,
     url: "model.onnx",
@@ -180,12 +181,18 @@ impl GpuRuntime {
 
 /// Downloads the DirectML runtime and the fp16 CLIP (about 520 MB, 340 MB kept).
 pub async fn ensure_gpu_runtime(models: &Path, progress: impl Fn(String)) -> Result<GpuRuntime> {
-    ensure_component(models, Component::DirectMl, |d| progress(format!("{}: {} bytes", d.file, d.done))).await?;
+    ensure_component(models, Component::DirectMl, |d| {
+        progress(format!("{}: {} bytes", d.file, d.done))
+    })
+    .await?;
     Ok(GpuRuntime::in_dir(models))
 }
 
 fn client() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder().user_agent("likes-sync").read_timeout(std::time::Duration::from_secs(60)).build()?)
+    Ok(reqwest::Client::builder()
+        .user_agent("likes-sync")
+        .read_timeout(std::time::Duration::from_secs(60))
+        .build()?)
 }
 
 async fn install_gpu(models: &Path, progress: &impl Fn(&str, u64, Option<u64>)) -> Result<()> {
@@ -283,7 +290,8 @@ impl OcrPaths {
 /// Downloads missing files into `dir`. `progress` receives human readable status lines.
 pub async fn ensure_assets(dir: &Path, progress: impl Fn(String)) -> Result<AssetPaths> {
     for component in [Component::Clip, Component::Tagger, Component::Runtime] {
-        ensure_component(dir, component, |d| progress(format!("{}: {} bytes", d.file, d.done))).await?;
+        ensure_component(dir, component, |d| progress(format!("{}: {} bytes", d.file, d.done)))
+            .await?;
     }
     Ok(AssetPaths::in_dir(dir))
 }
@@ -296,7 +304,9 @@ fn model_files(component: Component) -> &'static [Asset] {
     match component {
         Component::Clip => &[VISION, TEXT, TOKENIZER],
         Component::Tagger => &[TAGGER_TAGS, TAGGER],
-        Component::Ocr => &[OCR_READER_CHARS, OCR_CYRILLIC_CHARS, OCR_CYRILLIC, OCR_LINES, OCR_READER],
+        Component::Ocr => {
+            &[OCR_READER_CHARS, OCR_CYRILLIC_CHARS, OCR_CYRILLIC, OCR_LINES, OCR_READER]
+        }
         _ => &[],
     }
 }
@@ -312,11 +322,17 @@ pub fn installed(dir: &Path, component: Component) -> bool {
     }
 }
 
-pub async fn ensure_component(dir: &Path, component: Component, report: impl Fn(ComponentDownload)) -> Result<()> {
+pub async fn ensure_component(
+    dir: &Path,
+    component: Component,
+    report: impl Fn(ComponentDownload),
+) -> Result<()> {
     if installed(dir, component) {
         return Ok(());
     }
-    let progress = |file: &str, done, total| report(ComponentDownload { component, file: file.into(), done, total });
+    let progress = |file: &str, done, total| {
+        report(ComponentDownload { component, file: file.into(), done, total })
+    };
     if component == Component::DirectMl {
         return install_gpu(dir, &progress).await;
     }
@@ -329,7 +345,8 @@ pub async fn ensure_component(dir: &Path, component: Component, report: impl Fn(
         }
     }
     if component == Component::Runtime {
-        let zip_path = dir.join(if ORT_ZIP.ends_with(".tgz") { "onnxruntime.tgz" } else { "onnxruntime.zip" });
+        let zip_path =
+            dir.join(if ORT_ZIP.ends_with(".tgz") { "onnxruntime.tgz" } else { "onnxruntime.zip" });
         download(&http, ORT_ZIP, &zip_path, ORT_ZIP_SHA256, &progress).await?;
         progress(t!(components.unpacking_runtime), 0, None);
         let dll = dir.join(ORT_DLL);
@@ -340,10 +357,21 @@ pub async fn ensure_component(dir: &Path, component: Component, report: impl Fn(
     Ok(())
 }
 
-async fn download(http: &reqwest::Client, url: &str, dest: &Path, sha256: &str, progress: &impl Fn(&str, u64, Option<u64>)) -> Result<()> {
+async fn download(
+    http: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    sha256: &str,
+    progress: &impl Fn(&str, u64, Option<u64>),
+) -> Result<()> {
     let name = dest.file_name().unwrap().to_string_lossy().to_string();
     progress(&name, 0, None);
-    let resp = http.get(url).send().await?.error_for_status().with_context(|| format!("download {url}"))?;
+    let resp = http
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()
+        .with_context(|| format!("download {url}"))?;
     let total = resp.content_length().filter(|n| *n > 0);
     progress(&name, 0, total);
     let part = dest.with_extension("part");
@@ -375,7 +403,11 @@ async fn download(http: &reqwest::Client, url: &str, dest: &Path, sha256: &str, 
 }
 
 fn extract(archive_path: &Path, inner: &str, dest: &Path) -> Result<()> {
-    let buf = if archive_path.extension().is_some_and(|e| e == "tgz") { from_tgz(archive_path, inner)? } else { from_zip(archive_path, inner)? };
+    let buf = if archive_path.extension().is_some_and(|e| e == "tgz") {
+        from_tgz(archive_path, inner)?
+    } else {
+        from_zip(archive_path, inner)?
+    };
     let tmp = dest.with_extension("part");
     std::fs::write(&tmp, buf)?;
     std::fs::rename(tmp, dest)?;
@@ -384,7 +416,8 @@ fn extract(archive_path: &Path, inner: &str, dest: &Path) -> Result<()> {
 
 fn from_zip(path: &Path, inner: &str) -> Result<Vec<u8>> {
     let mut archive = zip::ZipArchive::new(std::fs::File::open(path)?)?;
-    let mut entry = archive.by_name(inner).with_context(|| format!("{inner} not found in archive"))?;
+    let mut entry =
+        archive.by_name(inner).with_context(|| format!("{inner} not found in archive"))?;
     let mut buf = Vec::with_capacity(entry.size() as usize);
     entry.read_to_end(&mut buf)?;
     Ok(buf)
@@ -456,7 +489,12 @@ mod tests {
             for _ in 0..2 {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let _ = socket.read(&mut [0; 1024]).await.unwrap();
-                socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc").await.unwrap();
+                socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc",
+                    )
+                    .await
+                    .unwrap();
             }
         });
         let http = reqwest::Client::builder().no_proxy().build().unwrap();

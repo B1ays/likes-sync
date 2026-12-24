@@ -8,8 +8,6 @@ mod grid;
 mod keys;
 mod search;
 
-use likes_core::i18n::Msg;
-use likes_core::{msg, t};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
@@ -17,7 +15,11 @@ use gpui_kit::component::{IconName, IndexPath};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::config::FolderNames;
-use likes_core::model::{FolderKind, MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind, TagRef};
+use likes_core::i18n::Msg;
+use likes_core::model::{
+    FolderKind, MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind, TagRef,
+};
+use likes_core::{msg, t};
 
 use crate::palette::Palette;
 use crate::ui::{self, on};
@@ -27,13 +29,15 @@ use detail::detail;
 use facets::facets;
 use grid::{columns, grid};
 use keys::keys;
-use search::{add_tags, count_text, enter, pick, pick_text, remove_text, suggestions, text_suggestion};
+use search::{
+    add_tags, count_text, enter, pick, pick_text, remove_text, suggestions, text_suggestion,
+};
 
 pub use compact::overlay;
 pub use detail::post_url;
-pub use search::{refresh_facets, search, toggle};
 pub(crate) use detail::{copies, picture_text};
 pub(crate) use grid::reveal;
+pub use search::{refresh_facets, search, toggle};
 
 /// Preview sizes a host is asked for.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -56,7 +60,13 @@ pub trait Host: Sized + 'static {
     fn platform_files(&self, platform: Platform) -> Option<u64>;
     /// Runs the search; `then` gets None when it failed.
     fn search(&mut self, query: MediaQuery, cx: &mut Context<Self>, then: Then<Self, SearchResult>);
-    fn top_tags(&mut self, kind: TagKind, limit: usize, cx: &mut Context<Self>, then: Then<Self, Vec<TagCount>>);
+    fn top_tags(
+        &mut self,
+        kind: TagKind,
+        limit: usize,
+        cx: &mut Context<Self>,
+        then: Then<Self, Vec<TagCount>>,
+    );
     /// The picture to draw for a file, or None while it is not ready.
     fn preview(&self, m: &MediaRecord, size: Thumb, cx: &mut Context<Self>) -> Option<ImageSource>;
     /// Buttons under the file details (open, show in folder, post).
@@ -111,7 +121,9 @@ const COMPACT_BELOW: f32 = 700.;
 const STICKY_GAP: f32 = 16.;
 
 pub fn is_compact<H: Host>(s: &H, window: &Window) -> bool {
-    s.compact_ok() && (f32::from(window.viewport_size().width) < COMPACT_BELOW || (s.touch() && phone_landscape(window)))
+    s.compact_ok()
+        && (f32::from(window.viewport_size().width) < COMPACT_BELOW
+            || (s.touch() && phone_landscape(window)))
 }
 
 pub(crate) fn phone_landscape(window: &Window) -> bool {
@@ -122,13 +134,19 @@ pub(crate) fn phone_landscape(window: &Window) -> bool {
 
 const KINDS: [TagKind; 3] = [TagKind::Character, TagKind::Fandom, TagKind::General];
 
-const FACET_TITLES: [Msg; 4] = [msg!(library.services), msg!(library.characters), msg!(library.fandoms), msg!(library.tags)];
+const FACET_TITLES: [Msg; 4] =
+    [msg!(library.services), msg!(library.characters), msg!(library.fandoms), msg!(library.tags)];
 
 const SORTS: [Msg; 2] = [msg!(library.newest_first), msg!(library.oldest_first)];
 
 /// Folders offered in the filter, as in the mockup.
-const FOLDERS: [Option<FolderKind>; 5] =
-    [None, Some(FolderKind::Art), Some(FolderKind::Comics), Some(FolderKind::Memes), Some(FolderKind::Photos)];
+const FOLDERS: [Option<FolderKind>; 5] = [
+    None,
+    Some(FolderKind::Art),
+    Some(FolderKind::Comics),
+    Some(FolderKind::Memes),
+    Some(FolderKind::Photos),
+];
 
 pub struct Library {
     pub filters: Vec<TagRef>,
@@ -211,11 +229,14 @@ impl Library {
                 }
                 _ => {}
             }),
-            cx.subscribe(&sort, |s: &mut H, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
-                let SelectEvent::Confirm(Some(v)) = ev else { return };
-                s.lib_mut().oldest_first = v.as_ref() == SORTS[1].get();
-                search(s, false, cx);
-            }),
+            cx.subscribe(
+                &sort,
+                |s: &mut H, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
+                    let SelectEvent::Confirm(Some(v)) = ev else { return };
+                    s.lib_mut().oldest_first = v.as_ref() == SORTS[1].get();
+                    search(s, false, cx);
+                },
+            ),
         ];
         Self {
             filters: Vec::new(),
@@ -255,7 +276,12 @@ impl Library {
     }
 }
 
-pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
+pub fn render<H: Host>(
+    s: &mut H,
+    p: &Palette,
+    window: &mut Window,
+    cx: &mut Context<H>,
+) -> AnyElement {
     if let Some(t) = s.lib_mut().pick.take() {
         pick(s, t, window, cx);
     }
@@ -270,41 +296,55 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         refresh_facets(s, cx);
     }
     // the list is drawn over everything, the open picture included
-    let (sugg, text_sugg) =
-        if s.lib().viewer.is_some() { Default::default() } else { (suggestions(s, cx), text_suggestion(s, cx)) };
+    let (sugg, text_sugg) = if s.lib().viewer.is_some() {
+        Default::default()
+    } else {
+        (suggestions(s, cx), text_suggestion(s, cx))
+    };
     let compact = is_compact(s, window);
 
-    let chips: Vec<_> = s.lib().filters.iter().map(|f| {
-        let t = f.clone();
-        ui::tag_chip(p, f.kind, f.name.clone())
-            .self_center()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .py(px(2.))
-            .child(
-                div()
-                    .id(SharedString::from(format!("rm-{}-{}", f.kind.as_str(), f.name)))
-                    .cursor_pointer()
-                    .child(ui::icon(IconName::Close, 11., p.muted))
-                    .on_click(on(cx, move |s, _, cx| toggle(s, t.clone(), cx))),
-            )
-    }).collect();
-    let texts: Vec<_> = s.lib().texts.iter().enumerate().map(|(i, t)| {
-        let t = t.clone();
-        ui::text_chip(p, format!("«{t}»"))
-            .self_center()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .child(
-                div()
-                    .id(("rm-text", i))
-                    .cursor_pointer()
-                    .child(ui::icon(IconName::Close, 11., p.muted))
-                    .on_click(on(cx, move |s, _, cx| remove_text(s, &t, cx))),
-            )
-    }).collect();
+    let chips: Vec<_> = s
+        .lib()
+        .filters
+        .iter()
+        .map(|f| {
+            let t = f.clone();
+            ui::tag_chip(p, f.kind, f.name.clone())
+                .self_center()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .py(px(2.))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("rm-{}-{}", f.kind.as_str(), f.name)))
+                        .cursor_pointer()
+                        .child(ui::icon(IconName::Close, 11., p.muted))
+                        .on_click(on(cx, move |s, _, cx| toggle(s, t.clone(), cx))),
+                )
+        })
+        .collect();
+    let texts: Vec<_> = s
+        .lib()
+        .texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let t = t.clone();
+            ui::text_chip(p, format!("«{t}»"))
+                .self_center()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .id(("rm-text", i))
+                        .cursor_pointer()
+                        .child(ui::icon(IconName::Close, 11., p.muted))
+                        .on_click(on(cx, move |s, _, cx| remove_text(s, &t, cx))),
+                )
+        })
+        .collect();
     let search_box = div()
         .relative()
         .flex_1()
@@ -321,7 +361,12 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                 .child(ui::icon(IconName::Search, 15., p.muted))
                 .children(chips)
                 .children(texts)
-                .child(div().flex_1().min_w(px(if compact { 80. } else { 120. })).child(Input::new(&s.lib().input).appearance(false))),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(if compact { 80. } else { 120. }))
+                        .child(Input::new(&s.lib().input).appearance(false)),
+                ),
         )
         .when(!sugg.is_empty() || text_sugg.is_some(), |d| {
             d.child(deferred(
@@ -337,7 +382,9 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                     .children(text_sugg.map(|(phrase, n)| {
                         let t = phrase.clone();
                         div()
-                            .when(!sugg.is_empty(), |d| d.pb(px(4.)).mb(px(4.)).border_b_1().border_color(p.divider))
+                            .when(!sugg.is_empty(), |d| {
+                                d.pb(px(4.)).mb(px(4.)).border_b_1().border_color(p.divider)
+                            })
                             .child(
                                 div()
                                     .id("sugg-text")
@@ -349,10 +396,31 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                                     .cursor_pointer()
                                     .hover(|d| d.bg(p.seg))
                                     .child(ui::text_icon(p, 14.))
-                                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).child(format!("«{phrase}»")))
-                                    .child(div().flex_none().text_size(px(12.)).text_color(p.muted).child(t!(library.kind_text)))
-                                    .child(div().flex_none().text_size(px(12.)).text_color(p.muted).child(crate::fmt::num(n)))
-                                    .on_click(on(cx, move |s: &mut H, _, _| s.lib_mut().pick_text = Some(t.clone()))),
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(13.))
+                                            .child(format!("«{phrase}»")),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_size(px(12.))
+                                            .text_color(p.muted)
+                                            .child(t!(library.kind_text)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_size(px(12.))
+                                            .text_color(p.muted)
+                                            .child(crate::fmt::num(n)),
+                                    )
+                                    .on_click(on(cx, move |s: &mut H, _, _| {
+                                        s.lib_mut().pick_text = Some(t.clone())
+                                    })),
                             )
                     }))
                     .children(sugg.into_iter().enumerate().map(|(i, t)| {
@@ -372,7 +440,9 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                             .hover(|d| d.bg(p.seg))
                             .child(div().text_size(px(13.)).child(t.name.clone()))
                             .child(div().text_size(px(12.)).text_color(p.muted).child(kind))
-                            .on_click(on(cx, move |s: &mut H, _, _| s.lib_mut().pick = Some(tt.clone())))
+                            .on_click(on(cx, move |s: &mut H, _, _| {
+                                s.lib_mut().pick = Some(tt.clone())
+                            }))
                     })),
             ))
         });
@@ -424,7 +494,9 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         canvas(
             move |b, window, _| {
                 let Some(h) = scroll else { return };
-                let top = f32::from(b.origin.y) - f32::from(h.bounds().origin.y) - f32::from(h.offset().y);
+                let top = f32::from(b.origin.y)
+                    - f32::from(h.bounds().origin.y)
+                    - f32::from(h.offset().y);
                 let [old_top, old_h] = sticky.get();
                 let row_h = f32::from(b.size.height);
                 if (old_top - top).abs() > 0.5 || (old_h - row_h).abs() > 0.5 {
@@ -441,18 +513,23 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     };
     let tags = &s.lib().facets_scroll;
     // Reserve the page's bottom padding and the two 1px card borders.
-    let max_height = (f32::from(window.viewport_size().height) - STICKY_GAP - crate::page::FRAME_PADDING_Y - 2.).max(1.);
+    let max_height =
+        (f32::from(window.viewport_size().height) - STICKY_GAP - crate::page::FRAME_PADDING_Y - 2.)
+            .max(1.);
     let facets = ui::card(p)
         .w(px(210.))
         .flex_none()
         .child(
-            div().id("library-facets")
+            div()
+                .id("library-facets")
                 .max_h(px(max_height))
                 .overflow_y_scroll()
                 .track_scroll(tags)
                 .child(facets(s, p, cx)),
         )
-        .child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(tags)));
+        .child(
+            div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(tags)),
+        );
     let body = div()
         .relative()
         .flex()
@@ -470,7 +547,12 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     keys(s, page, cx).into_any_element()
 }
 
-fn sticky_panel(panel: Div, shift: f32, row_h: f32, height: std::rc::Rc<std::cell::Cell<f32>>) -> Div {
+fn sticky_panel(
+    panel: Div,
+    shift: f32,
+    row_h: f32,
+    height: std::rc::Rc<std::cell::Cell<f32>>,
+) -> Div {
     let offset = shift.min((row_h - height.get()).max(0.));
     panel.relative().top(px(offset)).child(
         canvas(

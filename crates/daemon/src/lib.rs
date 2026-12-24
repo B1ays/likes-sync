@@ -4,9 +4,9 @@
 
 pub mod accounts;
 pub mod app;
-mod components;
-mod callback;
 pub mod autostart;
+mod callback;
+mod components;
 pub mod handler;
 pub mod library;
 mod reading;
@@ -37,7 +37,13 @@ pub fn start(app: &Arc<App>) {
 
 async fn ipc_server(app: Arc<App>) {
     let events = app.events.clone();
-    if let Err(e) = likes_ipc::serve(likes_core::paths::ipc_endpoint(), Arc::new(handler::IpcHandler(app.clone())), events).await {
+    if let Err(e) = likes_ipc::serve(
+        likes_core::paths::ipc_endpoint(),
+        Arc::new(handler::IpcHandler(app.clone())),
+        events,
+    )
+    .await
+    {
         tracing::error!("IPC server stopped: {e:#}");
         (app.quit)();
     }
@@ -86,7 +92,12 @@ pub async fn scheduler(app: Arc<App>) {
 /// Starts this program again in the same mode (`args`) with `--after <pid>`; the new
 /// copy waits until this one has exited.
 pub fn respawn(args: &[&str]) -> std::io::Result<()> {
-    std::process::Command::new(self_exe()?).args(args).arg("--after").arg(std::process::id().to_string()).spawn().map(|_| ())
+    std::process::Command::new(self_exe()?)
+        .args(args)
+        .arg("--after")
+        .arg(std::process::id().to_string())
+        .spawn()
+        .map(|_| ())
 }
 
 /// The program to start again: the AppImage itself when running from one (its
@@ -102,7 +113,12 @@ pub fn self_exe() -> std::io::Result<std::path::PathBuf> {
 /// `--after <pid>` on the command line: wait until that process has exited.
 pub fn wait_for_previous() {
     let args: Vec<String> = std::env::args().collect();
-    if let Some(pid) = args.iter().position(|a| a == "--after").and_then(|i| args.get(i + 1)).and_then(|p| p.parse::<u32>().ok()) {
+    if let Some(pid) = args
+        .iter()
+        .position(|a| a == "--after")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|p| p.parse::<u32>().ok())
+    {
         wait_for_exit(pid);
     }
 }
@@ -110,7 +126,9 @@ pub fn wait_for_previous() {
 #[cfg(windows)]
 fn wait_for_exit(pid: u32) {
     use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
     unsafe {
         if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
             WaitForSingleObject(h, 30_000);
@@ -129,7 +147,9 @@ fn wait_for_exit(pid: u32) {
 }
 
 /// Logs to stderr, and to a daily file in the logs directory when `file` is given.
-pub fn init_logging(file: Option<&str>) -> Result<Option<tracing_appender::non_blocking::WorkerGuard>> {
+pub fn init_logging(
+    file: Option<&str>,
+) -> Result<Option<tracing_appender::non_blocking::WorkerGuard>> {
     use tracing_subscriber::prelude::*;
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| "info,ort=warn,reqwest=warn,hyper=warn,tk_encode=warn".into());
@@ -137,7 +157,8 @@ pub fn init_logging(file: Option<&str>) -> Result<Option<tracing_appender::non_b
         Some(name) => {
             let dir = likes_core::paths::logs_dir()?;
             std::fs::create_dir_all(&dir)?;
-            let (w, guard) = tracing_appender::non_blocking(tracing_appender::rolling::daily(&dir, name));
+            let (w, guard) =
+                tracing_appender::non_blocking(tracing_appender::rolling::daily(&dir, name));
             (Some(tracing_subscriber::fmt::layer().with_writer(w).with_ansi(false)), Some(guard))
         }
         None => (None, None),

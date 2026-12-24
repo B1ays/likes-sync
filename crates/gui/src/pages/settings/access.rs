@@ -1,16 +1,16 @@
 //! The web password and API tokens.
 
-use likes_core::t;
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::protocol::{Request, Response};
+use likes_core::t;
 
+use super::{SettingsPage, section};
 use crate::palette::Palette;
 use crate::ui::{self, Kind};
-use super::{SettingsPage, section};
 
 impl SettingsPage {
     pub(super) fn load_tokens(&mut self, cx: &mut Context<Self>) {
@@ -30,14 +30,18 @@ impl SettingsPage {
         }
         self.token_name.update(cx, |s, cx| s.set_value("", window, cx));
         self.token_error = None;
-        self.call(Request::CreateApiToken { name, read_only: self.token_read_only }, cx, |p, r, cx| match r {
-            Ok(Response::ApiTokenCreated { token, .. }) => {
-                p.new_token = Some(token);
-                p.load_tokens(cx);
-            }
-            Ok(_) => p.load_tokens(cx),
-            Err(e) => p.token_error = Some(e),
-        });
+        self.call(
+            Request::CreateApiToken { name, read_only: self.token_read_only },
+            cx,
+            |p, r, cx| match r {
+                Ok(Response::ApiTokenCreated { token, .. }) => {
+                    p.new_token = Some(token);
+                    p.load_tokens(cx);
+                }
+                Ok(_) => p.load_tokens(cx),
+                Err(e) => p.token_error = Some(e),
+            },
+        );
     }
 
     fn revoke_token(&mut self, id: String, cx: &mut Context<Self>) {
@@ -104,17 +108,25 @@ impl SettingsPage {
             .child(Input::new(&self.current_password).mask_toggle())
             .child(Input::new(&self.web_password).mask_toggle())
             .child(div().text_size(px(12.)).text_color(color).child(note))
-            .child(div().flex().child(ui::button("change-password", p, Kind::Normal, None, t!(access.change_password), Self::on(cx, |this, window, cx| this.change_password(window, cx)))))
+            .child(div().flex().child(ui::button(
+                "change-password",
+                p,
+                Kind::Normal,
+                None,
+                t!(access.change_password),
+                Self::on(cx, |this, window, cx| this.change_password(window, cx)),
+            )))
     }
 
     /// Tokens for scripts and other programs that use the web API.
     pub(super) fn tokens_section(&self, p: &Palette, compact: bool, cx: &mut Context<Self>) -> Div {
-        let mut card =
-            section(p, t!(access.tokens)).gap(px(10.)).child(
-                div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(
-                    t!(access.tokens_note),
-                ),
-            );
+        let mut card = section(p, t!(access.tokens)).gap(px(10.)).child(
+            div()
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .line_height(relative(1.5))
+                .child(t!(access.tokens_note)),
+        );
         if let Some(token) = &self.new_token {
             let t = token.clone();
             card = card.child(
@@ -127,8 +139,16 @@ impl SettingsPage {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(div().text_size(px(12.)).text_color(p.ok).child(t!(access.token_created)))
-                    .child(div().text_size(px(13.)).font_family("monospace").whitespace_normal().child(token.clone()))
+                    .child(
+                        div().text_size(px(12.)).text_color(p.ok).child(t!(access.token_created)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_family("monospace")
+                            .whitespace_normal()
+                            .child(token.clone()),
+                    )
                     .child(
                         div()
                             .flex()
@@ -141,7 +161,9 @@ impl SettingsPage {
                                 Some(IconName::Copy),
                                 t!(common.copy),
                                 Self::on(cx, move |this, _, cx| {
-                                    let _ = this.shell.update(cx, |s, cx| s.copy_text(&t, t!(access.token_copied), cx));
+                                    let _ = this.shell.update(cx, |s, cx| {
+                                        s.copy_text(&t, t!(access.token_copied), cx)
+                                    });
                                 }),
                             ))
                             .child(ui::button(
@@ -180,10 +202,22 @@ impl SettingsPage {
                                 .items_center()
                                 .flex_wrap()
                                 .gap(px(8.))
-                                .child(div().max_w_full().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(t.name.clone()))
-                                .when(t.read_only, |d| d.child(ui::tag(t!(access.read_only_tag), p.muted, p.read_only))),
+                                .child(
+                                    div()
+                                        .max_w_full()
+                                        .text_size(px(14.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(t.name.clone()),
+                                )
+                                .when(t.read_only, |d| {
+                                    d.child(ui::tag(t!(access.read_only_tag), p.muted, p.read_only))
+                                }),
                         )
-                        .child(div().text_size(px(12.)).text_color(p.muted).child(t!(access.token_line, created = crate::fmt::when(t.created), used = used))),
+                        .child(div().text_size(px(12.)).text_color(p.muted).child(t!(
+                            access.token_line,
+                            created = crate::fmt::when(t.created),
+                            used = used
+                        ))),
                 )
                 .child(
                     ui::button(
@@ -208,7 +242,12 @@ impl SettingsPage {
                         .flex()
                         .when(compact, |d| d.flex_col())
                         .gap(px(8.))
-                        .child(div().when(!compact, |d| d.flex_1()).min_w_0().child(Input::new(&self.token_name)))
+                        .child(
+                            div()
+                                .when(!compact, |d| d.flex_1())
+                                .min_w_0()
+                                .child(Input::new(&self.token_name)),
+                        )
                         .child(ui::button(
                             "token-create",
                             p,
@@ -223,13 +262,17 @@ impl SettingsPage {
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(Switch::new("token-ro").checked(self.token_read_only).on_click(cx.listener(|this, v: &bool, _, cx| {
-                            this.token_read_only = *v;
-                            cx.notify();
-                        })))
+                        .child(Switch::new("token-ro").checked(self.token_read_only).on_click(
+                            cx.listener(|this, v: &bool, _, cx| {
+                                this.token_read_only = *v;
+                                cx.notify();
+                            }),
+                        ))
                         .child(div().text_size(px(13.)).child(t!(access.read_only))),
                 )
-                .when_some(self.token_error.clone(), |d, e| d.child(div().text_size(px(12.)).text_color(p.danger).child(e))),
+                .when_some(self.token_error.clone(), |d, e| {
+                    d.child(div().text_size(px(12.)).text_color(p.danger).child(e))
+                }),
         )
     }
 }

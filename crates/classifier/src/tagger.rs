@@ -33,17 +33,26 @@ impl Tagger {
         let session = crate::session(env, model, gpu)?;
         let input = session.inputs().first().context("tagger has no input")?.name().to_string();
         let output = session.outputs().first().context("tagger has no output")?.name().to_string();
-        let tags = parse_tags(&std::fs::read_to_string(tags_csv).with_context(|| format!("read {}", tags_csv.display()))?)?;
+        let tags = parse_tags(
+            &std::fs::read_to_string(tags_csv)
+                .with_context(|| format!("read {}", tags_csv.display()))?,
+        )?;
         Ok(Self { _env: env.clone(), session, input, output, tags })
     }
 
     /// One probability per entry of `tags`.
     pub fn scores(&mut self, img: &DynamicImage) -> Result<Vec<f32>> {
         let input = preprocess(img);
-        let outputs = self.session.run(ort::inputs![self.input.as_str() => Tensor::from_array(input)?])?;
-        let probs: Vec<f32> = outputs[self.output.as_str()].try_extract_array::<f32>()?.iter().cloned().collect();
+        let outputs =
+            self.session.run(ort::inputs![self.input.as_str() => Tensor::from_array(input)?])?;
+        let probs: Vec<f32> =
+            outputs[self.output.as_str()].try_extract_array::<f32>()?.iter().cloned().collect();
         if probs.len() != self.tags.len() {
-            return Err(anyhow!("tagger returned {} scores for {} tags", probs.len(), self.tags.len()));
+            return Err(anyhow!(
+                "tagger returned {} scores for {} tags",
+                probs.len(),
+                self.tags.len()
+            ));
         }
         Ok(probs)
     }

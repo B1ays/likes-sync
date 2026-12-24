@@ -69,7 +69,8 @@ impl RedditClient {
             return Err(ProviderError::Auth("session expired".into()));
         }
         let text = resp.text().await?;
-        serde_json::from_str(&text).map_err(|_| ProviderError::Parse(crate::http::truncate(&text, 200)))
+        serde_json::from_str(&text)
+            .map_err(|_| ProviderError::Parse(crate::http::truncate(&text, 200)))
     }
 
     async fn name(&self) -> Result<&String> {
@@ -79,7 +80,8 @@ impl RedditClient {
                     Auth::Cookie(_) => self.get("/api/me.json", &[]).await?,
                     Auth::Bearer(_) => self.get("/api/v1/me", &[]).await?,
                 };
-                let name = me.pointer("/data/name").or_else(|| me.get("name")).and_then(Value::as_str);
+                let name =
+                    me.pointer("/data/name").or_else(|| me.get("name")).and_then(Value::as_str);
                 name.map(str::to_string).ok_or_else(|| ProviderError::Auth("not logged in".into()))
             })
             .await
@@ -219,19 +221,30 @@ pub fn extract_media(d: &Value) -> Vec<MediaRef> {
 
     if d.get("is_video").and_then(Value::as_bool) == Some(true) {
         let url = d.pointer("/media/reddit_video/fallback_url").and_then(Value::as_str);
-        return url.map(|u| vec![MediaRef { url: u.to_string(), kind: MediaKind::Video }]).unwrap_or_default();
+        return url
+            .map(|u| vec![MediaRef { url: u.to_string(), kind: MediaKind::Video }])
+            .unwrap_or_default();
     }
 
-    let url = d.get("url_overridden_by_dest").or_else(|| d.get("url")).and_then(Value::as_str).unwrap_or("");
+    let url = d
+        .get("url_overridden_by_dest")
+        .or_else(|| d.get("url"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let hint = d.get("post_hint").and_then(Value::as_str);
     if is_image_url(url) {
-        let kind = if url.to_ascii_lowercase().contains(".gif") { MediaKind::Gif } else { MediaKind::Image };
+        let kind = if url.to_ascii_lowercase().contains(".gif") {
+            MediaKind::Gif
+        } else {
+            MediaKind::Image
+        };
         return vec![MediaRef { url: url.to_string(), kind }];
     }
     if hint == Some("image")
-        && let Some(src) = d.pointer("/preview/images/0/source/url").and_then(Value::as_str) {
-            return vec![MediaRef { url: src.to_string(), kind: MediaKind::Image }];
-        }
+        && let Some(src) = d.pointer("/preview/images/0/source/url").and_then(Value::as_str)
+    {
+        return vec![MediaRef { url: src.to_string(), kind: MediaKind::Image }];
+    }
     Vec::new()
 }
 
@@ -241,14 +254,21 @@ mod tests {
 
     #[test]
     fn gallery_extension() {
-        assert_eq!(gallery_ext("abc", "image/jpeg", Some("https://preview.redd.it/abc.jpeg?width=1&s=x")), "jpeg");
+        assert_eq!(
+            gallery_ext("abc", "image/jpeg", Some("https://preview.redd.it/abc.jpeg?width=1&s=x")),
+            "jpeg"
+        );
         assert_eq!(gallery_ext("abc", "image/jpeg", None), "jpeg");
-        assert_eq!(gallery_ext("abc", "image/png", Some("https://preview.redd.it/other.png")), "png");
+        assert_eq!(
+            gallery_ext("abc", "image/png", Some("https://preview.redd.it/other.png")),
+            "png"
+        );
     }
 
     #[test]
     fn parses_listing_fixture() {
-        let v: Value = serde_json::from_str(include_str!("../tests/fixtures/reddit_upvoted.json")).unwrap();
+        let v: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/reddit_upvoted.json")).unwrap();
         let page = parse_listing(&v).unwrap();
         assert_eq!(page.next.as_deref(), Some("t3_ccc"));
         assert_eq!(page.posts.len(), 4, "comment (t1) entries are skipped");
@@ -256,7 +276,10 @@ mod tests {
         let img = &page.posts[0];
         assert_eq!(img.id, "aaa");
         assert_eq!(img.community.as_deref(), Some("EarthPorn"));
-        assert_eq!(img.media, vec![MediaRef { url: "https://i.redd.it/abc.jpeg".into(), kind: MediaKind::Image }]);
+        assert_eq!(
+            img.media,
+            vec![MediaRef { url: "https://i.redd.it/abc.jpeg".into(), kind: MediaKind::Image }]
+        );
 
         let gallery = &page.posts[1];
         assert_eq!(gallery.media.len(), 2);

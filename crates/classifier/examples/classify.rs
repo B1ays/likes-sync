@@ -2,8 +2,8 @@
 //! Downloads the models on first run into %LOCALAPPDATA%\likes-sync\data\models.
 //! Prints the folder, rating and top tags per image, then the average time.
 
-use likes_core::model::AiLevel;
 use likes_classifier::{Accel, Analyzer, PostText, ensure_assets, ensure_gpu_runtime};
+use likes_core::model::AiLevel;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -28,7 +28,11 @@ async fn main() -> anyhow::Result<()> {
         files.remove(0);
     }
     let level = if basic { AiLevel::Basic } else { AiLevel::Full };
-    let accel = if gpu { Accel::Gpu(ensure_gpu_runtime(&dir, |s| eprintln!("{s}")).await?) } else { Accel::Cpu };
+    let accel = if gpu {
+        Accel::Gpu(ensure_gpu_runtime(&dir, |s| eprintln!("{s}")).await?)
+    } else {
+        Accel::Cpu
+    };
     let t = std::time::Instant::now();
     let mut a = Analyzer::load(&paths, &[], &accel, level)?;
     eprintln!("models ready in {:?} on {:?} (gpu error: {:?})", t.elapsed(), a.gpu, a.gpu_error);
@@ -44,7 +48,14 @@ async fn main() -> anyhow::Result<()> {
         let mut shown: Vec<_> = r.tags.iter().filter(|t| t.score >= 0.5).collect();
         shown.sort_by(|a, b| b.score.total_cmp(&a.score));
         let names: Vec<_> = shown.iter().take(8).map(|t| t.name.as_str()).collect();
-        println!("{}\t{:?}\t{}\t{}\t{:?}", std::path::Path::new(path).file_name().unwrap().to_string_lossy(), r.folder, r.rating.as_deref().unwrap_or("-"), names.join(", "), dt);
+        println!(
+            "{}\t{:?}\t{}\t{}\t{:?}",
+            std::path::Path::new(path).file_name().unwrap().to_string_lossy(),
+            r.folder,
+            r.rating.as_deref().unwrap_or("-"),
+            names.join(", "),
+            dt
+        );
     }
     if files.len() > 1 {
         eprintln!("average after warm-up: {:?}", total / (files.len() as u32 - 1));

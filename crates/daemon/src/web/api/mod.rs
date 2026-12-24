@@ -5,7 +5,6 @@ mod library;
 mod settings;
 mod sync;
 
-use likes_core::t;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -14,6 +13,7 @@ use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use likes_core::config::FolderNames;
 use likes_core::model::{MediaRecord, Platform, SearchResult};
+use likes_core::t;
 use likes_ipc::{Handler, Request as IpcRequest, Response as IpcResponse};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -29,38 +29,70 @@ pub(super) fn routes() -> Router<Ctx> {
         .route("/tokens", get(auth::tokens).post(auth::add_token))
         .route("/tokens/{id}", delete(auth::remove_token))
         .route("/info", get(info))
-        .route("/status", get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Status).await }))
+        .route(
+            "/status",
+            get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Status).await }),
+        )
         .route("/events", get(events::events))
         .route("/sync", post(sync::sync_now))
-        .route("/accounts", get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Accounts).await }))
-        .route("/accounts/{platform}", delete(|State(c): State<Ctx>, Path(platform): Path<Platform>| async move {
-            call(&c, IpcRequest::Logout { platform }).await
-        }))
+        .route(
+            "/accounts",
+            get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Accounts).await }),
+        )
+        .route(
+            "/accounts/{platform}",
+            delete(|State(c): State<Ctx>, Path(platform): Path<Platform>| async move {
+                call(&c, IpcRequest::Logout { platform }).await
+            }),
+        )
         .route("/accounts/tumblr/oauth/start", post(accounts::tumblr_start))
         .route("/accounts/tumblr/oauth/finish", post(accounts::tumblr_finish))
         .route("/accounts/{platform}/login", post(accounts::start_login))
         .route("/accounts/{platform}/cookies", put(accounts::put_cookies))
         .route("/accounts/{platform}/app-password", put(accounts::put_app_password))
-        .route("/stats", get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Stats).await }))
-        .route("/runs", get(|State(c): State<Ctx>, Query(q): Query<LimitQuery>| async move {
-            call(&c, IpcRequest::RecentRuns { limit: q.limit.unwrap_or(20) }).await
-        }))
-        .route("/media/recent", get(|State(c): State<Ctx>, Query(q): Query<LimitQuery>| async move {
-            call(&c, IpcRequest::RecentMedia { limit: q.limit.unwrap_or(50) }).await
-        }))
-        .route("/media/retry-failed", post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::RetryFailed).await }))
+        .route(
+            "/stats",
+            get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Stats).await }),
+        )
+        .route(
+            "/runs",
+            get(|State(c): State<Ctx>, Query(q): Query<LimitQuery>| async move {
+                call(&c, IpcRequest::RecentRuns { limit: q.limit.unwrap_or(20) }).await
+            }),
+        )
+        .route(
+            "/media/recent",
+            get(|State(c): State<Ctx>, Query(q): Query<LimitQuery>| async move {
+                call(&c, IpcRequest::RecentMedia { limit: q.limit.unwrap_or(50) }).await
+            }),
+        )
+        .route(
+            "/media/retry-failed",
+            post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::RetryFailed).await }),
+        )
         .route("/media/{id}", get(library::media_one))
         .route("/media/{id}/show", post(library::show_copy))
-        .route("/media/{id}/separate", post(|State(c): State<Ctx>, Path(id): Path<i64>| async move {
-            call(&c, IpcRequest::SeparateCopies { id }).await
-        }))
+        .route(
+            "/media/{id}/separate",
+            post(|State(c): State<Ctx>, Path(id): Path<i64>| async move {
+                call(&c, IpcRequest::SeparateCopies { id }).await
+            }),
+        )
         .route("/media/{id}/preview/{size}", get(files::preview_file))
         .route("/media/{id}/file", get(files::original_file))
         .route("/components/download", post(sync::download_components))
-        .route("/library/reclassify", post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Reclassify).await }))
+        .route(
+            "/library/reclassify",
+            post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Reclassify).await }),
+        )
         .route("/search", post(library::search))
         .route("/tags", get(library::tags))
-        .route("/settings", get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::GetSettings).await }).put(settings::put_settings).patch(settings::patch_settings))
+        .route(
+            "/settings",
+            get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::GetSettings).await })
+                .put(settings::put_settings)
+                .patch(settings::patch_settings),
+        )
 }
 
 /// Runs a request through the IPC handler, so both offer the same operations.
@@ -76,13 +108,21 @@ fn reply(r: IpcResponse) -> Response {
         IpcResponse::Status(s) => Json(s).into_response(),
         IpcResponse::Accounts(a) => Json(a).into_response(),
         IpcResponse::Stats(s) => Json(s).into_response(),
-        IpcResponse::Media(m) => Json(m.into_iter().map(for_client).collect::<Vec<_>>()).into_response(),
+        IpcResponse::Media(m) => {
+            Json(m.into_iter().map(for_client).collect::<Vec<_>>()).into_response()
+        }
         IpcResponse::Runs(r) => Json(r).into_response(),
         IpcResponse::Settings(s) => Json(s).into_response(),
-        IpcResponse::Search(r) => Json(SearchResult { total: r.total, items: r.items.into_iter().map(for_client).collect() }).into_response(),
+        IpcResponse::Search(r) => Json(SearchResult {
+            total: r.total,
+            items: r.items.into_iter().map(for_client).collect(),
+        })
+        .into_response(),
         IpcResponse::Tags(t) => Json(t).into_response(),
         IpcResponse::ApiTokens(t) => Json(t).into_response(),
-        IpcResponse::ApiTokenCreated { token, info } => (StatusCode::CREATED, Json(json!({ "token": token, "info": info }))).into_response(),
+        IpcResponse::ApiTokenCreated { token, info } => {
+            (StatusCode::CREATED, Json(json!({ "token": token, "info": info }))).into_response()
+        }
         IpcResponse::Event(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "unexpected answer"),
     }
 }
@@ -117,7 +157,8 @@ fn body_or_default<T: serde::de::DeserializeOwned + Default>(body: &Bytes) -> Re
     if body.iter().all(u8::is_ascii_whitespace) {
         return Ok(T::default());
     }
-    serde_json::from_slice(body).map_err(|e| error(StatusCode::BAD_REQUEST, &t!(error.bad_json, e = e)))
+    serde_json::from_slice(body)
+        .map_err(|e| error(StatusCode::BAD_REQUEST, &t!(error.bad_json, e = e)))
 }
 
 #[derive(Deserialize)]

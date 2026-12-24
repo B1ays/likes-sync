@@ -12,13 +12,19 @@ fn main() -> anyhow::Result<()> {
         image::load_from_memory(&bytes)?.write_to(&mut buf, image::ImageFormat::WebP)?;
         bytes = buf.into_inner();
     }
-    let out = likes_core::xmp::embed(&bytes, &kw).ok_or_else(|| anyhow::anyhow!("format not supported"))?;
+    let out = likes_core::xmp::embed(&bytes, &kw)
+        .ok_or_else(|| anyhow::anyhow!("format not supported"))?;
     let again = likes_core::xmp::embed(&out, &kw).unwrap();
     assert_eq!(out, again, "second write must not change the file");
     let a = image::load_from_memory(&bytes)?;
     let b = image::load_from_memory(&out)?;
     assert_eq!(a.to_rgba8().as_raw(), b.to_rgba8().as_raw(), "pixels changed");
     std::fs::write(&dst, &out)?;
-    println!("{dst}: {} -> {} bytes, keywords {:?}", bytes.len(), out.len(), likes_core::xmp::read_keywords(&out));
+    println!(
+        "{dst}: {} -> {} bytes, keywords {:?}",
+        bytes.len(),
+        out.len(),
+        likes_core::xmp::read_keywords(&out)
+    );
     Ok(())
 }

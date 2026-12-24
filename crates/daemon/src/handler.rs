@@ -26,12 +26,17 @@ impl Handler for IpcHandler {
                 Response::Ok
             }
             Request::Accounts => Response::Accounts(app.accounts()),
-            Request::StartLogin { platform, link } => match accounts::start_login(app, platform, link, None) {
-                Ok(()) => Response::Ok,
-                Err(e) => Response::error(e),
-            },
+            Request::StartLogin { platform, link } => {
+                match accounts::start_login(app, platform, link, None) {
+                    Ok(()) => Response::Ok,
+                    Err(e) => Response::error(e),
+                }
+            }
             Request::StartTumblrLogin { client_id, client_secret } => match accounts::start_login(
-                app, likes_core::model::Platform::Tumblr, None, Some((client_id, client_secret)),
+                app,
+                likes_core::model::Platform::Tumblr,
+                None,
+                Some((client_id, client_secret)),
             ) {
                 Ok(()) => Response::Ok,
                 Err(e) => Response::error(e),
@@ -40,12 +45,16 @@ impl Handler for IpcHandler {
                 Ok(()) => Response::Ok,
                 Err(e) => Response::error(e),
             },
-            Request::SignInWithCookies { platform, cookies } => match accounts::sign_in_with_cookies(app, platform, cookies).await {
-                Ok(_) => Response::Ok,
-                Err(e) => Response::error(format!("{e:#}")),
-            },
+            Request::SignInWithCookies { platform, cookies } => {
+                match accounts::sign_in_with_cookies(app, platform, cookies).await {
+                    Ok(_) => Response::Ok,
+                    Err(e) => Response::error(format!("{e:#}")),
+                }
+            }
             Request::SignInWithAppPassword { platform, identifier, password } => {
-                match accounts::sign_in_with_app_password(app, platform, &identifier, &password).await {
+                match accounts::sign_in_with_app_password(app, platform, &identifier, &password)
+                    .await
+                {
                     Ok(()) => Response::Ok,
                     Err(e) => Response::error(format!("{e:#}")),
                 }
@@ -57,14 +66,18 @@ impl Handler for IpcHandler {
                     Err(e) => Response::error(e),
                 }
             }
-            Request::RecentMedia { limit } => match app.db.lock().unwrap().recent_media(limit.min(500)) {
-                Ok(m) => Response::Media(m),
-                Err(e) => Response::error(e),
-            },
-            Request::RecentRuns { limit } => match app.db.lock().unwrap().recent_runs(limit.min(200)) {
-                Ok(r) => Response::Runs(r),
-                Err(e) => Response::error(e),
-            },
+            Request::RecentMedia { limit } => {
+                match app.db.lock().unwrap().recent_media(limit.min(500)) {
+                    Ok(m) => Response::Media(m),
+                    Err(e) => Response::error(e),
+                }
+            }
+            Request::RecentRuns { limit } => {
+                match app.db.lock().unwrap().recent_runs(limit.min(200)) {
+                    Ok(r) => Response::Runs(r),
+                    Err(e) => Response::error(e),
+                }
+            }
             Request::GetSettings => Response::Settings(app.settings()),
             Request::SetSettings { settings } => set_settings(app, settings).await,
             Request::RetryFailed => match app.db.lock().unwrap().reset_failed() {
@@ -85,7 +98,10 @@ impl Handler for IpcHandler {
             },
             Request::ShowCopy { id } => {
                 let db = app.db.lock().unwrap();
-                match db.show_copy(id).and_then(|found| if found { db.media_by_id(id) } else { Ok(None) }) {
+                match db
+                    .show_copy(id)
+                    .and_then(|found| if found { db.media_by_id(id) } else { Ok(None) })
+                {
                     Ok(Some(m)) => Response::Media(vec![m]),
                     Ok(None) => Response::error(t!(error.no_such_file)),
                     Err(e) => Response::error(e),
@@ -96,10 +112,12 @@ impl Handler for IpcHandler {
                 Ok(false) => Response::error(t!(error.no_such_file)),
                 Err(e) => Response::error(e),
             },
-            Request::TopTags { kind, limit } => match app.db.lock().unwrap().top_tags(kind, limit.min(20_000)) {
-                Ok(t) => Response::Tags(t),
-                Err(e) => Response::error(e),
-            },
+            Request::TopTags { kind, limit } => {
+                match app.db.lock().unwrap().top_tags(kind, limit.min(20_000)) {
+                    Ok(t) => Response::Tags(t),
+                    Err(e) => Response::error(e),
+                }
+            }
             Request::SetWebPassword { password } => match crate::web::set_password(app, password) {
                 Ok(()) => Response::Ok,
                 Err(e) => Response::error(format!("{e:#}")),
@@ -108,10 +126,12 @@ impl Handler for IpcHandler {
                 Ok(t) => Response::ApiTokens(t),
                 Err(e) => Response::error(format!("{e:#}")),
             },
-            Request::CreateApiToken { name, read_only } => match crate::web::create_token(app, &name, read_only) {
-                Ok((token, info)) => Response::ApiTokenCreated { token, info },
-                Err(e) => Response::error(format!("{e:#}")),
-            },
+            Request::CreateApiToken { name, read_only } => {
+                match crate::web::create_token(app, &name, read_only) {
+                    Ok((token, info)) => Response::ApiTokenCreated { token, info },
+                    Err(e) => Response::error(format!("{e:#}")),
+                }
+            }
             Request::RevokeApiToken { id } => match crate::web::revoke_token(app, &id) {
                 Ok(()) => Response::Ok,
                 Err(e) => Response::error(format!("{e:#}")),
@@ -136,9 +156,10 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
 
     if new.autostart != old.autostart
         && !app.is_server()
-        && let Err(e) = autostart::set(new.autostart) {
-            app.log(LogLevel::Error, format!("Autostart: {e:#}"));
-        }
+        && let Err(e) = autostart::set(new.autostart)
+    {
+        app.log(LogLevel::Error, format!("Autostart: {e:#}"));
+    }
     if new.sync_interval_minutes != old.sync_interval_minutes {
         app.update_status(|s| s.next_sync = None);
         app.wake.notify_one();
@@ -204,7 +225,10 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
     if new.web != old.web && !app.is_server() {
         crate::web::apply(app);
     }
-    if likes_core::model::Platform::ALL.iter().any(|&p| new.platform(p).mode != old.platform(p).mode) {
+    if likes_core::model::Platform::ALL
+        .iter()
+        .any(|&p| new.platform(p).mode != old.platform(p).mode)
+    {
         app.emit(Event::AccountsChanged);
     }
     app.emit(Event::SettingsChanged);

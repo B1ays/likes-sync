@@ -1,7 +1,6 @@
-use likes_core::t;
+use gpui_kit::component::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::config::Settings;
@@ -9,6 +8,7 @@ use likes_core::links::{NOT_APP_PASSWORD, is_bluesky_app_password};
 use likes_core::model::{AuthMode, Platform};
 use likes_core::protocol::{LogLevel, Request};
 use likes_core::service::{OAuthLogin, SignIn, SiteLogin};
+use likes_core::t;
 
 use super::accounts::{Conn, connection, last_download_text, status_line};
 use super::brand::{badge, brand};
@@ -47,66 +47,119 @@ impl ServiceInputs {
         let mut subs = Vec::new();
         for &pl in Platform::ALL.iter() {
             let value = st.platform(pl).client_id.clone();
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Client ID").default_value(value));
-            subs.push(cx.subscribe(&input, move |shell: &mut Shell, input, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                    let v = input.read(cx).value().trim().to_string();
-                    if v != shell.settings.platform(pl).client_id {
-                        let mut st = shell.settings.clone();
-                        st.platform_mut(pl).client_id = v;
-                        shell.save_settings(st, cx);
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder("Client ID").default_value(value)
+            });
+            subs.push(cx.subscribe(
+                &input,
+                move |shell: &mut Shell, input, ev: &InputEvent, cx| {
+                    if matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        let v = input.read(cx).value().trim().to_string();
+                        if v != shell.settings.platform(pl).client_id {
+                            let mut st = shell.settings.clone();
+                            st.platform_mut(pl).client_id = v;
+                            shell.save_settings(st, cx);
+                        }
                     }
-                }
-            }));
+                },
+            ));
             client_id.push((pl, input));
         }
-        let magic_link = cx.new(|cx| InputState::new(window, cx).placeholder("https://www.reddit.com/magic_link/…"));
-        subs.push(cx.subscribe(&magic_link, |shell: &mut Shell, _, ev: &InputEvent, cx| match ev {
-            InputEvent::PressEnter { .. } => {
-                shell.pending_link_login = true;
-                cx.notify();
-            }
-            InputEvent::Change => {
-                shell.service_inputs.link_error = None;
-                cx.notify();
-            }
-            _ => {}
-        }));
+        let magic_link = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("https://www.reddit.com/magic_link/…")
+        });
+        subs.push(cx.subscribe(
+            &magic_link,
+            |shell: &mut Shell, _, ev: &InputEvent, cx| match ev {
+                InputEvent::PressEnter { .. } => {
+                    shell.pending_link_login = true;
+                    cx.notify();
+                }
+                InputEvent::Change => {
+                    shell.service_inputs.link_error = None;
+                    cx.notify();
+                }
+                _ => {}
+            },
+        ));
         let mut cookies = Vec::new();
         for &pl in Platform::ALL.iter() {
             for &name in pl.site_login().map_or(&[][..], |s| s.cookies) {
-                let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!(service.cookie_value)).masked(true));
-                subs.push(cx.subscribe(&input, move |shell: &mut Shell, _, ev: &InputEvent, cx| {
-                    if matches!(ev, InputEvent::Change) && shell.service_inputs.cookie_result.as_ref().is_some_and(|r| r.0 == pl && r.1.is_err()) {
-                        shell.service_inputs.cookie_result = None;
-                        cx.notify();
-                    }
-                }));
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx).placeholder(t!(service.cookie_value)).masked(true)
+                });
+                subs.push(cx.subscribe(
+                    &input,
+                    move |shell: &mut Shell, _, ev: &InputEvent, cx| {
+                        if matches!(ev, InputEvent::Change)
+                            && shell
+                                .service_inputs
+                                .cookie_result
+                                .as_ref()
+                                .is_some_and(|r| r.0 == pl && r.1.is_err())
+                        {
+                            shell.service_inputs.cookie_result = None;
+                            cx.notify();
+                        }
+                    },
+                ));
                 cookies.push((pl, name, input));
             }
         }
-        let tumblr_secret = cx.new(|cx| InputState::new(window, cx).placeholder("Secret Key").masked(true));
-        let tumblr_callback = cx.new(|cx| InputState::new(window, cx).placeholder("http://localhost:65010/callback?…").masked(true));
+        let tumblr_secret =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Secret Key").masked(true));
+        let tumblr_callback = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("http://localhost:65010/callback?…")
+                .masked(true)
+        });
         let bluesky_name = cx.new(|cx| InputState::new(window, cx).placeholder("name.bsky.social"));
-        let bluesky_password = cx.new(|cx| InputState::new(window, cx).placeholder("xxxx-xxxx-xxxx-xxxx").masked(true));
+        let bluesky_password = cx
+            .new(|cx| InputState::new(window, cx).placeholder("xxxx-xxxx-xxxx-xxxx").masked(true));
         for input in [&bluesky_name, &bluesky_password] {
-            subs.push(cx.subscribe_in(input, window, |shell: &mut Shell, _, ev: &InputEvent, window, cx| match ev {
-                InputEvent::PressEnter { .. } => {
-                    bluesky_sign_in(shell, window, cx);
-                    cx.notify();
-                }
-                InputEvent::Change if shell.service_inputs.bluesky_error.take().is_some() => cx.notify(),
-                _ => {}
-            }));
+            subs.push(cx.subscribe_in(
+                input,
+                window,
+                |shell: &mut Shell, _, ev: &InputEvent, window, cx| match ev {
+                    InputEvent::PressEnter { .. } => {
+                        bluesky_sign_in(shell, window, cx);
+                        cx.notify();
+                    }
+                    InputEvent::Change if shell.service_inputs.bluesky_error.take().is_some() => {
+                        cx.notify()
+                    }
+                    _ => {}
+                },
+            ));
         }
-        Self { bluesky_name, bluesky_password, bluesky_busy: false, bluesky_error: None, tumblr_callback, tumblr_link: None, tumblr_busy: false, tumblr_error: None,
-            tumblr_secret, client_id, magic_link, link_error: None, cookies, cookies_open: false, cookie_result: None, _subs: subs }
+        Self {
+            bluesky_name,
+            bluesky_password,
+            bluesky_busy: false,
+            bluesky_error: None,
+            tumblr_callback,
+            tumblr_link: None,
+            tumblr_busy: false,
+            tumblr_error: None,
+            tumblr_secret,
+            client_id,
+            magic_link,
+            link_error: None,
+            cookies,
+            cookies_open: false,
+            cookie_result: None,
+            _subs: subs,
+        }
     }
 
     pub fn sync(&mut self, _st: &Settings, _cx: &mut Context<Shell>) {}
 
     fn input(&self, pl: Platform) -> Entity<InputState> {
-        self.client_id.iter().find(|(p, _)| *p == pl).map(|(_, i)| i.clone()).expect("input for every platform")
+        self.client_id
+            .iter()
+            .find(|(p, _)| *p == pl)
+            .map(|(_, i)| i.clone())
+            .expect("input for every platform")
     }
 }
 
@@ -156,11 +209,18 @@ pub fn login_with_link(s: &mut Shell, window: &mut Window, cx: &mut Context<Shel
 
 /// Runs `then` with `mode` as the chosen way to sign in and the typed client id saved:
 /// the daemon goes by its settings.
-fn with_way(s: &mut Shell, pl: Platform, mode: AuthMode, cx: &mut Context<Shell>, then: impl FnOnce(&mut Shell, &mut Context<Shell>) + 'static) {
+fn with_way(
+    s: &mut Shell,
+    pl: Platform,
+    mode: AuthMode,
+    cx: &mut Context<Shell>,
+    then: impl FnOnce(&mut Shell, &mut Context<Shell>) + 'static,
+) {
     let mut st = s.settings.clone();
     st.platform_mut(pl).mode = mode;
     if mode == AuthMode::OAuth {
-        st.platform_mut(pl).client_id = s.service_inputs.input(pl).read(cx).value().trim().to_string();
+        st.platform_mut(pl).client_id =
+            s.service_inputs.input(pl).read(cx).value().trim().to_string();
     }
     if st == s.settings {
         return then(s, cx);
@@ -184,7 +244,9 @@ fn sign_in(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Context<Sh
         s.send(Request::StartTumblrLogin { client_id, client_secret }, cx);
     } else {
         let mode = s.settings.sign_in(pl).mode();
-        with_way(s, pl, mode, cx, move |s, cx| s.send(Request::StartLogin { platform: pl, link: None }, cx));
+        with_way(s, pl, mode, cx, move |s, cx| {
+            s.send(Request::StartLogin { platform: pl, link: None }, cx)
+        });
     }
 }
 
@@ -226,7 +288,9 @@ pub(super) fn ways(pl: Platform, local: bool, server: bool) -> Vec<Way> {
 /// the forms of the others unfold in place; the only one is open from the start.
 pub(super) fn first_run_ways(s: &Shell, pl: Platform, p: &Palette, cx: &mut Context<Shell>) -> Div {
     let ways = ways(pl, s.caps.local, s.caps.server);
-    let small = |text: SharedString| div().text_size(px(12.)).line_height(px(18.)).text_color(p.muted).child(text);
+    let small = |text: SharedString| {
+        div().text_size(px(12.)).line_height(px(18.)).text_color(p.muted).child(text)
+    };
     let block = div().flex().flex_col();
     let elsewhere = !s.caps.local && !s.caps.server;
     if let [only] = ways[..] {
@@ -237,18 +301,28 @@ pub(super) fn first_run_ways(s: &Shell, pl: Platform, p: &Palette, cx: &mut Cont
                 .flex_col()
                 .gap(px(12.))
                 .child(way_form(s, pl, only, p, cx))
-                .when(elsewhere && only == Way::Cookies, |d| d.child(small(t!(onboarding.other_ways).into()))),
+                .when(elsewhere && only == Way::Cookies, |d| {
+                    d.child(small(t!(onboarding.other_ways).into()))
+                }),
         );
     }
     if ways.is_empty() {
-        return block.child(ui::row_divider(p).p(px(16.)).child(small(t!(service.oauth_in_window, title = pl.title()).into())));
+        return block.child(
+            ui::row_divider(p)
+                .p(px(16.))
+                .child(small(t!(service.oauth_in_window, title = pl.title()).into())),
+        );
     }
     let title = pl.title();
     block.children(ways.into_iter().map(|way| {
         let (name, note): (&'static str, String) = match way {
-            Way::Window => (t!(onboarding.way_window), t!(onboarding.way_window_note, service = title)),
+            Way::Window => {
+                (t!(onboarding.way_window), t!(onboarding.way_window_note, service = title))
+            }
             Way::Link => (t!(onboarding.way_link), t!(onboarding.way_link_note, service = title)),
-            Way::Cookies => (t!(onboarding.way_cookies), t!(onboarding.way_cookies_note, service = title)),
+            Way::Cookies => {
+                (t!(onboarding.way_cookies), t!(onboarding.way_cookies_note, service = title))
+            }
             Way::Api => (t!(service.way_api), t!(onboarding.way_api_note, service = title)),
             Way::AppPassword => (t!(service.way_app_password), String::new()),
         };
@@ -268,21 +342,34 @@ pub(super) fn first_run_ways(s: &Shell, pl: Platform, p: &Palette, cx: &mut Cont
                     .child(small(note.into())),
             );
         let head = if way == Way::Window {
-            head.child(ui::button("way-window", p, Kind::Primary, None, t!(common.sign_in), Shell::on(cx, move |s, _, cx| {
-                with_way(s, pl, AuthMode::Cookie, cx, move |s, cx| s.send(Request::StartLogin { platform: pl, link: None }, cx));
-            })))
+            head.child(ui::button(
+                "way-window",
+                p,
+                Kind::Primary,
+                None,
+                t!(common.sign_in),
+                Shell::on(cx, move |s, _, cx| {
+                    with_way(s, pl, AuthMode::Cookie, cx, move |s, cx| {
+                        s.send(Request::StartLogin { platform: pl, link: None }, cx)
+                    });
+                }),
+            ))
         } else {
             let hover = p.bg;
             head.cursor_pointer()
                 .hover(move |d| d.bg(hover))
-                .child(ui::icon(if open { IconName::ChevronUp } else { IconName::ChevronDown }, 18., p.muted))
+                .child(ui::icon(
+                    if open { IconName::ChevronUp } else { IconName::ChevronDown },
+                    18.,
+                    p.muted,
+                ))
                 .on_click(Shell::on(cx, move |s, _, _| {
                     s.onboarding.way = if s.onboarding.way == Some(way) { None } else { Some(way) };
                 }))
         };
-        ui::row_divider(p)
-            .child(head)
-            .when(open, |d| d.child(div().px(px(16.)).pb(px(16.)).pt(px(6.)).child(way_form(s, pl, way, p, cx))))
+        ui::row_divider(p).child(head).when(open, |d| {
+            d.child(div().px(px(16.)).pb(px(16.)).pt(px(6.)).child(way_form(s, pl, way, p, cx)))
+        })
     }))
 }
 
@@ -298,41 +385,64 @@ fn way_form(s: &Shell, pl: Platform, way: Way, p: &Palette, cx: &mut Context<She
         },
         Way::AppPassword => bluesky_form(s, p, true, cx),
         Way::Api => {
-            let Some(app) = pl.service().sign_in.iter().find_map(|w| if let SignIn::OAuth(a) = w { Some(a) } else { None }) else {
+            let Some(app) = pl
+                .service()
+                .sign_in
+                .iter()
+                .find_map(|w| if let SignIn::OAuth(a) = w { Some(a) } else { None })
+            else {
                 return block;
             };
             // the list above already says that an app is needed; Tumblr has no such list
             let note = app.with_secret.then(|| {
-                div().text_size(px(12.)).line_height(relative(1.5)).text_color(p.muted)
-                    .child(connection_note(pl, s.settings.sign_in(pl), false, s.caps.local, s.caps.server))
+                div().text_size(px(12.)).line_height(relative(1.5)).text_color(p.muted).child(
+                    connection_note(pl, s.settings.sign_in(pl), false, s.caps.local, s.caps.server),
+                )
             });
             let block = block.children(note);
             if app.on_server && s.caps.server {
                 return block.child(tumblr_form(s, p, cx));
             }
-            block.children(oauth_app_fields(s, pl, app, across, p, cx)).child(div().flex().child(ui::button(
-                "way-api",
-                p,
-                Kind::Primary,
-                None,
-                t!(common.sign_in),
-                Shell::on(cx, move |s, window, cx| {
-                    // the only way there is, with the secret typed above
-                    if app.with_secret {
-                        return sign_in(s, pl, window, cx);
-                    }
-                    with_way(s, pl, AuthMode::OAuth, cx, move |s, cx| s.send(Request::StartLogin { platform: pl, link: None }, cx));
-                }),
-            )))
+            block.children(oauth_app_fields(s, pl, app, across, p, cx)).child(div().flex().child(
+                ui::button(
+                    "way-api",
+                    p,
+                    Kind::Primary,
+                    None,
+                    t!(common.sign_in),
+                    Shell::on(cx, move |s, window, cx| {
+                        // the only way there is, with the secret typed above
+                        if app.with_secret {
+                            return sign_in(s, pl, window, cx);
+                        }
+                        with_way(s, pl, AuthMode::OAuth, cx, move |s, cx| {
+                            s.send(Request::StartLogin { platform: pl, link: None }, cx)
+                        });
+                    }),
+                ),
+            ))
         }
     }
 }
 
 fn section(p: &Palette, title: &str) -> Div {
-    ui::card(p).px(px(18.)).py(px(16.)).flex().flex_col().gap(px(14.)).child(ui::h2(title.to_string()))
+    ui::card(p)
+        .px(px(18.))
+        .py(px(16.))
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .child(ui::h2(title.to_string()))
 }
 
-fn switch_row(id: SharedString, checked: bool, title: String, note: String, p: &Palette, on: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Div {
+fn switch_row(
+    id: SharedString,
+    checked: bool,
+    title: String,
+    note: String,
+    p: &Palette,
+    on: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> Div {
     div()
         .flex()
         .items_center()
@@ -346,14 +456,22 @@ fn switch_row(id: SharedString, checked: bool, title: String, note: String, p: &
         )
 }
 
-pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+pub fn render(
+    s: &mut Shell,
+    pl: Platform,
+    p: &Palette,
+    _window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
     let conn = connection(s, pl);
     let connected = matches!(conn, Conn::Connected(_));
     let ps = s.settings.platform(pl).clone();
     let brand = brand(pl);
     let ways = pl.service().sign_in;
     let way = s.settings.sign_in(pl);
-    let login = move |cx: &mut Context<Shell>| Shell::on(cx, move |s, window, cx| sign_in(s, pl, window, cx));
+    let login = move |cx: &mut Context<Shell>| {
+        Shell::on(cx, move |s, window, cx| sign_in(s, pl, window, cx))
+    };
     // the sign-in window opens on the computer that runs the program: only from its own window
     let window_login = s.caps.local;
     // an app password is typed into the form below, here and in a browser alike
@@ -361,7 +479,10 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
 
     let actions: Vec<AnyElement> = match conn {
         Conn::Disconnected if !login_button => vec![],
-        Conn::Disconnected => vec![ui::button("login", p, Kind::Primary, None, t!(common.sign_in), login(cx)).into_any_element()],
+        Conn::Disconnected => vec![
+            ui::button("login", p, Kind::Primary, None, t!(common.sign_in), login(cx))
+                .into_any_element(),
+        ],
         _ => vec![
             ui::button(
                 "sync-one",
@@ -372,8 +493,15 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
                 Shell::on(cx, move |s, _, cx| s.send(Request::SyncPlatform { platform: pl }, cx)),
             )
             .into_any_element(),
-            ui::button("logout", p, Kind::Danger, None, t!(common.sign_out), Shell::on(cx, move |s, _, cx| s.send(Request::Logout { platform: pl }, cx)))
-                .into_any_element(),
+            ui::button(
+                "logout",
+                p,
+                Kind::Danger,
+                None,
+                t!(common.sign_out),
+                Shell::on(cx, move |s, _, cx| s.send(Request::Logout { platform: pl }, cx)),
+            )
+            .into_any_element(),
         ],
     };
 
@@ -384,7 +512,9 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
         .gap(px(16.))
         .mt(px(-8.))
         .child(badge(pl, 52.))
-        .child(div().flex_1().min_w(px(160.)).child(ui::h1(pl.title())).child(status_line(s, pl, p)))
+        .child(
+            div().flex_1().min_w(px(160.)).child(ui::h1(pl.title())).child(status_line(s, pl, p)),
+        )
         .child(div().flex().flex_wrap().gap(px(8.)).children(actions));
 
     let banner = matches!(conn, Conn::NeedsLogin).then(|| {
@@ -399,12 +529,25 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
             .child(ui::icon(IconName::TriangleAlert, 18., p.warn))
             .child(div().flex_1().min_w_0().text_size(px(13.)).child(match way {
                 SignIn::AppPassword => t!(service.expired_app_password, service = pl.title()),
-                _ if window_login => t!(service.expired_window, service = pl.title(), feeds = brand.feeds),
-                _ if pl.site_login().is_some() => t!(service.expired_cookies, service = pl.title(), feeds = brand.feeds),
+                _ if window_login => {
+                    t!(service.expired_window, service = pl.title(), feeds = brand.feeds)
+                }
+                _ if pl.site_login().is_some() => {
+                    t!(service.expired_cookies, service = pl.title(), feeds = brand.feeds)
+                }
                 _ if s.caps.server => t!(service.expired_server, service = pl.title()),
                 _ => t!(service.expired_elsewhere, service = pl.title()),
             }))
-            .when(login_button, |d| d.child(ui::button("relogin", p, Kind::Primary, None, t!(service.sign_in_again), login(cx))))
+            .when(login_button, |d| {
+                d.child(ui::button(
+                    "relogin",
+                    p,
+                    Kind::Primary,
+                    None,
+                    t!(service.sign_in_again),
+                    login(cx),
+                ))
+            })
     });
 
     let set_mode = move |mode: AuthMode, cx: &mut Context<Shell>| {
@@ -419,25 +562,35 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
     };
     let mut conn_card = section(p, t!(service.connection))
         .gap(px(12.))
-        .when(ways.len() > 1, |d| d.child(
-            div().w_full().max_w(px(320.)).child(ui::segmented(
-                p,
-                &format!("mode-{}", pl.as_str()),
-                ways.iter()
-                    .map(|w| {
-                        let label = match w {
-                            SignIn::Site(_) => t!(service.way_site),
-                            SignIn::OAuth(_) => t!(service.way_api),
-                            SignIn::AppPassword => t!(service.way_app_password),
-                        };
-                        (label.into(), ps.mode == w.mode(), set_mode(w.mode(), cx))
-                    })
-                    .collect(),
-            )),
-        ))
-        .child(div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(connection_note(pl, way, connected, window_login, s.caps.server)));
+        .when(ways.len() > 1, |d| {
+            d.child(
+                div().w_full().max_w(px(320.)).child(ui::segmented(
+                    p,
+                    &format!("mode-{}", pl.as_str()),
+                    ways.iter()
+                        .map(|w| {
+                            let label = match w {
+                                SignIn::Site(_) => t!(service.way_site),
+                                SignIn::OAuth(_) => t!(service.way_api),
+                                SignIn::AppPassword => t!(service.way_app_password),
+                            };
+                            (label.into(), ps.mode == w.mode(), set_mode(w.mode(), cx))
+                        })
+                        .collect(),
+                )),
+            )
+        })
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .line_height(relative(1.5))
+                .child(connection_note(pl, way, connected, window_login, s.caps.server)),
+        );
     match way {
-        SignIn::AppPassword if !connected => conn_card = conn_card.child(bluesky_form(s, p, false, cx)),
+        SignIn::AppPassword if !connected => {
+            conn_card = conn_card.child(bluesky_form(s, p, false, cx))
+        }
         SignIn::AppPassword => {}
         SignIn::Site(site) => {
             conn_card = conn_card.child(cookie_form(s, pl, site, p, cx));
@@ -456,31 +609,39 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
         }
     }
     let by_source = s.stats.as_ref().map(|st| st.by_source.clone()).unwrap_or_default();
-    let feeds = section(p, t!(service.feeds)).children(pl.sources().iter().map(|&src| {
-        let files = by_source.iter().find(|r| r.key == src.as_str()).map(|r| r.files).unwrap_or(0);
-        let checked = s.settings.sources.enabled(src);
-        let shell = cx.entity().downgrade();
-        switch_row(
-            SharedString::from(format!("feed-{}", src.as_str())),
-            checked,
-            src.title().to_string(),
-            fmt::files(files),
-            p,
-            move |v, _, cx| {
-                let v = *v;
-                let _ = shell.update(cx, |s, cx| {
-                    let mut st = s.settings.clone();
-                    st.sources.set(src, v);
-                    s.settings.sources.set(src, v);
-                    s.save_settings(st, cx);
-                    cx.notify();
-                });
-            },
-        )
-    }))
-    .when_some(brand.skipped, |d, text| {
-        d.child(div().text_size(px(12.)).line_height(relative(1.5)).text_color(p.muted).child(text.get()))
-    });
+    let feeds = section(p, t!(service.feeds))
+        .children(pl.sources().iter().map(|&src| {
+            let files =
+                by_source.iter().find(|r| r.key == src.as_str()).map(|r| r.files).unwrap_or(0);
+            let checked = s.settings.sources.enabled(src);
+            let shell = cx.entity().downgrade();
+            switch_row(
+                SharedString::from(format!("feed-{}", src.as_str())),
+                checked,
+                src.title().to_string(),
+                fmt::files(files),
+                p,
+                move |v, _, cx| {
+                    let v = *v;
+                    let _ = shell.update(cx, |s, cx| {
+                        let mut st = s.settings.clone();
+                        st.sources.set(src, v);
+                        s.settings.sources.set(src, v);
+                        s.save_settings(st, cx);
+                        cx.notify();
+                    });
+                },
+            )
+        }))
+        .when_some(brand.skipped, |d, text| {
+            d.child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(relative(1.5))
+                    .text_color(p.muted)
+                    .child(text.get()),
+            )
+        });
 
     let shell = cx.entity().downgrade();
     let params = section(p, t!(service.options)).child(switch_row(
@@ -501,7 +662,8 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
         },
     ));
 
-    let summary = s.stats.as_ref().and_then(|st| st.by_platform.iter().find(|x| x.platform == pl).cloned());
+    let summary =
+        s.stats.as_ref().and_then(|st| st.by_platform.iter().find(|x| x.platform == pl).cloned());
     let stat = |label: &str, value: String| {
         div()
             .flex_1()
@@ -514,10 +676,22 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
             div()
                 .flex()
                 .gap(px(12.))
-                .child(stat(t!(common.files_label), fmt::num(summary.as_ref().map(|x| x.files).unwrap_or(0))))
-                .child(stat(t!(common.size), fmt::bytes(summary.as_ref().map(|x| x.bytes).unwrap_or(0)))),
+                .child(stat(
+                    t!(common.files_label),
+                    fmt::num(summary.as_ref().map(|x| x.files).unwrap_or(0)),
+                ))
+                .child(stat(
+                    t!(common.size),
+                    fmt::bytes(summary.as_ref().map(|x| x.bytes).unwrap_or(0)),
+                )),
         )
-        .child(ui::row_divider(p).pt(px(10.)).text_size(px(13.)).text_color(p.muted).child(last_download_text(s, pl)));
+        .child(
+            ui::row_divider(p)
+                .pt(px(10.))
+                .text_size(px(13.))
+                .text_color(p.muted)
+                .child(last_download_text(s, pl)),
+        );
 
     super::frame_for(s.compact)
         .child(
@@ -539,13 +713,37 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
         .child(
             super::columns(s.compact)
                 .gap(px(16.))
-                .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(conn_card).child(feeds))
-                .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(params).child(stats)),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(16.))
+                        .child(conn_card)
+                        .child(feeds),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(16.))
+                        .child(params)
+                        .child(stats),
+                ),
         )
 }
 
 /// How the service is connected, or how to connect it from here.
-fn connection_note(pl: Platform, way: &SignIn, connected: bool, window_login: bool, server: bool) -> SharedString {
+fn connection_note(
+    pl: Platform,
+    way: &SignIn,
+    connected: bool,
+    window_login: bool,
+    server: bool,
+) -> SharedString {
     let title = pl.title();
     // with a choice of ways the text explains the chosen one, connected or not
     if connected && pl.service().sign_in.len() == 1 {
@@ -556,10 +754,13 @@ fn connection_note(pl: Platform, way: &SignIn, connected: bool, window_login: bo
         .into();
     }
     match way {
-        SignIn::OAuth(app) if app.on_server && server => t!(service.set_redirect, title = title, url = app.redirect_uri)
-        .into(),
+        SignIn::OAuth(app) if app.on_server && server => {
+            t!(service.set_redirect, title = title, url = app.redirect_uri).into()
+        }
         SignIn::Site(_) if !window_login => t!(service.no_window_here).into(),
-        SignIn::OAuth(_) if !window_login && pl.site_login().is_none() => t!(service.oauth_in_window, title = title).into(),
+        SignIn::OAuth(_) if !window_login && pl.site_login().is_none() => {
+            t!(service.oauth_in_window, title = title).into()
+        }
         SignIn::OAuth(_) if !window_login && server => t!(service.no_api_on_server).into(),
         SignIn::OAuth(_) if !window_login => t!(service.api_only_in_window).into(),
         _ => brand(pl).sign_in_note(way.mode()).into(),
@@ -577,7 +778,13 @@ fn mail_link_form(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         .child(mail_link_fields(s, t!(service.mail_link_note), p, Kind::Normal, cx))
 }
 
-fn mail_link_fields(s: &Shell, note: &'static str, p: &Palette, kind: Kind, cx: &mut Context<Shell>) -> Div {
+fn mail_link_fields(
+    s: &Shell,
+    note: &'static str,
+    p: &Palette,
+    kind: Kind,
+    cx: &mut Context<Shell>,
+) -> Div {
     let err = s.service_inputs.link_error;
     div()
         .flex()
@@ -588,7 +795,14 @@ fn mail_link_fields(s: &Shell, note: &'static str, p: &Palette, kind: Kind, cx: 
                 .flex()
                 .gap(px(8.))
                 .child(div().flex_1().min_w_0().child(Input::new(&s.service_inputs.magic_link)))
-                .child(ui::button("link-login", p, kind, None, t!(service.mail_link_button), Shell::on(cx, login_with_link))),
+                .child(ui::button(
+                    "link-login",
+                    p,
+                    kind,
+                    None,
+                    t!(service.mail_link_button),
+                    Shell::on(cx, login_with_link),
+                )),
         )
         .child(
             div()
@@ -600,12 +814,22 @@ fn mail_link_fields(s: &Shell, note: &'static str, p: &Palette, kind: Kind, cx: 
 
 /// The keys of the user's registered app and the address to register it with.
 /// `across`: with the id and the secret side by side.
-fn oauth_app_fields(s: &Shell, pl: Platform, app: &'static OAuthLogin, across: bool, p: &Palette, cx: &mut Context<Shell>) -> Vec<Div> {
+fn oauth_app_fields(
+    s: &Shell,
+    pl: Platform,
+    app: &'static OAuthLogin,
+    across: bool,
+    p: &Palette,
+    cx: &mut Context<Shell>,
+) -> Vec<Div> {
     let id = div()
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(ui::lbl(p, if app.with_secret { "OAuth Consumer Key" } else { t!(service.app_client_id) }))
+        .child(ui::lbl(
+            p,
+            if app.with_secret { "OAuth Consumer Key" } else { t!(service.app_client_id) },
+        ))
         .child(Input::new(&s.service_inputs.input(pl)));
     let address = div()
         .flex_1()
@@ -630,7 +854,9 @@ fn oauth_app_fields(s: &Shell, pl: Platform, app: &'static OAuthLogin, across: b
             Kind::Normal,
             Some(IconName::Copy),
             t!(common.copy),
-            Shell::on(cx, move |s, _, cx| s.copy_text(app.redirect_uri, t!(service.address_copied), cx)),
+            Shell::on(cx, move |s, _, cx| {
+                s.copy_text(app.redirect_uri, t!(service.address_copied), cx)
+            }),
         )));
     if !app.with_secret {
         return vec![id, redirect];
@@ -642,7 +868,10 @@ fn oauth_app_fields(s: &Shell, pl: Platform, app: &'static OAuthLogin, across: b
         .child(ui::lbl(p, "Secret Key"))
         .child(Input::new(&s.service_inputs.tumblr_secret).mask_toggle());
     if across {
-        vec![div().flex().gap(px(12.)).child(id.flex_1().min_w_0()).child(secret.flex_1().min_w_0()), redirect]
+        vec![
+            div().flex().gap(px(12.)).child(id.flex_1().min_w_0()).child(secret.flex_1().min_w_0()),
+            redirect,
+        ]
     } else {
         vec![id, secret, redirect]
     }
@@ -661,17 +890,25 @@ fn bluesky_sign_in(s: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) 
         return;
     }
     if !is_bluesky_app_password(&password) {
-        form.bluesky_error = Some(if password.is_empty() { t!(service.enter_app_password).into() } else { NOT_APP_PASSWORD.get().into() });
+        form.bluesky_error = Some(if password.is_empty() {
+            t!(service.enter_app_password).into()
+        } else {
+            NOT_APP_PASSWORD.get().into()
+        });
         return;
     }
     form.bluesky_password.update(cx, |i, cx| i.set_value("", window, cx));
     form.bluesky_busy = true;
     form.bluesky_error = None;
-    s.try_request(Request::SignInWithAppPassword { platform: Platform::Bluesky, identifier, password }, cx, |s, r, cx| {
-        s.service_inputs.bluesky_busy = false;
-        s.service_inputs.bluesky_error = r.err();
-        s.refresh_accounts(cx);
-    });
+    s.try_request(
+        Request::SignInWithAppPassword { platform: Platform::Bluesky, identifier, password },
+        cx,
+        |s, r, cx| {
+            s.service_inputs.bluesky_busy = false;
+            s.service_inputs.bluesky_error = r.err();
+            s.refresh_accounts(cx);
+        },
+    );
 }
 
 /// `short`: among other services, with the fields side by side.
@@ -688,11 +925,20 @@ fn bluesky_form(s: &Shell, p: &Palette, short: bool, cx: &mut Context<Shell>) ->
             p.muted,
         ),
     };
-    let field = |label: &str, input: Input| div().flex().flex_col().gap(px(6.)).child(ui::lbl(p, label.to_string())).child(input);
+    let field = |label: &str, input: Input| {
+        div().flex().flex_col().gap(px(6.)).child(ui::lbl(p, label.to_string())).child(input)
+    };
     let name = field(t!(service.handle), Input::new(&form.bluesky_name));
-    let password = field(t!(service.way_app_password), Input::new(&form.bluesky_password).mask_toggle());
+    let password =
+        field(t!(service.way_app_password), Input::new(&form.bluesky_password).mask_toggle());
     let block = if short && !s.compact {
-        block.child(div().flex().gap(px(12.)).child(name.flex_1().min_w_0()).child(password.flex_1().min_w_0()))
+        block.child(
+            div()
+                .flex()
+                .gap(px(12.))
+                .child(name.flex_1().min_w_0())
+                .child(password.flex_1().min_w_0()),
+        )
     } else {
         block.child(name).child(password)
     };
@@ -703,20 +949,31 @@ fn bluesky_form(s: &Shell, p: &Palette, short: bool, cx: &mut Context<Shell>) ->
                 .flex()
                 .flex_wrap()
                 .gap(px(8.))
-                .child(ui::button("bluesky-login", p, Kind::Primary, None, t!(common.sign_in), Shell::on(cx, bluesky_sign_in)))
+                .child(ui::button(
+                    "bluesky-login",
+                    p,
+                    Kind::Primary,
+                    None,
+                    t!(common.sign_in),
+                    Shell::on(cx, bluesky_sign_in),
+                ))
                 .child(ui::button(
                     "bluesky-create",
                     p,
                     Kind::Normal,
                     None,
                     t!(service.create_password),
-                    Shell::on(cx, |s, _, _| s.backend.open_url("https://bsky.app/settings/app-passwords")),
+                    Shell::on(cx, |s, _, _| {
+                        s.backend.open_url("https://bsky.app/settings/app-passwords")
+                    }),
                 )),
         )
 }
 
 fn tumblr_start(s: &mut Shell, _: &mut Window, cx: &mut Context<Shell>) {
-    if s.service_inputs.tumblr_busy { return; }
+    if s.service_inputs.tumblr_busy {
+        return;
+    }
     let key = s.service_inputs.input(Platform::Tumblr).read(cx).value().trim().to_string();
     if key.is_empty() {
         s.service_inputs.tumblr_error = Some(t!(error.enter_consumer_key).into());
@@ -735,12 +992,15 @@ fn tumblr_start(s: &mut Shell, _: &mut Window, cx: &mut Context<Shell>) {
             }
             cx.notify();
         });
-    }).detach();
+    })
+    .detach();
 }
 
 fn tumblr_finish(s: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
     let form = &mut s.service_inputs;
-    if form.tumblr_busy { return; }
+    if form.tumblr_busy {
+        return;
+    }
     let callback = form.tumblr_callback.read(cx).value().trim().to_string();
     let secret = form.tumblr_secret.read(cx).value().trim().to_string();
     if callback.is_empty() || secret.is_empty() {
@@ -766,7 +1026,8 @@ fn tumblr_finish(s: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
             }
             cx.notify();
         });
-    }).detach();
+    })
+    .detach();
 }
 
 fn tumblr_form(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
@@ -777,34 +1038,67 @@ fn tumblr_form(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     }
     let block = if let Some(url) = form.tumblr_link.clone() {
         block
-            .child(div().flex().child(ui::button("tumblr-open", p, Kind::Normal, Some(IconName::ExternalLink), t!(service.open_tumblr),
-                Shell::on(cx, move |s, _, _| s.backend.open_url(&url)))))
+            .child(div().flex().child(ui::button(
+                "tumblr-open",
+                p,
+                Kind::Normal,
+                Some(IconName::ExternalLink),
+                t!(service.open_tumblr),
+                Shell::on(cx, move |s, _, _| s.backend.open_url(&url)),
+            )))
             .child(ui::sub(p, t!(service.tumblr_steps)))
             .child(ui::lbl(p, t!(service.return_url)))
             .child(Input::new(&form.tumblr_callback))
             .child(ui::lbl(p, "Secret Key"))
             .child(Input::new(&form.tumblr_secret))
-            .child(div().flex().child(ui::button("tumblr-finish", p, Kind::Primary, None, t!(service.connect_tumblr), Shell::on(cx, tumblr_finish))))
-            .child(ui::link("tumblr-reset", p, t!(service.start_again), Shell::on(cx, |s, window, cx| {
-                let form = &mut s.service_inputs;
-                form.tumblr_link = None;
-                form.tumblr_error = None;
-                for input in [&form.tumblr_callback, &form.tumblr_secret] {
-                    input.update(cx, |i, cx| i.set_value("", window, cx));
-                }
-            })))
+            .child(div().flex().child(ui::button(
+                "tumblr-finish",
+                p,
+                Kind::Primary,
+                None,
+                t!(service.connect_tumblr),
+                Shell::on(cx, tumblr_finish),
+            )))
+            .child(ui::link(
+                "tumblr-reset",
+                p,
+                t!(service.start_again),
+                Shell::on(cx, |s, window, cx| {
+                    let form = &mut s.service_inputs;
+                    form.tumblr_link = None;
+                    form.tumblr_error = None;
+                    for input in [&form.tumblr_callback, &form.tumblr_secret] {
+                        input.update(cx, |i, cx| i.set_value("", window, cx));
+                    }
+                }),
+            ))
     } else {
         block
             .child(ui::lbl(p, "OAuth Consumer Key"))
             .child(Input::new(&form.input(Platform::Tumblr)))
-            .child(div().flex().child(ui::button("tumblr-start", p, Kind::Primary, None, t!(service.get_link), Shell::on(cx, tumblr_start))))
+            .child(div().flex().child(ui::button(
+                "tumblr-start",
+                p,
+                Kind::Primary,
+                None,
+                t!(service.get_link),
+                Shell::on(cx, tumblr_start),
+            )))
     };
-    block.when_some(form.tumblr_error.clone(), |d, msg| d.child(div().text_size(px(13.)).text_color(p.danger).child(msg)))
+    block.when_some(form.tumblr_error.clone(), |d, msg| {
+        d.child(div().text_size(px(13.)).text_color(p.danger).child(msg))
+    })
 }
 
 /// Sign-in with cookies copied from a browser: the only way on a server, a
 /// fallback behind a link in the window.
-fn cookie_form(s: &Shell, pl: Platform, site: &SiteLogin, p: &Palette, cx: &mut Context<Shell>) -> Div {
+fn cookie_form(
+    s: &Shell,
+    pl: Platform,
+    site: &SiteLogin,
+    p: &Palette,
+    cx: &mut Context<Shell>,
+) -> Div {
     let open = !s.caps.local || s.service_inputs.cookies_open;
     let result = s.service_inputs.cookie_result.as_ref().filter(|r| r.0 == pl).map(|r| r.1.clone());
     let block = ui::row_divider(p).pt(px(12.)).flex().flex_col().gap(px(8.));
@@ -816,16 +1110,29 @@ fn cookie_form(s: &Shell, pl: Platform, site: &SiteLogin, p: &Palette, cx: &mut 
                 t!(service.paste_cookies),
                 Shell::on(cx, |s, _, _| s.service_inputs.cookies_open = true),
             ))
-            .when_some(result.filter(|r| r.is_ok()), |d, _| d.child(div().text_size(px(12.)).text_color(p.ok).child(t!(service.signed_in))));
+            .when_some(result.filter(|r| r.is_ok()), |d, _| {
+                d.child(div().text_size(px(12.)).text_color(p.ok).child(t!(service.signed_in)))
+            });
     }
-    block.child(ui::lbl(p, t!(service.cookie_title))).child(cookie_fields(s, pl, site, false, p, cx))
+    block
+        .child(ui::lbl(p, t!(service.cookie_title)))
+        .child(cookie_fields(s, pl, site, false, p, cx))
 }
 
 /// `across`: with the cookies side by side.
-fn cookie_fields(s: &Shell, pl: Platform, site: &SiteLogin, across: bool, p: &Palette, cx: &mut Context<Shell>) -> Div {
+fn cookie_fields(
+    s: &Shell,
+    pl: Platform,
+    site: &SiteLogin,
+    across: bool,
+    p: &Palette,
+    cx: &mut Context<Shell>,
+) -> Div {
     let result = s.service_inputs.cookie_result.as_ref().filter(|r| r.0 == pl).map(|r| r.1.clone());
     let names = match site.cookies {
-        [first @ .., last] if !first.is_empty() => t!(service.and, list = first.join(", "), last = last),
+        [first @ .., last] if !first.is_empty() => {
+            t!(service.and, list = first.join(", "), last = last)
+        }
         one => one.concat(),
     };
     let inputs = s.service_inputs.cookies.iter().filter(|c| c.0 == pl).map(|(_, name, input)| {
@@ -840,27 +1147,27 @@ fn cookie_fields(s: &Shell, pl: Platform, site: &SiteLogin, across: bool, p: &Pa
     let (note, color) = match &result {
         Some(Err(e)) => (e.clone(), p.danger),
         Some(Ok(())) => (t!(service.signed_in).to_string(), p.ok),
-        None => (
-            t!(service.cookie_steps, site = pl.service().site, names = names),
-            p.muted,
-        ),
+        None => (t!(service.cookie_steps, site = pl.service().site, names = names), p.muted),
     };
     div()
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(div().flex().map(|d| if across { d.gap(px(12.)) } else { d.flex_col().gap(px(8.)) }).children(inputs))
-        .child(div().text_size(px(12.)).line_height(relative(1.5)).text_color(color).child(note))
         .child(
-            div().flex().gap(px(8.)).child(ui::button(
-                SharedString::from(format!("cookies-save-{}", pl.as_str())),
-                p,
-                Kind::Primary,
-                None,
-                t!(service.cookie_button),
-                Shell::on(cx, move |s, window, cx| sign_in_with_cookies(s, pl, window, cx)),
-            )),
+            div()
+                .flex()
+                .map(|d| if across { d.gap(px(12.)) } else { d.flex_col().gap(px(8.)) })
+                .children(inputs),
         )
+        .child(div().text_size(px(12.)).line_height(relative(1.5)).text_color(color).child(note))
+        .child(div().flex().gap(px(8.)).child(ui::button(
+            SharedString::from(format!("cookies-save-{}", pl.as_str())),
+            p,
+            Kind::Primary,
+            None,
+            t!(service.cookie_button),
+            Shell::on(cx, move |s, window, cx| sign_in_with_cookies(s, pl, window, cx)),
+        )))
 }
 
 #[cfg(test)]
@@ -905,17 +1212,38 @@ mod tests {
             (note(Platform::Reddit, Cookie, true, true, false), "Вход в окне Reddit"),
             (note(Platform::X, OAuth, false, true, false), "Нужен ваш аккаунт разработчика X"),
             (note(Platform::Tumblr, OAuth, false, true, false), "Зарегистрируйте приложение"),
-            (note(Platform::Tumblr, OAuth, true, true, false), "Tumblr подключён через официальный API"),
-            (note(Platform::Bluesky, OAuth, true, true, false), "Bluesky подключён через официальный API"),
+            (
+                note(Platform::Tumblr, OAuth, true, true, false),
+                "Tumblr подключён через официальный API",
+            ),
+            (
+                note(Platform::Bluesky, OAuth, true, true, false),
+                "Bluesky подключён через официальный API",
+            ),
             (note(Platform::Pixiv, Cookie, true, true, false), "Pixiv подключён через сайт"),
             // a browser: the desktop program, then a server
             (note(Platform::X, Cookie, false, false, false), "Отсюда окно для входа не открыть"),
             (note(Platform::Pixiv, Cookie, false, false, true), "Отсюда окно для входа не открыть"),
-            (note(Platform::Reddit, OAuth, false, false, false), "Вход через официальный API открывается только в окне"),
-            (note(Platform::Reddit, OAuth, false, false, true), "На сервере вход через официальный API недоступен"),
-            (note(Platform::Tumblr, OAuth, false, false, false), "Подключите Tumblr через OAuth в окне"),
-            (note(Platform::Tumblr, OAuth, false, false, true), "В настройках приложения Tumblr укажите адрес возврата OAuth 2 http://localhost:65010/callback."),
-            (note(Platform::Bluesky, OAuth, false, false, true), "Вход по имени пользователя и паролю приложения"),
+            (
+                note(Platform::Reddit, OAuth, false, false, false),
+                "Вход через официальный API открывается только в окне",
+            ),
+            (
+                note(Platform::Reddit, OAuth, false, false, true),
+                "На сервере вход через официальный API недоступен",
+            ),
+            (
+                note(Platform::Tumblr, OAuth, false, false, false),
+                "Подключите Tumblr через OAuth в окне",
+            ),
+            (
+                note(Platform::Tumblr, OAuth, false, false, true),
+                "В настройках приложения Tumblr укажите адрес возврата OAuth 2 http://localhost:65010/callback.",
+            ),
+            (
+                note(Platform::Bluesky, OAuth, false, false, true),
+                "Вход по имени пользователя и паролю приложения",
+            ),
         ];
         for (got, want) in cases {
             assert!(got.starts_with(want), "{got:?} / {want:?}");

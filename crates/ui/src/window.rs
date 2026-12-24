@@ -43,9 +43,15 @@ pub fn main() -> i32 {
             let settings = likes_core::config::Settings::load().unwrap_or_default();
             cx.new(|cx| {
                 placement::remember(window, cx);
-                likes_gui::shell::Shell::new(Rc::new(desktop::Desktop::default()), settings, window, cx)
+                likes_gui::shell::Shell::new(
+                    Rc::new(desktop::Desktop::default()),
+                    settings,
+                    window,
+                    cx,
+                )
             })
-        }).detach_and_log_err(cx);
+        })
+        .detach_and_log_err(cx);
     });
     0
 }
@@ -79,7 +85,10 @@ fn use_x11_without_wayland() {
     let socket = if socket.is_absolute() {
         socket
     } else {
-        std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_default().join(socket)
+        std::env::var_os("XDG_RUNTIME_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default()
+            .join(socket)
     };
     if !socket.exists() && std::env::var_os("DISPLAY").is_some() {
         // SAFETY: called first thing in main, before any other thread exists
@@ -90,7 +99,9 @@ fn use_x11_without_wayland() {
 /// Brings the already open window to the front.
 #[cfg(windows)]
 fn focus_existing() {
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
     use windows::core::w;
     unsafe {
         if let Ok(hwnd) = FindWindowW(None, w!("Likes Sync")) {

@@ -37,7 +37,9 @@ macro_rules! t {
 
 #[macro_export]
 macro_rules! msg {
-    ($section:ident.$key:ident) => { $crate::i18n::keys::$section::$key };
+    ($section:ident.$key:ident) => {
+        $crate::i18n::keys::$section::$key
+    };
 }
 
 const UNSET: u8 = u8::MAX;
@@ -134,7 +136,8 @@ pub fn fill_page(html: &str) -> String {
         out.push_str(before);
         let Some((name, tail)) = tail.split_once("}}") else { break };
         match by_name(name) {
-            Some(text) => out.push_str(&text.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")),
+            Some(text) => out
+                .push_str(&text.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")),
             None if name == "lang" => out.push_str(current().code()),
             None => {}
         }
@@ -212,7 +215,10 @@ fn system_tag() -> Option<String> {
 
 #[cfg(all(unix, feature = "native"))]
 fn system_tag() -> Option<String> {
-    ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().filter_map(|k| std::env::var(k).ok()).find(|v| !v.is_empty())
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .find(|v| !v.is_empty())
 }
 
 #[cfg(not(feature = "native"))]
@@ -272,7 +278,10 @@ mod tests {
 
     #[test]
     fn plural_forms() {
-        assert_eq!([1, 21, 2, 24, 5, 11, 12, 0].map(|n| Lang::Ru.plural(n)), [0, 0, 1, 1, 2, 2, 2, 2]);
+        assert_eq!(
+            [1, 21, 2, 24, 5, 11, 12, 0].map(|n| Lang::Ru.plural(n)),
+            [0, 0, 1, 1, 2, 2, 2, 2]
+        );
         assert_eq!([1, 0, 2, 21].map(|n| Lang::En.plural(n)), [0, 1, 1, 1]);
     }
 
@@ -296,6 +305,9 @@ mod tests {
     fn by_full_name() {
         assert_eq!(by_name("format.files"), Some("{n} файл"));
         assert_eq!(by_name("format.nothing"), None);
-        assert_eq!(fill_page("<a lang=\"{{lang}}\">{{login.submit}}</a>"), "<a lang=\"ru\">Войти</a>");
+        assert_eq!(
+            fill_page("<a lang=\"{{lang}}\">{{login.submit}}</a>"),
+            "<a lang=\"ru\">Войти</a>"
+        );
     }
 }

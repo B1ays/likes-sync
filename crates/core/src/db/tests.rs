@@ -15,7 +15,10 @@ fn post(id: &str, urls: &[&str]) -> Post {
         created_at: None,
         community: Some("pics".into()),
         nsfw: false,
-        media: urls.iter().map(|u| MediaRef { url: u.to_string(), kind: MediaKind::Image }).collect(),
+        media: urls
+            .iter()
+            .map(|u| MediaRef { url: u.to_string(), kind: MediaKind::Image })
+            .collect(),
     }
 }
 
@@ -48,14 +51,22 @@ fn post_dedup_and_pipeline() {
 }
 
 /// Stores a file of a post in `platform` with its fingerprint; returns its id.
-fn stored(db: &mut Db, platform: Platform, name: &str, order: i64, side: u32, hash: [u8; 32]) -> i64 {
+fn stored(
+    db: &mut Db,
+    platform: Platform,
+    name: &str,
+    order: i64,
+    side: u32,
+    hash: [u8; 32],
+) -> i64 {
     let mut p = post(name, &[name]);
     p.platform = platform;
     let source = if platform == Platform::X { Source::XLikes } else { Source::RedditUpvoted };
     db.upsert_post(&p, source, order, false).unwrap();
     let id = db.pending_media(10).unwrap().iter().find(|m| m.post_id == name).unwrap().id;
     db.mark_done(id, name, &format!("C:/x/{name}.jpg"), 100, Some("art"), None).unwrap();
-    db.set_fingerprint(id, Some(&Fingerprint { width: side, height: side, hash: Some(hash) })).unwrap();
+    db.set_fingerprint(id, Some(&Fingerprint { width: side, height: side, hash: Some(hash) }))
+        .unwrap();
     id
 }
 
@@ -81,18 +92,34 @@ fn copies_are_one_card() {
     assert_eq!(found(&db, MediaQuery::default()), [b, other]);
     assert_eq!(found(&db, MediaQuery { oldest_first: true, ..Default::default() }), [other, b]);
     // both services find it
-    assert_eq!(found(&db, MediaQuery { platforms: vec![Platform::Reddit], ..Default::default() }), [b, other]);
+    assert_eq!(
+        found(&db, MediaQuery { platforms: vec![Platform::Reddit], ..Default::default() }),
+        [b, other]
+    );
     assert_eq!(found(&db, MediaQuery { platforms: vec![Platform::X], ..Default::default() }), [b]);
     // and the tags of every copy, counted once
-    let tag = NewTag { kind: TagKind::General, key: "rain".into(), name: "rain".into(), fandom: None, score: 0.9, source: TagSource::Model };
+    let tag = NewTag {
+        kind: TagKind::General,
+        key: "rain".into(),
+        name: "rain".into(),
+        fandom: None,
+        score: 0.9,
+        source: TagSource::Model,
+    };
     db.set_analysis(a, std::slice::from_ref(&tag), None).unwrap();
-    let rain = MediaQuery { tags: vec![TagRef { kind: TagKind::General, name: "rain".into() }], ..Default::default() };
+    let rain = MediaQuery {
+        tags: vec![TagRef { kind: TagKind::General, name: "rain".into() }],
+        ..Default::default()
+    };
     assert_eq!(found(&db, rain), [b]);
     db.set_analysis(b, &[tag], None).unwrap();
     assert_eq!(db.top_tags(None, 10).unwrap()[0].files, 1);
 
     let copies = db.media_by_id(b).unwrap().unwrap().copies;
-    assert_eq!(copies.iter().map(|c| (c.id, c.shown, c.exact)).collect::<Vec<_>>(), [(b, true, false), (a, false, false)]);
+    assert_eq!(
+        copies.iter().map(|c| (c.id, c.shown, c.exact)).collect::<Vec<_>>(),
+        [(b, true, false), (a, false, false)]
+    );
     assert!(db.media_by_id(other).unwrap().unwrap().copies.is_empty());
 
     // the user prefers the smaller one; a new, even larger copy does not change that
@@ -122,8 +149,12 @@ fn exact_copies_are_listed() {
     assert_eq!(found(&db, MediaQuery { platforms: vec![Platform::X], ..Default::default() }), [a]);
     let copies = db.media_by_id(a).unwrap().unwrap().copies;
     assert_eq!(copies.len(), 2);
-    assert_eq!((copies[1].id, copies[1].exact, copies[1].width, copies[1].size), (twin, true, Some(500), Some(100)));
-    let x = db.stats("").unwrap().by_platform.into_iter().find(|p| p.platform == Platform::X).unwrap();
+    assert_eq!(
+        (copies[1].id, copies[1].exact, copies[1].width, copies[1].size),
+        (twin, true, Some(500), Some(100))
+    );
+    let x =
+        db.stats("").unwrap().by_platform.into_iter().find(|p| p.platform == Platform::X).unwrap();
     assert_eq!((x.files, x.pictures), (0, 1));
     // nothing to separate: the same file cannot be two cards
     db.separate_copies(a).unwrap();
@@ -152,13 +183,22 @@ fn nsfw_parked_and_requeued() {
 }
 
 fn tag(kind: TagKind, key: &str, name: &str, score: f32) -> NewTag {
-    NewTag { kind, key: key.into(), name: name.into(), fandom: None, score, source: TagSource::Model }
+    NewTag {
+        kind,
+        key: key.into(),
+        name: name.into(),
+        fandom: None,
+        score,
+        source: TagSource::Model,
+    }
 }
 
 #[test]
 fn library_follows_the_feed() {
     let mut db = Db::open_in_memory().unwrap();
-    let order = |db: &Db| -> Vec<String> { db.search(&MediaQuery::default()).unwrap().items.into_iter().map(|m| m.url).collect() };
+    let order = |db: &Db| -> Vec<String> {
+        db.search(&MediaQuery::default()).unwrap().items.into_iter().map(|m| m.url).collect()
+    };
     let finish = |db: &Db| {
         for m in db.pending_media(10).unwrap() {
             db.mark_done(m.id, &m.url, &format!("C:/x/{}.jpg", m.url), 1, None, None).unwrap();
@@ -200,14 +240,19 @@ fn migration_orders_existing_files_by_feed() {
     )
     .unwrap();
     let db = Db::init(conn).unwrap();
-    let ids: Vec<String> = db.search(&MediaQuery::default()).unwrap().items.into_iter().map(|m| m.post_id).collect();
+    let ids: Vec<String> =
+        db.search(&MediaQuery::default()).unwrap().items.into_iter().map(|m| m.post_id).collect();
     assert_eq!(ids, ["c", "b", "a"]);
 }
 
 #[test]
 fn filter_by_platform_preserves_date_order() {
     let mut db = Db::open_in_memory().unwrap();
-    for (order, (name, source)) in [("a", Source::RedditSaved), ("b", Source::RedditUpvoted), ("c", Source::XLikes)].into_iter().enumerate() {
+    for (order, (name, source)) in
+        [("a", Source::RedditSaved), ("b", Source::RedditUpvoted), ("c", Source::XLikes)]
+            .into_iter()
+            .enumerate()
+    {
         let mut p = post(name, &[name]);
         p.platform = source.platform();
         db.upsert_post(&p, source, order as i64, false).unwrap();
@@ -249,14 +294,30 @@ fn tags_and_search() {
     db.upsert_post(&post("p", &["a", "b", "c"]), Source::RedditUpvoted, 0, false).unwrap();
     let ids: Vec<i64> = db.pending_media(10).unwrap().iter().map(|m| m.id).collect();
     for (i, id) in ids.iter().enumerate() {
-        db.mark_done(*id, &format!("h{i}"), &format!("C:/x/{i}.jpg"), 10, Some("art"), None).unwrap();
+        db.mark_done(*id, &format!("h{i}"), &format!("C:/x/{i}.jpg"), 10, Some("art"), None)
+            .unwrap();
     }
     let rabbit = tag(TagKind::Character, "white_rabbit_(looking_glass)", "White Rabbit", 0.98);
     let glass = tag(TagKind::Fandom, "lookingglass", "Looking Glass", 1.0);
-    db.set_analysis(ids[0], &[rabbit.clone(), glass.clone(), tag(TagKind::General, "rain", "rain", 0.8)], Some("general")).unwrap();
-    db.set_analysis(ids[1], &[rabbit.clone(), glass.clone(), tag(TagKind::General, "rain", "rain", 0.3)], None).unwrap();
+    db.set_analysis(
+        ids[0],
+        &[rabbit.clone(), glass.clone(), tag(TagKind::General, "rain", "rain", 0.8)],
+        Some("general"),
+    )
+    .unwrap();
+    db.set_analysis(
+        ids[1],
+        &[rabbit.clone(), glass.clone(), tag(TagKind::General, "rain", "rain", 0.3)],
+        None,
+    )
+    .unwrap();
     // a weak character guess is not shown
-    db.set_analysis(ids[2], &[tag(TagKind::Character, "white_rabbit_(looking_glass)", "White Rabbit", 0.6)], None).unwrap();
+    db.set_analysis(
+        ids[2],
+        &[tag(TagKind::Character, "white_rabbit_(looking_glass)", "White Rabbit", 0.6)],
+        None,
+    )
+    .unwrap();
     db.update_file(ids[2], "C:/x/m/2.jpg", "memes").unwrap();
 
     let q = |tags: Vec<(TagKind, &str)>| MediaQuery {
@@ -264,10 +325,15 @@ fn tags_and_search() {
         ..Default::default()
     };
     assert_eq!(db.search(&q(vec![(TagKind::Character, "white rabbit")])).unwrap().total, 2);
-    let both = db.search(&q(vec![(TagKind::Character, "White Rabbit"), (TagKind::General, "rain")])).unwrap();
+    let both = db
+        .search(&q(vec![(TagKind::Character, "White Rabbit"), (TagKind::General, "rain")]))
+        .unwrap();
     assert_eq!(both.total, 1);
     assert_eq!(both.items[0].id, ids[0]);
-    assert_eq!(both.items[0].tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["White Rabbit", "Looking Glass", "rain"]);
+    assert_eq!(
+        both.items[0].tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+        ["White Rabbit", "Looking Glass", "rain"]
+    );
     db.set_tag_threshold(0.25);
     assert_eq!(db.search(&q(vec![(TagKind::General, "rain")])).unwrap().total, 2);
     let memes = MediaQuery { folder: Some(FolderKind::Memes), ..Default::default() };
@@ -328,7 +394,10 @@ fn pictures_are_found_by_their_text() {
     db.set_text(c, "").unwrap();
     assert_eq!(db.without_text().unwrap(), [a]);
 
-    let q = |t: &[&str]| MediaQuery { text: t.iter().map(|x| x.to_string()).collect(), ..Default::default() };
+    let q = |t: &[&str]| MediaQuery {
+        text: t.iter().map(|x| x.to_string()).collect(),
+        ..Default::default()
+    };
     // a and b are copies: the card of both is found by the text of either
     assert_eq!(found(&db, q(&["hungry"])), [a]);
     assert_eq!(found(&db, q(&["hungry", "lets eat"])), [a]);

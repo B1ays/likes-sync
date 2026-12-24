@@ -29,12 +29,16 @@ fn every_text_is_used() {
     }
     // t!( and the name may be on different lines
     let code: String = code.split_whitespace().collect();
-    let texts: toml::Table = std::fs::read_to_string(root.join("locales/ru.toml")).unwrap().parse().unwrap();
+    let texts: toml::Table =
+        std::fs::read_to_string(root.join("locales/ru.toml")).unwrap().parse().unwrap();
     let mut unused = Vec::new();
     for (section, keys) in &texts {
         for key in keys.as_table().unwrap().keys() {
             let name = format!("{section}.{key}");
-            if !["!(NAME)", "!(NAME,", "{{NAME}}"].iter().any(|form| code.contains(&form.replace("NAME", &name))) {
+            if !["!(NAME)", "!(NAME,", "{{NAME}}"]
+                .iter()
+                .any(|form| code.contains(&form.replace("NAME", &name)))
+            {
                 unused.push(name);
             }
         }

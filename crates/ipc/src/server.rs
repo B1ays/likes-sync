@@ -14,7 +14,11 @@ pub trait Handler: Send + Sync + 'static {
 /// Accepts connections forever. Returns only if the pipe cannot be created
 /// (e.g. another daemon instance owns it).
 #[cfg(windows)]
-pub async fn serve(pipe: String, handler: Arc<dyn Handler>, events: broadcast::Sender<Event>) -> Result<()> {
+pub async fn serve(
+    pipe: String,
+    handler: Arc<dyn Handler>,
+    events: broadcast::Sender<Event>,
+) -> Result<()> {
     use tokio::net::windows::named_pipe::ServerOptions;
     let mut server = ServerOptions::new().first_pipe_instance(true).create(&pipe)?;
     loop {
@@ -34,7 +38,11 @@ pub async fn serve(pipe: String, handler: Arc<dyn Handler>, events: broadcast::S
 /// Accepts connections forever on a Unix socket. The caller must hold the
 /// single-instance lock: a socket file left by a crashed daemon is replaced.
 #[cfg(unix)]
-pub async fn serve(socket: String, handler: Arc<dyn Handler>, events: broadcast::Sender<Event>) -> Result<()> {
+pub async fn serve(
+    socket: String,
+    handler: Arc<dyn Handler>,
+    events: broadcast::Sender<Event>,
+) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::remove_file(&socket);
     let listener = tokio::net::UnixListener::bind(&socket)?;
@@ -60,7 +68,11 @@ async fn write_msg(w: &mut (impl AsyncWriteExt + Unpin), resp: &Response) -> Res
     Ok(())
 }
 
-async fn connection(conn: impl AsyncRead + AsyncWrite + Send + 'static, handler: Arc<dyn Handler>, events: broadcast::Sender<Event>) -> Result<()> {
+async fn connection(
+    conn: impl AsyncRead + AsyncWrite + Send + 'static,
+    handler: Arc<dyn Handler>,
+    events: broadcast::Sender<Event>,
+) -> Result<()> {
     let (r, mut w) = tokio::io::split(conn);
     let mut lines = BufReader::new(r).lines();
     while let Some(line) = lines.next_line().await? {

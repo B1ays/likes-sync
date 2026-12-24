@@ -25,7 +25,9 @@ impl Db {
     /// Groups of copies in which some copy has every phrase, as a JSON list. The reader's
     /// mistakes are forgiven, so this is not a job for SQL.
     pub(super) fn groups_with_text(&self, phrases: &[String]) -> Result<String> {
-        let mut st = self.conn.prepare_cached("SELECT group_id, text FROM media WHERE status = 'done' AND text <> ''")?;
+        let mut st = self.conn.prepare_cached(
+            "SELECT group_id, text FROM media WHERE status = 'done' AND text <> ''",
+        )?;
         let mut rows = st.query([])?;
         let mut out: Vec<i64> = Vec::new();
         while let Some(r) = rows.next()? {

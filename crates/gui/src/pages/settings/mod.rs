@@ -66,13 +66,31 @@ fn index_of<T: PartialEq>(items: &[T], v: &T, fallback: usize) -> usize {
     items.iter().position(|x| x == v).unwrap_or(fallback)
 }
 
-fn text_select(labels: Vec<SharedString>, selected: usize, window: &mut Window, cx: &mut Context<SettingsPage>) -> TextSelect {
-    cx.new(|cx| SelectState::new(SearchableVec::new(labels), Some(IndexPath::new(selected)), window, cx))
+fn text_select(
+    labels: Vec<SharedString>,
+    selected: usize,
+    window: &mut Window,
+    cx: &mut Context<SettingsPage>,
+) -> TextSelect {
+    cx.new(|cx| {
+        SelectState::new(SearchableVec::new(labels), Some(IndexPath::new(selected)), window, cx)
+    })
 }
 
 impl SettingsPage {
-    pub fn new(st: Settings, shell: WeakEntity<Shell>, backend: Rc<dyn Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let language = text_select(LANGUAGES.iter().map(|x| SharedString::from(x.1.get())).collect(), language_index(st.language), window, cx);
+    pub fn new(
+        st: Settings,
+        shell: WeakEntity<Shell>,
+        backend: Rc<dyn Backend>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let language = text_select(
+            LANGUAGES.iter().map(|x| SharedString::from(x.1.get())).collect(),
+            language_index(st.language),
+            window,
+            cx,
+        );
         let ivals: Vec<u32> = INTERVALS.iter().map(|x| x.0).collect();
         let inits: Vec<u32> = INITIAL.iter().map(|x| x.0).collect();
         let interval = text_select(
@@ -93,10 +111,21 @@ impl SettingsPage {
             window,
             cx,
         );
-        let delay = text_select(DELAYS.iter().map(|x| SharedString::from(x.1.get())).collect(), delay_index(st.download_delay_ms), window, cx);
+        let delay = text_select(
+            DELAYS.iter().map(|x| SharedString::from(x.1.get())).collect(),
+            delay_index(st.download_delay_ms),
+            window,
+            cx,
+        );
         let root_value = st.storage_root.to_string_lossy().into_owned();
         let root = cx.new(|cx| InputState::new(window, cx).default_value(root_value));
-        let threshold = cx.new(|_| SliderState::new().min(0.2).max(0.95).step(0.05).default_value(st.classifier.tag_threshold));
+        let threshold = cx.new(|_| {
+            SliderState::new()
+                .min(0.2)
+                .max(0.95)
+                .step(0.05)
+                .default_value(st.classifier.tag_threshold)
+        });
         let folders: Vec<(FolderKind, Entity<InputState>)> = FolderKind::ALL
             .iter()
             .map(|&k| {
@@ -107,22 +136,28 @@ impl SettingsPage {
 
         let mut subs = vec![
             // like the theme, the language applies at once, without "Save"
-            cx.subscribe(&language, |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
-                let SelectEvent::Confirm(Some(v)) = ev else { return };
-                if let Some(&(choice, _)) = LANGUAGES.iter().find(|x| x.1.get() == v.as_ref()) {
-                    this.draft.language = choice;
-                    this.server.language = choice;
-                    let _ = this.shell.update(cx, |s, cx| s.set_language(choice, cx));
-                    cx.notify();
-                }
-            }),
-            cx.subscribe(&interval, |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
-                let SelectEvent::Confirm(Some(v)) = ev else { return };
-                if let Some((m, _)) = INTERVALS.iter().find(|x| x.1.get() == v.as_ref()) {
-                    this.draft.sync_interval_minutes = *m;
-                    cx.notify();
-                }
-            }),
+            cx.subscribe(
+                &language,
+                |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
+                    let SelectEvent::Confirm(Some(v)) = ev else { return };
+                    if let Some(&(choice, _)) = LANGUAGES.iter().find(|x| x.1.get() == v.as_ref()) {
+                        this.draft.language = choice;
+                        this.server.language = choice;
+                        let _ = this.shell.update(cx, |s, cx| s.set_language(choice, cx));
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe(
+                &interval,
+                |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
+                    let SelectEvent::Confirm(Some(v)) = ev else { return };
+                    if let Some((m, _)) = INTERVALS.iter().find(|x| x.1.get() == v.as_ref()) {
+                        this.draft.sync_interval_minutes = *m;
+                        cx.notify();
+                    }
+                },
+            ),
             cx.subscribe(&initial, |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
                 let SelectEvent::Confirm(Some(v)) = ev else { return };
                 if let Some((n, _)) = INITIAL.iter().find(|x| x.1.get() == v.as_ref()) {
@@ -130,13 +165,16 @@ impl SettingsPage {
                     cx.notify();
                 }
             }),
-            cx.subscribe(&parallel, |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
-                let SelectEvent::Confirm(Some(v)) = ev else { return };
-                if let Ok(n) = v.parse::<usize>() {
-                    this.draft.max_parallel_downloads = n as _;
-                    cx.notify();
-                }
-            }),
+            cx.subscribe(
+                &parallel,
+                |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
+                    let SelectEvent::Confirm(Some(v)) = ev else { return };
+                    if let Ok(n) = v.parse::<usize>() {
+                        this.draft.max_parallel_downloads = n as _;
+                        cx.notify();
+                    }
+                },
+            ),
             cx.subscribe(&delay, |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
                 let SelectEvent::Confirm(Some(v)) = ev else { return };
                 if let Some((ms, _)) = DELAYS.iter().find(|x| x.1.get() == v.as_ref()) {
@@ -170,7 +208,9 @@ impl SettingsPage {
             }));
         }
 
-        let web_password = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t!(settings.new_password_hint)));
+        let web_password = cx.new(|cx| {
+            InputState::new(window, cx).masked(true).placeholder(t!(settings.new_password_hint))
+        });
         subs.push(cx.subscribe(&web_password, |this, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) && this.web_password_result.is_some() {
                 this.web_password_result = None;
@@ -178,14 +218,17 @@ impl SettingsPage {
             }
         }));
 
-        let current_password = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t!(settings.current_password_hint)));
+        let current_password = cx.new(|cx| {
+            InputState::new(window, cx).masked(true).placeholder(t!(settings.current_password_hint))
+        });
         subs.push(cx.subscribe(&current_password, |this, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) && this.web_password_result.is_some() {
                 this.web_password_result = None;
                 cx.notify();
             }
         }));
-        let token_name = cx.new(|cx| InputState::new(window, cx).placeholder(t!(settings.token_name_hint)));
+        let token_name =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!(settings.token_name_hint)));
         let caps = backend.caps();
 
         let mut page = Self {
@@ -221,7 +264,12 @@ impl SettingsPage {
     }
 
     /// Sends a request straight to the daemon; `then` gets its answer or error message.
-    fn call(&self, req: Request, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, Result<Response, String>, &mut Context<Self>) + 'static) {
+    fn call(
+        &self,
+        req: Request,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Result<Response, String>, &mut Context<Self>) + 'static,
+    ) {
         let task = self.backend.call(req, cx);
         cx.spawn(async move |this, cx| {
             let r = match task.await {
@@ -236,7 +284,10 @@ impl SettingsPage {
         .detach();
     }
 
-    fn on(cx: &mut Context<Self>, f: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static) -> ui::Handler {
+    fn on(
+        cx: &mut Context<Self>,
+        f: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> ui::Handler {
         Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| f(this, window, cx)))
     }
 
@@ -252,7 +303,8 @@ impl SettingsPage {
         self.server = st;
         // Fields owned by other pages always follow the daemon; unsaved edits made
         // here survive unless the daemon now holds exactly those values.
-        self.draft = if was_dirty { with_page_fields(&self.server, &pending) } else { self.server.clone() };
+        self.draft =
+            if was_dirty { with_page_fields(&self.server, &pending) } else { self.server.clone() };
         if !self.dirty() || language_changed {
             self.needs_reset = true;
         }
@@ -322,12 +374,26 @@ impl Render for SettingsPage {
         let compact = self.shell.upgrade().is_some_and(|s| s.read(cx).compact);
 
         let header_actions = vec![
-            ui::button("cancel", &p, Kind::Normal, None, t!(settings.cancel), Self::on(cx, |this, _, cx| this.cancel(cx)))
-                .when(!dirty, |b| b.opacity(0.5))
-                .into_any_element(),
-            ui::button("save", &p, Kind::Primary, None, t!(settings.save), Self::on(cx, |this, _, cx| this.save(cx)))
-                .when(!dirty, |b| b.opacity(0.5))
-                .into_any_element(),
+            ui::button(
+                "cancel",
+                &p,
+                Kind::Normal,
+                None,
+                t!(settings.cancel),
+                Self::on(cx, |this, _, cx| this.cancel(cx)),
+            )
+            .when(!dirty, |b| b.opacity(0.5))
+            .into_any_element(),
+            ui::button(
+                "save",
+                &p,
+                Kind::Primary,
+                None,
+                t!(settings.save),
+                Self::on(cx, |this, _, cx| this.save(cx)),
+            )
+            .when(!dirty, |b| b.opacity(0.5))
+            .into_any_element(),
         ];
         let subtitle = if dirty { t!(settings.unsaved) } else { t!(settings.subtitle) };
 
@@ -336,13 +402,20 @@ impl Render for SettingsPage {
             .child(
                 super::columns(compact)
                     .gap(px(16.))
-                    .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.))
-                        .child(self.appearance_section(&p, cx))
-                        .child(self.viewing_section(&p, compact, cx))
-                        .child(self.sync_section(&p, compact))
-                        .child(self.general_section(&p, compact, cx))
-                        .child(self.ai_section(&p, cx))
-                        .when(ai != AiLevel::None, |d| d.child(self.tags_section(&p, cx))))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(16.))
+                            .child(self.appearance_section(&p, cx))
+                            .child(self.viewing_section(&p, compact, cx))
+                            .child(self.sync_section(&p, compact))
+                            .child(self.general_section(&p, compact, cx))
+                            .child(self.ai_section(&p, cx))
+                            .when(ai != AiLevel::None, |d| d.child(self.tags_section(&p, cx))),
+                    )
                     .child(
                         div()
                             .flex_grow(1.15)
@@ -353,10 +426,18 @@ impl Render for SettingsPage {
                             .flex_col()
                             .gap(px(16.))
                             .when(ai != AiLevel::None, |d| {
-                                d.child(crate::components::settings(&p, self.shell.clone(), ai, self.caps.windows, cx))
-                                    .child(self.sorting_section(&p, compact, cx))
+                                d.child(crate::components::settings(
+                                    &p,
+                                    self.shell.clone(),
+                                    ai,
+                                    self.caps.windows,
+                                    cx,
+                                ))
+                                .child(self.sorting_section(&p, compact, cx))
                             })
-                            .when(ai == AiLevel::Full, |d| d.child(self.characters_section(&p, compact, cx)))
+                            .when(ai == AiLevel::Full, |d| {
+                                d.child(self.characters_section(&p, compact, cx))
+                            })
                             .child(self.web_card(&p, cx))
                             .child(self.tokens_section(&p, compact, cx)),
                     ),
@@ -383,7 +464,13 @@ pub fn with_page_fields(server: &Settings, draft: &Settings) -> Settings {
 }
 
 fn section(p: &Palette, title: &str) -> Div {
-    ui::card(p).px(px(18.)).py(px(16.)).flex().flex_col().gap(px(14.)).child(ui::h2(title.to_string()))
+    ui::card(p)
+        .px(px(18.))
+        .py(px(16.))
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .child(ui::h2(title.to_string()))
 }
 
 fn field(p: &Palette, label: &str, control: impl IntoElement) -> Div {

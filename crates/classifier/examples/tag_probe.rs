@@ -69,9 +69,17 @@ fn main() -> Result<()> {
     let models = likes_core::paths::models_dir()?;
     let dll = std::fs::read_dir(&models)?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("onnxruntime") && n.ends_with(".dll")))
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("onnxruntime") && n.ends_with(".dll"))
+        })
         .context("onnxruntime dll not found")?;
-    let env = ort::init_from(&dll).map_err(|e| anyhow!("{e}"))?.with_name("probe").build().map_err(|e| anyhow!("{e}"))?;
+    let env = ort::init_from(&dll)
+        .map_err(|e| anyhow!("{e}"))?
+        .with_name("probe")
+        .build()
+        .map_err(|e| anyhow!("{e}"))?;
     let t = std::time::Instant::now();
     let mut session = Session::builder(&env)
         .map_err(|e| anyhow!("{e}"))?
@@ -82,7 +90,11 @@ fn main() -> Result<()> {
     let input_name = session.inputs()[0].name().to_string();
     let output_name = session.outputs()[0].name().to_string();
     let tags = load_tags(&model_dir.join("selected_tags.csv"))?;
-    eprintln!("model loaded in {:?}; input {input_name}, output {output_name}, {} tags", t.elapsed(), tags.len());
+    eprintln!(
+        "model loaded in {:?}; input {input_name}, output {output_name}, {} tags",
+        t.elapsed(),
+        tags.len()
+    );
 
     let db = rusqlite::Connection::open_with_flags(
         likes_core::paths::data_dir()?.join("likes.sqlite3"),
@@ -93,15 +105,40 @@ fn main() -> Result<()> {
            FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id
           WHERE m.status = 'done' AND m.path IS NOT NULL ORDER BY m.id",
     )?;
-    let rows: Vec<(i64, String, String, Option<String>, Option<f64>, Option<String>, Option<String>, bool)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?
+    let rows: Vec<(
+        i64,
+        String,
+        String,
+        Option<String>,
+        Option<f64>,
+        Option<String>,
+        Option<String>,
+        bool,
+    )> = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+            ))
+        })?
         .collect::<rusqlite::Result<_>>()?;
 
     let mut out = std::fs::File::create(&out_path)?;
     let (mut n, mut total) = (0usize, std::time::Duration::ZERO);
-    for (id, platform, path, category, score, community, title, nsfw) in rows.into_iter().take(limit) {
+    for (id, platform, path, category, score, community, title, nsfw) in
+        rows.into_iter().take(limit)
+    {
         let started = std::time::Instant::now();
-        let img = match std::fs::read(&path).map_err(anyhow::Error::from).and_then(|b| Ok(image::load_from_memory(&b)?)) {
+        let img = match std::fs::read(&path)
+            .map_err(anyhow::Error::from)
+            .and_then(|b| Ok(image::load_from_memory(&b)?))
+        {
             Ok(i) => i,
             Err(e) => {
                 eprintln!("{id}: {e}");
@@ -109,8 +146,10 @@ fn main() -> Result<()> {
             }
         };
         let input = preprocess(&img, 448);
-        let outputs = session.run(ort::inputs![input_name.as_str() => Tensor::from_array(input)?])?;
-        let probs: Vec<f32> = outputs[output_name.as_str()].try_extract_array::<f32>()?.iter().cloned().collect();
+        let outputs =
+            session.run(ort::inputs![input_name.as_str() => Tensor::from_array(input)?])?;
+        let probs: Vec<f32> =
+            outputs[output_name.as_str()].try_extract_array::<f32>()?.iter().cloned().collect();
         let elapsed = started.elapsed();
         total += elapsed;
         n += 1;

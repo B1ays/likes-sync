@@ -51,12 +51,17 @@ impl Db {
     }
 
     fn group_of(tx: &Connection, id: i64) -> Result<Option<i64>> {
-        Ok(tx.query_row("SELECT group_id FROM media WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten())
+        Ok(tx
+            .query_row("SELECT group_id FROM media WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?
+            .flatten())
     }
 
     /// Puts two files' groups together unless the user has separated any two of their files.
     fn join(tx: &Connection, id: i64, other: i64) -> Result<bool> {
-        let (Some(a), Some(b)) = (Self::group_of(tx, id)?, Self::group_of(tx, other)?) else { return Ok(false) };
+        let (Some(a), Some(b)) = (Self::group_of(tx, id)?, Self::group_of(tx, other)?) else {
+            return Ok(false);
+        };
         if a == b {
             return Ok(false);
         }
@@ -88,7 +93,11 @@ impl Db {
     /// Shows this copy of a picture in the library. False when there is no such file.
     pub fn show_copy(&self, id: i64) -> Result<bool> {
         let tx = self.conn.unchecked_transaction()?;
-        let stored = tx.query_row("SELECT group_id FROM media WHERE id = ?1 AND status = 'done'", [id], |r| r.get::<_, i64>(0)).optional()?;
+        let stored = tx
+            .query_row("SELECT group_id FROM media WHERE id = ?1 AND status = 'done'", [id], |r| {
+                r.get::<_, i64>(0)
+            })
+            .optional()?;
         let Some(group) = stored else { return Ok(false) };
         tx.execute("UPDATE media SET chosen = (id = ?1) WHERE group_id = ?2", [id, group])?;
         Self::pick_shown(&tx, id)?;

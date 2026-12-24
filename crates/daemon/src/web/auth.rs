@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail, ensure};
 use argon2::Argon2;
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString, rand_core::OsRng};
+use argon2::password_hash::{
+    PasswordHash, PasswordHasher, PasswordVerifier, SaltString, rand_core::OsRng,
+};
 use axum::Json;
 use axum::extract::{ConnectInfo, Extension, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
@@ -49,7 +51,8 @@ type Stamp = Option<(u64, Option<std::time::SystemTime>)>;
 static AUTH: Mutex<Option<(Stamp, Arc<WebAuth>)>> = Mutex::new(None);
 
 pub(super) fn auth_of(app: &App) -> Arc<WebAuth> {
-    let stamp: Stamp = std::fs::metadata(app.secrets.path()).ok().map(|m| (m.len(), m.modified().ok()));
+    let stamp: Stamp =
+        std::fs::metadata(app.secrets.path()).ok().map(|m| (m.len(), m.modified().ok()));
     let mut cache = AUTH.lock().unwrap();
     if let Some((s, a)) = cache.as_ref()
         && *s == stamp
@@ -77,11 +80,15 @@ fn forget_auth() {
 pub fn hash_password(password: &str) -> Result<String> {
     ensure!(password.chars().count() >= 8, t!(error.password_short));
     let salt = SaltString::generate(&mut OsRng);
-    Ok(Argon2::default().hash_password(password.as_bytes(), &salt).map_err(|e| anyhow::anyhow!("hash: {e}"))?.to_string())
+    Ok(Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map_err(|e| anyhow::anyhow!("hash: {e}"))?
+        .to_string())
 }
 
 fn verify_password(hash: &str, password: &str) -> bool {
-    PasswordHash::new(hash).is_ok_and(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
+    PasswordHash::new(hash)
+        .is_ok_and(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
 }
 
 /// Sets or removes the password. Everyone signed in has to sign in again.
@@ -98,9 +105,16 @@ pub fn new_token(name: &str, read_only: bool) -> Result<(String, ApiToken)> {
     let name = name.trim();
     ensure!(!name.is_empty(), t!(error.token_name_empty));
     ensure!(name.chars().count() <= 64, t!(error.token_name_long));
-    let hex = |n: usize| -> String { (0..n).map(|_| format!("{:02x}", rand::random::<u8>())).collect() };
+    let hex =
+        |n: usize| -> String { (0..n).map(|_| format!("{:02x}", rand::random::<u8>())).collect() };
     let token = format!("{TOKEN_PREFIX}{}", hex(24));
-    let t = ApiToken { id: hex(4), name: name.to_string(), hash: blake3::hash(token.as_bytes()).to_hex().to_string(), read_only, created: Utc::now() };
+    let t = ApiToken {
+        id: hex(4),
+        name: name.to_string(),
+        hash: blake3::hash(token.as_bytes()).to_hex().to_string(),
+        read_only,
+        created: Utc::now(),
+    };
     Ok((token, t))
 }
 
@@ -138,7 +152,10 @@ pub fn revoke_token(app: &App, id: &str) -> Result<()> {
 pub(super) enum Access {
     /// Signed in with the password; holds the hash of the session's cookie.
     Session(String),
-    Token { id: String, read_only: bool },
+    Token {
+        id: String,
+        read_only: bool,
+    },
 }
 
 fn session_hash(cookie: &str) -> String {
@@ -216,7 +233,8 @@ pub(super) async fn require_auth(State(ctx): State<Ctx>, mut req: Request, next:
 }
 
 fn session_only(access: &Access) -> Option<Response> {
-    (!matches!(access, Access::Session(_))).then(|| error(StatusCode::FORBIDDEN, t!(error.not_by_token)))
+    (!matches!(access, Access::Session(_)))
+        .then(|| error(StatusCode::FORBIDDEN, t!(error.not_by_token)))
 }
 
 #[derive(Deserialize)]
@@ -251,10 +269,17 @@ fn count_failure(ip: IpAddr) {
 
 async fn check_password(ctx: &Ctx, password: String) -> bool {
     let hash = auth_of(&ctx.app).password_hash.clone();
-    tokio::task::spawn_blocking(move || hash.is_some_and(|h| verify_password(&h, &password))).await.unwrap_or(false)
+    tokio::task::spawn_blocking(move || hash.is_some_and(|h| verify_password(&h, &password)))
+        .await
+        .unwrap_or(false)
 }
 
-pub(super) async fn login(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, Json(form): Json<LoginForm>) -> Response {
+pub(super) async fn login(
+    State(ctx): State<Ctx>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(form): Json<LoginForm>,
+) -> Response {
     if !origin_ok(&ctx.listen, &headers) {
         return error(StatusCode::FORBIDDEN, t!(error.foreign_site));
     }
@@ -268,7 +293,8 @@ pub(super) async fn login(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo
     if !check_password(&ctx, form.password).await {
         count_failure(ip);
         // the last allowed attempt says at once how long to wait
-        return locked_out(ip).unwrap_or_else(|| error(StatusCode::UNAUTHORIZED, t!(error.wrong_password)));
+        return locked_out(ip)
+            .unwrap_or_else(|| error(StatusCode::UNAUTHORIZED, t!(error.wrong_password)));
     }
     FAILURES.lock().unwrap().remove(&ip);
     let id: String = (0..32).map(|_| format!("{:02x}", rand::random::<u8>())).collect();
@@ -283,13 +309,19 @@ pub(super) async fn login(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo
         }
     }
     let secure = if secure(&ctx.listen, peer.ip(), &headers) { "; Secure" } else { "" };
-    let cookie = format!("{COOKIE}={id}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}{secure}", SESSION_TTL.as_secs());
+    let cookie = format!(
+        "{COOKIE}={id}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}{secure}",
+        SESSION_TTL.as_secs()
+    );
     let mut res = StatusCode::NO_CONTENT.into_response();
     res.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).expect("ascii"));
     res
 }
 
-pub(super) async fn logout(State(ctx): State<Ctx>, Extension(access): Extension<Access>) -> Response {
+pub(super) async fn logout(
+    State(ctx): State<Ctx>,
+    Extension(access): Extension<Access>,
+) -> Response {
     if let Access::Session(id) = access {
         accounts::forget_tumblr(&id);
         if let Err(e) = ctx.app.secrets.remove_web_session(&id) {
@@ -299,14 +331,19 @@ pub(super) async fn logout(State(ctx): State<Ctx>, Extension(access): Extension<
         forget_auth();
     }
     let mut res = StatusCode::NO_CONTENT.into_response();
-    res.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_static("ls_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"));
+    res.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_static("ls_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
+    );
     res
 }
 
 pub(super) async fn session_info(Extension(access): Extension<Access>) -> Response {
     match access {
         Access::Session(_) => Json(json!({ "kind": "session", "read_only": false })),
-        Access::Token { id, read_only } => Json(json!({ "kind": "token", "token_id": id, "read_only": read_only })),
+        Access::Token { id, read_only } => {
+            Json(json!({ "kind": "token", "token_id": id, "read_only": read_only }))
+        }
     }
     .into_response()
 }
@@ -341,7 +378,10 @@ pub(super) async fn change_password(
     }
 }
 
-pub(super) async fn tokens(State(ctx): State<Ctx>, Extension(access): Extension<Access>) -> Response {
+pub(super) async fn tokens(
+    State(ctx): State<Ctx>,
+    Extension(access): Extension<Access>,
+) -> Response {
     if let Some(r) = session_only(&access) {
         return r;
     }
@@ -355,14 +395,22 @@ pub(super) struct TokenForm {
     read_only: bool,
 }
 
-pub(super) async fn add_token(State(ctx): State<Ctx>, Extension(access): Extension<Access>, Json(form): Json<TokenForm>) -> Response {
+pub(super) async fn add_token(
+    State(ctx): State<Ctx>,
+    Extension(access): Extension<Access>,
+    Json(form): Json<TokenForm>,
+) -> Response {
     if let Some(r) = session_only(&access) {
         return r;
     }
     call(&ctx, IpcRequest::CreateApiToken { name: form.name, read_only: form.read_only }).await
 }
 
-pub(super) async fn remove_token(State(ctx): State<Ctx>, Extension(access): Extension<Access>, Path(id): Path<String>) -> Response {
+pub(super) async fn remove_token(
+    State(ctx): State<Ctx>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+) -> Response {
     if let Some(r) = session_only(&access) {
         return r;
     }

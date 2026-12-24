@@ -18,7 +18,10 @@ fn env_dir(name: &str) -> Option<PathBuf> {
 pub fn instance_tag() -> Option<String> {
     let dir = env_dir(ENV_DATA_DIR)?;
     // FNV-1a: the same value in every process, unlike a randomly keyed hasher
-    let h = dir.to_string_lossy().bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+    let h = dir
+        .to_string_lossy()
+        .bytes()
+        .fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
     Some(format!("{:08x}", h as u32))
 }
 
@@ -90,7 +93,11 @@ pub fn ipc_endpoint() -> String {
 
 #[cfg(unix)]
 pub fn ipc_endpoint() -> String {
-    runtime_dir().unwrap_or_else(|_| std::env::temp_dir()).join("ipc.sock").to_string_lossy().into_owned()
+    runtime_dir()
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("ipc.sock")
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Per-user directory only this user can enter, for the socket and lock files:

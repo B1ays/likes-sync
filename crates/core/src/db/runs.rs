@@ -16,7 +16,14 @@ impl Db {
         Ok(self.conn.last_insert_rowid())
     }
 
-    pub fn finish_run(&self, id: i64, new_posts: u64, new_files: u64, errors: u64, message: Option<&str>) -> Result<()> {
+    pub fn finish_run(
+        &self,
+        id: i64,
+        new_posts: u64,
+        new_files: u64,
+        errors: u64,
+        message: Option<&str>,
+    ) -> Result<()> {
         self.conn.execute(
             "UPDATE sync_runs SET finished_at = ?2, new_posts = ?3, new_files = ?4, errors = ?5, message = ?6 WHERE id = ?1",
             params![id, ts(Utc::now()), new_posts as i64, new_files as i64, errors as i64, message],
@@ -47,7 +54,9 @@ impl Db {
     pub fn last_finished_run(&self) -> Result<Option<DateTime<Utc>>> {
         Ok(self
             .conn
-            .query_row("SELECT MAX(finished_at) FROM sync_runs", [], |r| r.get::<_, Option<String>>(0))
+            .query_row("SELECT MAX(finished_at) FROM sync_runs", [], |r| {
+                r.get::<_, Option<String>>(0)
+            })
             .map(parse_ts)?)
     }
 

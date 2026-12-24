@@ -32,10 +32,18 @@ pub async fn check(resp: Response) -> Result<Response> {
                 .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
                 .or_else(|| {
                     // X, Bluesky: absolute unix time; Reddit: seconds remaining (float)
-                    let reset = h.get("x-rate-limit-reset").or_else(|| h.get("ratelimit-reset"))?.to_str().ok()?.parse::<i64>().ok()?;
+                    let reset = h
+                        .get("x-rate-limit-reset")
+                        .or_else(|| h.get("ratelimit-reset"))?
+                        .to_str()
+                        .ok()?
+                        .parse::<i64>()
+                        .ok()?;
                     Some((reset - now).max(1) as u64)
                 })
-                .or_else(|| h.get("x-ratelimit-reset")?.to_str().ok()?.parse::<f64>().ok().map(|s| s as u64))
+                .or_else(|| {
+                    h.get("x-ratelimit-reset")?.to_str().ok()?.parse::<f64>().ok().map(|s| s as u64)
+                })
                 .unwrap_or(60);
             Err(ProviderError::RateLimited(Duration::from_secs(wait.clamp(1, 3600))))
         }
@@ -47,7 +55,11 @@ pub async fn check(resp: Response) -> Result<Response> {
 }
 
 pub fn truncate(s: &str, n: usize) -> String {
-    if s.chars().count() <= n { s.to_string() } else { s.chars().take(n).collect::<String>() + "…" }
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        s.chars().take(n).collect::<String>() + "…"
+    }
 }
 
 pub fn cookie_header<'a>(cookies: impl IntoIterator<Item = (&'a String, &'a String)>) -> String {

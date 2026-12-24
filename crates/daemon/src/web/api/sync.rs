@@ -17,7 +17,9 @@ struct SyncBody {
 
 pub(super) async fn sync_now(State(ctx): State<Ctx>, body: Bytes) -> Response {
     match body_or_default::<SyncBody>(&body) {
-        Ok(SyncBody { platform: Some(platform) }) => call(&ctx, IpcRequest::SyncPlatform { platform }).await,
+        Ok(SyncBody { platform: Some(platform) }) => {
+            call(&ctx, IpcRequest::SyncPlatform { platform }).await
+        }
         Ok(SyncBody { platform: None }) => call(&ctx, IpcRequest::SyncNow).await,
         Err(r) => r,
     }
@@ -30,7 +32,9 @@ struct DownloadBody {
 
 pub(super) async fn download_components(State(ctx): State<Ctx>, body: Bytes) -> Response {
     match body_or_default::<DownloadBody>(&body) {
-        Ok(DownloadBody { component }) => call(&ctx, IpcRequest::DownloadComponents { component }).await,
+        Ok(DownloadBody { component }) => {
+            call(&ctx, IpcRequest::DownloadComponents { component }).await
+        }
         Err(r) => r,
     }
 }

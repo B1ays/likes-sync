@@ -47,7 +47,11 @@ fn run(args: &[String]) -> Result<()> {
             println!("likes-sync {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        _ => bail!("{}\n\n{}", t!(cli.unknown_command, command = args.join(" ")), t!(cli.server_usage)),
+        _ => bail!(
+            "{}\n\n{}",
+            t!(cli.unknown_command, command = args.join(" ")),
+            t!(cli.server_usage)
+        ),
     }
 }
 
@@ -74,7 +78,11 @@ fn check() -> Result<()> {
             config = likes_core::paths::config_file()?.display(),
             data = likes_core::paths::data_dir()?.display(),
             storage = settings.storage_root.display(),
-            password = if auth.password_hash.is_some() { t!(cli.password_set) } else { t!(cli.password_unset) },
+            password = if auth.password_hash.is_some() {
+                t!(cli.password_set)
+            } else {
+                t!(cli.password_unset)
+            },
             tokens = auth.tokens.len(),
         )
     );
@@ -87,10 +95,15 @@ fn health() -> Result<()> {
     let cfg = ServerConfig::from_env()?;
     let mut addr = cfg.listen;
     if addr.ip().is_unspecified() {
-        addr.set_ip(if addr.is_ipv4() { [127, 0, 0, 1].into() } else { std::net::Ipv6Addr::LOCALHOST.into() });
+        addr.set_ip(if addr.is_ipv4() {
+            [127, 0, 0, 1].into()
+        } else {
+            std::net::Ipv6Addr::LOCALHOST.into()
+        });
     }
     let timeout = std::time::Duration::from_secs(5);
-    let mut s = std::net::TcpStream::connect_timeout(&addr, timeout).with_context(|| t!(cli.no_answer, addr = addr))?;
+    let mut s = std::net::TcpStream::connect_timeout(&addr, timeout)
+        .with_context(|| t!(cli.no_answer, addr = addr))?;
     s.set_read_timeout(Some(timeout))?;
     write!(s, "GET /healthz HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n")?;
     let mut answer = String::new();
@@ -108,7 +121,10 @@ fn serve() -> Result<()> {
     likes_daemon::wait_for_previous();
     let cfg = ServerConfig::from_env()?;
     if cfg.public_url.is_none() && !cfg.listen.ip().is_loopback() {
-        tracing::warn!("listening on {} without LIKES_SYNC_PUBLIC_URL: put it behind a proxy with HTTPS", cfg.listen);
+        tracing::warn!(
+            "listening on {} without LIKES_SYNC_PUBLIC_URL: put it behind a proxy with HTTPS",
+            cfg.listen
+        );
     }
     let Some(_instance) = likes_core::instance::SingleInstance::acquire("likes-sync-daemon") else {
         bail!(t!(cli.already_running, dir = likes_core::paths::data_dir()?.display()));
@@ -189,7 +205,11 @@ fn token_create(name: &str, read_only: bool) -> Result<()> {
     let (token, t) = web::new_token(name, read_only)?;
     secrets()?.add_api_token(t.clone())?;
     let mut out = std::io::stdout().lock();
-    let title = if read_only { t!(cli.token_line_read_only, name = t.name, id = t.id) } else { t!(cli.token_line, name = t.name, id = t.id) };
+    let title = if read_only {
+        t!(cli.token_line_read_only, name = t.name, id = t.id)
+    } else {
+        t!(cli.token_line, name = t.name, id = t.id)
+    };
     writeln!(out, "{title}")?;
     writeln!(out, "{token}")?;
     writeln!(out, "{}", t!(cli.token_keep))?;
@@ -202,7 +222,13 @@ fn token_list() -> Result<()> {
         println!("{}", t!(cli.no_tokens));
     }
     for t in tokens {
-        println!("{}  {}  {:<8}{}", t.id, t.created.format("%Y-%m-%d"), if t.read_only { t!(cli.access_read) } else { t!(cli.access_full) }, t.name);
+        println!(
+            "{}  {}  {:<8}{}",
+            t.id,
+            t.created.format("%Y-%m-%d"),
+            if t.read_only { t!(cli.access_read) } else { t!(cli.access_full) },
+            t.name
+        );
     }
     Ok(())
 }

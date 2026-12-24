@@ -28,7 +28,10 @@ pub fn reddit_magic_link(input: &str) -> Option<String> {
 /// likely the account's main password, which this program must not take.
 pub fn is_bluesky_app_password(s: &str) -> bool {
     let parts: Vec<&str> = s.split('-').collect();
-    parts.len() == 4 && parts.iter().all(|p| p.len() == 4 && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
+    parts.len() == 4
+        && parts.iter().all(|p| {
+            p.len() == 4 && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        })
 }
 
 /// What to say when it is not one.
@@ -56,7 +59,8 @@ mod tests {
     #[test]
     fn app_passwords() {
         assert!(is_bluesky_app_password("abcd-ef12-ijkl-mnop"));
-        for bad in ["", "hunter2", "abcd-efgh-ijkl", "ABCD-efgh-ijkl-mnop", "abcd-efgh-ijkl-mnopq"] {
+        for bad in ["", "hunter2", "abcd-efgh-ijkl", "ABCD-efgh-ijkl-mnop", "abcd-efgh-ijkl-mnopq"]
+        {
             assert!(!is_bluesky_app_password(bad), "{bad}");
         }
     }

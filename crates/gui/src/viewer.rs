@@ -2,11 +2,11 @@
 //! the file over the whole window, fitted or zoomed and dragged, with the
 //! neighbours one arrow away.
 
-use likes_core::t;
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::model::{MediaRecord, TagKind};
+use likes_core::t;
 
 use crate::fmt;
 use crate::library::{Action, Host, Thumb};
@@ -44,8 +44,17 @@ impl Viewer {
 
     pub fn new(id: i64) -> Self {
         Self {
-            id, zoom: None, pan: point(0., 0.), drag: None, press: None, bare: false, info: false,
-            touch: Default::default(), slide: Default::default(), waiting_for_next: false, requested_page: false,
+            id,
+            zoom: None,
+            pan: point(0., 0.),
+            drag: None,
+            press: None,
+            bare: false,
+            info: false,
+            touch: Default::default(),
+            slide: Default::default(),
+            waiting_for_next: false,
+            requested_page: false,
         }
     }
 
@@ -109,13 +118,27 @@ fn bars(compact: bool, bare: bool) -> (f32, f32) {
     }
 }
 
-fn geo<H: Host>(s: &H, src: Option<&ImageSource>, compact: bool, bare: bool, window: &Window, cx: &App) -> Geo {
+fn geo<H: Host>(
+    s: &H,
+    src: Option<&ImageSource>,
+    compact: bool,
+    bare: bool,
+    window: &Window,
+    cx: &App,
+) -> Geo {
     let (top, bottom) = bars(compact, bare);
     let vp = window.viewport_size();
     let pixels = src.and_then(|x| s.image_size(x, cx)).filter(|n| n.width.0 > 0 && n.height.0 > 0);
     let sf = window.scale_factor();
     let natural = pixels.map(|n| size(n.width.0 as f32 / sf, n.height.0 as f32 / sf));
-    Geo { top, w: f32::from(vp.width), h: (f32::from(vp.height) - top - bottom).max(80.), natural, pixels, upscale: compact }
+    Geo {
+        top,
+        w: f32::from(vp.width),
+        h: (f32::from(vp.height) - top - bottom).max(80.),
+        natural,
+        pixels,
+        upscale: compact,
+    }
 }
 
 fn current<H: Host>(s: &mut H, window: &Window, cx: &mut Context<H>) -> Option<Geo> {
@@ -151,7 +174,9 @@ pub fn page_actions<H: Host>(s: &H, m: &MediaRecord, cx: &mut Context<H>) -> Vec
         .into_iter()
         .map(|mut a| {
             if builtin && a.id == "lib-open" {
-                a.run = Box::new(cx.listener(move |s: &mut H, _: &ClickEvent, window, cx| open(s, id, window, cx)));
+                a.run = Box::new(cx.listener(move |s: &mut H, _: &ClickEvent, window, cx| {
+                    open(s, id, window, cx)
+                }));
             }
             a
         })
@@ -248,7 +273,14 @@ pub fn key<H: Host>(s: &mut H, key: &str, window: &mut Window, cx: &mut Context<
     true
 }
 
-fn round_button<H: Host>(id: &'static str, p: &Palette, icon: IconName, size: f32, cx: &mut Context<H>, f: impl Fn(&mut H, &mut Window, &mut Context<H>) + 'static) -> Stateful<Div> {
+fn round_button<H: Host>(
+    id: &'static str,
+    p: &Palette,
+    icon: IconName,
+    size: f32,
+    cx: &mut Context<H>,
+    f: impl Fn(&mut H, &mut Window, &mut Context<H>) + 'static,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -273,9 +305,18 @@ fn round_button<H: Host>(id: &'static str, p: &Palette, icon: IconName, size: f3
 /// Both slides use identical geometry, including while the original is loading.
 #[allow(clippy::too_many_arguments)]
 fn picture<H: Host>(
-    s: &H, m: &MediaRecord, src: Option<ImageSource>, g: &Geo, z: f32, pan: Point<f32>, x: f32, cx: &mut Context<H>,
+    s: &H,
+    m: &MediaRecord,
+    src: Option<ImageSource>,
+    g: &Geo,
+    z: f32,
+    pan: Point<f32>,
+    x: f32,
+    cx: &mut Context<H>,
 ) -> Vec<AnyElement> {
-    let fitted = |src: ImageSource, w: f32, h: f32| img(src).w(px(w)).h(px(h)).aspect_ratio(w / h).object_fit(ObjectFit::Contain);
+    let fitted = |src: ImageSource, w: f32, h: f32| {
+        img(src).w(px(w)).h(px(h)).aspect_ratio(w / h).object_fit(ObjectFit::Contain)
+    };
     let mut layers: Vec<AnyElement> = Vec::new();
     match (src, g.natural) {
         (Some(src), Some(nat)) => {
@@ -294,13 +335,30 @@ fn picture<H: Host>(
             let (w, h) = (g.w - 2. * PAD, g.h - 2. * PAD);
             // A fast swipe can outrun the original. Reuse an already decoded
             // grid image immediately, without requesting another preview.
-            let cached = s.compact_ok().then(|| s.preview(m, Thumb::Grid, cx)).flatten()
+            let cached = s
+                .compact_ok()
+                .then(|| s.preview(m, Thumb::Grid, cx))
+                .flatten()
                 .filter(|grid| s.image_size(grid, cx).is_some());
             if let Some(prev) = cached.or_else(|| s.preview(m, Thumb::Detail, cx)) {
-                layers.push(div().absolute().left(px(x + PAD)).top(px(PAD)).child(fitted(prev, w, h)).into_any_element());
+                layers.push(
+                    div()
+                        .absolute()
+                        .left(px(x + PAD))
+                        .top(px(PAD))
+                        .child(fitted(prev, w, h))
+                        .into_any_element(),
+                );
             }
             if let Some(src) = src {
-                layers.push(div().absolute().left(px(x + PAD)).top(px(PAD)).child(fitted(src, w, h)).into_any_element());
+                layers.push(
+                    div()
+                        .absolute()
+                        .left(px(x + PAD))
+                        .top(px(PAD))
+                        .child(fitted(src, w, h))
+                        .into_any_element(),
+                );
             }
         }
     }
@@ -308,7 +366,12 @@ fn picture<H: Host>(
 }
 
 /// The viewer over the whole window, or None when it is closed.
-pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Context<H>) -> Option<AnyElement> {
+pub fn render<H: Host>(
+    s: &mut H,
+    p: &Palette,
+    window: &mut Window,
+    cx: &mut Context<H>,
+) -> Option<AnyElement> {
     let id = s.lib().viewer.as_ref()?.id;
     let Some(i) = s.lib().items.iter().position(|m| m.id == id) else {
         close(s);
@@ -319,8 +382,11 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     // Fetch the next page of metadata before the last swipe. Do not retry
     // a failed speculative request on every render.
     let lib = s.lib();
-    if compact && i + 2 >= lib.items.len() && (lib.items.len() as u64) < lib.total
-        && !lib.loading && !lib.viewer.as_ref()?.requested_page
+    if compact
+        && i + 2 >= lib.items.len()
+        && (lib.items.len() as u64) < lib.total
+        && !lib.loading
+        && !lib.viewer.as_ref()?.requested_page
     {
         s.lib_mut().viewer.as_mut()?.requested_page = true;
         crate::library::search(s, true, cx);
@@ -334,7 +400,8 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     }
     let lib = s.lib();
     let v = lib.viewer.as_ref()?;
-    let (zoom, pan, dragging, bare, info) = (v.zoom, v.pan, v.drag.is_some(), v.bare && compact, v.info && compact);
+    let (zoom, pan, dragging, bare, info) =
+        (v.zoom, v.pan, v.drag.is_some(), v.bare && compact, v.info && compact);
     let fit = g.fit();
     let z = zoom.unwrap_or(fit);
     let zoomed = zoom.is_some();
@@ -364,7 +431,9 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         .flex_1()
         .min_h_0()
         .overflow_hidden()
-        .when(zoomed, |d| d.cursor(if dragging { CursorStyle::ClosedHand } else { CursorStyle::OpenHand }))
+        .when(zoomed, |d| {
+            d.cursor(if dragging { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
+        })
         .children(layers)
         .on_scroll(cx.listener(move |s: &mut H, e: &ScrollEvent, _, cx| {
             let factor = match e.delta {
@@ -372,28 +441,41 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                 ScrollDelta::Pixels(d) if f32::from(d.y) != 0. => 1.0025f32.powf(f32::from(d.y)),
                 _ => return,
             };
-            let at = point(f32::from(e.position.x) - g.w / 2., f32::from(e.position.y) - g.top - g.h / 2.);
+            let at = point(
+                f32::from(e.position.x) - g.w / 2.,
+                f32::from(e.position.y) - g.top - g.h / 2.,
+            );
             zoom_by(s, Some(factor), Some(at), &g);
             cx.stop_propagation();
             cx.notify();
         }))
-        .on_mouse_down(MouseButton::Left, cx.listener(move |s: &mut H, e: &MouseDownEvent, _, cx| {
-            if let Some(v) = s.lib_mut().viewer.as_mut() {
-                v.press = Some(e.position);
-            }
-            if e.click_count == 2 {
-                // Toggle between fit and actual pixels, or double the fitted size if already enlarged.
-                let at = point(f32::from(e.position.x) - g.w / 2., f32::from(e.position.y) - g.top - g.h / 2.);
-                let target = g.double_tap_zoom();
-                let f = if s.lib().viewer.as_ref().is_some_and(|v| v.zoom.is_none()) { Some(target / fit) } else { None };
-                zoom_by(s, f, Some(at), &g);
-            } else if let Some(v) = s.lib_mut().viewer.as_mut()
-                && v.zoom.is_some()
-            {
-                v.drag = Some((e.position, v.pan));
-            }
-            cx.notify();
-        }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |s: &mut H, e: &MouseDownEvent, _, cx| {
+                if let Some(v) = s.lib_mut().viewer.as_mut() {
+                    v.press = Some(e.position);
+                }
+                if e.click_count == 2 {
+                    // Toggle between fit and actual pixels, or double the fitted size if already enlarged.
+                    let at = point(
+                        f32::from(e.position.x) - g.w / 2.,
+                        f32::from(e.position.y) - g.top - g.h / 2.,
+                    );
+                    let target = g.double_tap_zoom();
+                    let f = if s.lib().viewer.as_ref().is_some_and(|v| v.zoom.is_none()) {
+                        Some(target / fit)
+                    } else {
+                        None
+                    };
+                    zoom_by(s, f, Some(at), &g);
+                } else if let Some(v) = s.lib_mut().viewer.as_mut()
+                    && v.zoom.is_some()
+                {
+                    v.drag = Some((e.position, v.pan));
+                }
+                cx.notify();
+            }),
+        )
         .on_mouse_move(cx.listener(move |s: &mut H, e: &MouseMoveEvent, _, cx| {
             let Some(v) = s.lib_mut().viewer.as_mut() else { return };
             let Some((start, pan0)) = v.drag else { return };
@@ -403,26 +485,50 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                 return;
             }
             let d = e.position - start;
-            v.pan = g.clamp(point(pan0.x + f32::from(d.x), pan0.y + f32::from(d.y)), v.zoom.unwrap_or(1.));
+            v.pan = g.clamp(
+                point(pan0.x + f32::from(d.x), pan0.y + f32::from(d.y)),
+                v.zoom.unwrap_or(1.),
+            );
             cx.notify();
         }))
-        .on_mouse_up(MouseButton::Left, cx.listener(move |s: &mut H, e: &MouseUpEvent, _, cx| {
-            if let Some(v) = s.lib_mut().viewer.as_mut() {
-                v.drag = None;
-                // phone: a tap shows or hides the bars; the second tap of a
-                // double tap undoes the first, so zooming leaves them as they were
-                let tap = v.press.take().is_some_and(|p0| {
-                    let d = e.position - p0;
-                    f32::from(d.x).abs() < 8. && f32::from(d.y).abs() < 8.
-                });
-                if compact && tap && e.click_count <= 2 {
-                    v.bare = !v.bare;
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |s: &mut H, e: &MouseUpEvent, _, cx| {
+                if let Some(v) = s.lib_mut().viewer.as_mut() {
+                    v.drag = None;
+                    // phone: a tap shows or hides the bars; the second tap of a
+                    // double tap undoes the first, so zooming leaves them as they were
+                    let tap = v.press.take().is_some_and(|p0| {
+                        let d = e.position - p0;
+                        f32::from(d.x).abs() < 8. && f32::from(d.y).abs() < 8.
+                    });
+                    if compact && tap && e.click_count <= 2 {
+                        v.bare = !v.bare;
+                    }
                 }
-            }
-            cx.notify();
-        }))
-        .when(!compact && has_prev, |d| d.child(div().absolute().left(px(20.)).top(px(g.h / 2. - 24.)).child(round_button("viewer-prev", p, IconName::ChevronLeft, 48., cx, |s, _, cx| go(s, -1, cx)))))
-        .when(!compact && has_next, |d| d.child(div().absolute().right(px(20.)).top(px(g.h / 2. - 24.)).child(round_button("viewer-next", p, IconName::ChevronRight, 48., cx, |s, _, cx| go(s, 1, cx)))))
+                cx.notify();
+            }),
+        )
+        .when(!compact && has_prev, |d| {
+            d.child(div().absolute().left(px(20.)).top(px(g.h / 2. - 24.)).child(round_button(
+                "viewer-prev",
+                p,
+                IconName::ChevronLeft,
+                48.,
+                cx,
+                |s, _, cx| go(s, -1, cx),
+            )))
+        })
+        .when(!compact && has_next, |d| {
+            d.child(div().absolute().right(px(20.)).top(px(g.h / 2. - 24.)).child(round_button(
+                "viewer-next",
+                p,
+                IconName::ChevronRight,
+                48.,
+                cx,
+                |s, _, cx| go(s, 1, cx),
+            )))
+        })
         .when(zoomed && !compact, |d| {
             d.child(
                 div().absolute().top(px(16.)).left_0().right_0().flex().justify_center().child(
@@ -441,7 +547,11 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
         })
         .when_some(minimap(s, p, &m, &g, z, pan, bar, compact, cx), |d, mm| d.child(mm));
 
-    let name = m.path.as_deref().map(|x| x.rsplit(['/', '\\']).next().unwrap_or(x).to_string()).unwrap_or_default();
+    let name = m
+        .path
+        .as_deref()
+        .map(|x| x.rsplit(['/', '\\']).next().unwrap_or(x).to_string())
+        .unwrap_or_default();
     let counter = t!(viewer.position, i = i + 1, total = fmt::num(total));
     let close_btn = round_button("viewer-close", p, IconName::Close, 34., cx, |s, _, _| close(s));
     let title = div()
@@ -469,8 +579,13 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     let top = if compact {
         top
     } else {
-        let zoom_label = if zoomed { format!("{}%", (z * 100.).round()) } else { t!(viewer.zoom).to_string() };
-        let small = |id: &'static str, icon: IconName, active: bool, cx: &mut Context<H>, f: fn(&mut H, &Geo)| {
+        let zoom_label =
+            if zoomed { format!("{}%", (z * 100.).round()) } else { t!(viewer.zoom).to_string() };
+        let small = |id: &'static str,
+                     icon: IconName,
+                     active: bool,
+                     cx: &mut Context<H>,
+                     f: fn(&mut H, &Geo)| {
             div()
                 .id(id)
                 .size(px(28.))
@@ -497,20 +612,48 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
             .border_1()
             .border_color(p.border)
             .bg(p.surf)
-            .child(small("viewer-out", IconName::Minus, false, cx, |s, g| zoom_by(s, Some(1. / STEP), None, g)))
-            .child(div().min_w(px(64.)).flex().justify_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(zoom_label))
-            .child(small("viewer-in", IconName::Plus, false, cx, |s, g| zoom_by(s, Some(STEP), None, g)))
+            .child(small("viewer-out", IconName::Minus, false, cx, |s, g| {
+                zoom_by(s, Some(1. / STEP), None, g)
+            }))
+            .child(
+                div()
+                    .min_w(px(64.))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(zoom_label),
+            )
+            .child(small("viewer-in", IconName::Plus, false, cx, |s, g| {
+                zoom_by(s, Some(STEP), None, g)
+            }))
             .child(div().w(px(1.)).h(px(18.)).bg(p.border))
-            .child(small("viewer-fit", IconName::Maximize, !zoomed, cx, |s, g| zoom_by(s, None, None, g)));
-        top.child(group)
-            .child(div().w(px(1.)).h(px(24.)).bg(p.border))
-            .children(actions.into_iter().map(|a| ui::button(SharedString::from(format!("viewer-{}", a.id)), p, Kind::Normal, Some(a.icon), a.label, a.run)))
+            .child(small("viewer-fit", IconName::Maximize, !zoomed, cx, |s, g| {
+                zoom_by(s, None, None, g)
+            }));
+        top.child(group).child(div().w(px(1.)).h(px(24.)).bg(p.border)).children(
+            actions.into_iter().map(|a| {
+                ui::button(
+                    SharedString::from(format!("viewer-{}", a.id)),
+                    p,
+                    Kind::Normal,
+                    Some(a.icon),
+                    a.label,
+                    a.run,
+                )
+            }),
+        )
     };
 
     // tags and where the file came from
     let mut chips: Vec<_> = Vec::new();
     for kind in [TagKind::Character, TagKind::Fandom, TagKind::General] {
-        chips.extend(m.tags.iter().filter(|t| t.kind == kind).map(|t| ui::tag_chip(p, t.kind, t.name.clone()).self_center()));
+        chips.extend(
+            m.tags
+                .iter()
+                .filter(|t| t.kind == kind)
+                .map(|t| ui::tag_chip(p, t.kind, t.name.clone()).self_center()),
+        );
     }
     let place = match (&m.community, m.platform) {
         (Some(c), _) => format!("r/{c}"),
@@ -529,7 +672,8 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
     }
     meta += &t!(viewer.folder_part, folder = ui::folder_label(s.folders(), m.category.as_deref()));
     let has_chips = !chips.is_empty();
-    let chip_row = div().h(px(24.)).flex().flex_wrap().gap(px(6.)).overflow_hidden().children(chips);
+    let chip_row =
+        div().h(px(24.)).flex().flex_wrap().gap(px(6.)).overflow_hidden().children(chips);
     let bottom = div()
         .h(px(bars(false, false).1))
         .flex_none()
@@ -554,7 +698,12 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
             .bg(bar)
             .border_t_1()
             .border_color(p.border)
-            .child(round_button("viewer-prev", p, IconName::ChevronLeft, 40., cx, |s, _, cx| go(s, -1, cx)).when(!has_prev, |d| d.opacity(0.4)))
+            .child(
+                round_button("viewer-prev", p, IconName::ChevronLeft, 40., cx, |s, _, cx| {
+                    go(s, -1, cx)
+                })
+                .when(!has_prev, |d| d.opacity(0.4)),
+            )
             .child(
                 ui::button(
                     "viewer-info",
@@ -573,7 +722,12 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
                 .h(px(40.))
                 .justify_center(),
             )
-            .child(round_button("viewer-next", p, IconName::ChevronRight, 40., cx, |s, _, cx| go(s, 1, cx)).when(!has_next, |d| d.opacity(0.4)))
+            .child(
+                round_button("viewer-next", p, IconName::ChevronRight, 40., cx, |s, _, cx| {
+                    go(s, 1, cx)
+                })
+                .when(!has_next, |d| d.opacity(0.4)),
+            )
     } else {
         bottom.child(
             div()
@@ -610,7 +764,17 @@ pub fn render<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Con
 
 /// The whole picture small, with the part in view outlined (zoomed past the stage).
 #[allow(clippy::too_many_arguments)]
-fn minimap<H: Host>(s: &H, p: &Palette, m: &MediaRecord, g: &Geo, z: f32, pan: Point<f32>, bar: Hsla, compact: bool, cx: &mut Context<H>) -> Option<Div> {
+fn minimap<H: Host>(
+    s: &H,
+    p: &Palette,
+    m: &MediaRecord,
+    g: &Geo,
+    z: f32,
+    pan: Point<f32>,
+    bar: Hsla,
+    compact: bool,
+    cx: &mut Context<H>,
+) -> Option<Div> {
     let nat = g.natural?;
     let (dw, dh) = (nat.width * z, nat.height * z);
     if compact || (dw <= g.w && dh <= g.h) {
@@ -660,7 +824,14 @@ fn minimap<H: Host>(s: &H, p: &Palette, m: &MediaRecord, g: &Geo, z: f32, pan: P
 }
 
 /// Phone: the file's tags, where it came from and its buttons, over the picture.
-fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<DevicePixels>>, bar: Hsla, cx: &mut Context<H>) -> Div {
+fn info_sheet<H: Host>(
+    s: &H,
+    p: &Palette,
+    m: &MediaRecord,
+    pixels: Option<Size<DevicePixels>>,
+    bar: Hsla,
+    cx: &mut Context<H>,
+) -> Div {
     fn hide<H: Host>(cx: &mut Context<H>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         cx.listener(|s: &mut H, _: &ClickEvent, _, cx| {
             if let Some(v) = s.lib_mut().viewer.as_mut() {
@@ -670,7 +841,11 @@ fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<
             cx.notify();
         })
     }
-    let name = m.path.as_deref().map(|x| x.rsplit(['/', '\\']).next().unwrap_or(x).to_string()).unwrap_or_default();
+    let name = m
+        .path
+        .as_deref()
+        .map(|x| x.rsplit(['/', '\\']).next().unwrap_or(x).to_string())
+        .unwrap_or_default();
     let group = |title: &str, kinds: &[TagKind]| {
         let list: Vec<_> = m.tags.iter().filter(|t| kinds.contains(&t.kind)).take(30).collect();
         (!list.is_empty()).then(|| {
@@ -678,14 +853,16 @@ fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(title.to_string()))
                 .child(
                     div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(6.))
-                        .children(list.into_iter().map(|t| ui::wrapping_tag_chip(p, t.kind, t.name.clone()))),
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.muted)
+                        .child(title.to_string()),
                 )
+                .child(div().flex().flex_wrap().gap(px(6.)).children(
+                    list.into_iter().map(|t| ui::wrapping_tag_chip(p, t.kind, t.name.clone())),
+                ))
         })
     };
     let row = |k: &str, v: String| {
@@ -715,7 +892,10 @@ fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<
     if !size_.is_empty() {
         rows.push(row(t!(viewer.size), size_.join(" · ")));
     }
-    rows.push(row(t!(storage.folder), ui::folder_label(s.folders(), m.category.as_deref()).to_string()));
+    rows.push(row(
+        t!(storage.folder),
+        ui::folder_label(s.folders(), m.category.as_deref()).to_string(),
+    ));
     let actions = s.actions(m);
     div()
         .absolute()
@@ -723,7 +903,17 @@ fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<
         .left_0()
         .right_0()
         .bottom_0()
-        .child(div().id("viewer-scrim").absolute().top_0().left_0().right_0().bottom_0().bg(hsla(0., 0., 0., 0.45)).on_click(hide(cx)))
+        .child(
+            div()
+                .id("viewer-scrim")
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .bg(hsla(0., 0., 0., 0.45))
+                .on_click(hide(cx)),
+        )
         .child(
             div()
                 .id("viewer-sheet")
@@ -750,7 +940,15 @@ fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<
                         .flex()
                         .items_center()
                         .gap(px(12.))
-                        .child(div().flex_1().min_w_0().whitespace_normal().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(name))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .text_size(px(16.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(name),
+                        )
                         .child(
                             div()
                                 .id("viewer-info-close")
@@ -770,15 +968,27 @@ fn info_sheet<H: Host>(s: &H, p: &Palette, m: &MediaRecord, pixels: Option<Size<
                 )
                 .children(crate::library::copies(p, m, true, cx))
                 .children(crate::library::picture_text(s, p, m, true, cx))
-                .children(group(t!(viewer.characters_fandoms), &[TagKind::Character, TagKind::Fandom]))
+                .children(group(
+                    t!(viewer.characters_fandoms),
+                    &[TagKind::Character, TagKind::Fandom],
+                ))
                 .children(group(t!(library.tags), &[TagKind::General]))
                 .child(div().flex().flex_col().gap(px(8.)).children(rows))
-                .child(div().flex().flex_wrap().gap(px(8.)).children(actions.into_iter().map(|a| {
-                    ui::button(SharedString::from(format!("viewer-{}", a.id)), p, Kind::Normal, Some(a.icon), a.label, a.run)
+                .child(div().flex().flex_wrap().gap(px(8.)).children(actions.into_iter().map(
+                    |a| {
+                        ui::button(
+                            SharedString::from(format!("viewer-{}", a.id)),
+                            p,
+                            Kind::Normal,
+                            Some(a.icon),
+                            a.label,
+                            a.run,
+                        )
                         .flex_grow(1.)
                         .h(px(44.))
                         .justify_center()
-                }))),
+                    },
+                ))),
         )
 }
 

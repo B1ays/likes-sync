@@ -1,10 +1,12 @@
 //! Library page: the shared view (crate::library) on top of the daemon connection.
 
-use likes_core::t;
 use gpui_kit::*;
 use likes_core::config::FolderNames;
-use likes_core::model::{MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind, TagRef};
+use likes_core::model::{
+    MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind, TagRef,
+};
 use likes_core::protocol::{Request, Response};
+use likes_core::t;
 
 use crate::library::{Action, Host, Then, Thumb};
 pub use crate::library::{Library, render};
@@ -24,16 +26,32 @@ impl Host for Shell {
     }
 
     fn platform_files(&self, platform: Platform) -> Option<u64> {
-        self.stats.as_ref()?.by_platform.iter().find(|row| row.platform == platform).map(|row| row.pictures)
+        self.stats
+            .as_ref()?
+            .by_platform
+            .iter()
+            .find(|row| row.platform == platform)
+            .map(|row| row.pictures)
     }
 
-    fn search(&mut self, query: MediaQuery, cx: &mut Context<Self>, then: Then<Self, SearchResult>) {
+    fn search(
+        &mut self,
+        query: MediaQuery,
+        cx: &mut Context<Self>,
+        then: Then<Self, SearchResult>,
+    ) {
         self.request(Request::Search { query }, cx, move |s, r, cx| {
             then(s, if let Response::Search(x) = r { Some(x) } else { None }, cx)
         });
     }
 
-    fn top_tags(&mut self, kind: TagKind, limit: usize, cx: &mut Context<Self>, then: Then<Self, Vec<TagCount>>) {
+    fn top_tags(
+        &mut self,
+        kind: TagKind,
+        limit: usize,
+        cx: &mut Context<Self>,
+        then: Then<Self, Vec<TagCount>>,
+    ) {
         self.request(Request::TopTags { kind: Some(kind), limit }, cx, move |s, r, cx| {
             then(s, if let Response::Tags(x) = r { Some(x) } else { None }, cx)
         });
@@ -114,16 +132,20 @@ impl Host for Shell {
 
 /// Start the visible file first. The next and previous files reuse the same cache.
 fn viewer_indices(index: usize, len: usize) -> impl Iterator<Item = usize> {
-    [0, 1, -1].into_iter().filter_map(move |step| index.checked_add_signed(step).filter(|&j| j < len))
+    [0, 1, -1]
+        .into_iter()
+        .filter_map(move |step| index.checked_add_signed(step).filter(|&j| j < len))
 }
 
 pub(crate) fn preload_viewer(s: &Shell, window: &mut Window, cx: &mut Context<Shell>) {
-    let active = s.lib.viewer.as_ref().filter(|_| s.compact && s.page == crate::shell::Page::Library);
+    let active =
+        s.lib.viewer.as_ref().filter(|_| s.compact && s.page == crate::shell::Page::Library);
     let index = active.and_then(|v| s.lib.items.iter().position(|m| m.id == v.id));
     if index.is_none() && !s.images.read(cx).has_viewer_images() {
         return;
     }
-    let sources: Vec<_> = index.into_iter()
+    let sources: Vec<_> = index
+        .into_iter()
         .flat_map(|i| viewer_indices(i, s.lib.items.len()))
         .filter_map(|j| match s.preview(&s.lib.items[j], Thumb::Original, cx)? {
             ImageSource::Resource(r) => Some(r),

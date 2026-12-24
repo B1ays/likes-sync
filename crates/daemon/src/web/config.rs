@@ -27,10 +27,16 @@ pub const ENV_TRUSTED_PROXIES: &str = "LIKES_SYNC_TRUSTED_PROXIES";
 
 impl ServerConfig {
     pub fn from_env() -> Result<Self> {
-        let var = |n: &str| std::env::var(n).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        let var =
+            |n: &str| std::env::var(n).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
         let listen = var(ENV_LISTEN).unwrap_or_else(|| "127.0.0.1:8790".into());
-        let listen: SocketAddr = listen.parse().with_context(|| t!(cli.bad_listen, name = ENV_LISTEN, listen = listen))?;
-        let public_url = var(ENV_PUBLIC_URL).map(|u| PublicUrl::parse(&u)).transpose().context(ENV_PUBLIC_URL)?;
+        let listen: SocketAddr = listen
+            .parse()
+            .with_context(|| t!(cli.bad_listen, name = ENV_LISTEN, listen = listen))?;
+        let public_url = var(ENV_PUBLIC_URL)
+            .map(|u| PublicUrl::parse(&u))
+            .transpose()
+            .context(ENV_PUBLIC_URL)?;
         let trusted_proxies = var(ENV_TRUSTED_PROXIES)
             .unwrap_or_else(|| "127.0.0.0/8,::1".into())
             .split(',')
@@ -63,7 +69,11 @@ impl PublicUrl {
         };
         let authority = norm_authority(rest.split(['/', '?', '#']).next().unwrap_or(""), https);
         ensure!(!authority.is_empty() && !authority.contains('@'), t!(cli.no_host_name, s = s));
-        Ok(Self { https, url: format!("{}://{authority}", if https { "https" } else { "http" }), authority })
+        Ok(Self {
+            https,
+            url: format!("{}://{authority}", if https { "https" } else { "http" }),
+            authority,
+        })
     }
 }
 
@@ -123,11 +133,19 @@ pub(super) struct Listen {
 /// None: the server should not run (desktop, option off).
 pub(super) fn wanted(app: &App) -> Option<Listen> {
     match &app.mode {
-        Mode::Server(c) => Some(Listen { addr: c.listen, public: c.public_url.clone(), proxies: c.trusted_proxies.clone() }),
+        Mode::Server(c) => Some(Listen {
+            addr: c.listen,
+            public: c.public_url.clone(),
+            proxies: c.trusted_proxies.clone(),
+        }),
         Mode::Desktop => {
             let w: WebSettings = app.settings().web;
             let ip: IpAddr = if w.lan { [0, 0, 0, 0].into() } else { [127, 0, 0, 1].into() };
-            w.enabled.then(|| Listen { addr: SocketAddr::new(ip, w.port), public: None, proxies: Vec::new() })
+            w.enabled.then(|| Listen {
+                addr: SocketAddr::new(ip, w.port),
+                public: None,
+                proxies: Vec::new(),
+            })
         }
     }
 }
@@ -139,7 +157,10 @@ mod tests {
     #[test]
     fn public_url() {
         let p = PublicUrl::parse("https://Likes.Example.com:443/path").unwrap();
-        assert_eq!((p.https, p.authority.as_str(), p.url.as_str()), (true, "likes.example.com", "https://likes.example.com"));
+        assert_eq!(
+            (p.https, p.authority.as_str(), p.url.as_str()),
+            (true, "likes.example.com", "https://likes.example.com")
+        );
         assert_eq!(PublicUrl::parse("http://10.0.0.2:8080").unwrap().authority, "10.0.0.2:8080");
         assert!(PublicUrl::parse("likes.example.com").is_err());
         assert!(PublicUrl::parse("https://").is_err());

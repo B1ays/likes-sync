@@ -48,10 +48,14 @@ impl Images {
     }
 
     fn evict(&mut self, now: Instant, window: &mut Window, cx: &mut App) {
-        let mut old: Vec<(Instant, u64)> =
-            self.items.iter()
-                .filter(|(k, e)| e.bytes > 0 && now.duration_since(e.used) > IN_USE && !self.viewer_keys.contains(k))
-                .map(|(k, e)| (e.used, *k)).collect();
+        let mut old: Vec<(Instant, u64)> = self
+            .items
+            .iter()
+            .filter(|(k, e)| {
+                e.bytes > 0 && now.duration_since(e.used) > IN_USE && !self.viewer_keys.contains(k)
+            })
+            .map(|(k, e)| (e.used, *k))
+            .collect();
         old.sort_unstable();
         for (_, key) in old {
             if self.bytes <= AFTER_EVICTION {
@@ -113,10 +117,19 @@ fn image_bytes(image: &RenderImage) -> usize {
 }
 
 impl ImageCache for Images {
-    fn load(&mut self, resource: &Resource, window: &mut Window, cx: &mut App) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+    fn load(
+        &mut self,
+        resource: &Resource,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
         let key = resource_key(resource);
         let now = Instant::now();
-        let entry = self.items.entry(key).or_insert_with(|| Entry { item: ImageCacheItem::new(resource, cx), used: now, bytes: 0 });
+        let entry = self.items.entry(key).or_insert_with(|| Entry {
+            item: ImageCacheItem::new(resource, cx),
+            used: now,
+            bytes: 0,
+        });
         entry.used = now;
         let result = entry.item.use_image(window);
         if entry.bytes == 0

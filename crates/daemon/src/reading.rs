@@ -38,7 +38,9 @@ pub fn spawn(app: &Arc<App>) {
             }
             app.reading.running.store(false, Ordering::SeqCst);
             // asked between the last look and the line above
-            if !app.reading.asked.load(Ordering::SeqCst) || app.reading.running.swap(true, Ordering::SeqCst) {
+            if !app.reading.asked.load(Ordering::SeqCst)
+                || app.reading.running.swap(true, Ordering::SeqCst)
+            {
                 break;
             }
         }
@@ -54,7 +56,8 @@ async fn run(app: &Arc<App>) -> Result<()> {
         let s = app.settings();
         s.classifier.read_text && s.ai() == AiLevel::Full
     };
-    let installed = [Component::Ocr, Component::Runtime].into_iter().all(|c| assets::installed(&dir, c));
+    let installed =
+        [Component::Ocr, Component::Runtime].into_iter().all(|c| assets::installed(&dir, c));
     if !installed || !wanted(app) {
         return Ok(());
     }
@@ -67,7 +70,10 @@ async fn run(app: &Arc<App>) -> Result<()> {
     let accel = crate::sync::accel(&app.settings(), &dir);
     let reader = {
         let _preparing = crate::sync::PREPARING.lock().await;
-        tokio::task::spawn_blocking(move || TextReader::load(&OcrPaths::in_dir(&dir), &AssetPaths::in_dir(&dir), &accel)).await??
+        tokio::task::spawn_blocking(move || {
+            TextReader::load(&OcrPaths::in_dir(&dir), &AssetPaths::in_dir(&dir), &accel)
+        })
+        .await??
     };
     if let Some(e) = &reader.gpu_error {
         app.log(LogLevel::Warn, t!(log.gpu_unavailable, e = e));
@@ -120,9 +126,11 @@ async fn one(app: &Arc<App>, reader: &Arc<Mutex<TextReader>>, id: i64) -> Result
     let Some(path) = path else { return Ok(None) };
     let Ok(bytes) = tokio::fs::read(&path).await else { return Ok(None) };
     let reader = reader.clone();
-    let text = tokio::task::spawn_blocking(move || reader.lock().unwrap_or_else(|e| e.into_inner()).read(&bytes))
-        .await
-        .context("reading stopped")??;
+    let text = tokio::task::spawn_blocking(move || {
+        reader.lock().unwrap_or_else(|e| e.into_inner()).read(&bytes)
+    })
+    .await
+    .context("reading stopped")??;
     app.db.lock().unwrap().set_text(id, &text)?;
     Ok(Some(!text.is_empty()))
 }

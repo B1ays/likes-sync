@@ -1,7 +1,7 @@
 //! Numbers, sizes and times as the current language writes them.
 
-use likes_core::t;
 use chrono::{DateTime, Datelike, Local, Utc};
+use likes_core::t;
 
 pub use likes_core::i18n::num;
 

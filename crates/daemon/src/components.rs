@@ -21,7 +21,9 @@ pub fn inventory(settings: &Settings) -> ComponentStatus {
         Ok(dir) => {
             state.installed = Component::ALL
                 .into_iter()
-                .filter(|&c| (cfg!(windows) || c != Component::DirectMl) && assets::installed(&dir, c))
+                .filter(|&c| {
+                    (cfg!(windows) || c != Component::DirectMl) && assets::installed(&dir, c)
+                })
                 .collect();
         }
         Err(e) => state.error = Some(e.to_string()),
@@ -32,7 +34,8 @@ pub fn inventory(settings: &Settings) -> ComponentStatus {
 /// Everything for sorting is there; reading text and the graphics card are apart.
 /// Never without AI features: there is nothing to sort by.
 fn base_ready(state: &ComponentStatus) -> bool {
-    !state.required.is_empty() && !state.missing().any(|c| !matches!(c, Component::DirectMl | Component::Ocr))
+    !state.required.is_empty()
+        && !state.missing().any(|c| !matches!(c, Component::DirectMl | Component::Ocr))
 }
 
 pub fn refresh(app: &App) {
@@ -51,7 +54,8 @@ pub fn refresh(app: &App) {
             s.classifier_message = None;
         } else if !base_ready(&state) {
             s.classifier_ready = false;
-            s.classifier_message = (!state.required.is_empty()).then(|| t!(components.needed_for_analysis).into());
+            s.classifier_message =
+                (!state.required.is_empty()).then(|| t!(components.needed_for_analysis).into());
         }
         s.components = Some(state);
     });
@@ -84,12 +88,7 @@ pub fn initialize(app: &Arc<App>) {
 }
 
 fn pending(component: Component) -> ComponentDownload {
-    ComponentDownload {
-        component,
-        file: t!(components.connecting).into(),
-        done: 0,
-        total: None,
-    }
+    ComponentDownload { component, file: t!(components.connecting).into(), done: 0, total: None }
 }
 
 pub fn start(app: &Arc<App>, requested: Option<Component>) -> Response {
@@ -177,7 +176,9 @@ async fn install(app: &Arc<App>, queue: Vec<Component>, everything: bool) {
     let mut state = inventory(&app.settings());
     state.error = error.or(state.error);
     let ready = base_ready(&state);
-    let activate_gpu = state.gpu_required && queue.contains(&Component::DirectMl) && state.installed.contains(&Component::DirectMl);
+    let activate_gpu = state.gpu_required
+        && queue.contains(&Component::DirectMl)
+        && state.installed.contains(&Component::DirectMl);
     app.update_status(|s| {
         s.components = Some(state);
         // Only a change in the installed set changes readiness: a model load

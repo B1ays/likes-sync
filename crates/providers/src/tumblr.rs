@@ -49,17 +49,11 @@ impl Provider for Tumblr {
 
     async fn fetch_page(&self, source: Source, cursor: Option<String>) -> Result<Page> {
         if source != Source::TumblrLikes {
-            return Err(ProviderError::Other(anyhow::anyhow!(
-                "unsupported Tumblr feed"
-            )));
+            return Err(ProviderError::Other(anyhow::anyhow!("unsupported Tumblr feed")));
         }
         // Start in timestamp mode so Tumblr returns a "before" link even on page one.
         let before = cursor.unwrap_or_else(|| (chrono::Utc::now().timestamp() + 1).to_string());
-        let query = [
-            ("npf", "true"),
-            ("limit", "20"),
-            ("before", before.as_str()),
-        ];
+        let query = [("npf", "true"), ("limit", "20"), ("before", before.as_str())];
         let data = self.get("likes", &query).await?;
         parse_page(&data, Some(&before))
     }
@@ -73,27 +67,16 @@ fn parse_page(data: &Value, before: Option<&str>) -> Result<Page> {
     let next = data
         .pointer("/_links/next/query_params/before")
         .and_then(number)
-        .or_else(|| {
-            if rows.len() == 20 {
-                number(&rows.last()?["liked_timestamp"])
-            } else {
-                None
-            }
-        });
+        .or_else(|| if rows.len() == 20 { number(&rows.last()?["liked_timestamp"]) } else { None });
     if rows.len() == 20 && next.is_none() {
         return Err(ProviderError::Parse("missing Tumblr likes cursor".into()));
     }
     if let Some(prev) = before.and_then(|v| v.parse::<u64>().ok())
         && next.is_some_and(|n| n >= prev)
     {
-        return Err(ProviderError::Parse(
-            "Tumblr likes cursor did not advance".into(),
-        ));
+        return Err(ProviderError::Parse("Tumblr likes cursor did not advance".into()));
     }
-    Ok(Page {
-        posts,
-        next: next.map(|n| n.to_string()),
-    })
+    Ok(Page { posts, next: next.map(|n| n.to_string()) })
 }
 
 fn number(v: &Value) -> Option<u64> {
@@ -114,10 +97,7 @@ fn image(v: &Value) -> Option<MediaRef> {
     } else {
         MediaKind::Image
     };
-    Some(MediaRef {
-        url: raw.into(),
-        kind,
-    })
+    Some(MediaRef { url: raw.into(), kind })
 }
 
 fn parse_post(p: &Value) -> Result<Post> {
@@ -136,17 +116,9 @@ fn parse_post(p: &Value) -> Result<Post> {
             media.push(item);
         }
     };
-    for part in p["trail"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .chain(std::iter::once(p))
-    {
-        for block in part["content"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|b| b["type"] == "image")
+    for part in p["trail"].as_array().into_iter().flatten().chain(std::iter::once(p)) {
+        for block in
+            part["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "image")
         {
             if let Some((_, item)) = block["media"]
                 .as_array()
@@ -154,10 +126,7 @@ fn parse_post(p: &Value) -> Result<Post> {
                 .flatten()
                 .filter_map(|m| {
                     Some((
-                        (
-                            m["has_original_dimensions"] == true,
-                            m["width"].as_u64().unwrap_or(0),
-                        ),
+                        (m["has_original_dimensions"] == true, m["width"].as_u64().unwrap_or(0)),
                         image(m)?,
                     ))
                 })
@@ -185,21 +154,13 @@ fn parse_post(p: &Value) -> Result<Post> {
         id,
         author,
         media,
-        title: p["summary"]
-            .as_str()
-            .or_else(|| p["title"].as_str())
-            .unwrap_or_default()
-            .into(),
-        created_at: p["timestamp"]
-            .as_i64()
-            .and_then(|s| chrono::DateTime::from_timestamp(s, 0)),
+        title: p["summary"].as_str().or_else(|| p["title"].as_str()).unwrap_or_default().into(),
+        created_at: p["timestamp"].as_i64().and_then(|s| chrono::DateTime::from_timestamp(s, 0)),
         community: None,
         nsfw: p["is_nsfw"] == true
             || p["blog"]["is_nsfw"] == true
             || p["is_adult"] == true
-            || p["community_labels"]
-                .as_array()
-                .is_some_and(|v| !v.is_empty()),
+            || p["community_labels"].as_array().is_some_and(|v| !v.is_empty()),
     })
 }
 
@@ -246,12 +207,7 @@ mod tests {
         let page = parse_page(&json!({"liked_posts":rows}), None).unwrap();
         assert_eq!(page.next.as_deref(), Some("99"));
         assert_eq!(page.posts[0].media.len(), 1);
-        assert_eq!(
-            parse_page(&json!({"liked_posts":[]}), Some("99"))
-                .unwrap()
-                .next,
-            None
-        );
+        assert_eq!(parse_page(&json!({"liked_posts":[]}), Some("99")).unwrap().next, None);
         assert!(parse_page(&json!({}), None).is_err());
     }
 }

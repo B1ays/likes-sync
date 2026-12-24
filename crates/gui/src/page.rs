@@ -22,7 +22,12 @@ pub fn columns(compact: bool) -> Div {
 }
 
 /// Header with title, subtitle and actions on the right (below on a narrow page).
-pub fn header(p: &Palette, title: &str, subtitle: impl Into<SharedString>, actions: Vec<AnyElement>) -> Div {
+pub fn header(
+    p: &Palette,
+    title: &str,
+    subtitle: impl Into<SharedString>,
+    actions: Vec<AnyElement>,
+) -> Div {
     div()
         .flex()
         .flex_wrap()

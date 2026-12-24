@@ -16,7 +16,8 @@ pub fn set(enabled: bool) -> Result<()> {
     let mut cmd = Command::new("reg");
     if enabled {
         let exe = std::env::current_exe()?;
-        cmd.args(["add", KEY, "/v", VALUE, "/t", "REG_SZ", "/f", "/d"]).arg(format!("\"{}\" --background", exe.display()));
+        cmd.args(["add", KEY, "/v", VALUE, "/t", "REG_SZ", "/f", "/d"])
+            .arg(format!("\"{}\" --background", exe.display()));
     } else {
         cmd.args(["delete", KEY, "/v", VALUE, "/f"]);
     }
@@ -32,7 +33,10 @@ pub fn set(enabled: bool) -> Result<()> {
 pub fn set(enabled: bool) -> Result<()> {
     let dir = match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
         Some(d) => std::path::PathBuf::from(d),
-        None => std::path::PathBuf::from(std::env::var_os("HOME").ok_or_else(|| anyhow::anyhow!("HOME is not set"))?).join(".config"),
+        None => std::path::PathBuf::from(
+            std::env::var_os("HOME").ok_or_else(|| anyhow::anyhow!("HOME is not set"))?,
+        )
+        .join(".config"),
     }
     .join("autostart");
     let file = dir.join("likes-sync.desktop");

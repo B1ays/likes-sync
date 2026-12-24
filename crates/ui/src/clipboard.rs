@@ -94,7 +94,9 @@ mod windows_clipboard {
     use std::time::Duration;
 
     use windows::Win32::Foundation::{GlobalFree, HANDLE};
-    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    };
     use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
     use windows::core::{Result, w};
 
@@ -151,7 +153,12 @@ mod windows_clipboard {
     /// Programs take the first entry they understand, so the picture goes first.
     pub fn write(picture: Option<(Vec<u8>, Vec<u8>)>, files: &[u8]) -> Result<()> {
         // SAFETY: the names are constant zero-terminated strings.
-        let (png_format, effect) = unsafe { (RegisterClipboardFormatW(w!("PNG")), RegisterClipboardFormatW(w!("Preferred DropEffect"))) };
+        let (png_format, effect) = unsafe {
+            (
+                RegisterClipboardFormatW(w!("PNG")),
+                RegisterClipboardFormatW(w!("Preferred DropEffect")),
+            )
+        };
         let _open = Open::new()?;
         // SAFETY: the clipboard is open on this thread.
         unsafe { EmptyClipboard()? };

@@ -1,9 +1,9 @@
 //! The browser's clipboard. Pictures need a secure page (HTTPS or this computer);
 //! text also works on a plain HTTP page in the home network.
 
+use js_sys::{Array, Function, Object, Promise, Reflect};
 use likes_core::i18n::Msg;
 use likes_core::{msg, t};
-use js_sys::{Array, Function, Object, Promise, Reflect};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, future_to_promise};
@@ -20,8 +20,12 @@ fn clipboard() -> Option<JsValue> {
 /// Hands the picture to the browser as a promise, so that the copy counts as part
 /// of the key press although the file still has to be downloaded.
 pub fn copy_picture(url: String) -> Result<impl Future<Output = Result<(), String>>, String> {
-    let write = clipboard().and_then(|c| Some((Reflect::get(&c, &"write".into()).ok()?.dyn_into::<Function>().ok()?, c)));
-    let item = Reflect::get(&browser(), &"ClipboardItem".into()).ok().and_then(|f| f.dyn_into::<Function>().ok());
+    let write = clipboard().and_then(|c| {
+        Some((Reflect::get(&c, &"write".into()).ok()?.dyn_into::<Function>().ok()?, c))
+    });
+    let item = Reflect::get(&browser(), &"ClipboardItem".into())
+        .ok()
+        .and_then(|f| f.dyn_into::<Function>().ok());
     let (Some((write, clipboard)), Some(item)) = (write, item) else {
         return Err(if browser().is_secure_context() {
             t!(error.browser_no_pictures).into()
@@ -41,7 +45,8 @@ pub fn copy_picture(url: String) -> Result<impl Future<Output = Result<(), Strin
 
 /// The file as PNG, the only picture format every browser accepts here.
 async fn png(url: String) -> Result<JsValue, JsValue> {
-    let res: web_sys::Response = JsFuture::from(browser().fetch_with_str(&url)).await?.dyn_into()?;
+    let res: web_sys::Response =
+        JsFuture::from(browser().fetch_with_str(&url)).await?.dyn_into()?;
     if !res.ok() {
         return Err("file".into());
     }
@@ -49,16 +54,23 @@ async fn png(url: String) -> Result<JsValue, JsValue> {
     if blob.type_() == "image/png" {
         return Ok(blob.into());
     }
-    let bitmap: web_sys::ImageBitmap = JsFuture::from(browser().create_image_bitmap_with_blob(&blob)?).await?.dyn_into()?;
-    let canvas: web_sys::HtmlCanvasElement = browser().document().ok_or("document")?.create_element("canvas")?.dyn_into()?;
+    let bitmap: web_sys::ImageBitmap =
+        JsFuture::from(browser().create_image_bitmap_with_blob(&blob)?).await?.dyn_into()?;
+    let canvas: web_sys::HtmlCanvasElement =
+        browser().document().ok_or("document")?.create_element("canvas")?.dyn_into()?;
     canvas.set_width(bitmap.width());
     canvas.set_height(bitmap.height());
-    let ctx: web_sys::CanvasRenderingContext2d = canvas.get_context("2d")?.ok_or("canvas")?.dyn_into()?;
+    let ctx: web_sys::CanvasRenderingContext2d =
+        canvas.get_context("2d")?.ok_or("canvas")?.dyn_into()?;
     ctx.draw_image_with_image_bitmap(&bitmap, 0., 0.)?;
     bitmap.close();
     let made = Promise::new(&mut |resolve, reject| {
         let done = Closure::once_into_js(move |blob: JsValue| {
-            let _ = if blob.is_null() { reject.call0(&JsValue::NULL) } else { resolve.call1(&JsValue::NULL, &blob) };
+            let _ = if blob.is_null() {
+                reject.call0(&JsValue::NULL)
+            } else {
+                resolve.call1(&JsValue::NULL, &blob)
+            };
         });
         let _ = canvas.to_blob(done.unchecked_ref());
     });

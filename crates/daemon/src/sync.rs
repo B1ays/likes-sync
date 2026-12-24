@@ -29,7 +29,14 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
     let settings = app.settings();
     let run_id = app.db.lock().unwrap().start_run(trigger).ok();
     let mut c = Counters::default();
-    app.log(LogLevel::Info, if trigger == "manual" { t!(log.sync_manual).to_string() } else { t!(log.sync_scheduled).to_string() });
+    app.log(
+        LogLevel::Info,
+        if trigger == "manual" {
+            t!(log.sync_manual).to_string()
+        } else {
+            t!(log.sync_scheduled).to_string()
+        },
+    );
 
     for platform in Platform::ALL {
         if only.is_some_and(|o| o != platform) {
@@ -63,7 +70,10 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
             match fetch_source(app, &settings, provider.as_ref(), source).await {
                 Ok(n) => {
                     c.new_posts += n;
-                    app.log(LogLevel::Info, t!(log.feed_new, platform = platform.title(), feed = source.title(), n = n));
+                    app.log(
+                        LogLevel::Info,
+                        t!(log.feed_new, platform = platform.title(), feed = source.title(), n = n),
+                    );
                 }
                 Err(e) => {
                     platform_ok = false;
@@ -71,7 +81,10 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
                     if is_auth_error(&e) {
                         app.set_account_error(platform, Some(t!(error.session_expired).into()));
                     }
-                    app.log(LogLevel::Error, format!("{} {}: {e:#}", platform.title(), source.title()));
+                    app.log(
+                        LogLevel::Error,
+                        format!("{} {}: {e:#}", platform.title(), source.title()),
+                    );
                 }
             }
         }
@@ -98,9 +111,10 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
         let db = app.db.lock().unwrap();
         let _ = db.finish_run(id, c.new_posts, c.new_files, c.errors, None);
         if let Ok(runs) = db.recent_runs(1)
-            && let Some(r) = runs.into_iter().next() {
-                app.emit(Event::SyncFinished(r));
-            }
+            && let Some(r) = runs.into_iter().next()
+        {
+            app.emit(Event::SyncFinished(r));
+        }
     }
     app.update_status(|s| {
         s.phase = SyncPhase::Idle;
@@ -117,7 +131,11 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
 }
 
 /// Builds a provider from the stored credential, refreshing OAuth tokens when needed.
-async fn provider_for(app: &App, settings: &Settings, platform: Platform) -> Result<Option<Arc<dyn Provider>>> {
+async fn provider_for(
+    app: &App,
+    settings: &Settings,
+    platform: Platform,
+) -> Result<Option<Arc<dyn Provider>>> {
     let ps = settings.platform(platform);
     let Some(mut cred) = app.secrets.get(platform, ps.mode)? else { return Ok(None) };
     if ps.mode == AuthMode::OAuth && oauth::needs_refresh(&cred) {
@@ -127,7 +145,9 @@ async fn provider_for(app: &App, settings: &Settings, platform: Platform) -> Res
         let Some(current) = app.secrets.get(platform, ps.mode)? else { return Ok(None) };
         cred = current;
         if oauth::needs_refresh(&cred) {
-            cred = oauth::refresh(platform, &ps.client_id, &cred).await.context("refresh OAuth token")?;
+            cred = oauth::refresh(platform, &ps.client_id, &cred)
+                .await
+                .context("refresh OAuth token")?;
             app.secrets.set(platform, ps.mode, cred.clone())?;
         }
     }
@@ -135,9 +155,18 @@ async fn provider_for(app: &App, settings: &Settings, platform: Platform) -> Res
 }
 
 /// Pages through a feed until it reaches already known posts. Returns the number of new posts.
-async fn fetch_source(app: &App, settings: &Settings, provider: &dyn Provider, source: Source) -> Result<u64> {
+async fn fetch_source(
+    app: &App,
+    settings: &Settings,
+    provider: &dyn Provider,
+    source: Source,
+) -> Result<u64> {
     let initial = !app.db.lock().unwrap().initial_done(source)?;
-    let limit = if initial && settings.initial_limit > 0 { settings.initial_limit as u64 } else { u64::MAX };
+    let limit = if initial && settings.initial_limit > 0 {
+        settings.initial_limit as u64
+    } else {
+        u64::MAX
+    };
     let started = chrono::Utc::now().timestamp_micros();
     let mut cursor = None;
     let mut new_posts = 0u64;
@@ -145,7 +174,15 @@ async fn fetch_source(app: &App, settings: &Settings, provider: &dyn Provider, s
     loop {
         let page = match provider.fetch_page(source, cursor.clone()).await {
             Err(ProviderError::RateLimited(wait)) if wait <= Duration::from_secs(900) => {
-                app.log(LogLevel::Warn, t!(log.rate_limited, platform = source.platform().title(), feed = source.title(), secs = wait.as_secs()));
+                app.log(
+                    LogLevel::Warn,
+                    t!(
+                        log.rate_limited,
+                        platform = source.platform().title(),
+                        feed = source.title(),
+                        secs = wait.as_secs()
+                    ),
+                );
                 tokio::time::sleep(wait).await;
                 continue;
             }
@@ -209,7 +246,11 @@ pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u6
     let pending = {
         let db = app.db.lock().unwrap();
         for p in Platform::ALL {
-            db.set_nsfw_allowed(p, settings.platform(p).download_nsfw, settings.classifier.nsfw_from_image)?;
+            db.set_nsfw_allowed(
+                p,
+                settings.platform(p).download_nsfw,
+                settings.classifier.nsfw_from_image,
+            )?;
         }
         db.pending_media(100_000)?
     };
@@ -234,7 +275,8 @@ pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u6
 
     let results: Vec<Result<bool>> = futures::stream::iter(pending)
         .map(|m| {
-            let (app, http, settings, pacer) = (app.clone(), http.clone(), settings.clone(), pacer.clone());
+            let (app, http, settings, pacer) =
+                (app.clone(), http.clone(), settings.clone(), pacer.clone());
             async move {
                 let id = m.id;
                 let r = process_media(&app, &http, &settings, &pacer, m).await;
@@ -278,13 +320,20 @@ impl Pacer {
     }
 }
 
-async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settings, pacer: &Pacer, m: PendingMedia) -> Result<bool> {
+async fn process_media(
+    app: &Arc<App>,
+    http: &reqwest::Client,
+    settings: &Settings,
+    pacer: &Pacer,
+    m: PendingMedia,
+) -> Result<bool> {
     if m.kind == MediaKind::Video || (m.kind == MediaKind::Gif && m.url.contains(".mp4")) {
         app.db.lock().unwrap().mark_skipped(m.id, "video is not supported yet")?;
         return Ok(false);
     }
     pacer.wait().await;
-    let bytes = download(http, likes_providers::file_requests(m.platform, &m.url), OPTIONAL_WAIT).await?;
+    let bytes =
+        download(http, likes_providers::file_requests(m.platform, &m.url), OPTIONAL_WAIT).await?;
     let hash = blake3::hash(&bytes).to_hex().to_string();
     {
         let db = app.db.lock().unwrap();
@@ -307,7 +356,9 @@ async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settin
         let data = bytes.clone();
         let (title, community) = (m.title.clone(), m.community.clone());
         let r = tokio::task::spawn_blocking(move || {
-            clf.lock().unwrap().as_mut().map(|c| c.analyze(&data, &PostText { title: &title, community: community.as_deref() }))
+            clf.lock().unwrap().as_mut().map(|c| {
+                c.analyze(&data, &PostText { title: &title, community: community.as_deref() })
+            })
         })
         .await?;
         app.update_status(|s| s.phase = SyncPhase::Downloading);
@@ -398,7 +449,11 @@ const OPTIONAL_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Tries the addresses in turn (see [`FileRequest`]). `wait` limits the time to
 /// the first bytes of an optional one, not the transfer of a large file.
-async fn download(http: &reqwest::Client, requests: Vec<FileRequest>, wait: std::time::Duration) -> Result<axum::body::Bytes> {
+async fn download(
+    http: &reqwest::Client,
+    requests: Vec<FileRequest>,
+    wait: std::time::Duration,
+) -> Result<axum::body::Bytes> {
     let mut failed = None;
     for r in requests {
         let get = async {
@@ -407,7 +462,9 @@ async fn download(http: &reqwest::Client, requests: Vec<FileRequest>, wait: std:
                 req = req.header(reqwest::header::REFERER, referer);
             }
             let resp = if r.optional {
-                tokio::time::timeout(wait, req.send()).await.with_context(|| format!("no answer in {} s", wait.as_secs()))??
+                tokio::time::timeout(wait, req.send())
+                    .await
+                    .with_context(|| format!("no answer in {} s", wait.as_secs()))??
             } else {
                 req.send().await?
             };
@@ -426,7 +483,8 @@ async fn download(http: &reqwest::Client, requests: Vec<FileRequest>, wait: std:
 }
 
 fn not_found(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<reqwest::Error>().and_then(|e| e.status()) == Some(reqwest::StatusCode::NOT_FOUND)
+    e.downcast_ref::<reqwest::Error>().and_then(|e| e.status())
+        == Some(reqwest::StatusCode::NOT_FOUND)
 }
 
 pub fn sniff_ext(b: &[u8]) -> Option<&'static str> {
@@ -471,7 +529,9 @@ pub async fn unload_idle_classifier(app: Arc<App>, idle: std::time::Duration) {
         let _preparing = PREPARING.lock().await;
         let clf = app.classifier.clone();
         // waits for an analysis in progress
-        let dropped = tokio::task::spawn_blocking(move || clf.lock().unwrap().take().is_some()).await.unwrap_or(false);
+        let dropped = tokio::task::spawn_blocking(move || clf.lock().unwrap().take().is_some())
+            .await
+            .unwrap_or(false);
         if dropped {
             tracing::info!("models unloaded after {} s without work", idle.as_secs());
         }
@@ -501,7 +561,10 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
     });
     let custom = settings.classifier.characters.clone();
     let level = settings.ai();
-    let loaded = tokio::task::spawn_blocking(move || likes_classifier::Analyzer::load(&paths, &custom, &accel, level)).await;
+    let loaded = tokio::task::spawn_blocking(move || {
+        likes_classifier::Analyzer::load(&paths, &custom, &accel, level)
+    })
+    .await;
     // the journal says it once; later loads (after an idle unload) only go to the log file
     static ANNOUNCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     match loaded {
@@ -537,7 +600,10 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
     }
 }
 
-fn prepare(app: &Arc<App>, settings: &Settings) -> Option<(likes_classifier::AssetPaths, likes_classifier::Accel)> {
+fn prepare(
+    app: &Arc<App>,
+    settings: &Settings,
+) -> Option<(likes_classifier::AssetPaths, likes_classifier::Accel)> {
     let dir = match likes_core::paths::models_dir() {
         Ok(d) => d,
         Err(e) => {
@@ -613,16 +679,33 @@ mod download_tests {
     async fn moves_on_only_when_it_may() {
         let app = axum::Router::new()
             .route("/ok", get(|| async { PNG }))
-            .route("/slow", get(|| async { tokio::time::sleep(std::time::Duration::from_secs(3)).await; PNG }))
+            .route(
+                "/slow",
+                get(|| async {
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    PNG
+                }),
+            )
             .route("/page", get(|| async { "<html>" }))
             .route("/broken", get(|| async { StatusCode::INTERNAL_SERVER_ERROR }))
-            .route("/guarded", get(|h: HeaderMap| async move { if h.contains_key("referer") { Ok(PNG) } else { Err(StatusCode::FORBIDDEN) } }));
+            .route(
+                "/guarded",
+                get(|h: HeaderMap| async move {
+                    if h.contains_key("referer") { Ok(PNG) } else { Err(StatusCode::FORBIDDEN) }
+                }),
+            );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
-        let req = |path: &str, optional| FileRequest { url: format!("{base}{path}"), referer: None, optional };
-        let run = async |list: Vec<FileRequest>| download(&http, list, std::time::Duration::from_secs(1)).await.map(|b| b.to_vec());
+        let req = |path: &str, optional| FileRequest {
+            url: format!("{base}{path}"),
+            referer: None,
+            optional,
+        };
+        let run = async |list: Vec<FileRequest>| {
+            download(&http, list, std::time::Duration::from_secs(1)).await.map(|b| b.to_vec())
+        };
 
         // a vital address: only "not found" moves on
         assert_eq!(run(vec![req("/none", false), req("/ok", false)]).await.unwrap(), PNG);
@@ -630,7 +713,11 @@ mod download_tests {
         assert!(run(vec![req("/none", false)]).await.is_err());
         // an optional one: any failure and anything but a picture does
         for first in ["/none", "/broken", "/page"] {
-            assert_eq!(run(vec![req(first, true), req("/ok", false)]).await.unwrap(), PNG, "{first}");
+            assert_eq!(
+                run(vec![req(first, true), req("/ok", false)]).await.unwrap(),
+                PNG,
+                "{first}"
+            );
         }
         // a silent optional address is left early, a vital one is waited for
         let started = std::time::Instant::now();
@@ -638,7 +725,15 @@ mod download_tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(3));
         assert_eq!(run(vec![req("/slow", false)]).await.unwrap(), PNG);
         assert!(run(vec![req("/guarded", false)]).await.is_err());
-        assert_eq!(run(vec![FileRequest { referer: Some("https://example.com/"), ..req("/guarded", false) }]).await.unwrap(), PNG);
+        assert_eq!(
+            run(vec![FileRequest {
+                referer: Some("https://example.com/"),
+                ..req("/guarded", false)
+            }])
+            .await
+            .unwrap(),
+            PNG
+        );
         assert!(run(vec![]).await.is_err());
     }
 }

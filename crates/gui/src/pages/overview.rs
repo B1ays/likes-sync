@@ -1,11 +1,11 @@
-use likes_core::i18n::retell;
-use likes_core::t;
 use chrono::{Duration, Local, Utc};
 use gpui_kit::component::IconName;
-use gpui_kit::*;
 use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use likes_core::i18n::retell;
 use likes_core::model::{AiLevel, Component, MediaStatus, SyncPhase};
 use likes_core::protocol::{LogLevel, Request};
+use likes_core::t;
 
 use crate::fmt;
 use crate::palette::Palette;
@@ -17,8 +17,15 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
     let mut actions = Vec::new();
     if s.caps.local {
         actions.push(
-            ui::button("open-folder", p, Kind::Normal, Some(IconName::FolderOpen), t!(common.open_folder), Shell::on(cx, |s, _, _| s.open_storage()))
-                .into_any_element(),
+            ui::button(
+                "open-folder",
+                p,
+                Kind::Normal,
+                Some(IconName::FolderOpen),
+                t!(common.open_folder),
+                Shell::on(cx, |s, _, _| s.open_storage()),
+            )
+            .into_any_element(),
         );
     }
     actions.push(
@@ -43,8 +50,14 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
             let block = crate::components::progress(p, state).or_else(|| {
                 state.error.as_ref().map(|message| ui::sub(p, retell(message)).text_color(p.danger))
             })?;
-            Some(ui::card(p).p(px(16.)).flex().flex_col().gap(px(8.)).child(block)
-                .child(div().flex().child(ui::link("components-settings", p, t!(overview.components_link), Shell::go(cx, Page::Settings)))))
+            Some(ui::card(p).p(px(16.)).flex().flex_col().gap(px(8.)).child(block).child(
+                div().flex().child(ui::link(
+                    "components-settings",
+                    p,
+                    t!(overview.components_link),
+                    Shell::go(cx, Page::Settings),
+                )),
+            ))
         }))
         .child(status_card(s, p))
         .child(kpis(s, p, cx))
@@ -52,7 +65,13 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
             super::columns(s.compact)
                 .items_stretch()
                 .flex_1()
-                .child(recent(s, p, cx).flex_grow(1.25).flex_shrink(1.).flex_basis(relative(0.)).min_w_0())
+                .child(
+                    recent(s, p, cx)
+                        .flex_grow(1.25)
+                        .flex_shrink(1.)
+                        .flex_basis(relative(0.))
+                        .min_w_0(),
+                )
                 .child(journal(s, p).flex_1().min_w_0()),
         )
 }
@@ -66,24 +85,41 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
             SyncPhase::Fetching => (
                 t!(overview.fetching),
                 match st.current_source {
-                    Some(src) => t!(overview.posts_seen, platform = src.platform().title(), feed = src.title(), n = fmt::num(st.progress_done)),
+                    Some(src) => t!(
+                        overview.posts_seen,
+                        platform = src.platform().title(),
+                        feed = src.title(),
+                        n = fmt::num(st.progress_done)
+                    ),
                     None => t!(overview.fetching_note).into(),
                 },
                 None,
             ),
             SyncPhase::Downloading => (
                 t!(overview.downloading),
-                t!(overview.files_done, done = fmt::num(st.progress_done), total = fmt::num(st.progress_total)),
+                t!(
+                    overview.files_done,
+                    done = fmt::num(st.progress_done),
+                    total = fmt::num(st.progress_total)
+                ),
                 Some(st.progress_done as f32 / st.progress_total.max(1) as f32),
             ),
             SyncPhase::Classifying => (
                 t!(overview.sorting),
-                t!(overview.files_done, done = fmt::num(st.progress_done), total = fmt::num(st.progress_total)),
+                t!(
+                    overview.files_done,
+                    done = fmt::num(st.progress_done),
+                    total = fmt::num(st.progress_total)
+                ),
                 Some(st.progress_done as f32 / st.progress_total.max(1) as f32),
             ),
         },
     };
-    let last = st.as_ref().and_then(|s| s.last_sync).map(fmt::when).unwrap_or_else(|| t!(overview.never).into());
+    let last = st
+        .as_ref()
+        .and_then(|s| s.last_sync)
+        .map(fmt::when)
+        .unwrap_or_else(|| t!(overview.never).into());
     let interval = s.settings.sync_interval_minutes;
     let next = match st.as_ref().and_then(|s| s.next_sync) {
         Some(t) => format!("{} · {}", fmt::when(t), fmt::interval(interval).to_lowercase()),
@@ -93,26 +129,45 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
     let ai = s.settings.ai();
     let (ok, sort_text) = if !cls.enabled || ai == AiLevel::None {
         (false, t!(overview.sorting_off).to_string())
-    } else if let Some(msg) = st.as_ref().filter(|s| !s.classifier_ready).and_then(|s| s.classifier_message.as_deref().map(retell)) {
+    } else if let Some(msg) = st
+        .as_ref()
+        .filter(|s| !s.classifier_ready)
+        .and_then(|s| s.classifier_message.as_deref().map(retell))
+    {
         (false, msg)
     } else {
         let device = st.as_ref().and_then(|s| s.classifier_device.clone()).filter(|_| cls.gpu);
-        let mut t = if ai == AiLevel::Basic { t!(overview.sorting_basic) } else { t!(overview.sorting_on) }.to_string();
+        let mut t =
+            if ai == AiLevel::Basic { t!(overview.sorting_basic) } else { t!(overview.sorting_on) }
+                .to_string();
         if let Some(sorting) = st.as_ref().filter(|s| s.sorting_total > 0) {
-            t = t!(overview.analysing, done = fmt::num(sorting.sorting_done), total = fmt::num(sorting.sorting_total));
+            t = t!(
+                overview.analysing,
+                done = fmt::num(sorting.sorting_done),
+                total = fmt::num(sorting.sorting_total)
+            );
         } else if let Some(d) = device.filter(|d| d != "CPU") {
             t.push_str(if s.compact { "\n" } else { " · " });
             t.push_str(&d);
         }
         (true, t)
     };
-    let missing = |c| st.as_ref().and_then(|s| s.components.as_ref()).is_some_and(|x| !x.installed.contains(&c));
+    let missing = |c| {
+        st.as_ref().and_then(|s| s.components.as_ref()).is_some_and(|x| !x.installed.contains(&c))
+    };
     let (text_ok, text_state) = if !cls.read_text || ai != AiLevel::Full {
         (false, t!(overview.reading_off).to_string())
     } else if missing(Component::Ocr) || missing(Component::Runtime) {
         (false, t!(overview.reading_needs).to_string())
     } else if let Some(s) = st.as_ref().filter(|s| s.reading_total > 0) {
-        (true, t!(overview.reading, done = fmt::num(s.reading_done), total = fmt::num(s.reading_total)))
+        (
+            true,
+            t!(
+                overview.reading,
+                done = fmt::num(s.reading_done),
+                total = fmt::num(s.reading_total)
+            ),
+        )
     } else {
         (true, t!(overview.reading_on).to_string())
     };
@@ -140,11 +195,27 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
                         .gap_x(px(10.))
                         .gap_y(px(4.))
                         .child(ui::tag(tag, p.accent_text, p.accent_soft))
-                        .child(div().min_w_0().max_w_full().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(line)),
+                        .child(
+                            div()
+                                .min_w_0()
+                                .max_w_full()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(line),
+                        ),
                 )
-                .when_some(frac, |d, f| d.child(ui::sub(p, format!("{}%", (f * 100.).round() as u32)))),
+                .when_some(frac, |d, f| {
+                    d.child(ui::sub(p, format!("{}%", (f * 100.).round() as u32)))
+                }),
         )
-        .child(ui::progress(p, frac.unwrap_or(if st.as_ref().is_some_and(|s| s.phase == SyncPhase::Idle) { 1.0 } else { 0.0 })))
+        .child(ui::progress(
+            p,
+            frac.unwrap_or(if st.as_ref().is_some_and(|s| s.phase == SyncPhase::Idle) {
+                1.0
+            } else {
+                0.0
+            }),
+        ))
         .child(
             div()
                 .flex()
@@ -167,7 +238,9 @@ fn checked(p: &Palette, ok: bool, text: String) -> Div {
         .min_w_0()
         .max_w_full()
         .gap(px(6.))
-        .when(ok, |d| d.child(div().flex_none().mt(px(2.)).child(ui::icon(IconName::Check, 14., p.ok))))
+        .when(ok, |d| {
+            d.child(div().flex_none().mt(px(2.)).child(ui::icon(IconName::Check, 14., p.ok)))
+        })
         .child(div().min_w_0().whitespace_normal().child(text))
 }
 
@@ -200,17 +273,37 @@ fn kpis(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         .flex()
         .flex_wrap()
         .gap(px(14.))
-        .child(ui::kpi(p, t!(overview.total_files), fmt::num(st.total_files), note(t!(overview.week, n = fmt::num(week)))))
-        .child(ui::kpi(p, t!(common.size), fmt::bytes(st.total_bytes), note(t!(overview.in_folder, folder = folder))))
-        .child(ui::kpi(p, t!(overview.repeats), fmt::num(st.duplicates), note(t!(overview.repeats_note).into())))
+        .child(ui::kpi(
+            p,
+            t!(overview.total_files),
+            fmt::num(st.total_files),
+            note(t!(overview.week, n = fmt::num(week))),
+        ))
+        .child(ui::kpi(
+            p,
+            t!(common.size),
+            fmt::bytes(st.total_bytes),
+            note(t!(overview.in_folder, folder = folder)),
+        ))
+        .child(ui::kpi(
+            p,
+            t!(overview.repeats),
+            fmt::num(st.duplicates),
+            note(t!(overview.repeats_note).into()),
+        ))
         .child(ui::kpi(
             p,
             t!(common.failed_files),
             fmt::num(st.failed),
             if st.failed > 0 {
-                ui::link("retry", p, t!(common.retry_files), Shell::on(cx, |s, _, cx| s.send(Request::RetryFailed, cx)))
-                    .text_size(px(12.))
-                    .into_any_element()
+                ui::link(
+                    "retry",
+                    p,
+                    t!(common.retry_files),
+                    Shell::on(cx, |s, _, cx| s.send(Request::RetryFailed, cx)),
+                )
+                .text_size(px(12.))
+                .into_any_element()
             } else {
                 note(t!(common.nothing_failed).into()).into_any_element()
             },
@@ -218,7 +311,13 @@ fn kpis(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
 }
 
 fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
-    let items: Vec<_> = s.recent.iter().filter(|m| m.status == MediaStatus::Done || m.status == MediaStatus::Failed).take(6).cloned().collect();
+    let items: Vec<_> = s
+        .recent
+        .iter()
+        .filter(|m| m.status == MediaStatus::Done || m.status == MediaStatus::Failed)
+        .take(6)
+        .cloned()
+        .collect();
     let empty = items.is_empty();
     ui::card(p)
         .px(px(18.))
@@ -235,7 +334,12 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .gap_y(px(4.))
                 .items_center()
                 .child(ui::h2(t!(overview.recent)))
-                .child(ui::link("all-files", p, t!(overview.open_library), Shell::go(cx, Page::Library))),
+                .child(ui::link(
+                    "all-files",
+                    p,
+                    t!(overview.open_library),
+                    Shell::go(cx, Page::Library),
+                )),
         )
         .when(empty, |d| d.child(ui::sub(p, t!(overview.empty))))
         .children(items.into_iter().enumerate().map(|(i, m)| {
@@ -257,18 +361,27 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .child(div().max_w_full().child(suffix.to_owned()));
             let when = m.downloaded_at.map(fmt::ago).unwrap_or_default();
             let thumb_bg = p.thumbs[i % p.thumbs.len()];
-            let preview = m.path.as_deref().filter(|_| m.status == MediaStatus::Done).and_then(|_| s.backend.clone().preview(&m, crate::library::Thumb::Small, cx));
+            let preview = m
+                .path
+                .as_deref()
+                .filter(|_| m.status == MediaStatus::Done)
+                .and_then(|_| s.backend.clone().preview(&m, crate::library::Thumb::Small, cx));
             let thumb = div()
                 .size(px(40.))
                 .flex_none()
                 .rounded(px(6.))
                 .bg(thumb_bg)
                 .overflow_hidden()
-                .when_some(preview, |d, path| d.child(img(path).size_full().object_fit(ObjectFit::Cover)));
+                .when_some(preview, |d, path| {
+                    d.child(img(path).size_full().object_fit(ObjectFit::Cover))
+                });
             let badge = if m.status == MediaStatus::Failed {
                 ui::tag(t!(overview.error_tag), p.danger, p.warn_bg)
             } else {
-                ui::folder_pill(p, ui::folder_label(&s.settings.classifier.folders, m.category.as_deref()))
+                ui::folder_pill(
+                    p,
+                    ui::folder_label(&s.settings.classifier.folders, m.category.as_deref()),
+                )
             };
             let place = match &m.community {
                 Some(c) => format!("r/{c}"),
@@ -283,34 +396,39 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .iter()
                 .filter(|t| t.kind == likes_core::model::TagKind::Character)
                 .take(2)
-                .chain(m.tags.iter().filter(|t| t.kind == likes_core::model::TagKind::General).take(2))
+                .chain(
+                    m.tags.iter().filter(|t| t.kind == likes_core::model::TagKind::General).take(2),
+                )
                 .map(|t| ui::wrapping_tag_chip(p, t.kind, t.name.clone()))
                 .collect();
-            ui::row_divider(p)
-                .flex()
-                .items_start()
-                .gap(px(12.))
-                .pt(px(10.))
-                .child(thumb)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(5.))
-                        .child(filename)
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap(px(6.))
-                                .items_center()
-                                .child(badge.max_w_full())
-                                .child(div().min_w_0().max_w_full().text_size(px(12.)).text_color(p.muted).child(meta)),
-                        )
-                        .when(!chips.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(4.)).children(chips))),
-                )
+            ui::row_divider(p).flex().items_start().gap(px(12.)).pt(px(10.)).child(thumb).child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .child(filename)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .items_center()
+                            .child(badge.max_w_full())
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .text_size(px(12.))
+                                    .text_color(p.muted)
+                                    .child(meta),
+                            ),
+                    )
+                    .when(!chips.is_empty(), |d| {
+                        d.child(div().flex().flex_wrap().gap(px(4.)).children(chips))
+                    }),
+            )
         }))
 }
 
@@ -331,7 +449,8 @@ fn journal(s: &Shell, p: &Palette) -> Div {
                 LogLevel::Error => ("×", p.danger),
             };
             let local = l.at.with_timezone(&Local);
-            let time = if local.date_naive() == today { fmt::clock(l.at) } else { fmt::short_date(local) };
+            let time =
+                if local.date_naive() == today { fmt::clock(l.at) } else { fmt::short_date(local) };
             let _ = Utc::now();
             ui::row_divider(p)
                 .flex()
@@ -339,7 +458,14 @@ fn journal(s: &Shell, p: &Palette) -> Div {
                 .text_size(px(13.))
                 .py(px(6.))
                 .child(div().w(px(44.)).flex_none().text_color(p.muted).child(time))
-                .child(div().w(px(18.)).flex_none().font_weight(FontWeight::BOLD).text_color(color).child(mark))
+                .child(
+                    div()
+                        .w(px(18.))
+                        .flex_none()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(color)
+                        .child(mark),
+                )
                 .child(div().flex_1().min_w_0().child(l.text.clone()))
         }))
 }

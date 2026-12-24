@@ -18,7 +18,8 @@ use crate::app::App;
 use crate::sync::{ensure_classifier_ready, unique_path};
 
 /// Folders of the CLIP version, removed once empty.
-const LEGACY_DIRS: &[&str] = &["photo", "art", "anime", "meme", "screenshot", "nature", "animals", "unsorted"];
+const LEGACY_DIRS: &[&str] =
+    &["photo", "art", "anime", "meme", "screenshot", "nature", "animals", "unsorted"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pass {
@@ -80,12 +81,15 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
     }
     let total = targets.len() as u64;
     if pass != Pass::Place || total > 50 {
-        app.log(LogLevel::Info, match pass {
-            Pass::Missing => t!(log.sorting_new, total = total),
-            Pass::All => t!(log.sorting_all, total = total),
-            Pass::Text => t!(log.sorting_text, total = total),
-            Pass::Place => t!(log.sorting_place, total = total),
-        });
+        app.log(
+            LogLevel::Info,
+            match pass {
+                Pass::Missing => t!(log.sorting_new, total = total),
+                Pass::All => t!(log.sorting_all, total = total),
+                Pass::Text => t!(log.sorting_text, total = total),
+                Pass::Place => t!(log.sorting_place, total = total),
+            },
+        );
     }
     app.update_status(|s| {
         s.sorting_done = 0;
@@ -146,7 +150,9 @@ pub async fn find_copies(app: Arc<App>) {
         .map(|(id, path)| async move {
             // a file that is missing now is tried again on the next start
             let bytes = tokio::fs::read(&path).await.ok()?;
-            let f = tokio::task::spawn_blocking(move || likes_core::fingerprint::of_bytes(&bytes)).await.ok()?;
+            let f = tokio::task::spawn_blocking(move || likes_core::fingerprint::of_bytes(&bytes))
+                .await
+                .ok()?;
             Some((id, f))
         })
         .buffer_unordered(parallel);
@@ -169,7 +175,11 @@ pub async fn find_copies(app: Arc<App>) {
 }
 
 /// Remembers the tags, or that only the folder is known.
-pub(crate) fn store_analysis(db: &likes_core::db::Db, id: i64, a: &likes_classifier::Analysis) -> Result<()> {
+pub(crate) fn store_analysis(
+    db: &likes_core::db::Db,
+    id: i64,
+    a: &likes_classifier::Analysis,
+) -> Result<()> {
     match &a.rating {
         Some(rating) => db.set_analysis(id, &a.tags, Some(rating)),
         None => db.set_sorted(id),
@@ -177,13 +187,22 @@ pub(crate) fn store_analysis(db: &likes_core::db::Db, id: i64, a: &likes_classif
 }
 
 /// Returns the folder the file was moved out of.
-async fn one(app: &Arc<App>, settings: &Settings, pass: Pass, t: &AnalysisTarget) -> Result<Option<PathBuf>> {
+async fn one(
+    app: &Arc<App>,
+    settings: &Settings,
+    pass: Pass,
+    t: &AnalysisTarget,
+) -> Result<Option<PathBuf>> {
     let path = PathBuf::from(&t.path);
     let bytes = tokio::fs::read(&path).await.with_context(|| format!("read {}", path.display()))?;
     let mut folder = t.category.as_deref().and_then(FolderKind::parse);
     let mut tagged = t.tagged;
     // the basic features know less than what was found before: it stays
-    let pass = if pass == Pass::All && t.tagged && settings.ai() == AiLevel::Basic { Pass::Place } else { pass };
+    let pass = if pass == Pass::All && t.tagged && settings.ai() == AiLevel::Basic {
+        Pass::Place
+    } else {
+        pass
+    };
     match pass {
         Pass::Missing | Pass::All => {
             app.touch_classifier();
@@ -191,7 +210,9 @@ async fn one(app: &Arc<App>, settings: &Settings, pass: Pass, t: &AnalysisTarget
             let (title, community) = (t.title.clone(), t.community.clone());
             let data = bytes.clone();
             let a = tokio::task::spawn_blocking(move || {
-                clf.lock().unwrap().as_mut().map(|c| c.analyze(&data, &PostText { title: &title, community: community.as_deref() }))
+                clf.lock().unwrap().as_mut().map(|c| {
+                    c.analyze(&data, &PostText { title: &title, community: community.as_deref() })
+                })
             })
             .await?
             .context("model unloaded")?;
@@ -210,9 +231,13 @@ async fn one(app: &Arc<App>, settings: &Settings, pass: Pass, t: &AnalysisTarget
             folder = Some(a.folder);
         }
         Pass::Text => {
-            let fandoms: HashSet<String> = app.db.lock().unwrap().model_fandoms(t.id)?.into_iter().collect();
+            let fandoms: HashSet<String> =
+                app.db.lock().unwrap().model_fandoms(t.id)?.into_iter().collect();
             let tags = match app.classifier.lock().unwrap().as_ref() {
-                Some(c) => c.text_tags(&PostText { title: &t.title, community: t.community.as_deref() }, &fandoms),
+                Some(c) => c.text_tags(
+                    &PostText { title: &t.title, community: t.community.as_deref() },
+                    &fandoms,
+                ),
                 None => return Ok(None),
             };
             app.db.lock().unwrap().replace_text_tags(t.id, &tags)?;

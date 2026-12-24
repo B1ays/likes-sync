@@ -79,7 +79,8 @@ impl SignIn {
 impl SiteLogin {
     /// The cookies belong to a signed-in account.
     pub fn signed_in(&self, jar: &BTreeMap<String, String>) -> bool {
-        self.cookies.iter().all(|k| jar.get(*k).is_some_and(|v| !v.is_empty())) && self.visitor(jar).is_none()
+        self.cookies.iter().all(|k| jar.get(*k).is_some_and(|v| !v.is_empty()))
+            && self.visitor(jar).is_none()
     }
 
     /// The cookie that shows a visitor's session, if it is one.
@@ -133,7 +134,11 @@ static TUMBLR: Service = Service {
     site: "tumblr.com",
     name_prefix: "@",
     feeds: &[Source::TumblrLikes],
-    sign_in: &[SignIn::OAuth(OAuthLogin { redirect_uri: "http://localhost:65010/callback", with_secret: true, on_server: true })],
+    sign_in: &[SignIn::OAuth(OAuthLogin {
+        redirect_uri: "http://localhost:65010/callback",
+        with_secret: true,
+        on_server: true,
+    })],
 };
 
 static BLUESKY: Service = Service {
@@ -165,7 +170,8 @@ static PIXIV: Service = Service {
 };
 
 impl Platform {
-    pub const ALL: [Platform; 5] = [Platform::Reddit, Platform::X, Platform::Tumblr, Platform::Bluesky, Platform::Pixiv];
+    pub const ALL: [Platform; 5] =
+        [Platform::Reddit, Platform::X, Platform::Tumblr, Platform::Bluesky, Platform::Pixiv];
 
     pub fn service(self) -> &'static Service {
         match self {
@@ -195,12 +201,18 @@ impl Platform {
 
     /// Sign-in with the site's session, if the service has it.
     pub fn site_login(self) -> Option<&'static SiteLogin> {
-        self.service().sign_in.iter().find_map(|m| if let SignIn::Site(s) = m { Some(s) } else { None })
+        self.service()
+            .sign_in
+            .iter()
+            .find_map(|m| if let SignIn::Site(s) = m { Some(s) } else { None })
     }
 
     /// Sign-in with the user's own registered app, if the service has it.
     pub fn oauth_login(self) -> Option<&'static OAuthLogin> {
-        self.service().sign_in.iter().find_map(|m| if let SignIn::OAuth(o) = m { Some(o) } else { None })
+        self.service()
+            .sign_in
+            .iter()
+            .find_map(|m| if let SignIn::OAuth(o) = m { Some(o) } else { None })
     }
 
     /// The account name as the service writes it.
@@ -218,12 +230,21 @@ mod tests {
         for p in Platform::ALL {
             let s = p.service();
             assert_eq!(Platform::parse(s.key), Some(p));
-            assert_eq!(serde_json::to_value(p).unwrap(), s.key, "the API and the database use one name");
-            let feeds: Vec<Source> = Source::ALL.into_iter().filter(|f| f.platform() == p).collect();
+            assert_eq!(
+                serde_json::to_value(p).unwrap(),
+                s.key,
+                "the API and the database use one name"
+            );
+            let feeds: Vec<Source> =
+                Source::ALL.into_iter().filter(|f| f.platform() == p).collect();
             assert_eq!(s.feeds, feeds, "{}", s.title);
             assert!(!s.sign_in.is_empty());
             for (i, m) in s.sign_in.iter().enumerate() {
-                assert!(s.sign_in[..i].iter().all(|other| other.mode() != m.mode()), "{}: two ways share a mode", s.title);
+                assert!(
+                    s.sign_in[..i].iter().all(|other| other.mode() != m.mode()),
+                    "{}: two ways share a mode",
+                    s.title
+                );
             }
         }
         for f in Source::ALL {

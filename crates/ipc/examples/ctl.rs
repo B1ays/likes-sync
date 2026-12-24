@@ -17,7 +17,11 @@ fn main() -> anyhow::Result<()> {
         // web on|off [lan]: the library in a browser
         let on = std::env::args().nth(2).as_deref() == Some("on");
         let lan = std::env::args().nth(3).as_deref() == Some("lan");
-        let likes_ipc::Response::Settings(mut s) = Client::connect(pipe)?.call(&Request::GetSettings)? else { anyhow::bail!("no settings") };
+        let likes_ipc::Response::Settings(mut s) =
+            Client::connect(pipe)?.call(&Request::GetSettings)?
+        else {
+            anyhow::bail!("no settings")
+        };
         s.web.enabled = on;
         s.web.lan = lan;
         println!("{:?}", Client::connect(pipe)?.call(&Request::SetSettings { settings: s })?);
@@ -38,7 +42,11 @@ fn main() -> anyhow::Result<()> {
     if cmd == "gpu" {
         // gpu on|off: flips settings.classifier.gpu
         let on = std::env::args().nth(2).as_deref() == Some("on");
-        let likes_ipc::Response::Settings(mut s) = Client::connect(pipe)?.call(&Request::GetSettings)? else { anyhow::bail!("no settings") };
+        let likes_ipc::Response::Settings(mut s) =
+            Client::connect(pipe)?.call(&Request::GetSettings)?
+        else {
+            anyhow::bail!("no settings")
+        };
         s.classifier.gpu = on;
         println!("{:?}", Client::connect(pipe)?.call(&Request::SetSettings { settings: s })?);
         return Ok(());
@@ -57,7 +65,10 @@ fn main() -> anyhow::Result<()> {
         "login-reddit" => Request::StartLogin { platform: Platform::Reddit, link: None },
         "login-x" => Request::StartLogin { platform: Platform::X, link: None },
         "shutdown" => Request::Shutdown,
-        "tags" => Request::TopTags { kind: std::env::args().nth(2).and_then(|k| TagKind::parse(&k)), limit: 30 },
+        "tags" => Request::TopTags {
+            kind: std::env::args().nth(2).and_then(|k| TagKind::parse(&k)),
+            limit: 30,
+        },
         "search" => Request::Search {
             query: MediaQuery {
                 tags: std::env::args()
@@ -67,7 +78,10 @@ fn main() -> anyhow::Result<()> {
                         Some(TagRef { kind: TagKind::parse(k)?, name: n.to_string() })
                     })
                     .collect(),
-                text: std::env::args().skip(2).filter_map(|a| a.strip_prefix("text:").map(String::from)).collect(),
+                text: std::env::args()
+                    .skip(2)
+                    .filter_map(|a| a.strip_prefix("text:").map(String::from))
+                    .collect(),
                 limit: 5,
                 ..Default::default()
             },

@@ -29,7 +29,13 @@ impl XApi {
     }
 
     async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value> {
-        let resp = self.http.get(format!("{API}{path}")).bearer_auth(&self.token).query(query).send().await?;
+        let resp = self
+            .http
+            .get(format!("{API}{path}"))
+            .bearer_auth(&self.token)
+            .query(query)
+            .send()
+            .await?;
         Ok(check(resp).await?.json().await?)
     }
 
@@ -84,8 +90,10 @@ impl Provider for XApi {
 pub fn parse_response(v: &Value) -> Result<Page> {
     let empty = Vec::new();
     let arr = |p: &str| v.pointer(p).and_then(Value::as_array).unwrap_or(&empty);
-    let media: HashMap<&str, &Value> =
-        arr("/includes/media").iter().filter_map(|m| Some((m.get("media_key")?.as_str()?, m))).collect();
+    let media: HashMap<&str, &Value> = arr("/includes/media")
+        .iter()
+        .filter_map(|m| Some((m.get("media_key")?.as_str()?, m)))
+        .collect();
     let users: HashMap<&str, &str> = arr("/includes/users")
         .iter()
         .filter_map(|u| Some((u.get("id")?.as_str()?, u.get("username")?.as_str()?)))
@@ -95,7 +103,11 @@ pub fn parse_response(v: &Value) -> Result<Page> {
         .iter()
         .filter_map(|t| {
             let id = t.get("id")?.as_str()?.to_string();
-            let author = t.get("author_id").and_then(Value::as_str).and_then(|a| users.get(a)).unwrap_or(&"unknown");
+            let author = t
+                .get("author_id")
+                .and_then(Value::as_str)
+                .and_then(|a| users.get(a))
+                .unwrap_or(&"unknown");
             let refs = t
                 .pointer("/attachments/media_keys")
                 .and_then(Value::as_array)
@@ -129,7 +141,9 @@ pub fn parse_response(v: &Value) -> Result<Page> {
 
 fn media_ref(m: &Value) -> Option<MediaRef> {
     match m.get("type")?.as_str()? {
-        "photo" => Some(MediaRef { url: photo_orig_url(m.get("url")?.as_str()?), kind: MediaKind::Image }),
+        "photo" => {
+            Some(MediaRef { url: photo_orig_url(m.get("url")?.as_str()?), kind: MediaKind::Image })
+        }
         kind @ ("animated_gif" | "video") => {
             let best = m
                 .get("variants")?
@@ -174,7 +188,10 @@ mod tests {
         let page = parse_response(&v).unwrap();
         assert_eq!(page.next.as_deref(), Some("N"));
         assert_eq!(page.posts[0].author, "alice");
-        assert_eq!(page.posts[0].media[0].url, "https://pbs.twimg.com/media/X1?format=jpg&name=orig");
+        assert_eq!(
+            page.posts[0].media[0].url,
+            "https://pbs.twimg.com/media/X1?format=jpg&name=orig"
+        );
         assert_eq!(page.posts[0].media[1].url, "high.mp4");
         assert_eq!(page.posts[1].author, "unknown");
     }

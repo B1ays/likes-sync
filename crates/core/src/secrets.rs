@@ -85,10 +85,14 @@ pub struct SecretStore {
 pub const ENV_KEY_FILE: &str = "LIKES_SYNC_SECRET_KEY_FILE";
 
 fn key(p: Platform, m: AuthMode) -> String {
-    format!("{}:{}", p.as_str(), match m {
-        AuthMode::OAuth => "oauth",
-        AuthMode::Cookie => "cookie",
-    })
+    format!(
+        "{}:{}",
+        p.as_str(),
+        match m {
+            AuthMode::OAuth => "oauth",
+            AuthMode::Cookie => "cookie",
+        }
+    )
 }
 
 impl SecretStore {
@@ -212,7 +216,11 @@ impl SecretStore {
     /// The password hash, the API tokens and the signed-in browsers, in one read.
     pub fn web_auth(&self) -> Result<WebAuth> {
         let v = self.load()?;
-        Ok(WebAuth { password_hash: v.web_password, tokens: v.api_tokens, sessions: v.web_sessions })
+        Ok(WebAuth {
+            password_hash: v.web_password,
+            tokens: v.api_tokens,
+            sessions: v.web_sessions,
+        })
     }
 
     pub fn api_tokens(&self) -> Result<Vec<ApiToken>> {
@@ -268,7 +276,15 @@ fn dpapi(data: &[u8], encrypt: bool) -> Result<Vec<u8>> {
         if encrypt {
             CryptProtectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)?;
         } else {
-            CryptUnprotectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)?;
+            CryptUnprotectData(
+                &input,
+                None,
+                None,
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )?;
         }
         let result = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
         let _ = LocalFree(Some(HLOCAL(out.pbData as _)));
@@ -333,7 +349,11 @@ mod unix {
                             use std::os::unix::fs::OpenOptionsExt;
                             let k: [u8; 32] = ChaCha20Poly1305::generate_key(&mut OsRng).into();
                             let hex: String = k.iter().map(|b| format!("{b:02x}")).collect();
-                            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
+                            let mut f = std::fs::OpenOptions::new()
+                                .write(true)
+                                .create_new(true)
+                                .mode(0o600)
+                                .open(path)
                                 .with_context(|| format!("create key file {}", path.display()))?;
                             f.write_all(hex.as_bytes())?;
                             tracing::info!("created the key file {}", path.display());
@@ -357,7 +377,9 @@ mod unix {
                     }
                     let entry = keyring::Entry::new(service, ACCOUNT)?;
                     let k = match entry.get_secret() {
-                        Ok(v) => v.try_into().map_err(|_| anyhow!("stored key has the wrong length"))?,
+                        Ok(v) => {
+                            v.try_into().map_err(|_| anyhow!("stored key has the wrong length"))?
+                        }
                         Err(keyring::Error::NoEntry) if create => {
                             let k: [u8; 32] = ChaCha20Poly1305::generate_key(&mut OsRng).into();
                             entry.set_secret(&k)?;
@@ -375,7 +397,9 @@ mod unix {
             let key = match self.key(true) {
                 Ok(k) => k,
                 Err(e) => {
-                    tracing::warn!("no password store ({e:#}); secrets.bin is stored unencrypted, readable by this user only");
+                    tracing::warn!(
+                        "no password store ({e:#}); secrets.bin is stored unencrypted, readable by this user only"
+                    );
                     return Ok(plain.to_vec());
                 }
             };
@@ -430,13 +454,18 @@ mod tests {
 
     #[test]
     fn web_sessions_survive_a_restart_but_not_a_new_password() {
-        let path = std::env::temp_dir().join(format!("likes-secrets-web-{}.bin", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("likes-secrets-web-{}.bin", std::process::id()));
         #[cfg(windows)]
         let store = || SecretStore::new(&path);
         #[cfg(unix)]
         let store = || SecretStore::with_key(&path, Some([7; 32]));
-        let session = |hash: &str, days| WebSession { hash: hash.into(), until: chrono::Utc::now() + chrono::Duration::days(days) };
-        let hashes = || store().web_auth().unwrap().sessions.into_iter().map(|s| s.hash).collect::<Vec<_>>();
+        let session = |hash: &str, days| WebSession {
+            hash: hash.into(),
+            until: chrono::Utc::now() + chrono::Duration::days(days),
+        };
+        let hashes =
+            || store().web_auth().unwrap().sessions.into_iter().map(|s| s.hash).collect::<Vec<_>>();
         store().set_web_password_hash(Some("p1".into())).unwrap();
         assert!(!store().add_web_session(session("late", 1), "p0").unwrap());
         assert!(store().add_web_session(session("old", -1), "p1").unwrap());
@@ -460,7 +489,8 @@ mod tests {
     #[test]
     fn no_password_store() {
         use std::os::unix::fs::PermissionsExt;
-        let path = std::env::temp_dir().join(format!("likes-secrets-plain-{}.bin", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("likes-secrets-plain-{}.bin", std::process::id()));
         let s = SecretStore::with_key(&path, None);
         s.set_web_password_hash(Some("h".into())).unwrap();
         assert_eq!(s.web_password_hash().unwrap().as_deref(), Some("h"));
@@ -481,7 +511,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (path, keyf) = (dir.join("secrets.bin"), dir.join("key"));
         let store = || SecretStore { path: path.clone(), key: unix::KeySource::file(keyf.clone()) };
-        let t = ApiToken { id: "a1".into(), name: "script".into(), hash: "00".into(), read_only: true, created: chrono::Utc::now() };
+        let t = ApiToken {
+            id: "a1".into(),
+            name: "script".into(),
+            hash: "00".into(),
+            read_only: true,
+            created: chrono::Utc::now(),
+        };
         store().add_api_token(t.clone()).unwrap();
         assert!(std::fs::read(&path).unwrap().starts_with(b"LSV1"));
         use std::os::unix::fs::PermissionsExt;
@@ -503,8 +539,12 @@ mod tests {
     #[ignore = "needs a Secret Service (gnome-keyring) on the session bus"]
     fn system_password_store() {
         const SERVICE: &str = "likes-sync-test";
-        let path = std::env::temp_dir().join(format!("likes-secrets-ss-{}.bin", std::process::id()));
-        let store = |p: &Path| SecretStore { path: p.to_path_buf(), key: unix::KeySource::system_named(SERVICE) };
+        let path =
+            std::env::temp_dir().join(format!("likes-secrets-ss-{}.bin", std::process::id()));
+        let store = |p: &Path| SecretStore {
+            path: p.to_path_buf(),
+            key: unix::KeySource::system_named(SERVICE),
+        };
         let mut c = Credential::default();
         c.cookies.insert("auth_token".into(), "secret-value".into());
         store(&path).set(Platform::X, AuthMode::Cookie, c.clone()).unwrap();

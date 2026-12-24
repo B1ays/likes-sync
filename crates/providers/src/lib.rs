@@ -37,7 +37,11 @@ pub trait Provider: Send + Sync {
 }
 
 /// Builds the provider for a platform/mode from a stored credential.
-pub fn build(platform: Platform, mode: AuthMode, cred: Credential) -> anyhow::Result<Arc<dyn Provider>> {
+pub fn build(
+    platform: Platform,
+    mode: AuthMode,
+    cred: Credential,
+) -> anyhow::Result<Arc<dyn Provider>> {
     Ok(match (platform, mode) {
         (Platform::Reddit, AuthMode::Cookie) => Arc::new(reddit::RedditClient::cookie(cred)?),
         (Platform::Reddit, AuthMode::OAuth) => Arc::new(reddit::RedditClient::oauth(cred)?),
@@ -46,17 +50,24 @@ pub fn build(platform: Platform, mode: AuthMode, cred: Credential) -> anyhow::Re
         (Platform::Tumblr, AuthMode::OAuth) => Arc::new(tumblr::Tumblr::new(cred)?),
         (Platform::Bluesky, AuthMode::OAuth) => Arc::new(bluesky::Bluesky::new(cred)?),
         (Platform::Pixiv, AuthMode::Cookie) => Arc::new(pixiv::Pixiv::new(cred)?),
-        (Platform::Tumblr | Platform::Bluesky, AuthMode::Cookie) | (Platform::Pixiv, AuthMode::OAuth) => {
+        (Platform::Tumblr | Platform::Bluesky, AuthMode::Cookie)
+        | (Platform::Pixiv, AuthMode::OAuth) => {
             anyhow::bail!("{} has no such sign-in", platform.title())
         }
     })
 }
 
 /// Exchanges a password made for this program for a session. The password is not kept.
-pub async fn sign_in_with_app_password(platform: Platform, name: &str, password: &str) -> anyhow::Result<Credential> {
+pub async fn sign_in_with_app_password(
+    platform: Platform,
+    name: &str,
+    password: &str,
+) -> anyhow::Result<Credential> {
     match platform {
         Platform::Bluesky => bluesky::sign_in(name, password).await,
-        Platform::Reddit | Platform::X | Platform::Tumblr | Platform::Pixiv => anyhow::bail!(t!(error.no_app_password, platform = platform.title())),
+        Platform::Reddit | Platform::X | Platform::Tumblr | Platform::Pixiv => {
+            anyhow::bail!(t!(error.no_app_password, platform = platform.title()))
+        }
     }
 }
 
@@ -86,8 +97,7 @@ pub fn file_requests(platform: Platform, url: &str) -> Vec<FileRequest> {
 }
 
 /// Headers/UA that look like the desktop browser the session cookies came from.
-pub const BROWSER_UA: &str =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0";
+pub const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0";
 
 #[cfg(test)]
 mod tests {
@@ -98,7 +108,8 @@ mod tests {
     fn required_cookies_are_enough() {
         for (p, site) in Platform::ALL.into_iter().filter_map(|p| Some((p, p.site_login()?))) {
             let value = |name: &str| if name == "twid" { "u%3D12345" } else { "12345_value" };
-            let cookies = site.cookies.iter().map(|n| (n.to_string(), value(n).to_string())).collect();
+            let cookies =
+                site.cookies.iter().map(|n| (n.to_string(), value(n).to_string())).collect();
             let built = build(p, AuthMode::Cookie, Credential { cookies, ..Default::default() });
             assert!(built.is_ok(), "{}: {:#}", p.title(), built.err().unwrap());
         }
@@ -111,10 +122,22 @@ mod tests {
         for p in Platform::ALL {
             let ways = p.service().sign_in;
             for mode in [AuthMode::Cookie, AuthMode::OAuth] {
-                let refused = build(p, mode, Credential::default()).err().is_some_and(|e| e.to_string().contains("no such sign-in"));
-                assert_eq!(refused, !ways.iter().any(|w| w.mode() == mode), "{} {mode:?}", p.title());
+                let refused = build(p, mode, Credential::default())
+                    .err()
+                    .is_some_and(|e| e.to_string().contains("no such sign-in"));
+                assert_eq!(
+                    refused,
+                    !ways.iter().any(|w| w.mode() == mode),
+                    "{} {mode:?}",
+                    p.title()
+                );
             }
-            assert_eq!(oauth::begin(p, "cid").is_ok(), ways.iter().any(|w| matches!(w, SignIn::OAuth(_))), "{}", p.title());
+            assert_eq!(
+                oauth::begin(p, "cid").is_ok(),
+                ways.iter().any(|w| matches!(w, SignIn::OAuth(_))),
+                "{}",
+                p.title()
+            );
         }
     }
 
@@ -123,7 +146,12 @@ mod tests {
         let link = "https://i.redd.it/a.jpg";
         for p in Platform::ALL {
             let r = file_requests(p, link);
-            assert_eq!(r.last().map(|r| (r.url.as_str(), r.optional)), Some((link, false)), "{}", p.title());
+            assert_eq!(
+                r.last().map(|r| (r.url.as_str(), r.optional)),
+                Some((link, false)),
+                "{}",
+                p.title()
+            );
         }
     }
 }

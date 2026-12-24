@@ -96,17 +96,24 @@ impl Db {
                AND (?1 = 0 OR m.analyzed_at IS NULL OR (?1 = 2 AND m.untagged = 1))
              ORDER BY m.id",
         )?;
-        let rows = st.query_map([match which { Targets::All => 0, Targets::New => 1, Targets::Untagged => 2 }], |r| {
-            Ok(AnalysisTarget {
-                id: r.get(0)?,
-                platform: Platform::parse(&r.get::<_, String>(1)?).unwrap_or(Platform::Reddit),
-                path: r.get(2)?,
-                category: r.get(3)?,
-                title: r.get(4)?,
-                community: r.get(5)?,
-                tagged: r.get(6)?,
-            })
-        })?;
+        let rows = st.query_map(
+            [match which {
+                Targets::All => 0,
+                Targets::New => 1,
+                Targets::Untagged => 2,
+            }],
+            |r| {
+                Ok(AnalysisTarget {
+                    id: r.get(0)?,
+                    platform: Platform::parse(&r.get::<_, String>(1)?).unwrap_or(Platform::Reddit),
+                    path: r.get(2)?,
+                    category: r.get(3)?,
+                    title: r.get(4)?,
+                    community: r.get(5)?,
+                    tagged: r.get(6)?,
+                })
+            },
+        )?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -115,14 +122,20 @@ impl Db {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM media_tags WHERE media_id = ?1", [id])?;
         Self::insert_tags(&tx, id, tags)?;
-        tx.execute("UPDATE media SET analyzed_at = ?2, rating = ?3, untagged = 0 WHERE id = ?1", params![id, ts(Utc::now()), rating])?;
+        tx.execute(
+            "UPDATE media SET analyzed_at = ?2, rating = ?3, untagged = 0 WHERE id = ?1",
+            params![id, ts(Utc::now()), rating],
+        )?;
         tx.commit()?;
         Ok(())
     }
 
     /// The folder of a file was determined without looking for tags.
     pub fn set_sorted(&self, id: i64) -> Result<()> {
-        self.conn.execute("UPDATE media SET analyzed_at = ?2, untagged = 1 WHERE id = ?1", params![id, ts(Utc::now())])?;
+        self.conn.execute(
+            "UPDATE media SET analyzed_at = ?2, untagged = 1 WHERE id = ?1",
+            params![id, ts(Utc::now())],
+        )?;
         Ok(())
     }
 

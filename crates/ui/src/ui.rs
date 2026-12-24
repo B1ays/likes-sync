@@ -17,7 +17,12 @@ pub fn show_in_folder(path: &str) {
     let path = path.to_string();
     std::thread::spawn(move || {
         let shown = std::process::Command::new("dbus-send")
-            .args(["--session", "--print-reply", "--dest=org.freedesktop.FileManager1", "--type=method_call"])
+            .args([
+                "--session",
+                "--print-reply",
+                "--dest=org.freedesktop.FileManager1",
+                "--type=method_call",
+            ])
             .args(["/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems"])
             .arg(format!("array:string:{}", file_uri(&path)))
             .arg("string:")

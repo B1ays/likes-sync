@@ -21,7 +21,11 @@ pub fn origin() -> String {
 }
 
 pub fn prefers_dark() -> bool {
-    browser().match_media("(prefers-color-scheme: dark)").ok().flatten().is_some_and(|m| m.matches())
+    browser()
+        .match_media("(prefers-color-scheme: dark)")
+        .ok()
+        .flatten()
+        .is_some_and(|m| m.matches())
 }
 
 /// A phone or tablet: the main pointer is a finger.
@@ -79,7 +83,11 @@ struct ErrorBody {
 }
 
 /// One request: the status and the body text; Err only when nothing came back.
-pub async fn fetch(method: &str, path: &str, body: Option<String>) -> Result<(u16, String), String> {
+pub async fn fetch(
+    method: &str,
+    path: &str,
+    body: Option<String>,
+) -> Result<(u16, String), String> {
     let inner = async {
         let init = web_sys::RequestInit::new();
         init.set_method(method);
@@ -91,7 +99,8 @@ pub async fn fetch(method: &str, path: &str, body: Option<String>) -> Result<(u1
             init.set_body(&JsValue::from_str(&b));
         }
         let req = web_sys::Request::new_with_str_and_init(path, &init)?;
-        let res: web_sys::Response = JsFuture::from(browser().fetch_with_request(&req)).await?.dyn_into()?;
+        let res: web_sys::Response =
+            JsFuture::from(browser().fetch_with_request(&req)).await?.dyn_into()?;
         let text = JsFuture::from(res.text()?).await?.as_string().unwrap_or_default();
         Ok::<_, JsValue>((res.status(), text))
     };
@@ -106,7 +115,9 @@ pub async fn send(method: &str, path: &str, body: Option<String>) -> Result<Stri
         return Err(t!(error.sign_in_needed_again).into());
     }
     if !(200..300).contains(&status) {
-        return Err(serde_json::from_str::<ErrorBody>(&text).map(|e| e.error).unwrap_or_else(|_| t!(error.program_error, status = status)));
+        return Err(serde_json::from_str::<ErrorBody>(&text)
+            .map(|e| e.error)
+            .unwrap_or_else(|_| t!(error.program_error, status = status)));
     }
     Ok(text)
 }
@@ -145,7 +156,9 @@ pub async fn call(req: Request) -> Result<Response, String> {
         }
         Request::Status => Response::Status(get("/api/v1/status").await?),
         Request::SyncNow => post_ok("/api/v1/sync", None).await?,
-        Request::SyncPlatform { platform } => post_ok("/api/v1/sync", Some(json!({ "platform": platform }))).await?,
+        Request::SyncPlatform { platform } => {
+            post_ok("/api/v1/sync", Some(json!({ "platform": platform }))).await?
+        }
         Request::Accounts => Response::Accounts(get("/api/v1/accounts").await?),
         Request::StartLogin { platform, link } => {
             post_ok(&account(platform, "/login"), link.map(|l| json!({ "link": l }))).await?
@@ -156,7 +169,12 @@ pub async fn call(req: Request) -> Result<Response, String> {
         }
         Request::SignInWithCookies { platform, cookies } => {
             let cookies: BTreeMap<String, String> = cookies;
-            send("PUT", &account(platform, "/cookies"), Some(json!({ "cookies": cookies }).to_string())).await?;
+            send(
+                "PUT",
+                &account(platform, "/cookies"),
+                Some(json!({ "cookies": cookies }).to_string()),
+            )
+            .await?;
             Response::Ok
         }
         Request::SignInWithAppPassword { platform, identifier, password } => {
@@ -165,8 +183,12 @@ pub async fn call(req: Request) -> Result<Response, String> {
             Response::Ok
         }
         Request::Stats => Response::Stats(get("/api/v1/stats").await?),
-        Request::RecentMedia { limit } => Response::Media(get(&format!("/api/v1/media/recent?limit={limit}")).await?),
-        Request::RecentRuns { limit } => Response::Runs(get(&format!("/api/v1/runs?limit={limit}")).await?),
+        Request::RecentMedia { limit } => {
+            Response::Media(get(&format!("/api/v1/media/recent?limit={limit}")).await?)
+        }
+        Request::RecentRuns { limit } => {
+            Response::Runs(get(&format!("/api/v1/runs?limit={limit}")).await?)
+        }
         Request::GetSettings => Response::Settings(get("/api/v1/settings").await?),
         Request::SetSettings { settings } => {
             let body = serde_json::to_string(&settings).map_err(|e| e.to_string())?;
@@ -174,21 +196,34 @@ pub async fn call(req: Request) -> Result<Response, String> {
             Response::Ok
         }
         Request::RetryFailed => post_ok("/api/v1/media/retry-failed", None).await?,
-        Request::DownloadComponents { component } => post_ok("/api/v1/components/download", Some(json!({ "component": component }))).await?,
+        Request::DownloadComponents { component } => {
+            post_ok("/api/v1/components/download", Some(json!({ "component": component }))).await?
+        }
         Request::Reclassify => post_ok("/api/v1/library/reclassify", None).await?,
         Request::Search { query } => {
             let body = serde_json::to_string(&query).map_err(|e| e.to_string())?;
             Response::Search(parse(&send("POST", "/api/v1/search", Some(body)).await?)?)
         }
-        Request::ShowCopy { id } => Response::Media(vec![parse(&send("POST", &format!("/api/v1/media/{id}/show"), None).await?)?]),
-        Request::SeparateCopies { id } => post_ok(&format!("/api/v1/media/{id}/separate"), None).await?,
+        Request::ShowCopy { id } => Response::Media(vec![parse(
+            &send("POST", &format!("/api/v1/media/{id}/show"), None).await?,
+        )?]),
+        Request::SeparateCopies { id } => {
+            post_ok(&format!("/api/v1/media/{id}/separate"), None).await?
+        }
         Request::TopTags { kind, limit } => {
             let kind = kind.map(|k| format!("&kind={}", k.as_str())).unwrap_or_default();
             Response::Tags(get(&format!("/api/v1/tags?limit={limit}{kind}")).await?)
         }
         Request::ApiTokens => Response::ApiTokens(get("/api/v1/tokens").await?),
         Request::CreateApiToken { name, read_only } => {
-            let c: Created = parse(&send("POST", "/api/v1/tokens", Some(json!({ "name": name, "read_only": read_only }).to_string())).await?)?;
+            let c: Created = parse(
+                &send(
+                    "POST",
+                    "/api/v1/tokens",
+                    Some(json!({ "name": name, "read_only": read_only }).to_string()),
+                )
+                .await?,
+            )?;
             Response::ApiTokenCreated { token: c.token, info: c.info }
         }
         Request::RevokeApiToken { id } => {
@@ -196,7 +231,10 @@ pub async fn call(req: Request) -> Result<Response, String> {
             send("DELETE", &format!("/api/v1/tokens/{id}"), None).await?;
             Response::Ok
         }
-        Request::StartTumblrLogin { .. } | Request::SetWebPassword { .. } | Request::Subscribe | Request::Shutdown => {
+        Request::StartTumblrLogin { .. }
+        | Request::SetWebPassword { .. }
+        | Request::Subscribe
+        | Request::Shutdown => {
             return Err(t!(error.not_in_browser).into());
         }
     })
@@ -204,9 +242,12 @@ pub async fn call(req: Request) -> Result<Response, String> {
 
 pub async fn tumblr_start(client_id: String) -> Result<String, String> {
     #[derive(Deserialize)]
-    struct Link { url: String }
+    struct Link {
+        url: String,
+    }
     let body = json!({ "client_id": client_id });
-    let link: Link = parse(&send("POST", "/api/v1/accounts/tumblr/oauth/start", Some(body.to_string())).await?)?;
+    let link: Link =
+        parse(&send("POST", "/api/v1/accounts/tumblr/oauth/start", Some(body.to_string())).await?)?;
     if !link.url.starts_with("https://www.tumblr.com/oauth2/authorize?") {
         return Err(t!(error.bad_tumblr_link).into());
     }
@@ -220,5 +261,11 @@ pub async fn tumblr_finish(callback: String, secret: String) -> Result<(), Strin
 
 /// Sets a new password; every session ends, this one too.
 pub async fn change_password(current: String, new: String) -> Result<(), String> {
-    send("POST", "/api/v1/auth/password", Some(json!({ "current": current, "new": new }).to_string())).await.map(|_| ())
+    send(
+        "POST",
+        "/api/v1/auth/password",
+        Some(json!({ "current": current, "new": new }).to_string()),
+    )
+    .await
+    .map(|_| ())
 }

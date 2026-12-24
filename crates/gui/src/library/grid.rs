@@ -1,16 +1,16 @@
 //! The grid of cards.
 
-use likes_core::t;
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::model::{MediaRecord, TagKind};
+use likes_core::t;
 
+use super::search::search;
+use super::{Host, Thumb};
 use crate::fmt;
 use crate::palette::Palette;
 use crate::ui::{self, Kind, on};
-use super::search::search;
-use super::{Host, Thumb};
 
 const CARD_GAP: f32 = 10.;
 
@@ -22,7 +22,13 @@ pub(super) fn columns(window: &Window, reserved: f32) -> u16 {
     ((w + 10.) / 210.).floor().clamp(2., 8.) as u16
 }
 
-pub(super) fn grid<H: Host>(s: &H, p: &Palette, cols: u16, compact: bool, cx: &mut Context<H>) -> Div {
+pub(super) fn grid<H: Host>(
+    s: &H,
+    p: &Palette,
+    cols: u16,
+    compact: bool,
+    cx: &mut Context<H>,
+) -> Div {
     let lib = s.lib();
     let found = fmt::files(lib.total);
     div()
@@ -40,7 +46,9 @@ pub(super) fn grid<H: Host>(s: &H, p: &Palette, cols: u16, compact: bool, cx: &m
                 .child(t!(library.found))
                 .child(div().font_weight(FontWeight::BOLD).text_color(p.text).child(found)),
         )
-        .when(lib.items.is_empty() && !lib.loading, |d| d.child(ui::sub(p, t!(library.nothing_found))))
+        .when(lib.items.is_empty() && !lib.loading, |d| {
+            d.child(ui::sub(p, t!(library.nothing_found)))
+        })
         .child({
             lib.cols.set(cols);
             let near = near_view(s, cols);
@@ -55,17 +63,20 @@ pub(super) fn grid<H: Host>(s: &H, p: &Palette, cols: u16, compact: bool, cx: &m
                 .child(if sliding {
                     div().h(px(height))
                 } else {
-                    div()
-                        .grid()
-                        .grid_cols(cols)
-                        .gap(px(CARD_GAP))
-                        .children(lib.items.iter().enumerate().map(|(i, m)| card(s, p, i, m, compact, near(i), cx)))
+                    div().grid().grid_cols(cols).gap(px(CARD_GAP)).children(
+                        lib.items
+                            .iter()
+                            .enumerate()
+                            .map(|(i, m)| card(s, p, i, m, compact, near(i), cx)),
+                    )
                 })
                 .child(
                     canvas(
                         move |b, window, _| {
                             let Some(h) = scroll else { return };
-                            let top = f32::from(b.origin.y) - f32::from(h.bounds().origin.y) - f32::from(h.offset().y);
+                            let top = f32::from(b.origin.y)
+                                - f32::from(h.bounds().origin.y)
+                                - f32::from(h.offset().y);
                             let height = f32::from(b.size.height);
                             let [old_top, old_h] = cards_box.get();
                             if (old_top - top).abs() > 0.5 || (old_h - height).abs() > 0.5 {
@@ -114,15 +125,31 @@ fn near_view<H: Host>(s: &H, cols: u16) -> impl Fn(usize) -> bool + use<H> {
     }
 }
 
-fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, near: bool, cx: &mut Context<H>) -> Stateful<Div> {
+fn card<H: Host>(
+    s: &H,
+    p: &Palette,
+    i: usize,
+    m: &MediaRecord,
+    compact: bool,
+    near: bool,
+    cx: &mut Context<H>,
+) -> Stateful<Div> {
     let selected = !compact && s.lib().selected == Some(m.id);
     let id = m.id;
     let folder = ui::folder_label(s.folders(), m.category.as_deref());
     let preview = if near { s.preview(m, Thumb::Grid, cx) } else { None };
     let chars: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::Character).take(2).collect();
-    let general: Vec<_> = m.tags.iter().filter(|t| t.kind == TagKind::General).take(if chars.is_empty() { 3 } else { 2 }).collect();
+    let general: Vec<_> = m
+        .tags
+        .iter()
+        .filter(|t| t.kind == TagKind::General)
+        .take(if chars.is_empty() { 3 } else { 2 })
+        .collect();
     let searching = !s.lib().texts.is_empty();
-    let found_text = m.text.as_deref().and_then(|t| s.lib().texts.iter().find_map(|q| likes_core::text::snippet(t, q)));
+    let found_text = m
+        .text
+        .as_deref()
+        .and_then(|t| s.lib().texts.iter().find_map(|q| likes_core::text::snippet(t, q)));
     // double click opens the file like the "Открыть" button (phone: one tap opens the file page)
     let focus = s.lib().focus.clone();
     div()
@@ -146,7 +173,9 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
                 .rounded(px(6.))
                 .overflow_hidden()
                 .bg(p.thumbs[i % p.thumbs.len()])
-                .when_some(preview, |d, path| d.child(img(path).size_full().object_fit(ObjectFit::Cover)))
+                .when_some(preview, |d, path| {
+                    d.child(img(path).size_full().object_fit(ObjectFit::Cover))
+                })
                 .when(!compact, |d| {
                     d.child(
                         div()
@@ -184,7 +213,11 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
                     )
                 }),
         )
-        .when(compact, |d| d.child(div().px(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(folder)))
+        .when(compact, |d| {
+            d.child(
+                div().px(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(folder),
+            )
+        })
         .when(searching, |d| {
             // the row is there on every card, so the rows of the grid stay even
             d.child(div().h(px(18.)).px(px(2.)).children(found_text.map(|(line, hit)| {
@@ -195,7 +228,11 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
                     .text_size(px(12.))
                     .line_height(px(18.))
                     .child(ui::text_icon(p, 12.).flex_none())
-                    .child(div().flex_1().min_w_0().truncate().child(ui::marked(p, line, vec![hit])))
+                    .child(div().flex_1().min_w_0().truncate().child(ui::marked(
+                        p,
+                        line,
+                        vec![hit],
+                    )))
             })))
         })
         .child(
@@ -208,13 +245,13 @@ fn card<H: Host>(s: &H, p: &Palette, i: usize, m: &MediaRecord, compact: bool, n
                 .px(px(2.))
                 // two whole rows of chips; what does not fit is not shown
                 // (one while searching the text on pictures)
-                .when(!compact, |d| d.overflow_hidden().h(px(if searching { 20. } else { 44. })).mb(px(2.)))
-                .children(
-                    chars
-                        .into_iter()
-                        .chain(general)
-                        .map(|t| ui::wrapping_tag_chip(p, t.kind, t.name.clone()).when(!compact, |d| d.truncate())),
-                ),
+                .when(!compact, |d| {
+                    d.overflow_hidden().h(px(if searching { 20. } else { 44. })).mb(px(2.))
+                })
+                .children(chars.into_iter().chain(general).map(|t| {
+                    ui::wrapping_tag_chip(p, t.kind, t.name.clone())
+                        .when(!compact, |d| d.truncate())
+                })),
         )
         .on_click(cx.listener(move |s: &mut H, e: &ClickEvent, window, cx| {
             s.lib_mut().selected = Some(id);

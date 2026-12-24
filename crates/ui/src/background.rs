@@ -105,7 +105,8 @@ mod platform {
             }),
         )?;
 
-        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(4).build()?;
+        let rt =
+            tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(4).build()?;
         {
             let app = app.clone();
             rt.spawn(async move { likes_daemon::start(&app) });
@@ -157,7 +158,10 @@ mod platform {
                         app.quit_all();
                     }
                 }
-                TaoEvent::UserEvent(UserEvent::Tray(TrayIconEvent::DoubleClick { button: MouseButton::Left, .. })) => open_ui(),
+                TaoEvent::UserEvent(UserEvent::Tray(TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                })) => open_ui(),
                 TaoEvent::UserEvent(UserEvent::Relabel) => {
                     open_item.set_text(t!(tray.open));
                     sync_item.set_text(t!(tray.sync));
@@ -194,7 +198,8 @@ mod platform {
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
             let rgba = include_bytes!("../../gui/assets/app/icon-32.rgba");
             // ARGB32 in network byte order
-            let data = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
+            let data =
+                rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
             vec![ksni::Icon { width: 32, height: 32, data }]
         }
         fn activate(&mut self, _x: i32, _y: i32) {
@@ -203,17 +208,33 @@ mod platform {
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
             use ksni::menu::StandardItem;
             vec![
-                StandardItem { label: t!(tray.open).into(), activate: Box::new(|_: &mut Self| open_ui()), ..Default::default() }.into(),
-                StandardItem { label: t!(tray.sync).into(), activate: Box::new(|t: &mut Self| t.app.request_sync()), ..Default::default() }.into(),
+                StandardItem {
+                    label: t!(tray.open).into(),
+                    activate: Box::new(|_: &mut Self| open_ui()),
+                    ..Default::default()
+                }
+                .into(),
+                StandardItem {
+                    label: t!(tray.sync).into(),
+                    activate: Box::new(|t: &mut Self| t.app.request_sync()),
+                    ..Default::default()
+                }
+                .into(),
                 ksni::MenuItem::Separator,
                 // the window closes too; quit_all ends with the app's quit, which notifies `quit`
-                StandardItem { label: t!(tray.quit).into(), activate: Box::new(|t: &mut Self| t.app.quit_all()), ..Default::default() }.into(),
+                StandardItem {
+                    label: t!(tray.quit).into(),
+                    activate: Box::new(|t: &mut Self| t.app.quit_all()),
+                    ..Default::default()
+                }
+                .into(),
             ]
         }
     }
 
     pub fn run() -> anyhow::Result<()> {
-        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(4).build()?;
+        let rt =
+            tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(4).build()?;
         rt.block_on(async {
             let quit = Arc::new(Notify::new());
             let (q1, q2) = (quit.clone(), quit.clone());
@@ -244,7 +265,8 @@ mod platform {
                     None
                 }
             };
-            let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+            let mut term =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
             tokio::select! {
                 _ = quit.notified() => {}
                 _ = tokio::signal::ctrl_c() => {}

@@ -130,12 +130,29 @@ pub fn is_fandom_key(key: &str, general: &HashSet<String>) -> bool {
     let k = squash(key);
     k.len() >= 3
         && !general.contains(&k)
-        && !["costume", "uniform", "outfit", "form", "version", "style", "alter"].iter().any(|w| k.ends_with(w))
-        && !["character", "female", "male", "human", "cosplay", "official", "anime", "manga", "game"].contains(&k.as_str())
+        && !["costume", "uniform", "outfit", "form", "version", "style", "alter"]
+            .iter()
+            .any(|w| k.ends_with(w))
+        && ![
+            "character",
+            "female",
+            "male",
+            "human",
+            "cosplay",
+            "official",
+            "anime",
+            "manga",
+            "game",
+        ]
+        .contains(&k.as_str())
 }
 
 impl NameIndex {
-    pub fn new(character_keys: &[String], general: &HashSet<String>, custom: &[CustomCharacter]) -> Self {
+    pub fn new(
+        character_keys: &[String],
+        general: &HashSet<String>,
+        custom: &[CustomCharacter],
+    ) -> Self {
         let mut idx = Self {
             characters: Vec::new(),
             by_first_word: HashMap::new(),
@@ -162,7 +179,11 @@ impl NameIndex {
         }
         for c in custom {
             let fandom_key = (!c.fandom.is_empty()).then(|| squash(&c.fandom));
-            let key = format!("{}_({})", c.name.to_lowercase().replace(' ', "_"), fandom_key.clone().unwrap_or_default());
+            let key = format!(
+                "{}_({})",
+                c.name.to_lowercase().replace(' ', "_"),
+                fandom_key.clone().unwrap_or_default()
+            );
             let id = idx.characters.len();
             idx.characters.push(Character { key, name: c.name.clone(), fandom_key });
             for alias in std::iter::once(&c.name).chain(&c.aliases) {
@@ -220,18 +241,30 @@ impl NameIndex {
     /// Characters named in the text. Built-in names count only when their fandom
     /// is confirmed (`known_fandoms`: from recognized characters, the community or
     /// the text); names from the user's own list always count.
-    pub fn find(&self, text: &str, community: Option<&str>, known_fandoms: &HashSet<String>) -> Vec<&Character> {
+    pub fn find(
+        &self,
+        text: &str,
+        community: Option<&str>,
+        known_fandoms: &HashSet<String>,
+    ) -> Vec<&Character> {
         let mut confirmed: HashSet<String> = known_fandoms.iter().map(|f| squash(f)).collect();
         confirmed.extend(self.fandoms_in(text, community));
         let ok = |id: usize, custom: bool| {
-            custom || self.characters[id].fandom_key.as_ref().is_some_and(|f| confirmed.contains(&squash(f)))
+            custom
+                || self.characters[id]
+                    .fandom_key
+                    .as_ref()
+                    .is_some_and(|f| confirmed.contains(&squash(f)))
         };
         let mut hits: Vec<usize> = Vec::new();
         let w = words(text);
         for i in 0..w.len() {
             if let Some(list) = self.by_first_word.get(&w[i]) {
                 for a in list {
-                    if w.len() - i >= a.words.len() && w[i..i + a.words.len()] == a.words[..] && ok(a.character, a.custom) {
+                    if w.len() - i >= a.words.len()
+                        && w[i..i + a.words.len()] == a.words[..]
+                        && ok(a.character, a.custom)
+                    {
                         hits.push(a.character);
                     }
                 }
@@ -277,7 +310,8 @@ mod tests {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        let general: HashSet<String> = ["vampire", "summer", "casual"].iter().map(|s| s.to_string()).collect();
+        let general: HashSet<String> =
+            ["vampire", "summer", "casual"].iter().map(|s| s.to_string()).collect();
         NameIndex::new(&keys, &general, custom)
     }
 
@@ -287,7 +321,10 @@ mod tests {
 
     #[test]
     fn display_names() {
-        assert_eq!(split_character("white_rabbit_(looking_glass)"), ("White Rabbit".into(), Some("looking_glass".into())));
+        assert_eq!(
+            split_character("white_rabbit_(looking_glass)"),
+            ("White Rabbit".into(), Some("looking_glass".into()))
+        );
         assert_eq!(split_character("t.d._tweedle_o_(looking_glass)").0, "T.D. Tweedle O");
         assert_eq!(fandom_name("looking_glass"), "Looking Glass");
         assert_eq!(fandom_name("genshin_impact"), "Genshin Impact");
@@ -300,15 +337,25 @@ mod tests {
         let idx = index(&[]);
         let none = HashSet::new();
         // ordinary sentences: no fandom anywhere, nothing found
-        for t in ["Made mock turtle soup at the lake", "A march hare, a duchess and a red king", "cheshire cat shot"] {
+        for t in [
+            "Made mock turtle soup at the lake",
+            "A march hare, a duchess and a red king",
+            "cheshire cat shot",
+        ] {
             assert!(idx.find(t, Some("pics"), &none).is_empty(), "{t}");
         }
         // same words in a Looking Glass community or with the fandom hashtag
-        assert_eq!(names(idx.find("Mock Turtle being itself", Some("LookingGlass"), &none)), ["Mock Turtle"]);
+        assert_eq!(
+            names(idx.find("Mock Turtle being itself", Some("LookingGlass"), &none)),
+            ["Mock Turtle"]
+        );
         assert_eq!(names(idx.find("Duchess again #lookingglass", None, &none)), ["Duchess"]);
         // or when the image already shows a character of that fandom
         let glass: HashSet<String> = ["lookingglass".to_string()].into();
-        assert_eq!(names(idx.find("White Rabbit and March Hare", Some("rabbitmemes"), &glass)), ["White Rabbit", "March Hare"]);
+        assert_eq!(
+            names(idx.find("White Rabbit and March Hare", Some("rabbitmemes"), &glass)),
+            ["White Rabbit", "March Hare"]
+        );
         // hashtags without spaces
         assert_eq!(names(idx.find("rainy day #WhiteRabbit", None, &glass)), ["White Rabbit"]);
         // whole words only

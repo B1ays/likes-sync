@@ -1,8 +1,8 @@
 //! Small building blocks styled after the mockups.
 
 use gpui_kit::component::{Icon, IconName};
-use gpui_kit::*;
 use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
 
 use crate::palette::Palette;
 
@@ -96,7 +96,12 @@ pub fn button(
         .on_click(on_click)
 }
 
-pub fn link(id: impl Into<ElementId>, p: &Palette, label: impl Into<SharedString>, on_click: Handler) -> Stateful<Div> {
+pub fn link(
+    id: impl Into<ElementId>,
+    p: &Palette,
+    label: impl Into<SharedString>,
+    on_click: Handler,
+) -> Stateful<Div> {
     div()
         .id(id.into())
         .text_size(px(13.))
@@ -137,7 +142,11 @@ thread_local! {
 fn slide(id: &str, selected: usize) -> (usize, usize, usize) {
     SLIDES.with(|m| {
         let mut m = m.borrow_mut();
-        let s = m.entry(id.to_string()).or_insert(Slide { current: selected, previous: selected, epoch: 0 });
+        let s = m.entry(id.to_string()).or_insert(Slide {
+            current: selected,
+            previous: selected,
+            epoch: 0,
+        });
         if s.current != selected {
             s.previous = s.current;
             s.current = selected;
@@ -162,7 +171,12 @@ fn slide_animation() -> Animation {
 
 /// Segmented control; `cols` > 0 lays the segments out in a grid of that many
 /// columns. The highlight slides to the chosen segment.
-pub fn segmented_grid(p: &Palette, id: &str, items: Vec<(SharedString, bool, Handler)>, cols: usize) -> Div {
+pub fn segmented_grid(
+    p: &Palette,
+    id: &str,
+    items: Vec<(SharedString, bool, Handler)>,
+    cols: usize,
+) -> Div {
     let n = items.len().max(1);
     let cols = if cols == 0 { n } else { cols.min(n) };
     let rows = n.div_ceil(cols);
@@ -207,7 +221,11 @@ pub fn segmented_grid(p: &Palette, id: &str, items: Vec<(SharedString, bool, Han
             .on_click(h)
     });
     let inner = div().relative().w_full().children(pill);
-    let inner = if cols == n { inner.flex().children(segments) } else { inner.grid().grid_cols(cols as u16).children(segments) };
+    let inner = if cols == n {
+        inner.flex().children(segments)
+    } else {
+        inner.grid().grid_cols(cols as u16).children(segments)
+    };
     div().p(px(3.)).rounded(px(8.)).bg(p.seg).child(inner)
 }
 
@@ -236,7 +254,10 @@ pub fn segmented_wrap(p: &Palette, id: &str, items: Vec<(SharedString, bool, Han
                         let mix = |a: Pixels, b: Pixels| a + (b - a) * t;
                         let at = Bounds::new(
                             point(mix(a.origin.x, b.origin.x), mix(a.origin.y, b.origin.y)),
-                            size(mix(a.size.width, b.size.width), mix(a.size.height, b.size.height)),
+                            size(
+                                mix(a.size.width, b.size.width),
+                                mix(a.size.height, b.size.height),
+                            ),
                         );
                         window.paint_quad(quad(at, px(6.), bg, px(1.), border, BorderStyle::Solid));
                     },
@@ -271,7 +292,9 @@ pub fn segmented_wrap(p: &Palette, id: &str, items: Vec<(SharedString, bool, Han
             .p(px(3.))
             .gap(px(2.))
             // the first child is the highlight itself
-            .on_children_prepainted(move |b, _, _| *places.borrow_mut() = b.into_iter().skip(1).collect())
+            .on_children_prepainted(move |b, _, _| {
+                *places.borrow_mut() = b.into_iter().skip(1).collect()
+            })
             .child(pill)
             .children(segments),
     )
@@ -318,11 +341,19 @@ fn chip_body(text: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> Div {
 }
 
 /// Chip colored by what the tag is.
-pub fn tag_chip(p: &Palette, kind: likes_core::model::TagKind, name: impl Into<SharedString>) -> Div {
+pub fn tag_chip(
+    p: &Palette,
+    kind: likes_core::model::TagKind,
+    name: impl Into<SharedString>,
+) -> Div {
     wrapping_tag_chip(p, kind, name).truncate()
 }
 
-pub fn wrapping_tag_chip(p: &Palette, kind: likes_core::model::TagKind, name: impl Into<SharedString>) -> Div {
+pub fn wrapping_tag_chip(
+    p: &Palette,
+    kind: likes_core::model::TagKind,
+    name: impl Into<SharedString>,
+) -> Div {
     use likes_core::model::TagKind;
     match kind {
         TagKind::Character => chip_body(name, p.accent_text, p.accent_soft),
@@ -364,8 +395,16 @@ pub fn text_icon(p: &Palette, size: f32) -> Div {
 }
 
 /// Text with parts of it marked, as with a highlighter.
-pub fn marked(p: &Palette, text: impl Into<SharedString>, parts: Vec<std::ops::Range<usize>>) -> StyledText {
-    let style = HighlightStyle { background_color: Some(p.mark_bg), color: Some(p.mark), ..Default::default() };
+pub fn marked(
+    p: &Palette,
+    text: impl Into<SharedString>,
+    parts: Vec<std::ops::Range<usize>>,
+) -> StyledText {
+    let style = HighlightStyle {
+        background_color: Some(p.mark_bg),
+        color: Some(p.mark),
+        ..Default::default()
+    };
     StyledText::new(text).with_highlights(parts.into_iter().map(|r| (r, style)))
 }
 
@@ -374,7 +413,10 @@ pub fn folder_label(folders: &likes_core::config::FolderNames, key: Option<&str>
     match key.and_then(likes_core::model::FolderKind::parse) {
         Some(f) => folders.get(f).to_string(),
         // downloaded without AI features; "unsorted" is how the statistics call it
-        None => key.filter(|k| *k != "unsorted").unwrap_or(likes_core::t!(library.no_folder)).to_string(),
+        None => key
+            .filter(|k| *k != "unsorted")
+            .unwrap_or(likes_core::t!(library.no_folder))
+            .to_string(),
     }
 }
 
@@ -400,11 +442,20 @@ pub fn check_box(p: &Palette, on: bool) -> Div {
         .rounded(px(4.))
         .border_1()
         .border_color(if on { p.accent } else { p.switch_off })
-        .when(on, |d| d.bg(p.accent).flex().items_center().justify_center().child(icon(IconName::Check, 11., p.on_accent)))
+        .when(on, |d| {
+            d.bg(p.accent).flex().items_center().justify_center().child(icon(
+                IconName::Check,
+                11.,
+                p.on_accent,
+            ))
+        })
 }
 
 /// A click handler that runs `f` on the view and redraws it.
-pub fn on<V: 'static>(cx: &mut Context<V>, f: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static) -> Handler {
+pub fn on<V: 'static>(
+    cx: &mut Context<V>,
+    f: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> Handler {
     Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
         f(this, window, cx);
         cx.notify();

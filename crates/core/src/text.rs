@@ -22,7 +22,11 @@ fn letters(text: &str) -> Vec<Letter> {
     let mut start = true;
     for (i, c) in text.char_indices() {
         // full-width Latin letters and digits
-        let c0 = if ('\u{ff01}'..='\u{ff5e}').contains(&c) { char::from_u32(c as u32 - 0xfee0).unwrap_or(c) } else { c };
+        let c0 = if ('\u{ff01}'..='\u{ff5e}').contains(&c) {
+            char::from_u32(c as u32 - 0xfee0).unwrap_or(c)
+        } else {
+            c
+        };
         let wide = is_wide(c0);
         if matches!(c0, '\'' | '’' | '`') {
             continue; // "let's" is found as "lets"
@@ -87,7 +91,8 @@ pub fn find(text: &str, query: &str) -> Option<Range<usize>> {
     }
     let t = letters(text);
     let range = |a: usize, b: usize| t[a].at.start..t[b - 1].at.end;
-    let mut exact = t.windows(q.len()).enumerate().filter(|(_, w)| w.iter().zip(&q).all(|(a, b)| a.c == b.c));
+    let mut exact =
+        t.windows(q.len()).enumerate().filter(|(_, w)| w.iter().zip(&q).all(|(a, b)| a.c == b.c));
     let at_start = exact.clone().find(|(_, w)| w[0].start);
     let anywhere = if q.len() >= 5 { exact.next() } else { None };
     if let Some((i, _)) = at_start.or(anywhere) {
@@ -177,10 +182,24 @@ mod tests {
 
     #[test]
     fn snippet_shows_the_found_part() {
-        let show = |t: &str, q: &str| snippet(t, q).map(|(s, r)| { let hit = s[r].to_string(); (s, hit) });
-        assert_eq!(show("one\nso hungry now\ntwo", "hungry"), Some(("so hungry now two".into(), "hungry".into())));
-        assert_eq!(show("this is a long story about a hungry horse", "hungry"), Some(("…about a hungry horse".into(), "hungry".into())));
-        assert_eq!(show("ずっと前からあなたのことが好きでした", "好き"), Some(("…っと前からあなたのことが好きでした".into(), "好き".into())));
+        let show = |t: &str, q: &str| {
+            snippet(t, q).map(|(s, r)| {
+                let hit = s[r].to_string();
+                (s, hit)
+            })
+        };
+        assert_eq!(
+            show("one\nso hungry now\ntwo", "hungry"),
+            Some(("so hungry now two".into(), "hungry".into()))
+        );
+        assert_eq!(
+            show("this is a long story about a hungry horse", "hungry"),
+            Some(("…about a hungry horse".into(), "hungry".into()))
+        );
+        assert_eq!(
+            show("ずっと前からあなたのことが好きでした", "好き"),
+            Some(("…っと前からあなたのことが好きでした".into(), "好き".into()))
+        );
         assert_eq!(show("one\ntwo", "one two"), Some(("one two".into(), "one two".into())));
         assert_eq!(show("one", "two"), None);
     }

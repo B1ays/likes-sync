@@ -1,11 +1,11 @@
 //! What the shared interface needs from where it runs: the window talks to the
 //! daemon over IPC on this computer, the browser over the web API.
 
-use likes_core::t;
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::*;
 use likes_core::model::MediaRecord;
 use likes_core::protocol::{Event, Request, Response};
+use likes_core::t;
 
 use crate::library::{Action, Thumb};
 use crate::shell::Shell;
@@ -42,7 +42,8 @@ pub trait Backend {
     /// Starts delivering the daemon's events (and connection changes) to `tx`.
     fn listen(&self, tx: UnboundedSender<Msg>, cx: &mut App);
     /// The picture to draw for a file, or None while it is not ready.
-    fn preview(&self, m: &MediaRecord, size: Thumb, cx: &mut Context<Shell>) -> Option<ImageSource>;
+    fn preview(&self, m: &MediaRecord, size: Thumb, cx: &mut Context<Shell>)
+    -> Option<ImageSource>;
     /// Buttons under a file in the library.
     fn actions(&self, m: &MediaRecord) -> Vec<Action>;
     fn open_url(&self, url: &str);
@@ -53,14 +54,24 @@ pub trait Backend {
     fn open_folder(&self, _path: &str) {}
     /// Changes the password for the browser, checking the current one; everyone
     /// signed in, this page too, has to sign in again (browser only).
-    fn change_password(&self, _current: String, _new: String, _cx: &mut App) -> Task<Result<(), String>> {
+    fn change_password(
+        &self,
+        _current: String,
+        _new: String,
+        _cx: &mut App,
+    ) -> Task<Result<(), String>> {
         Task::ready(Err(t!(error.unavailable).into()))
     }
     /// Manual OAuth is tied to the signed-in browser, never sent over desktop IPC.
     fn tumblr_start(&self, _client_id: String, _cx: &mut App) -> Task<Result<String, String>> {
         Task::ready(Err(t!(error.unavailable).into()))
     }
-    fn tumblr_finish(&self, _callback: String, _secret: String, _cx: &mut App) -> Task<Result<(), String>> {
+    fn tumblr_finish(
+        &self,
+        _callback: String,
+        _secret: String,
+        _cx: &mut App,
+    ) -> Task<Result<(), String>> {
         Task::ready(Err(t!(error.unavailable).into()))
     }
     /// Whether the sidebar shows only icons. Kept by the window or the browser itself,

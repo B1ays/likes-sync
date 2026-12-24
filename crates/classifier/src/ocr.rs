@@ -47,7 +47,9 @@ type Edges = [f32; 4];
 
 impl Quad {
     fn edges(&self) -> Edges {
-        let f = |v: fn(&P) -> f32, pick: fn(f32, f32) -> f32| self.0.iter().map(v).reduce(pick).unwrap();
+        let f = |v: fn(&P) -> f32, pick: fn(f32, f32) -> f32| {
+            self.0.iter().map(v).reduce(pick).unwrap()
+        };
         [f(|p| p.0, f32::min), f(|p| p.1, f32::min), f(|p| p.0, f32::max), f(|p| p.1, f32::max)]
     }
 
@@ -72,7 +74,8 @@ impl Model {
 
     /// The first output and its shape.
     fn run(&mut self, input: Array4<f32>) -> Result<(Vec<usize>, Vec<f32>)> {
-        let out = self.session.run(ort::inputs![self.input.as_str() => Tensor::from_array(input)?])?;
+        let out =
+            self.session.run(ort::inputs![self.input.as_str() => Tensor::from_array(input)?])?;
         let a = out[self.output.as_str()].try_extract_array::<f32>()?;
         Ok((a.shape().to_vec(), a.iter().copied().collect()))
     }
@@ -105,14 +108,19 @@ impl TextReader {
     pub fn load(paths: &OcrPaths, base: &AssetPaths, accel: &Accel) -> Result<Self> {
         let loaded = crate::loaded_runtime();
         let (env, want_gpu) = match (accel, loaded) {
-            (Accel::Gpu(GpuRuntime { onnxruntime, directml, .. }), loaded) if loaded.as_ref().is_none_or(|p| p == onnxruntime) => {
+            (Accel::Gpu(GpuRuntime { onnxruntime, directml, .. }), loaded)
+                if loaded.as_ref().is_none_or(|p| p == onnxruntime) =>
+            {
                 (crate::runtime(onnxruntime, Some(directml))?, true)
             }
             (_, Some(p)) => (crate::runtime(&p, None)?, false),
             (_, None) => (crate::runtime(&base.onnxruntime, None)?, false),
         };
         let load = |gpu| -> Result<_> {
-            Ok((Model::load(&env, &paths.lines, gpu)?, Reader::load(&env, &paths.main, &paths.main_chars, gpu)?))
+            Ok((
+                Model::load(&env, &paths.lines, gpu)?,
+                Reader::load(&env, &paths.main, &paths.main_chars, gpu)?,
+            ))
         };
         let mut gpu_error = None;
         let mut gpu = want_gpu;
@@ -208,7 +216,8 @@ impl TextReader {
 
 impl Reader {
     fn load(env: &Environment, model: &Path, config: &Path, gpu: bool) -> Result<Self> {
-        let config = std::fs::read_to_string(config).with_context(|| format!("read {}", config.display()))?;
+        let config = std::fs::read_to_string(config)
+            .with_context(|| format!("read {}", config.display()))?;
         let chars = dictionary(&config)?;
         Ok(Self { model: Model::load(env, model, gpu)?, chars })
     }
@@ -216,11 +225,21 @@ impl Reader {
     /// The text of a line and how sure the model is of it on average, 0 to 1.
     fn read(&mut self, input: Array4<f32>) -> Result<(String, f32)> {
         let (shape, probs) = self.model.run(input)?;
-        let &[1, _, classes] = shape.as_slice() else { return Err(anyhow!("unexpected reading: {shape:?}")) };
-        ensure!(classes == self.chars.len(), "the model knows {classes} characters, its list has {}", self.chars.len());
+        let &[1, _, classes] = shape.as_slice() else {
+            return Err(anyhow!("unexpected reading: {shape:?}"));
+        };
+        ensure!(
+            classes == self.chars.len(),
+            "the model knows {classes} characters, its list has {}",
+            self.chars.len()
+        );
         let (mut text, mut sum, mut n, mut last) = (String::new(), 0f32, 0u32, 0usize);
         for step in probs.chunks_exact(classes) {
-            let (class, &p) = step.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).context("empty reading")?;
+            let (class, &p) = step
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .context("empty reading")?;
             if class != 0 && class != last {
                 text += &self.chars[class];
                 sum += p;
@@ -263,7 +282,11 @@ fn unescape(s: &str) -> String {
         }
         match it.next() {
             Some(k @ ('x' | 'u' | 'U')) => {
-                let len = match k { 'x' => 2, 'u' => 4, _ => 8 };
+                let len = match k {
+                    'x' => 2,
+                    'u' => 4,
+                    _ => 8,
+                };
                 let hex: String = it.by_ref().take(len).collect();
                 out.extend(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32));
             }
@@ -333,7 +356,8 @@ fn parts(w: u32, h: u32) -> Vec<Part> {
     // twice as long as wide, sharing a quarter of the width with the next one
     let (size, shared) = (short * 2, short / 4);
     let n = (long - shared).div_ceil(size - shared).max(1);
-    let starts: Vec<u32> = (0..n).map(|i| ((long - size) as u64 * i as u64 / (n - 1).max(1) as u64) as u32).collect();
+    let starts: Vec<u32> =
+        (0..n).map(|i| ((long - size) as u64 * i as u64 / (n - 1).max(1) as u64) as u32).collect();
     let seam = |i: usize| (starts[i] + starts[i - 1] + size) as f32 / 2.;
     (0..starts.len())
         .map(|i| {
@@ -375,7 +399,10 @@ fn boxes(map: &[f32], w: usize, h: usize) -> Vec<Quad> {
                 }
             }
         }
-        let outline = rows.iter().flat_map(|(&y, &(a, b))| [P(a as f32, y as f32), P(b as f32, y as f32)]).collect();
+        let outline = rows
+            .iter()
+            .flat_map(|(&y, &(a, b))| [P(a as f32, y as f32), P(b as f32, y as f32)])
+            .collect();
         let Some(r) = Rect::around(outline) else { continue };
         if r.half.0.min(r.half.1) * 2. < 3. || r.mean(map, w, h) < BOX_MIN {
             continue;
@@ -416,21 +443,31 @@ impl Rect {
             if best.is_none_or(|(a, _)| area < a) {
                 let (cu, cv) = ((u.0 + u.1) / 2., (v.0 + v.1) / 2.);
                 let center = P(cu * dir.0 - cv * dir.1, cu * dir.1 + cv * dir.0);
-                best = Some((area, Rect { center, dir, half: ((u.1 - u.0) / 2., (v.1 - v.0) / 2.) }));
+                best =
+                    Some((area, Rect { center, dir, half: ((u.1 - u.0) / 2., (v.1 - v.0) / 2.) }));
             }
         }
         best.map(|b| b.1)
     }
 
     fn at(&self, u: f32, v: f32) -> P {
-        P(self.center.0 + u * self.dir.0 - v * self.dir.1, self.center.1 + u * self.dir.1 + v * self.dir.0)
+        P(
+            self.center.0 + u * self.dir.0 - v * self.dir.1,
+            self.center.1 + u * self.dir.1 + v * self.dir.0,
+        )
     }
 
     fn corners(&self) -> Quad {
         let (u, v) = self.half;
         let c = [self.at(-u, -v), self.at(u, -v), self.at(u, v), self.at(-u, v)];
-        let first = |key: fn(&P) -> f32| *c.iter().min_by(|a, b| key(a).total_cmp(&key(b))).unwrap();
-        Quad([first(|p| p.0 + p.1), first(|p| p.1 - p.0), first(|p| -p.0 - p.1), first(|p| p.0 - p.1)])
+        let first =
+            |key: fn(&P) -> f32| *c.iter().min_by(|a, b| key(a).total_cmp(&key(b))).unwrap();
+        Quad([
+            first(|p| p.0 + p.1),
+            first(|p| p.1 - p.0),
+            first(|p| -p.0 - p.1),
+            first(|p| p.0 - p.1),
+        ])
     }
 
     /// Mean of the map inside.
@@ -497,7 +534,8 @@ fn cut_out(img: &RgbImage, q: &Quad) -> Option<RgbImage> {
         let (x0, y0) = (px as u32, py as u32);
         let (x1, y1) = ((x0 + 1).min(mx as u32), (y0 + 1).min(my as u32));
         let (fx, fy) = (px - x0 as f32, py - y0 as f32);
-        let [a, b, c, d] = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| img.get_pixel(x, y).0);
+        let [a, b, c, d] =
+            [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| img.get_pixel(x, y).0);
         Rgb([0, 1, 2].map(|i| {
             let top = a[i] as f32 * (1. - fx) + b[i] as f32 * fx;
             let bottom = c[i] as f32 * (1. - fx) + d[i] as f32 * fx;
@@ -569,7 +607,8 @@ fn join(lines: Vec<Line>) -> String {
     let mut blocks: Vec<(f32, f32, String)> = groups
         .into_values()
         .map(|mut g| {
-            let upright = |i: &usize| edges[*i][3] - edges[*i][1] > 1.5 * (edges[*i][2] - edges[*i][0]);
+            let upright =
+                |i: &usize| edges[*i][3] - edges[*i][1] > 1.5 * (edges[*i][2] - edges[*i][0]);
             if g.iter().filter(|i| upright(i)).count() * 2 > g.len() {
                 // columns, right to left
                 g.sort_by(|a, b| edges[*b][2].total_cmp(&edges[*a][2]));
@@ -582,7 +621,8 @@ fn join(lines: Vec<Line>) -> String {
                         _ => rows.push(vec![i]),
                     }
                 }
-                rows.iter_mut().for_each(|r| r.sort_by(|a, b| edges[*a][0].total_cmp(&edges[*b][0])));
+                rows.iter_mut()
+                    .for_each(|r| r.sort_by(|a, b| edges[*a][0].total_cmp(&edges[*b][0])));
                 g = rows.concat();
             }
             let top = g.iter().map(|i| edges[*i][1]).fold(f32::MAX, f32::min);
@@ -590,7 +630,8 @@ fn join(lines: Vec<Line>) -> String {
             let mut text = String::new();
             for i in g {
                 let next = &lines[i].text;
-                let glued = text.chars().last().is_none_or(likes_core::text::is_wide) && next.chars().next().is_some_and(likes_core::text::is_wide);
+                let glued = text.chars().last().is_none_or(likes_core::text::is_wide)
+                    && next.chars().next().is_some_and(likes_core::text::is_wide);
                 if !text.is_empty() && !glued {
                     text.push(' ');
                 }
@@ -628,7 +669,9 @@ mod tests {
         for (got, want) in [(x0, 13.64), (y0, 23.64), (x1, 126.36), (y1, 46.36)] {
             assert!((got - want).abs() < 0.1, "{got} {want}");
         }
-        let tilted = map(200, 200, |x, y| ((y - x) / 2f32.sqrt()).abs() < 6. && (100. ..=220.).contains(&(x + y)));
+        let tilted = map(200, 200, |x, y| {
+            ((y - x) / 2f32.sqrt()).abs() < 6. && (100. ..=220.).contains(&(x + y))
+        });
         let q = boxes(&tilted, 200, 200);
         assert_eq!(q.len(), 1);
         assert!(q[0].thickness() < 35., "{}", q[0].thickness());
@@ -647,7 +690,12 @@ mod tests {
                 let (x, y) = if h > w { (1., v as f32) } else { (v as f32, 1.) };
                 let own: Vec<_> = p.iter().filter(|p| p.keeps(x, y)).collect();
                 assert_eq!(own.len(), 1, "{v}");
-                assert!(x >= own[0].x as f32 && x < (own[0].x + own[0].w) as f32 && y >= own[0].y as f32 && y < (own[0].y + own[0].h) as f32);
+                assert!(
+                    x >= own[0].x as f32
+                        && x < (own[0].x + own[0].w) as f32
+                        && y >= own[0].y as f32
+                        && y < (own[0].y + own[0].h) as f32
+                );
             }
         }
     }
@@ -655,7 +703,8 @@ mod tests {
     #[test]
     fn vertical_lines_are_turned() {
         // the top half is white: it has to end up on the left
-        let img = RgbImage::from_fn(20, 60, |_, y| if y < 30 { Rgb([255; 3]) } else { Rgb([0; 3]) });
+        let img =
+            RgbImage::from_fn(20, 60, |_, y| if y < 30 { Rgb([255; 3]) } else { Rgb([0; 3]) });
         let q = Quad([P(5., 5.), P(15., 5.), P(15., 55.), P(5., 55.)]);
         let c = cut_out(&img, &q).unwrap();
         assert_eq!(c.dimensions(), (50, 10));

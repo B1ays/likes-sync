@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use futures::channel::mpsc::UnboundedSender;
-use likes_ipc::Client;
 use likes_gui::backend::Msg;
+use likes_ipc::Client;
 use likes_ipc::{Request, Response};
 
 pub fn call(req: Request) -> Result<Response> {
@@ -36,7 +36,12 @@ fn start_daemon() -> Result<()> {
 fn spawn_detached(mut cmd: Command) -> Result<()> {
     use std::os::unix::process::CommandExt;
     // own process group: closing the UI or its terminal does not stop the daemon
-    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn()?;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()?;
     // collect its exit status when it ends, or it stays behind as a zombie while the UI runs
     std::thread::spawn(move || {
         let _ = child.wait();
@@ -65,13 +70,19 @@ pub fn spawn_event_thread(tx: UnboundedSender<Msg>) {
         .spawn(move || {
             let mut last_start: Option<Instant> = None;
             loop {
-                if !daemon_running() && last_start.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
+                if !daemon_running()
+                    && last_start.is_none_or(|t| t.elapsed() > Duration::from_secs(15))
+                {
                     last_start = Some(Instant::now());
                     if let Err(e) = start_daemon() {
                         eprintln!("cannot start daemon: {e:#}");
                     }
                 }
-                let stream = Client::connect_timeout(&likes_core::paths::ipc_endpoint(), Duration::from_secs(5)).and_then(|c| c.subscribe());
+                let stream = Client::connect_timeout(
+                    &likes_core::paths::ipc_endpoint(),
+                    Duration::from_secs(5),
+                )
+                .and_then(|c| c.subscribe());
                 if let Ok(stream) = stream {
                     if tx.unbounded_send(Msg::Connected).is_err() {
                         return;

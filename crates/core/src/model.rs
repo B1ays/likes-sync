@@ -49,9 +49,15 @@ impl Source {
             Source::XBookmarks => (Platform::X, "x_bookmarks", t!(feeds.bookmarks)),
             Source::TumblrLikes => (Platform::Tumblr, "tumblr_likes", t!(feeds.likes)),
             Source::BlueskyLikes => (Platform::Bluesky, "bluesky_likes", t!(feeds.likes)),
-            Source::BlueskyBookmarks => (Platform::Bluesky, "bluesky_bookmarks", t!(feeds.bookmarks)),
-            Source::PixivBookmarks => (Platform::Pixiv, "pixiv_bookmarks", t!(feeds.pixiv_bookmarks)),
-            Source::PixivPrivateBookmarks => (Platform::Pixiv, "pixiv_private_bookmarks", t!(feeds.pixiv_private_bookmarks)),
+            Source::BlueskyBookmarks => {
+                (Platform::Bluesky, "bluesky_bookmarks", t!(feeds.bookmarks))
+            }
+            Source::PixivBookmarks => {
+                (Platform::Pixiv, "pixiv_bookmarks", t!(feeds.pixiv_bookmarks))
+            }
+            Source::PixivPrivateBookmarks => {
+                (Platform::Pixiv, "pixiv_private_bookmarks", t!(feeds.pixiv_private_bookmarks))
+            }
         }
     }
 
@@ -163,7 +169,9 @@ impl AiLevel {
         let mut list = match self {
             Self::None => return Vec::new(),
             Self::Basic => vec![Component::Clip, Component::Runtime],
-            Self::Full => vec![Component::Clip, Component::Tagger, Component::Ocr, Component::Runtime],
+            Self::Full => {
+                vec![Component::Clip, Component::Tagger, Component::Ocr, Component::Runtime]
+            }
         };
         if gpu {
             list.push(Component::DirectMl);
@@ -526,8 +534,14 @@ pub struct MediaQuery {
 impl Default for MediaQuery {
     fn default() -> Self {
         Self {
-            tags: Vec::new(), text: Vec::new(), folder: None, platform: None, platforms: Vec::new(),
-            oldest_first: false, limit: 60, offset: 0,
+            tags: Vec::new(),
+            text: Vec::new(),
+            folder: None,
+            platform: None,
+            platforms: Vec::new(),
+            oldest_first: false,
+            limit: 60,
+            offset: 0,
         }
     }
 }

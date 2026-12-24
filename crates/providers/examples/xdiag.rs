@@ -19,7 +19,8 @@ async fn main() -> anyhow::Result<()> {
     println!("cookie names: {names:?}");
 
     let client = reqwest::Client::builder().user_agent(likes_providers::BROWSER_UA).build()?;
-    let cookie: String = cred.cookies.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ");
+    let cookie: String =
+        cred.cookies.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ");
     let resp = client.get("https://x.com/home").header("cookie", &cookie).send().await?;
     let status = resp.status();
     let final_url = resp.url().to_string();
@@ -27,7 +28,16 @@ async fn main() -> anyhow::Result<()> {
     let path = std::path::Path::new(&out_dir).join("x-home.html");
     std::fs::write(&path, &html)?;
     println!("home: {status} -> {final_url}, {} bytes, saved to {}", html.len(), path.display());
-    for marker in ["ondemand.s", "\"ondemand\"", "ondemand", "entry-client-logged-out", "loading-x-anim", "twitter-site-verification", "main.", "client-web"] {
+    for marker in [
+        "ondemand.s",
+        "\"ondemand\"",
+        "ondemand",
+        "entry-client-logged-out",
+        "loading-x-anim",
+        "twitter-site-verification",
+        "main.",
+        "client-web",
+    ] {
         println!("  {marker:<28} {}", html.matches(marker).count());
     }
 

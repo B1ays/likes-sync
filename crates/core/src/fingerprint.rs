@@ -31,12 +31,18 @@ pub fn distance(a: &Hash, b: &Hash) -> u32 {
 }
 
 pub fn of_bytes(bytes: &[u8]) -> Result<Fingerprint> {
-    let mut decoder = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_decoder().context("not an image")?;
+    let mut decoder = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()?
+        .into_decoder()
+        .context("not an image")?;
     let orientation = decoder.orientation()?;
     let mut img = DynamicImage::from_decoder(decoder)?;
     img.apply_orientation(orientation);
     let (width, height) = (img.width(), img.height());
-    let hash = (width.min(height) >= MIN_SIDE).then(|| pdq(&img)).filter(|(_, quality)| *quality >= MIN_QUALITY).map(|(h, _)| h);
+    let hash = (width.min(height) >= MIN_SIDE)
+        .then(|| pdq(&img))
+        .filter(|(_, quality)| *quality >= MIN_QUALITY)
+        .map(|(h, _)| h);
     Ok(Fingerprint { width, height, hash })
 }
 
@@ -55,9 +61,15 @@ fn pdq(img: &DynamicImage) -> (Hash, f32) {
             }
             p.0[3] = 255;
         }
-        image::imageops::thumbnail(&rgba, w, h).pixels().map(|p| brightness(p.0[0], p.0[1], p.0[2])).collect()
+        image::imageops::thumbnail(&rgba, w, h)
+            .pixels()
+            .map(|p| brightness(p.0[0], p.0[1], p.0[2]))
+            .collect()
     } else {
-        image::imageops::thumbnail(&img.to_rgb8(), w, h).pixels().map(|p| brightness(p.0[0], p.0[1], p.0[2])).collect()
+        image::imageops::thumbnail(&img.to_rgb8(), w, h)
+            .pixels()
+            .map(|p| brightness(p.0[0], p.0[1], p.0[2]))
+            .collect()
     };
     let (w, h) = (w as usize, h as usize);
 
@@ -173,7 +185,8 @@ mod tests {
             let mut v = 0f32;
             for i in 0..40u32 {
                 let r = |k: u32| ((seed * 131 + i * 37 + k * 101) as f32 * 12.9898).sin().abs();
-                v += (-((x - r(1)).powi(2) + (y - r(2)).powi(2)) * 300.).exp() * (120. + 120. * r(3));
+                v += (-((x - r(1)).powi(2) + (y - r(2)).powi(2)) * 300.).exp()
+                    * (120. + 120. * r(3));
             }
             let c = v.min(255.) as u8;
             image::Rgb([c, c / 2, 255 - c])

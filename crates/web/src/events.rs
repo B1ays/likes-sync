@@ -12,7 +12,8 @@ use web_sys::{EventSource, MessageEvent};
 use crate::http;
 
 /// Every event is named after its kind (see sse_event in the daemon).
-const KINDS: [&str; 6] = ["status", "media_saved", "sync_finished", "accounts_changed", "settings_changed", "log"];
+const KINDS: [&str; 6] =
+    ["status", "media_saved", "sync_finished", "accounts_changed", "settings_changed", "log"];
 
 struct Open {
     source: EventSource,
@@ -80,7 +81,14 @@ pub fn listen(tx: UnboundedSender<Msg>) {
         })
     };
     source.set_onerror(Some(on_error.as_ref().unchecked_ref()));
-    let previous = CURRENT.with(|c| c.borrow_mut().replace(Open { source, _messages: messages, _open: on_open, _error: on_error }));
+    let previous = CURRENT.with(|c| {
+        c.borrow_mut().replace(Open {
+            source,
+            _messages: messages,
+            _open: on_open,
+            _error: on_error,
+        })
+    });
     if let Some(old) = previous {
         old.source.close();
     }

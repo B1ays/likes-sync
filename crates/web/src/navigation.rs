@@ -42,16 +42,28 @@ fn publish(s: &Shell, y: f32, max: f32) {
     }
     if s.page == Page::Library {
         if let Some(v) = &s.lib.viewer {
-            return frame(page, if v.info && s.compact { "info" } else { "viewer" }, &v.id.to_string(), y, max);
+            return frame(
+                page,
+                if v.info && s.compact { "info" } else { "viewer" },
+                &v.id.to_string(),
+                y,
+                max,
+            );
         }
-        if s.compact && let Some(tab) = s.lib.sheet {
+        if s.compact
+            && let Some(tab) = s.lib.sheet
+        {
             return frame(page, "filters", &tab.to_string(), y, max);
         }
         let tags = &s.lib.facets_scroll;
         let b = tags.bounds();
         library_facets(
-            b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into(),
-            -f32::from(tags.offset().y), if s.compact { 0. } else { tags.max_offset().y.into() },
+            b.origin.x.into(),
+            b.origin.y.into(),
+            b.size.width.into(),
+            b.size.height.into(),
+            -f32::from(tags.offset().y),
+            if s.compact { 0. } else { tags.max_offset().y.into() },
         );
     }
     frame(page, "", "", y, max);
@@ -95,8 +107,11 @@ fn tabs_spec(tabs: Option<Tabs>) -> String {
 }
 
 fn restore(s: &mut Shell, page: &str, layer: &str, value: &str) {
-    s.component_dialog = layer == "components" && s.status.as_ref().and_then(|st| st.components.as_ref())
-        .is_some_and(|c| c.missing().next().is_some());
+    s.component_dialog = layer == "components"
+        && s.status
+            .as_ref()
+            .and_then(|st| st.components.as_ref())
+            .is_some_and(|c| c.missing().next().is_some());
     s.page = match page {
         "library" => Page::Library,
         "accounts" => Page::Accounts,
@@ -139,7 +154,12 @@ pub fn install(entity: &Entity<Shell>, mut window: AsyncWindowContext, cx: &mut 
     let shown = Cell::new(None::<Tabs>);
     let named = Cell::new(None::<Lang>);
     let frame = move |s: &Shell, y: f32, max: f32, window: &Window, cx: &App| {
-        let tabs = (s.compact && !s.first_run()).then(|| Tabs { bar: TabBar::new(window), current: s.nav_page(), dark: cx.theme().is_dark(), lang: i18n::current() });
+        let tabs = (s.compact && !s.first_run()).then(|| Tabs {
+            bar: TabBar::new(window),
+            current: s.nav_page(),
+            dark: cx.theme().is_dark(),
+            lang: i18n::current(),
+        });
         if named.replace(Some(i18n::current())) != Some(i18n::current()) {
             name_page();
         }

@@ -18,7 +18,13 @@ struct Client {
 }
 
 impl Client {
-    async fn send(&self, method: &str, path: &str, headers: &[(&str, &str)], body: Option<Value>) -> (StatusCode, Option<String>, Value) {
+    async fn send(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> (StatusCode, Option<String>, Value) {
         let mut b = Request::builder().method(method).uri(path).header(header::HOST, self.host);
         for (k, v) in headers {
             b = b.header(*k, *v);
@@ -59,25 +65,46 @@ async fn api_flow() {
         trusted_proxies: vec![IpNet::parse("127.0.0.0/8").unwrap()],
     };
     let app: Arc<App> = App::new(Mode::Server(cfg), Box::new(|| {}), Box::new(|| {})).unwrap();
-    let c = Client { router: web::router(&app, dir.join("web")), host: "likes.example.com", peer: ([127, 0, 0, 1], 50000).into() };
+    let c = Client {
+        router: web::router(&app, dir.join("web")),
+        host: "likes.example.com",
+        peer: ([127, 0, 0, 1], 50000).into(),
+    };
 
     // nothing without signing in
     assert_eq!(c.send("GET", "/healthz", &[], None).await.0, StatusCode::OK);
     assert_eq!(c.send("GET", "/api/v1/status", &[], None).await.0, StatusCode::UNAUTHORIZED);
     let wrong_host = {
-        let mut req = Request::builder().uri("/healthz").header(header::HOST, "evil.example").body(Body::empty()).unwrap();
+        let mut req = Request::builder()
+            .uri("/healthz")
+            .header(header::HOST, "evil.example")
+            .body(Body::empty())
+            .unwrap();
         req.extensions_mut().insert(ConnectInfo::<SocketAddr>(([127, 0, 0, 1], 1).into()));
         c.router.clone().oneshot(req).await.unwrap().status()
     };
     assert_eq!(wrong_host, StatusCode::MISDIRECTED_REQUEST);
 
     web::set_password(&app, Some("correct horse".into())).unwrap();
-    let (s, _, _) = c.send("POST", "/api/v1/auth/login", &[], Some(json!({ "password": "wrong password" }))).await;
+    let (s, _, _) = c
+        .send("POST", "/api/v1/auth/login", &[], Some(json!({ "password": "wrong password" })))
+        .await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
-    let (s, cookie, _) = c.send("POST", "/api/v1/auth/login", &[("x-forwarded-proto", "https")], Some(json!({ "password": "correct horse" }))).await;
+    let (s, cookie, _) = c
+        .send(
+            "POST",
+            "/api/v1/auth/login",
+            &[("x-forwarded-proto", "https")],
+            Some(json!({ "password": "correct horse" })),
+        )
+        .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     let cookie = cookie.unwrap();
-    assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict") && cookie.contains("Secure"));
+    assert!(
+        cookie.contains("HttpOnly")
+            && cookie.contains("SameSite=Strict")
+            && cookie.contains("Secure")
+    );
     let session = cookie.split(';').next().unwrap().to_string();
     let me = [("cookie", session.as_str())];
 
@@ -86,16 +113,26 @@ async fn api_flow() {
     let wrong = || Some(json!({ "password": "wrong password" }));
     let (_, _, e) = c.send("POST", "/api/v1/auth/login", &[english], wrong()).await;
     assert_eq!(e["error"], "Неверный пароль");
-    assert_eq!(c.send("PATCH", "/api/v1/settings", &me, Some(json!({ "language": "system" }))).await.0, StatusCode::NO_CONTENT);
-    for (accept, text) in [("en-US,en;q=0.9", "Wrong password"), ("ru", "Неверный пароль")] {
+    assert_eq!(
+        c.send("PATCH", "/api/v1/settings", &me, Some(json!({ "language": "system" }))).await.0,
+        StatusCode::NO_CONTENT
+    );
+    for (accept, text) in [("en-US,en;q=0.9", "Wrong password"), ("ru", "Неверный пароль")]
+    {
         let from = [("accept-language", accept), ("x-forwarded-for", "198.51.100.7")];
         assert_eq!(c.send("POST", "/api/v1/auth/login", &from, wrong()).await.2["error"], text);
     }
     std::fs::create_dir_all(dir.join("web/login")).unwrap();
     std::fs::write(dir.join("web/login/index.html"), "\"{{lang}} {{login.submit}}\"").unwrap();
     assert_eq!(c.send("GET", "/login/", &[english], None).await.2, "en Sign in");
-    assert_eq!(c.send("GET", "/login/", &[("accept-language", "ru-RU,ru")], None).await.2, "ru Войти");
-    assert_eq!(c.send("PATCH", "/api/v1/settings", &me, Some(json!({ "language": "ru" }))).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        c.send("GET", "/login/", &[("accept-language", "ru-RU,ru")], None).await.2,
+        "ru Войти"
+    );
+    assert_eq!(
+        c.send("PATCH", "/api/v1/settings", &me, Some(json!({ "language": "ru" }))).await.0,
+        StatusCode::NO_CONTENT
+    );
 
     // Only successful versioned assets are immutable. Login redirects and
     // the entry point must be revalidated after deployment.
@@ -114,7 +151,10 @@ async fn api_flow() {
         (asset.as_str(), false, "gzip", ""),
         ("/main.js", true, "identity", "init()"),
     ] {
-        let mut req = Request::builder().uri(path).header(header::HOST, c.host).header(header::ACCEPT_ENCODING, encoding);
+        let mut req = Request::builder()
+            .uri(path)
+            .header(header::HOST, c.host)
+            .header(header::ACCEPT_ENCODING, encoding);
         if signed_in {
             req = req.header(header::COOKIE, &session);
         }
@@ -125,8 +165,19 @@ async fn api_flow() {
         if signed_in && path == asset {
             assert_eq!(headers[header::CACHE_CONTROL], "private, max-age=31536000, immutable");
             assert_eq!(headers[header::CONTENT_TYPE], "application/wasm");
-            assert!(headers.get_all(header::VARY).iter().any(|v| v.as_bytes().eq_ignore_ascii_case(b"accept-encoding")));
-            assert_eq!(headers.get(header::CONTENT_ENCODING).map(|h| h.to_str().unwrap()).unwrap_or("identity"), encoding);
+            assert!(
+                headers
+                    .get_all(header::VARY)
+                    .iter()
+                    .any(|v| v.as_bytes().eq_ignore_ascii_case(b"accept-encoding"))
+            );
+            assert_eq!(
+                headers
+                    .get(header::CONTENT_ENCODING)
+                    .map(|h| h.to_str().unwrap())
+                    .unwrap_or("identity"),
+                encoding
+            );
         } else {
             assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
         }
@@ -150,7 +201,10 @@ async fn api_flow() {
     let tumblr = accounts.iter().find(|a| a["platform"] == "tumblr").unwrap();
     assert_eq!(tumblr["mode"], "o_auth");
     assert_eq!(tumblr["connected"], false);
-    assert_eq!(c.send("POST", "/api/v1/accounts/tumblr/login", &me, None).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        c.send("POST", "/api/v1/accounts/tumblr/login", &me, None).await.0,
+        StatusCode::BAD_REQUEST
+    );
     assert_eq!(c.send("GET", "/api/v1/nope", &me, None).await.0, StatusCode::NOT_FOUND);
 
     let start = "/api/v1/accounts/tumblr/oauth/start";
@@ -161,26 +215,39 @@ async fn api_flow() {
     assert_eq!(status, StatusCode::OK);
     let url = reqwest::Url::parse(link["url"].as_str().unwrap()).unwrap();
     assert_eq!(url.host_str(), Some("www.tumblr.com"));
-    let state = url.query_pairs().find(|(k,_)| k == "state").unwrap().1.into_owned();
+    let state = url.query_pairs().find(|(k, _)| k == "state").unwrap().1.into_owned();
     assert!(state.starts_with("server-"));
     let callback = format!("http://localhost:65010/callback?code=test-code&state={state}");
     let payload = Some(json!({"callback_url":callback,"client_secret":"example-secret"}));
-    let (_, second, _) = c.send("POST", "/api/v1/auth/login", &[], Some(json!({"password":"correct horse"}))).await;
+    let (_, second, _) =
+        c.send("POST", "/api/v1/auth/login", &[], Some(json!({"password":"correct horse"}))).await;
     let second = second.unwrap();
     let other = [("cookie", second.split(';').next().unwrap())];
     assert_eq!(c.send("POST", finish, &other, payload.clone()).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(c.send("POST", start, &me, keys.clone()).await.0, StatusCode::OK);
     // a wrong state fails before any request to Tumblr
-    let wrong = Some(json!({"callback_url": callback.replace(&state, "server-other"), "client_secret": "example-secret"}));
+    let wrong = Some(
+        json!({"callback_url": callback.replace(&state, "server-other"), "client_secret": "example-secret"}),
+    );
     let (s, _, err) = c.send("POST", finish, &me, wrong).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert!(!err.to_string().contains("example-secret") && !err.to_string().contains("test-code"));
 
     // settings: a patch merges; web access and autostart stay as they are
-    let (s, _, _) = c.send("PATCH", "/api/v1/settings", &me, Some(json!({ "sync_interval_minutes": 0, "autostart": true }))).await;
+    let (s, _, _) = c
+        .send(
+            "PATCH",
+            "/api/v1/settings",
+            &me,
+            Some(json!({ "sync_interval_minutes": 0, "autostart": true })),
+        )
+        .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     let (_, _, settings) = c.send("GET", "/api/v1/settings", &me, None).await;
-    assert_eq!((settings["sync_interval_minutes"].as_u64(), settings["autostart"].as_bool()), (Some(0), Some(false)));
+    assert_eq!(
+        (settings["sync_interval_minutes"].as_u64(), settings["autostart"].as_bool()),
+        (Some(0), Some(false))
+    );
 
     assert_eq!(settings["sources"]["tumblr_likes"], true);
     assert!(settings["tumblr"].get("client_secret").is_none());
@@ -189,10 +256,15 @@ async fn api_flow() {
     let evil = [("cookie", session.as_str()), ("origin", "https://evil.example")];
     assert_eq!(c.send("POST", "/api/v1/sync", &evil, None).await.0, StatusCode::FORBIDDEN);
     let same = [("cookie", session.as_str()), ("origin", "https://likes.example.com")];
-    assert_eq!(c.send("POST", "/api/v1/media/retry-failed", &same, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        c.send("POST", "/api/v1/media/retry-failed", &same, None).await.0,
+        StatusCode::NO_CONTENT
+    );
 
     // cookie sign-in: checked before anything is stored
-    let (s, _, e) = c.send("PUT", "/api/v1/accounts/x/cookies", &me, Some(json!({ "cookie_header": "ct0=abc" }))).await;
+    let (s, _, e) = c
+        .send("PUT", "/api/v1/accounts/x/cookies", &me, Some(json!({ "cookie_header": "ct0=abc" })))
+        .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert!(e["error"].as_str().unwrap().contains("auth_token"), "{e}");
     // no login window on a server
@@ -206,27 +278,48 @@ async fn api_flow() {
     assert_eq!(c.send("PUT", path, &[], main.clone()).await.0, StatusCode::UNAUTHORIZED);
     let (s, _, e) = c.send("PUT", path, &me, main.clone()).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    assert!(e["error"].as_str().unwrap().contains("пароль приложения") && !e.to_string().contains("my-main"), "{e}");
-    assert_eq!(c.send("PUT", "/api/v1/accounts/x/app-password", &me, main).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(c.send("POST", "/api/v1/accounts/bluesky/login", &me, None).await.0, StatusCode::BAD_REQUEST);
+    assert!(
+        e["error"].as_str().unwrap().contains("пароль приложения")
+            && !e.to_string().contains("my-main"),
+        "{e}"
+    );
+    assert_eq!(
+        c.send("PUT", "/api/v1/accounts/x/app-password", &me, main).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        c.send("POST", "/api/v1/accounts/bluesky/login", &me, None).await.0,
+        StatusCode::BAD_REQUEST
+    );
     let (_, _, accounts) = c.send("GET", "/api/v1/accounts", &me, None).await;
     let bluesky = accounts.as_array().unwrap().iter().find(|a| a["platform"] == "bluesky").unwrap();
-    assert_eq!((bluesky["mode"].as_str(), bluesky["connected"].as_bool()), (Some("o_auth"), Some(false)));
+    assert_eq!(
+        (bluesky["mode"].as_str(), bluesky["connected"].as_bool()),
+        (Some("o_auth"), Some(false))
+    );
 
     // X: without twid the account is unknown; refused before any request, values not echoed
     let no_twid = Some(json!({ "cookies": { "auth_token": "xsecret1", "ct0": "xsecret2" } }));
     let (s, _, e) = c.send("PUT", "/api/v1/accounts/x/cookies", &me, no_twid).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    assert!(e["error"].as_str().unwrap().contains("twid") && !e.to_string().contains("xsecret"), "{e}");
+    assert!(
+        e["error"].as_str().unwrap().contains("twid") && !e.to_string().contains("xsecret"),
+        "{e}"
+    );
 
     // Pixiv: a visitor's cookie is refused before any request, and never echoed
     let guest = Some(json!({ "cookies": { "PHPSESSID": "guestvalue123" } }));
     let (s, _, e) = c.send("PUT", "/api/v1/accounts/pixiv/cookies", &me, guest).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    assert!(e["error"].as_str().unwrap().contains("PHPSESSID") && !e.to_string().contains("guestvalue"), "{e}");
+    assert!(
+        e["error"].as_str().unwrap().contains("PHPSESSID") && !e.to_string().contains("guestvalue"),
+        "{e}"
+    );
 
     // tokens: shown once, hashed, read-only ones cannot change anything
-    let (s, _, made) = c.send("POST", "/api/v1/tokens", &me, Some(json!({ "name": "backup", "read_only": true }))).await;
+    let (s, _, made) = c
+        .send("POST", "/api/v1/tokens", &me, Some(json!({ "name": "backup", "read_only": true })))
+        .await;
     assert_eq!(s, StatusCode::CREATED);
     let token = made["token"].as_str().unwrap().to_string();
     let secrets = std::fs::read(dir.join("data").join("secrets.bin")).unwrap();
@@ -234,7 +327,10 @@ async fn api_flow() {
     let bearer = format!("Bearer {token}");
     let ro = [("authorization", bearer.as_str())];
     assert_eq!(c.send("GET", "/api/v1/stats", &ro, None).await.0, StatusCode::OK);
-    assert_eq!(c.send("POST", "/api/v1/search", &ro, Some(json!({ "tags": [], "limit": 5 }))).await.0, StatusCode::OK);
+    assert_eq!(
+        c.send("POST", "/api/v1/search", &ro, Some(json!({ "tags": [], "limit": 5 }))).await.0,
+        StatusCode::OK
+    );
     assert_eq!(c.send("POST", "/api/v1/sync", &ro, None).await.0, StatusCode::FORBIDDEN);
     assert_eq!(c.send("GET", "/api/v1/tokens", &ro, None).await.0, StatusCode::FORBIDDEN);
     let (_, _, list) = c.send("GET", "/api/v1/tokens", &me, None).await;
@@ -243,47 +339,118 @@ async fn api_flow() {
     let (s, _, full) = c.send("POST", "/api/v1/tokens", &me, Some(json!({ "name": "cron" }))).await;
     assert_eq!(s, StatusCode::CREATED);
     let full_bearer = format!("Bearer {}", full["token"].as_str().unwrap());
-    assert_eq!(c.send("POST", start, &[("authorization", full_bearer.as_str())], keys).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(c.send("POST", finish, &[("authorization", full_bearer.as_str())], payload).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        c.send("POST", start, &[("authorization", full_bearer.as_str())], keys).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        c.send("POST", finish, &[("authorization", full_bearer.as_str())], payload).await.0,
+        StatusCode::FORBIDDEN
+    );
     // a token is not a browser: no Origin check, and it can change things
-    assert_eq!(c.send("POST", "/api/v1/media/retry-failed", &[("authorization", full_bearer.as_str())], None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        c.send(
+            "POST",
+            "/api/v1/media/retry-failed",
+            &[("authorization", full_bearer.as_str())],
+            None
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
     let id = made["info"]["id"].as_str().unwrap();
-    assert_eq!(c.send("DELETE", &format!("/api/v1/tokens/{id}"), &me, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        c.send("DELETE", &format!("/api/v1/tokens/{id}"), &me, None).await.0,
+        StatusCode::NO_CONTENT
+    );
     assert_eq!(c.send("GET", "/api/v1/stats", &ro, None).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(c.send("GET", "/api/v1/stats", &[("authorization", "Bearer lsk_forged")], None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        c.send("GET", "/api/v1/stats", &[("authorization", "Bearer lsk_forged")], None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
 
     // a new password ends every session
-    let (s, _, _) = c.send("POST", "/api/v1/auth/password", &me, Some(json!({ "current": "nope nope", "new": "another password" }))).await;
+    let (s, _, _) = c
+        .send(
+            "POST",
+            "/api/v1/auth/password",
+            &me,
+            Some(json!({ "current": "nope nope", "new": "another password" })),
+        )
+        .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
-    let (s, _, _) = c.send("POST", "/api/v1/auth/password", &me, Some(json!({ "current": "correct horse", "new": "another password" }))).await;
+    let (s, _, _) = c
+        .send(
+            "POST",
+            "/api/v1/auth/password",
+            &me,
+            Some(json!({ "current": "correct horse", "new": "another password" })),
+        )
+        .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     assert_eq!(c.send("GET", "/api/v1/status", &me, None).await.0, StatusCode::UNAUTHORIZED);
     // tokens outlive a new password
-    assert_eq!(c.send("GET", "/api/v1/status", &[("authorization", full_bearer.as_str())], None).await.0, StatusCode::OK);
+    assert_eq!(
+        c.send("GET", "/api/v1/status", &[("authorization", full_bearer.as_str())], None).await.0,
+        StatusCode::OK
+    );
 
     // too many wrong passwords from one client (behind the proxy: its forwarded address)
     for _ in 0..5 {
-        c.send("POST", "/api/v1/auth/login", &[("x-forwarded-for", "198.51.100.1")], Some(json!({ "password": "bad password" }))).await;
+        c.send(
+            "POST",
+            "/api/v1/auth/login",
+            &[("x-forwarded-for", "198.51.100.1")],
+            Some(json!({ "password": "bad password" })),
+        )
+        .await;
     }
-    let (s, _, _) = c.send("POST", "/api/v1/auth/login", &[("x-forwarded-for", "198.51.100.1")], Some(json!({ "password": "another password" }))).await;
+    let (s, _, _) = c
+        .send(
+            "POST",
+            "/api/v1/auth/login",
+            &[("x-forwarded-for", "198.51.100.1")],
+            Some(json!({ "password": "another password" })),
+        )
+        .await;
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
     // another client behind the same proxy is not locked out
-    let (s, _, _) = c.send("POST", "/api/v1/auth/login", &[("x-forwarded-for", "198.51.100.2")], Some(json!({ "password": "another password" }))).await;
+    let (s, _, _) = c
+        .send(
+            "POST",
+            "/api/v1/auth/login",
+            &[("x-forwarded-for", "198.51.100.2")],
+            Some(json!({ "password": "another password" })),
+        )
+        .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
 
     // a desktop: other devices on the home network get everything, after the password
     let desktop: Arc<App> = App::new(Mode::Desktop, Box::new(|| {}), Box::new(|| {})).unwrap();
     let router = web::router(&desktop, dir.join("web"));
-    let phone = Client { router: router.clone(), host: "127.0.0.1:8790", peer: ([192, 168, 1, 5], 40000).into() };
-    let (s, cookie, _) = phone.send("POST", "/api/v1/auth/login", &[], Some(json!({ "password": "another password" }))).await;
+    let phone = Client {
+        router: router.clone(),
+        host: "127.0.0.1:8790",
+        peer: ([192, 168, 1, 5], 40000).into(),
+    };
+    let (s, cookie, _) = phone
+        .send("POST", "/api/v1/auth/login", &[], Some(json!({ "password": "another password" })))
+        .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     let session = cookie.unwrap().split(';').next().unwrap().to_string();
     let me = [("cookie", session.as_str())];
-    assert_eq!(phone.send("POST", "/api/v1/search", &me, Some(json!({ "tags": [], "limit": 5 }))).await.0, StatusCode::OK);
+    assert_eq!(
+        phone.send("POST", "/api/v1/search", &me, Some(json!({ "tags": [], "limit": 5 }))).await.0,
+        StatusCode::OK
+    );
     assert_eq!(phone.send("GET", "/api/v1/tags", &me, None).await.0, StatusCode::OK);
     assert_eq!(phone.send("GET", "/api/v1/settings", &me, None).await.0, StatusCode::OK);
     assert_eq!(phone.send("GET", "/api/v1/stats", &me, None).await.0, StatusCode::OK);
-    assert_eq!(phone.send("POST", "/api/v1/tokens", &me, Some(json!({ "name": "x" }))).await.0, StatusCode::CREATED);
+    assert_eq!(
+        phone.send("POST", "/api/v1/tokens", &me, Some(json!({ "name": "x" }))).await.0,
+        StatusCode::CREATED
+    );
     assert_eq!(phone.send("GET", "/api/v1/settings", &[], None).await.0, StatusCode::UNAUTHORIZED);
     let here = Client { router, host: "127.0.0.1:8790", peer: ([127, 0, 0, 1], 40001).into() };
     assert_eq!(here.send("GET", "/api/v1/settings", &me, None).await.0, StatusCode::OK);
@@ -298,34 +465,52 @@ async fn api_flow() {
     assert!(status["components"]["download"].is_null());
     assert!(status["components"]["error"].is_null());
     let download = "/api/v1/components/download";
-    assert_eq!(phone.send("POST", download, &me, Some(json!({"component":"unknown"}))).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(phone.send("POST", download, &me, Some(json!({"component":"clip"}))).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        phone.send("POST", download, &me, Some(json!({"component":"unknown"}))).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        phone.send("POST", download, &me, Some(json!({"component":"clip"}))).await.0,
+        StatusCode::NO_CONTENT
+    );
     let initial = desktop.status().components.unwrap().download.unwrap();
     assert_eq!(initial.component, likes_core::model::Component::Clip);
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while desktop.status().components.unwrap().download.is_some() {
             tokio::task::yield_now().await;
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     assert!(desktop.status().components.unwrap().error.is_some());
 
     // The AI features decide what is needed: nothing during the first-run steps,
     // then what was chosen, which starts to download at once.
     let set = |v: Value| phone.send("PATCH", "/api/v1/settings", &me, Some(v));
-    let required = async || phone.send("GET", "/api/v1/status", &me, None).await.2["components"]["required"].clone();
+    let required = async || {
+        phone.send("GET", "/api/v1/status", &me, None).await.2["components"]["required"].clone()
+    };
     assert_eq!(set(json!({ "onboarding": true })).await.0, StatusCode::NO_CONTENT);
     assert_eq!(required().await, json!([]));
-    assert_eq!(set(json!({ "onboarding": false, "classifier": { "ai": "basic" } })).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        set(json!({ "onboarding": false, "classifier": { "ai": "basic" } })).await.0,
+        StatusCode::NO_CONTENT
+    );
     assert_eq!(required().await, json!(["clip", "runtime"]));
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while desktop.status().components.unwrap().error.is_none() {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     assert_eq!(set(json!({ "classifier": { "ai": "none" } })).await.0, StatusCode::NO_CONTENT);
     assert_eq!(required().await, json!([]));
     assert!(!desktop.status().classifier_ready);
-    assert_eq!(set(json!({ "classifier": { "ai": "everything" } })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        set(json!({ "classifier": { "ai": "everything" } })).await.0,
+        StatusCode::BAD_REQUEST
+    );
 
     // A manual offline installation is detected by the next status request.
     std::fs::remove_file(&models).unwrap();
@@ -337,7 +522,10 @@ async fn api_flow() {
     let status = phone.send("GET", "/api/v1/status", &me, None).await.2;
     assert_eq!(status["components"]["installed"], json!(["clip"]));
     assert!(status["components"]["error"].is_null());
-    assert_eq!(phone.send("POST", download, &me, Some(json!({"component":"clip"}))).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        phone.send("POST", download, &me, Some(json!({"component":"clip"}))).await.0,
+        StatusCode::NO_CONTENT
+    );
     assert!(desktop.status().components.unwrap().download.is_none());
 
     drop((c, phone, here));

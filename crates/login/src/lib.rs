@@ -32,12 +32,17 @@ fn window_icon() -> Option<Icon> {
 /// `args`: the platform, then optionally `--link-stdin`.
 pub fn run(args: &[String]) -> anyhow::Result<()> {
     let arg = args.first().cloned().unwrap_or_default();
-    let platform = Platform::parse(&arg).ok_or_else(|| anyhow::anyhow!("usage: --login <reddit|x|pixiv> [--link-stdin]"))?;
-    let site = platform.site_login().ok_or_else(|| anyhow::anyhow!("{} does not sign in through a window", platform.title()))?;
+    let platform = Platform::parse(&arg)
+        .ok_or_else(|| anyhow::anyhow!("usage: --login <reddit|x|pixiv> [--link-stdin]"))?;
+    let site = platform
+        .site_login()
+        .ok_or_else(|| anyhow::anyhow!("{} does not sign in through a window", platform.title()))?;
     let start_url = if args.get(1).map(String::as_str) == Some("--link-stdin") {
         let mut line = String::new();
         std::io::stdin().read_line(&mut line)?;
-        let check = site.mail_link.ok_or_else(|| anyhow::anyhow!("{} has no sign-in links", platform.title()))?;
+        let check = site
+            .mail_link
+            .ok_or_else(|| anyhow::anyhow!("{} has no sign-in links", platform.title()))?;
         check(&line).ok_or_else(|| anyhow::anyhow!("not a {} sign-in link", platform.title()))?
     } else {
         site.login_url.to_string()
@@ -61,7 +66,11 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
     let webview = {
         use tao::platform::unix::WindowExtUnix;
         use wry::WebViewBuilderExtUnix;
-        builder.build_gtk(window.default_vbox().ok_or_else(|| anyhow::anyhow!("no GTK container in the window"))?)?
+        builder.build_gtk(
+            window
+                .default_vbox()
+                .ok_or_else(|| anyhow::anyhow!("no GTK container in the window"))?,
+        )?
     };
 
     let started = Instant::now();

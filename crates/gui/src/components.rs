@@ -1,10 +1,10 @@
 //! Component controls shared by the desktop and browser.
-use likes_core::i18n::retell;
-use likes_core::t;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use likes_core::i18n::retell;
 use likes_core::model::{AiLevel, Component, ComponentStatus, DaemonStatus};
 use likes_core::protocol::{Request, Response};
+use likes_core::t;
 
 use crate::fmt;
 use crate::palette::Palette;
@@ -105,7 +105,12 @@ pub fn progress(p: &Palette, state: &ComponentStatus) -> Option<Div> {
         let fraction = d.done as f32 / total as f32;
         block = block.child(ui::progress(p, fraction)).child(ui::lbl(
             p,
-            t!(components.progress, done = fmt::bytes(d.done), total = fmt::bytes(total), percent = format_args!("{:.0}", fraction * 100.)),
+            t!(
+                components.progress,
+                done = fmt::bytes(d.done),
+                total = fmt::bytes(total),
+                percent = format_args!("{:.0}", fraction * 100.)
+            ),
         ));
     } else if d.done > 0 {
         block = block.child(ui::lbl(p, t!(components.received, size = fmt::bytes(d.done))));
@@ -114,7 +119,13 @@ pub fn progress(p: &Palette, state: &ComponentStatus) -> Option<Div> {
 }
 
 /// The components the chosen AI features use; the graphics card's one is optional.
-pub fn settings(p: &Palette, shell: WeakEntity<Shell>, level: AiLevel, windows: bool, cx: &App) -> Div {
+pub fn settings(
+    p: &Palette,
+    shell: WeakEntity<Shell>,
+    level: AiLevel,
+    windows: bool,
+    cx: &App,
+) -> Div {
     let mut card = ui::card(p)
         .px(px(18.))
         .py(px(16.))
@@ -122,7 +133,8 @@ pub fn settings(p: &Palette, shell: WeakEntity<Shell>, level: AiLevel, windows: 
         .flex_col()
         .gap(px(12.))
         .child(ui::h2(t!(components.title)));
-    let Some(state) = shell.upgrade().and_then(|s| s.read(cx).status.as_ref()?.components.clone()) else {
+    let Some(state) = shell.upgrade().and_then(|s| s.read(cx).status.as_ref()?.components.clone())
+    else {
         return card.child(ui::sub(p, t!(components.no_data)));
     };
     let busy = state.download.is_some();
@@ -166,7 +178,9 @@ pub fn settings(p: &Palette, shell: WeakEntity<Shell>, level: AiLevel, windows: 
         card = card.child(row);
     }
     card.children(progress(p, &state))
-        .when_some(state.error.clone(), |d, error| d.child(ui::sub(p, retell(&error)).text_color(p.danger)))
+        .when_some(state.error.clone(), |d, error| {
+            d.child(ui::sub(p, retell(&error)).text_color(p.danger))
+        })
         .when(!busy && state.missing().count() > 1, |d| {
             d.child(div().flex().child(ui::button(
                 "install-required",
@@ -200,11 +214,7 @@ pub fn dialog(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Option<Div> {
         .flex()
         .flex_col()
         .gap(px(12.))
-        .child(ui::h2(if busy {
-            t!(components.installing)
-        } else {
-            t!(components.needed)
-        }));
+        .child(ui::h2(if busy { t!(components.installing) } else { t!(components.needed) }));
     if let Some(block) = progress(p, state) {
         card = card.child(block);
     } else {
@@ -218,7 +228,9 @@ pub fn dialog(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Option<Div> {
                     t!(components.explain, purpose = purpose, names = names, size_mb = size_mb),
                 ))
                 .child(ui::sub(p, t!(components.later_hint)).mt(px(6.)))
-                .when_some(state.error.clone(), |d, e| d.child(ui::sub(p, retell(&e)).text_color(p.danger).mt(px(6.)))),
+                .when_some(state.error.clone(), |d, e| {
+                    d.child(ui::sub(p, retell(&e)).text_color(p.danger).mt(px(6.)))
+                }),
         );
     }
     let hide = Shell::on(cx, |s, _, _| s.component_dialog = false);

@@ -16,12 +16,16 @@ use super::api::for_client;
 use super::auth::{Access, still_valid};
 use crate::app::App;
 
-pub(super) async fn events(State(ctx): State<Ctx>, Extension(access): Extension<Access>) -> Response {
+pub(super) async fn events(
+    State(ctx): State<Ctx>,
+    Extension(access): Extension<Access>,
+) -> Response {
     let rx = ctx.app.events.subscribe();
     let first = Event::Status(ctx.app.status());
     let stream = event_stream(ctx.app.clone(), access, rx, first);
     // nginx: pass events on at once instead of buffering them
-    ([("x-accel-buffering", "no")], Sse::new(stream).keep_alive(KeepAlive::default())).into_response()
+    ([("x-accel-buffering", "no")], Sse::new(stream).keep_alive(KeepAlive::default()))
+        .into_response()
 }
 
 fn event_stream(
@@ -31,23 +35,26 @@ fn event_stream(
     first: Event,
 ) -> impl Stream<Item = Result<SseEvent, Infallible>> + Send {
     use tokio::sync::broadcast::error::RecvError;
-    futures::stream::unfold((rx, Some(first), app, access), |(mut rx, mut first, app, access)| async move {
-        if let Some(e) = first.take() {
-            return Some((Ok(sse_event(e)), (rx, None, app, access)));
-        }
-        loop {
-            let next = tokio::time::timeout(Duration::from_secs(30), rx.recv()).await;
-            // signed out, new password or a revoked token: the stream ends
-            if !still_valid(&app, &access) {
-                return None;
+    futures::stream::unfold(
+        (rx, Some(first), app, access),
+        |(mut rx, mut first, app, access)| async move {
+            if let Some(e) = first.take() {
+                return Some((Ok(sse_event(e)), (rx, None, app, access)));
             }
-            match next {
-                Ok(Ok(e)) => return Some((Ok(sse_event(e)), (rx, None, app, access))),
-                Ok(Err(RecvError::Lagged(_))) | Err(_) => continue,
-                Ok(Err(RecvError::Closed)) => return None,
+            loop {
+                let next = tokio::time::timeout(Duration::from_secs(30), rx.recv()).await;
+                // signed out, new password or a revoked token: the stream ends
+                if !still_valid(&app, &access) {
+                    return None;
+                }
+                match next {
+                    Ok(Ok(e)) => return Some((Ok(sse_event(e)), (rx, None, app, access))),
+                    Ok(Err(RecvError::Lagged(_))) | Err(_) => continue,
+                    Ok(Err(RecvError::Closed)) => return None,
+                }
             }
-        }
-    })
+        },
+    )
 }
 
 fn sse_event(e: Event) -> SseEvent {

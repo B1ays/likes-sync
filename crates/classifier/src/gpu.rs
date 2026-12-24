@@ -12,7 +12,8 @@ pub fn preload(directml: &Path) -> Result<()> {
     use windows::core::{HSTRING, PCWSTR};
     let p = HSTRING::from(directml.as_os_str());
     // the module stays loaded for the life of the process
-    unsafe { LoadLibraryW(PCWSTR(p.as_ptr())) }.map_err(|e| anyhow::anyhow!("load {}: {e}", directml.display()))?;
+    unsafe { LoadLibraryW(PCWSTR(p.as_ptr())) }
+        .map_err(|e| anyhow::anyhow!("load {}: {e}", directml.display()))?;
     Ok(())
 }
 
@@ -28,7 +29,9 @@ pub fn adapter_name() -> Option<String> {
     use windows::Win32::Graphics::Dxgi::*;
     let factory: IDXGIFactory6 = unsafe { CreateDXGIFactory1() }.ok()?;
     for i in 0.. {
-        let adapter: IDXGIAdapter1 = unsafe { factory.EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE) }.ok()?;
+        let adapter: IDXGIAdapter1 =
+            unsafe { factory.EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE) }
+                .ok()?;
         let desc = unsafe { adapter.GetDesc1() }.ok()?;
         if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
             continue;

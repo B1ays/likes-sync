@@ -47,7 +47,11 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(mode: Mode, quit: Box<dyn Fn() + Send + Sync>, restart: Box<dyn Fn() + Send + Sync>) -> Result<Arc<Self>> {
+    pub fn new(
+        mode: Mode,
+        quit: Box<dyn Fn() + Send + Sync>,
+        restart: Box<dyn Fn() + Send + Sync>,
+    ) -> Result<Arc<Self>> {
         let mut settings = Settings::load().unwrap_or_else(|e| {
             tracing::error!("settings unreadable, using defaults: {e:#}");
             Settings::default()
@@ -58,7 +62,9 @@ impl App {
         let secrets = SecretStore::default_location()?;
         if settings.onboarding && !likes_core::paths::config_file()?.exists() {
             // no settings were ever saved: a new installation, or one used as it was
-            let signed_in = Platform::ALL.iter().any(|&p| secrets.get(p, settings.platform(p).mode).ok().flatten().is_some());
+            let signed_in = Platform::ALL
+                .iter()
+                .any(|&p| secrets.get(p, settings.platform(p).mode).ok().flatten().is_some());
             if signed_in || db.stats("").is_ok_and(|s| s.total_files > 0) {
                 settings.onboarding = false;
             } else if let Err(e) = settings.save() {
@@ -208,5 +214,4 @@ impl App {
             })
             .collect()
     }
-
 }

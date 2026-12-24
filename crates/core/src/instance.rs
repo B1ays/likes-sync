@@ -39,7 +39,13 @@ impl SingleInstance {
     fn lock(name: &str) -> Option<Self> {
         use std::os::unix::fs::OpenOptionsExt;
         let path = crate::paths::runtime_dir().ok()?.join(format!("{name}.lock"));
-        let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(path).ok()?;
+        let f = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(path)
+            .ok()?;
         // the lock goes away with the process, so a crash leaves nothing stale
         f.try_lock().ok()?;
         Some(Self(Inner(f)))
@@ -64,6 +70,7 @@ mod tests {
         assert!(super::SingleInstance::acquire(&name).is_none());
         drop(a);
         assert!(super::SingleInstance::acquire(&name).is_some());
-        std::fs::remove_file(crate::paths::runtime_dir().unwrap().join(format!("{name}.lock"))).ok();
+        std::fs::remove_file(crate::paths::runtime_dir().unwrap().join(format!("{name}.lock")))
+            .ok();
     }
 }

@@ -1,8 +1,8 @@
-use likes_core::t;
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::model::Platform;
+use likes_core::t;
 
 use crate::fmt;
 use crate::pages::brand::badge;
@@ -19,7 +19,9 @@ pub enum Conn {
 pub fn connection(s: &Shell, pl: Platform) -> Conn {
     match s.account(pl) {
         Some(a) if a.connected && a.last_error.is_some() => Conn::NeedsLogin,
-        Some(a) if a.connected => Conn::Connected(a.username.as_deref().map(|u| pl.account_name(u)).unwrap_or_default()),
+        Some(a) if a.connected => {
+            Conn::Connected(a.username.as_deref().map(|u| pl.account_name(u)).unwrap_or_default())
+        }
         _ => Conn::Disconnected,
     }
 }
@@ -44,7 +46,12 @@ pub fn status_line(s: &Shell, pl: Platform, p: &Palette) -> Div {
 }
 
 pub fn last_download_text(s: &Shell, pl: Platform) -> String {
-    match s.stats.as_ref().and_then(|st| st.by_platform.iter().find(|x| x.platform == pl)).and_then(|x| x.last_download) {
+    match s
+        .stats
+        .as_ref()
+        .and_then(|st| st.by_platform.iter().find(|x| x.platform == pl))
+        .and_then(|x| x.last_download)
+    {
         Some(t) => t!(accounts.last_download, when = fmt::when_inside(t)),
         None => t!(accounts.no_downloads).into(),
     }
@@ -80,7 +87,12 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(pl.title()))
+                                .child(
+                                    div()
+                                        .text_size(px(16.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(pl.title()),
+                                )
                                 .child(status_line(s, pl, p)),
                         )
                         .child(ui::icon(IconName::ChevronRight, 18., p.muted)),

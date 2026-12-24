@@ -1,17 +1,17 @@
-use std::path::PathBuf;
 #[cfg(feature = "native")]
 use std::path::Path;
+use std::path::PathBuf;
 
 #[cfg(feature = "native")]
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::{self, Lang, Msg};
-use crate::msg;
 use crate::model::{AiLevel, AuthMode, FolderKind, Platform, Source};
-use crate::service::SignIn;
+use crate::msg;
 #[cfg(feature = "native")]
 use crate::paths;
+use crate::service::SignIn;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -328,7 +328,8 @@ impl Settings {
             fresh.onboarding = true;
             return Ok(fresh);
         }
-        let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
         toml::from_str(&text).with_context(|| format!("parse {}", path.display()))
     }
 
@@ -363,11 +364,16 @@ impl Settings {
         self.max_parallel_downloads = self.max_parallel_downloads.clamp(1, 16);
         self.download_delay_ms = self.download_delay_ms.min(60_000);
         let c = &mut self.classifier;
-        c.tag_threshold = if c.tag_threshold.is_finite() { c.tag_threshold.clamp(0.2, 0.95) } else { 0.5 };
+        c.tag_threshold =
+            if c.tag_threshold.is_finite() { c.tag_threshold.clamp(0.2, 0.95) } else { 0.5 };
         let defaults = FolderNames::in_lang(i18n::resolve(self.language));
         for kind in FolderKind::ALL {
             let name = c.folders.get_mut(kind);
-            *name = if name.trim().is_empty() { defaults.get(kind).to_string() } else { sanitize_component(name.trim()) };
+            *name = if name.trim().is_empty() {
+                defaults.get(kind).to_string()
+            } else {
+                sanitize_component(name.trim())
+            };
         }
         if self.web.port < 1024 {
             self.web.port = WebSettings::default().port;
@@ -377,7 +383,8 @@ impl Settings {
         for ch in &mut c.characters {
             ch.name = ch.name.trim().to_string();
             ch.fandom = ch.fandom.trim().to_string();
-            ch.aliases = ch.aliases.iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
+            ch.aliases =
+                ch.aliases.iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
         }
         self
     }
@@ -416,11 +423,22 @@ mod tests {
         assert_eq!(settings.platform(Platform::Tumblr).mode, AuthMode::OAuth);
         assert!(settings.sources.enabled(Source::TumblrLikes));
         assert_eq!(settings.platform(Platform::Bluesky).mode, AuthMode::OAuth);
-        assert!(settings.sources.enabled(Source::BlueskyLikes) && settings.sources.enabled(Source::BlueskyBookmarks));
+        assert!(
+            settings.sources.enabled(Source::BlueskyLikes)
+                && settings.sources.enabled(Source::BlueskyBookmarks)
+        );
         assert_eq!(settings.platform(Platform::Pixiv).mode, AuthMode::Cookie);
-        assert!(settings.sources.enabled(Source::PixivBookmarks) && settings.sources.enabled(Source::PixivPrivateBookmarks));
+        assert!(
+            settings.sources.enabled(Source::PixivBookmarks)
+                && settings.sources.enabled(Source::PixivPrivateBookmarks)
+        );
         assert!(!settings.sources.enabled(Source::XLikes));
-        for (p, odd) in [(Platform::Tumblr, AuthMode::Cookie), (Platform::Bluesky, AuthMode::Cookie), (Platform::Pixiv, AuthMode::OAuth), (Platform::X, AuthMode::OAuth)] {
+        for (p, odd) in [
+            (Platform::Tumblr, AuthMode::Cookie),
+            (Platform::Bluesky, AuthMode::Cookie),
+            (Platform::Pixiv, AuthMode::OAuth),
+            (Platform::X, AuthMode::OAuth),
+        ] {
             settings.platform_mut(p).mode = odd;
         }
         let modes = settings.clone().normalized();
@@ -448,7 +466,8 @@ mod tests {
 
     #[test]
     fn only_a_new_installation_gets_the_first_run_steps() {
-        let missing = std::env::temp_dir().join(format!("likes-sync-none-{}.toml", std::process::id()));
+        let missing =
+            std::env::temp_dir().join(format!("likes-sync-none-{}.toml", std::process::id()));
         let mut fresh = Settings::load_from(&missing).unwrap();
         assert!(fresh.onboarding);
         assert_eq!(fresh.ai(), AiLevel::None, "nothing is needed before the choice");
@@ -478,7 +497,11 @@ mod tests {
         .unwrap();
         assert!(s.classifier.enabled);
         assert_eq!(s.classifier.folders, FolderNames::default());
-        let n = Settings { classifier: ClassifierSettings { tag_threshold: 2.0, ..Default::default() }, ..Default::default() }.normalized();
+        let n = Settings {
+            classifier: ClassifierSettings { tag_threshold: 2.0, ..Default::default() },
+            ..Default::default()
+        }
+        .normalized();
         assert_eq!(n.classifier.tag_threshold, 0.95);
     }
 

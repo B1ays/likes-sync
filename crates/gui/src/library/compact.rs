@@ -1,18 +1,18 @@
 //! The phone layout: the page and the sheet that slides over it.
 
-use likes_core::t;
 use gpui_kit::component::IconName;
 use gpui_kit::component::select::Select;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use likes_core::t;
 
-use crate::fmt;
-use crate::palette::Palette;
-use crate::ui::{self, Kind, on};
 use super::facets::{platform_rows, tag_rows};
 use super::grid::grid;
 use super::search::search;
 use super::{FACET_TITLES, Host, is_compact, phone_landscape};
+use crate::fmt;
+use crate::palette::Palette;
+use crate::ui::{self, Kind, on};
 
 /// The phone layout: search, folders, a filters button, two columns of cards.
 pub(super) fn compact_page<H: Host>(
@@ -67,12 +67,25 @@ pub(super) fn compact_page<H: Host>(
         // flex_1 widens it in the desktop toolbar; in this column it would grow tall
         .child(search_box.flex_none())
         .child(strip)
-        .child(div().flex().gap(px(8.)).items_center().flex_wrap().child(filters).child(div().flex_1().min_w(px(152.)).child(Select::new(&s.lib().sort))))
+        .child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .items_center()
+                .flex_wrap()
+                .child(filters)
+                .child(div().flex_1().min_w(px(152.)).child(Select::new(&s.lib().sort))),
+        )
         .child(grid(s, p, cols, true, cx))
 }
 
 /// Phone layout: the filters sheet or the open file, drawn over the page by the host.
-pub fn overlay<H: Host>(s: &mut H, p: &Palette, window: &mut Window, cx: &mut Context<H>) -> Option<AnyElement> {
+pub fn overlay<H: Host>(
+    s: &mut H,
+    p: &Palette,
+    window: &mut Window,
+    cx: &mut Context<H>,
+) -> Option<AnyElement> {
     if s.lib().viewer.is_some()
         && let Some(v) = crate::viewer::render(s, p, window, cx)
     {
@@ -92,9 +105,19 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Cont
     let tabs = FACET_TITLES
         .into_iter()
         .enumerate()
-        .map(|(i, t)| (SharedString::from(t.get()), i == tab, on(cx, move |s: &mut H, _, _| s.lib_mut().sheet = Some(i))))
+        .map(|(i, t)| {
+            (
+                SharedString::from(t.get()),
+                i == tab,
+                on(cx, move |s: &mut H, _, _| s.lib_mut().sheet = Some(i)),
+            )
+        })
         .collect();
-    let rows = if tab == 0 { platform_rows(s, p, true, cx) } else { tag_rows(s, p, tab - 1, 150, true, cx) };
+    let rows = if tab == 0 {
+        platform_rows(s, p, true, cx)
+    } else {
+        tag_rows(s, p, tab - 1, 150, true, cx)
+    };
     let found = t!(library.show_found, n = fmt::num(lib.total));
     div()
         .absolute()
@@ -126,7 +149,14 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Cont
                 .rounded_t(px(16.))
                 .flex()
                 .flex_col()
-                .child(div().flex().justify_center().pt(px(8.)).pb(px(2.)).child(div().w(px(36.)).h(px(4.)).rounded_full().bg(p.border)))
+                .child(
+                    div()
+                        .flex()
+                        .justify_center()
+                        .pt(px(8.))
+                        .pb(px(2.))
+                        .child(div().w(px(36.)).h(px(4.)).rounded_full().bg(p.border)),
+                )
                 .child(
                     div()
                         .flex()
@@ -134,7 +164,14 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Cont
                         .px(px(16.))
                         .pt(px(6.))
                         .pb(px(10.))
-                        .child(div().flex_1().min_w_0().text_size(px(17.)).font_weight(FontWeight::BOLD).child(t!(library.filters)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(17.))
+                                .font_weight(FontWeight::BOLD)
+                                .child(t!(library.filters)),
+                        )
                         .child(
                             div()
                                 .id("m-sheet-close")
@@ -148,7 +185,12 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Cont
                                 .on_click(on(cx, |s: &mut H, _, _| s.lib_mut().sheet = None)),
                         ),
                 )
-                .child(div().id("m-tabs").mx(px(16.)).flex_none().child(ui::segmented_grid(p, "m-tab", tabs, if wide { 4 } else { 2 })))
+                .child(div().id("m-tabs").mx(px(16.)).flex_none().child(ui::segmented_grid(
+                    p,
+                    "m-tab",
+                    tabs,
+                    if wide { 4 } else { 2 },
+                )))
                 .child(
                     div()
                         .id("m-sheet-list")
@@ -159,7 +201,9 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Cont
                         .py(px(6.))
                         .flex()
                         .flex_col()
-                        .when(rows.is_empty(), |d| d.child(ui::sub(p, t!(library.none_yet)).pt(px(12.))))
+                        .when(rows.is_empty(), |d| {
+                            d.child(ui::sub(p, t!(library.none_yet)).pt(px(12.)))
+                        })
                         .children(rows),
                 )
                 .child(
@@ -172,23 +216,37 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Cont
                         .border_t_1()
                         .border_color(p.border)
                         .child(
-                            ui::button("m-reset", p, Kind::Normal, None, t!(library.reset), on(cx, |s: &mut H, _, cx| {
-                                s.lib_mut().filters.clear();
-                                s.lib_mut().texts.clear();
-                                s.lib_mut().platforms.clear();
-                                search(s, false, cx);
-                            }))
+                            ui::button(
+                                "m-reset",
+                                p,
+                                Kind::Normal,
+                                None,
+                                t!(library.reset),
+                                on(cx, |s: &mut H, _, cx| {
+                                    s.lib_mut().filters.clear();
+                                    s.lib_mut().texts.clear();
+                                    s.lib_mut().platforms.clear();
+                                    search(s, false, cx);
+                                }),
+                            )
                             .flex_1()
                             .h(px(40.))
                             .justify_center(),
                         )
                         .child(
-                            ui::button("m-apply", p, Kind::Primary, None, found, on(cx, |s: &mut H, _, _| s.lib_mut().sheet = None))
-                                .flex_grow(2.)
-                                .flex_shrink(1.)
-                                .flex_basis(relative(0.))
-                                .h(px(40.))
-                                .justify_center(),
+                            ui::button(
+                                "m-apply",
+                                p,
+                                Kind::Primary,
+                                None,
+                                found,
+                                on(cx, |s: &mut H, _, _| s.lib_mut().sheet = None),
+                            )
+                            .flex_grow(2.)
+                            .flex_shrink(1.)
+                            .flex_basis(relative(0.))
+                            .h(px(40.))
+                            .justify_center(),
                         ),
                 ),
         )

@@ -39,9 +39,12 @@ use tokio::sync::oneshot;
 use crate::app::App;
 use config::{Listen, wanted};
 
-pub use auth::{TOKEN_PREFIX, create_token, hash_password, list_tokens, new_token, revoke_token, set_password, token_info};
-pub(crate) use guard::language_of;
+pub use auth::{
+    TOKEN_PREFIX, create_token, hash_password, list_tokens, new_token, revoke_token, set_password,
+    token_info,
+};
 pub use config::{ENV_LISTEN, ENV_PUBLIC_URL, ENV_TRUSTED_PROXIES, IpNet, PublicUrl, ServerConfig};
+pub(crate) use guard::language_of;
 
 struct Running {
     listen: Listen,
@@ -86,7 +89,8 @@ pub fn apply(app: &Arc<App>) {
                 let (stop, stopped) = oneshot::channel();
                 let ctx = Ctx { app: app.clone(), listen: listen.clone(), files: web_dir() };
                 tokio::spawn(async move {
-                    let router = make_router(ctx).into_make_service_with_connect_info::<SocketAddr>();
+                    let router =
+                        make_router(ctx).into_make_service_with_connect_info::<SocketAddr>();
                     let served = axum::serve(tcp, router).with_graceful_shutdown(async {
                         let _ = stopped.await;
                     });
@@ -111,7 +115,10 @@ pub fn apply(app: &Arc<App>) {
 
 /// The browser client, next to the executable.
 fn web_dir() -> PathBuf {
-    std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("web"))).unwrap_or_else(|| PathBuf::from("web"))
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("web")))
+        .unwrap_or_else(|| PathBuf::from("web"))
 }
 
 fn urls(l: &Listen) -> Vec<String> {
@@ -143,7 +150,11 @@ fn lan_ip() -> Option<IpAddr> {
 
 /// The routes for `app`, as the running server has them (tests).
 pub fn router(app: &Arc<App>, files: PathBuf) -> Router {
-    let listen = wanted(app).unwrap_or(Listen { addr: ([127, 0, 0, 1], 8790).into(), public: None, proxies: Vec::new() });
+    let listen = wanted(app).unwrap_or(Listen {
+        addr: ([127, 0, 0, 1], 8790).into(),
+        public: None,
+        proxies: Vec::new(),
+    });
     make_router(Ctx { app: app.clone(), listen, files })
 }
 
@@ -153,12 +164,16 @@ fn make_router(ctx: Ctx) -> Router {
         .precompressed_gzip()
         .precompressed_br();
     // the sign-in page is plain HTML (crates/web/static/login), open to everyone
-    let login_files = tower_http::services::ServeDir::new(&ctx.files).append_index_html_on_directories(false);
+    let login_files =
+        tower_http::services::ServeDir::new(&ctx.files).append_index_html_on_directories(false);
     let login = || get(|State(ctx): State<Ctx>| files::page(ctx, "login/index.html"));
     let index = || get(|State(ctx): State<Ctx>| files::page(ctx, "index.html"));
     let protected = Router::new()
         .nest("/api/v1", api::routes())
-        .route("/api/{*rest}", any(|| async { error(StatusCode::NOT_FOUND, t!(error.no_such_api)) }))
+        .route(
+            "/api/{*rest}",
+            any(|| async { error(StatusCode::NOT_FOUND, t!(error.no_such_api)) }),
+        )
         .route("/", index())
         .route("/index.html", index())
         .fallback_service(files)

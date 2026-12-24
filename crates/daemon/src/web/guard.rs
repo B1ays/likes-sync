@@ -34,11 +34,17 @@ pub(super) async fn guard(State(ctx): State<Ctx>, req: Request, next: Next) -> R
     let versioned = path.strip_prefix("/pkg/").is_some_and(|name| {
         let Some((stem, ext)) = name.rsplit_once('.') else { return false };
         let Some((base, hash)) = stem.rsplit_once('.') else { return false };
-        matches!(ext, "wasm" | "js" | "ttf") && !base.contains('/')
-            && hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        matches!(ext, "wasm" | "js" | "ttf")
+            && !base.contains('/')
+            && hash.len() == 16
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
     });
     let mut res = next.run(req).await;
-    let immutable = versioned && matches!(res.status(), StatusCode::OK | StatusCode::NOT_MODIFIED | StatusCode::PARTIAL_CONTENT);
+    let immutable = versioned
+        && matches!(
+            res.status(),
+            StatusCode::OK | StatusCode::NOT_MODIFIED | StatusCode::PARTIAL_CONTENT
+        );
     let h = res.headers_mut();
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     h.insert("x-frame-options", HeaderValue::from_static("DENY"));
@@ -52,7 +58,13 @@ pub(super) async fn guard(State(ctx): State<Ctx>, req: Request, next: Next) -> R
         h.append(header::VARY, HeaderValue::from_static("Accept-Encoding"));
     }
     if !h.contains_key(header::CACHE_CONTROL) {
-        let policy = if api { "no-store" } else if immutable { "private, max-age=31536000, immutable" } else { "no-cache" };
+        let policy = if api {
+            "no-store"
+        } else if immutable {
+            "private, max-age=31536000, immutable"
+        } else {
+            "no-cache"
+        };
         h.insert(header::CACHE_CONTROL, HeaderValue::from_static(policy));
     }
     res
@@ -97,7 +109,8 @@ pub(super) fn origin_ok(l: &Listen, headers: &HeaderMap) -> bool {
     };
     let o = norm_authority(rest, https);
     let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
-    (!host.is_empty() && o == norm_authority(host, https)) || l.public.as_ref().is_some_and(|p| o == p.authority)
+    (!host.is_empty() && o == norm_authority(host, https))
+        || l.public.as_ref().is_some_and(|p| o == p.authority)
 }
 
 fn trusted(l: &Listen, ip: IpAddr) -> bool {
@@ -122,7 +135,11 @@ pub(super) fn client_ip(l: &Listen, peer: IpAddr, headers: &HeaderMap) -> IpAddr
     if let Some(ip) = forwarded.iter().rev().find(|ip| !trusted(l, **ip)) {
         return *ip;
     }
-    if let Some(ip) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<IpAddr>().ok()) {
+    if let Some(ip) = headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<IpAddr>().ok())
+    {
         return ip.to_canonical();
     }
     forwarded.first().copied().unwrap_or(peer)
@@ -132,13 +149,16 @@ pub(super) fn client_ip(l: &Listen, peer: IpAddr, headers: &HeaderMap) -> IpAddr
 pub(super) fn secure(l: &Listen, peer: IpAddr, headers: &HeaderMap) -> bool {
     l.public.as_ref().is_some_and(|p| p.https)
         || (trusted(l, peer.to_canonical())
-            && headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).is_some_and(|p| p.trim().eq_ignore_ascii_case("https")))
+            && headers
+                .get("x-forwarded-proto")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|p| p.trim().eq_ignore_ascii_case("https")))
 }
 
 #[cfg(test)]
 mod tests {
     use std::net::SocketAddr;
-    
+
     use super::*;
     use crate::web::{IpNet, PublicUrl};
 
@@ -188,7 +208,10 @@ mod tests {
         // from the proxy: the address it saw; a forged first entry is ignored
         let h = headers(&[("x-forwarded-for", "1.1.1.1, 198.51.100.7")]);
         assert_eq!(client_ip(&l, proxy, &h), "198.51.100.7".parse::<IpAddr>().unwrap());
-        assert_eq!(client_ip(&l, proxy, &headers(&[("x-real-ip", "198.51.100.8")])), "198.51.100.8".parse::<IpAddr>().unwrap());
+        assert_eq!(
+            client_ip(&l, proxy, &headers(&[("x-real-ip", "198.51.100.8")])),
+            "198.51.100.8".parse::<IpAddr>().unwrap()
+        );
         // not from a trusted proxy: the header is not believed
         assert_eq!(client_ip(&l, stranger, &h), stranger);
         assert!(secure(&l, stranger, &HeaderMap::new()));
@@ -200,9 +223,18 @@ mod tests {
     fn origins() {
         let l = proxied();
         assert!(origin_ok(&l, &HeaderMap::new()));
-        assert!(origin_ok(&l, &headers(&[("origin", "https://likes.example.com"), ("host", "likes.example.com")])));
-        assert!(origin_ok(&l, &headers(&[("origin", "http://127.0.0.1:8790"), ("host", "127.0.0.1:8790")])));
-        assert!(!origin_ok(&l, &headers(&[("origin", "https://evil.example"), ("host", "likes.example.com")])));
+        assert!(origin_ok(
+            &l,
+            &headers(&[("origin", "https://likes.example.com"), ("host", "likes.example.com")])
+        ));
+        assert!(origin_ok(
+            &l,
+            &headers(&[("origin", "http://127.0.0.1:8790"), ("host", "127.0.0.1:8790")])
+        ));
+        assert!(!origin_ok(
+            &l,
+            &headers(&[("origin", "https://evil.example"), ("host", "likes.example.com")])
+        ));
         assert!(!origin_ok(&l, &headers(&[("origin", "null"), ("host", "likes.example.com")])));
     }
 }

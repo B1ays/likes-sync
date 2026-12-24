@@ -54,20 +54,28 @@ impl Db {
                 self.visible()
             );
         }
-        let phrases: Vec<String> = q.text.iter().filter(|t| crate::text::searchable(t)).cloned().collect();
+        let phrases: Vec<String> =
+            q.text.iter().filter(|t| crate::text::searchable(t)).cloned().collect();
         if !phrases.is_empty() {
             args.push(self.groups_with_text(&phrases)?.into());
             cond += &format!(" AND m.group_id IN (SELECT value FROM json_each(?{}))", args.len());
         }
         if let Some(f) = q.folder {
             args.push(f.key().to_string().into());
-            cond += &format!(" AND m.group_id IN (SELECT group_id FROM media WHERE status = 'done' AND category = ?{})", args.len());
+            cond += &format!(
+                " AND m.group_id IN (SELECT group_id FROM media WHERE status = 'done' AND category = ?{})",
+                args.len()
+            );
         }
         let platforms = if q.platforms.is_empty() { q.platform.as_slice() } else { &q.platforms };
         if !platforms.is_empty() {
             let params = vec!["?"; platforms.len()].join(", ");
-            cond += &format!(" AND m.group_id IN (SELECT group_id FROM media WHERE status IN ('done', 'duplicate') AND platform IN ({params}))");
-            args.extend(platforms.iter().map(|p| rusqlite::types::Value::from(p.as_str().to_owned())));
+            cond += &format!(
+                " AND m.group_id IN (SELECT group_id FROM media WHERE status IN ('done', 'duplicate') AND platform IN ({params}))"
+            );
+            args.extend(
+                platforms.iter().map(|p| rusqlite::types::Value::from(p.as_str().to_owned())),
+            );
         }
         let total: i64 = self.conn.query_row(
             &format!("SELECT COUNT(*) FROM media m WHERE {cond}"),
@@ -97,7 +105,10 @@ impl Db {
     }
 
     pub fn media_by_id(&self, id: i64) -> Result<Option<MediaRecord>> {
-        let m = self.conn.query_row(&format!("{MEDIA_SELECT} WHERE m.id = ?1"), [id], media_row).optional()?;
+        let m = self
+            .conn
+            .query_row(&format!("{MEDIA_SELECT} WHERE m.id = ?1"), [id], media_row)
+            .optional()?;
         Ok(match m {
             Some(m) => self.with_details(vec![m])?.pop(),
             None => None,
@@ -138,10 +149,11 @@ impl Db {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let count = |status: &str| -> Result<u64> {
-            Ok(self
-                .conn
-                .query_row("SELECT COUNT(*) FROM media WHERE status = ?1", [status], |r| r.get::<_, i64>(0))?
-                as u64)
+            Ok(self.conn.query_row(
+                "SELECT COUNT(*) FROM media WHERE status = ?1",
+                [status],
+                |r| r.get::<_, i64>(0),
+            )? as u64)
         };
         Ok(StorageStats {
             total_files: total_files as u64,
@@ -213,7 +225,10 @@ impl Db {
 
     /// New location and folder of a stored file.
     pub fn update_file(&self, id: i64, path: &str, category: &str) -> Result<()> {
-        self.conn.execute("UPDATE media SET path = ?2, category = ?3 WHERE id = ?1", params![id, path, category])?;
+        self.conn.execute(
+            "UPDATE media SET path = ?2, category = ?3 WHERE id = ?1",
+            params![id, path, category],
+        )?;
         Ok(())
     }
 

@@ -6,9 +6,9 @@ pub mod config;
 pub mod db;
 #[cfg(feature = "native")]
 pub mod fingerprint;
+pub mod i18n;
 #[cfg(feature = "native")]
 pub mod instance;
-pub mod i18n;
 pub mod links;
 pub mod model;
 #[cfg(feature = "native")]
@@ -16,10 +16,10 @@ pub mod paths;
 #[cfg(feature = "native")]
 pub mod preview;
 pub mod protocol;
-pub mod service;
-pub mod text;
 #[cfg(feature = "native")]
 pub mod secrets;
+pub mod service;
+pub mod text;
 #[cfg(feature = "native")]
 pub mod xmp;
 

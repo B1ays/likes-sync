@@ -23,7 +23,10 @@ async fn request_response_and_events() {
     #[cfg(windows)]
     let pipe = format!(r"\\.\pipe\likes-sync-test-{}", std::process::id());
     #[cfg(unix)]
-    let pipe = std::env::temp_dir().join(format!("likes-sync-test-{}.sock", std::process::id())).to_string_lossy().into_owned();
+    let pipe = std::env::temp_dir()
+        .join(format!("likes-sync-test-{}.sock", std::process::id()))
+        .to_string_lossy()
+        .into_owned();
     let (tx, _) = broadcast::channel(16);
     tokio::spawn(serve(pipe.clone(), Arc::new(Echo), tx.clone()));
     tokio::time::sleep(Duration::from_millis(100)).await;

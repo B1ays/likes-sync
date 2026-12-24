@@ -16,7 +16,10 @@ fn main() -> anyhow::Result<()> {
         let t = std::time::Instant::now();
         let text = r.read(&std::fs::read(&f)?);
         let ms = t.elapsed().as_millis() as u64;
-        println!("{}", serde_json::json!({ "file": f, "ms": ms, "text": text.as_deref().ok(), "error": text.as_ref().err().map(|e| format!("{e:#}")) }));
+        println!(
+            "{}",
+            serde_json::json!({ "file": f, "ms": ms, "text": text.as_deref().ok(), "error": text.as_ref().err().map(|e| format!("{e:#}")) })
+        );
     }
     Ok(())
 }

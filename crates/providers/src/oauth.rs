@@ -4,12 +4,12 @@
 //! * Reddit: "installed app" (no secret), `duration=permanent` for a refresh token.
 //! * X: public client with PKCE (S256).
 
-use likes_core::t;
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use likes_core::model::Platform;
 use likes_core::secrets::Credential;
+use likes_core::t;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -38,7 +38,9 @@ pub fn begin_tumblr_server(client_id: &str) -> Result<PendingLogin> {
 }
 
 fn build_login(platform: Platform, client_id: &str, state: String) -> Result<PendingLogin> {
-    let app = platform.oauth_login().with_context(|| format!("{} has no OAuth sign-in", platform.title()))?;
+    let app = platform
+        .oauth_login()
+        .with_context(|| format!("{} has no OAuth sign-in", platform.title()))?;
     if client_id.trim().is_empty() {
         bail!(t!(error.enter_client_id, service = platform.title()));
     }
@@ -81,14 +83,23 @@ fn build_login(platform: Platform, client_id: &str, state: String) -> Result<Pen
         )?,
     };
     url.set_fragment(None);
-    Ok(PendingLogin { platform, client_id: client_id.to_string(), state, verifier, url: url.to_string() })
+    Ok(PendingLogin {
+        platform,
+        client_id: client_id.to_string(),
+        state,
+        verifier,
+        url: url.to_string(),
+    })
 }
 
 /// A server user pastes the browser's final location. Never fetch it or echo its contents.
 pub fn tumblr_callback(login: &PendingLogin, raw: &str) -> Result<String, &'static str> {
     let invalid = t!(error.copy_whole_address);
     let raw = raw.trim();
-    if raw.len() > 8192 || raw.split_once('?').map(|(base, _)| base) != Platform::Tumblr.oauth_login().map(|o| o.redirect_uri) {
+    if raw.len() > 8192
+        || raw.split_once('?').map(|(base, _)| base)
+            != Platform::Tumblr.oauth_login().map(|o| o.redirect_uri)
+    {
         return Err(invalid);
     }
     let url = url::Url::parse(raw).map_err(|_| invalid)?;
@@ -120,7 +131,12 @@ struct TokenResponse {
     expires_in: Option<i64>,
 }
 
-async fn token_request(platform: Platform, client_id: &str, secret: Option<&str>, form: &[(&str, &str)]) -> Result<TokenResponse> {
+async fn token_request(
+    platform: Platform,
+    client_id: &str,
+    secret: Option<&str>,
+    form: &[(&str, &str)],
+) -> Result<TokenResponse> {
     let http = crate::http::client()?;
     let req = match platform {
         Platform::Reddit => http
@@ -161,13 +177,24 @@ fn credential(t: TokenResponse, previous_refresh: Option<String>) -> Credential 
     }
 }
 
-pub async fn exchange_code(login: &PendingLogin, code: &str, secret: Option<String>) -> Result<Credential> {
+pub async fn exchange_code(
+    login: &PendingLogin,
+    code: &str,
+    secret: Option<String>,
+) -> Result<Credential> {
     let app = login.platform.oauth_login().context("no OAuth sign-in")?;
-    let mut form = vec![("grant_type", "authorization_code"), ("code", code), ("redirect_uri", app.redirect_uri)];
+    let mut form = vec![
+        ("grant_type", "authorization_code"),
+        ("code", code),
+        ("redirect_uri", app.redirect_uri),
+    ];
     if login.platform == Platform::X {
         form.push(("code_verifier", &login.verifier));
     }
-    let mut cred = credential(token_request(login.platform, &login.client_id, secret.as_deref(), &form).await?, None);
+    let mut cred = credential(
+        token_request(login.platform, &login.client_id, secret.as_deref(), &form).await?,
+        None,
+    );
     cred.client_id = secret.as_ref().map(|_| login.client_id.clone());
     cred.client_secret = secret;
     Ok(cred)
@@ -188,7 +215,8 @@ pub async fn refresh(platform: Platform, client_id: &str, c: &Credential) -> Res
         c.client_id.as_deref().unwrap_or(client_id),
         c.client_secret.as_deref(),
         &[("grant_type", "refresh_token"), ("refresh_token", &rt)],
-    ).await?;
+    )
+    .await?;
     let mut new = credential(t, Some(rt));
     new.client_id = c.client_id.clone();
     new.client_secret = c.client_secret.clone();
@@ -218,7 +246,9 @@ mod tests {
             (x, "http://127.0.0.1:65010/callback"),
         ] {
             let url = url::Url::parse(&login.url).unwrap();
-            assert!(url.query_pairs().any(|(key, value)| key == "redirect_uri" && value == expected));
+            assert!(
+                url.query_pairs().any(|(key, value)| key == "redirect_uri" && value == expected)
+            );
         }
         assert!(begin(Platform::X, " ").is_err());
     }
@@ -241,5 +271,4 @@ mod tests {
             assert!(tumblr_callback(&login, &bad).is_err());
         }
     }
-
 }

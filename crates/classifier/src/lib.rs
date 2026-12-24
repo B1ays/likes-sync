@@ -11,8 +11,8 @@ pub mod tagger;
 use std::collections::HashSet;
 use std::path::Path;
 
-pub use assets::{AssetPaths, GpuRuntime, ensure_assets, ensure_gpu_runtime};
 pub use assets::OcrPaths;
+pub use assets::{AssetPaths, GpuRuntime, ensure_assets, ensure_gpu_runtime};
 pub use clip::Clip;
 pub use ocr::TextReader;
 
@@ -53,7 +53,8 @@ fn dml_ep() -> ort::ep::DirectML {
         .with_performance_preference(ort::ep::directml::PerformancePreference::HighPerformance)
 }
 
-static RUNTIME: std::sync::Mutex<Option<(std::path::PathBuf, Environment)>> = std::sync::Mutex::new(None);
+static RUNTIME: std::sync::Mutex<Option<(std::path::PathBuf, Environment)>> =
+    std::sync::Mutex::new(None);
 
 /// The onnxruntime DLL loaded in this process, if any. It stays loaded until exit.
 pub fn loaded_runtime() -> Option<std::path::PathBuf> {
@@ -100,7 +101,10 @@ pub enum Look {
 
 const LOOKS: &[(Look, &[&str])] = &[
     (Look::Photo, &["a photo", "a photograph of a real scene", "a photo of an object"]),
-    (Look::Screenshot, &["a screenshot of a website or app", "a screenshot of text", "a screenshot of a chat"]),
+    (
+        Look::Screenshot,
+        &["a screenshot of a website or app", "a screenshot of text", "a screenshot of a chat"],
+    ),
     (Look::Meme, &["a meme with text", "a funny image with a caption"]),
     (Look::Drawing, &["a drawing", "a digital illustration", "an anime drawing", "a cartoon"]),
 ];
@@ -108,14 +112,37 @@ const LOOK_MIN: f32 = 0.4;
 
 /// Tags that only appear on drawn characters and scenes.
 const DRAWN: &[&str] = &[
-    "1girl", "2girls", "3girls", "4girls", "5girls", "6+girls", "multiple_girls", "1boy", "2boys", "3boys",
-    "multiple_boys", "solo", "chibi", "animal_ears", "horse_girl", "anime_coloring", "sketch", "monochrome",
-    "greyscale", "lineart", "looking_at_viewer", "blush",
+    "1girl",
+    "2girls",
+    "3girls",
+    "4girls",
+    "5girls",
+    "6+girls",
+    "multiple_girls",
+    "1boy",
+    "2boys",
+    "3boys",
+    "multiple_boys",
+    "solo",
+    "chibi",
+    "animal_ears",
+    "horse_girl",
+    "anime_coloring",
+    "sketch",
+    "monochrome",
+    "greyscale",
+    "lineart",
+    "looking_at_viewer",
+    "blush",
 ];
 const COMIC: &[&str] = &["comic", "2koma", "3koma", "4koma", "manga"];
 
 /// The folder for an image. `general` gives a content tag's score (0 when absent).
-pub fn decide_folder(general: impl Fn(&str) -> f32, has_character: bool, look: Option<(Look, f32)>) -> FolderKind {
+pub fn decide_folder(
+    general: impl Fn(&str) -> f32,
+    has_character: bool,
+    look: Option<(Look, f32)>,
+) -> FolderKind {
     let any = |list: &[&str]| list.iter().any(|t| general(t) >= 0.5);
     if any(COMIC) {
         return FolderKind::Comics;
@@ -148,12 +175,19 @@ fn model_score(tags: &[NewTag], kind: TagKind, key: &str) -> f32 {
 }
 
 fn model_character(tags: &[NewTag]) -> bool {
-    tags.iter().any(|t| t.source == TagSource::Model && t.kind == TagKind::Character && t.score >= DRAWN_CHARACTER)
+    tags.iter().any(|t| {
+        t.source == TagSource::Model && t.kind == TagKind::Character && t.score >= DRAWN_CHARACTER
+    })
 }
 
 /// The tagger saw drawn characters or a drawn scene: CLIP is not needed.
 fn image_is_drawn(tags: &[NewTag]) -> bool {
-    model_character(tags) || DRAWN.iter().chain(COMIC).chain(&["meme"]).any(|t| model_score(tags, TagKind::General, t) >= 0.5)
+    model_character(tags)
+        || DRAWN
+            .iter()
+            .chain(COMIC)
+            .chain(&["meme"])
+            .any(|t| model_score(tags, TagKind::General, t) >= 0.5)
 }
 
 /// Folder from the model's own tags; names found in the post text don't count.
@@ -189,7 +223,10 @@ pub fn keywords(tags: &[NewTag], min: f32) -> Vec<String> {
     };
     let mut sorted: Vec<&NewTag> = tags.iter().collect();
     sorted.sort_by(|a, b| b.score.total_cmp(&a.score));
-    sorted.iter().filter(|t| t.kind == TagKind::Character && t.score >= char_min).for_each(|t| push(&t.name));
+    sorted
+        .iter()
+        .filter(|t| t.kind == TagKind::Character && t.score >= char_min)
+        .for_each(|t| push(&t.name));
     sorted.iter().filter(|t| t.kind == TagKind::Fandom).for_each(|t| push(&t.name));
     sorted
         .iter()
@@ -229,7 +266,12 @@ pub struct Analyzer {
 impl Analyzer {
     /// With `Accel::Gpu` the DirectML runtime is used; if the card can't run the
     /// models they run on the processor and `gpu_error` says why.
-    pub fn load(paths: &AssetPaths, custom: &[CustomCharacter], accel: &Accel, level: AiLevel) -> Result<Self> {
+    pub fn load(
+        paths: &AssetPaths,
+        custom: &[CustomCharacter],
+        accel: &Accel,
+        level: AiLevel,
+    ) -> Result<Self> {
         let (env, want_gpu) = match accel {
             Accel::Gpu(rt) => (runtime(&rt.onnxruntime, Some(&rt.directml))?, true),
             // the DirectML runtime runs on the processor as well: keep whichever is loaded
@@ -263,7 +305,8 @@ impl Analyzer {
             _ => None,
         };
         let mut clip = match gpu_clip {
-            Some(rt) => match Clip::load(&env, paths, Some((&rt.clip_vision, &rt.clip_text)), true) {
+            Some(rt) => match Clip::load(&env, paths, Some((&rt.clip_vision, &rt.clip_text)), true)
+            {
                 Ok(c) => c,
                 Err(e) => {
                     gpu_error = Some(format!("CLIP: {e:#}"));
@@ -278,7 +321,8 @@ impl Analyzer {
         let gpu = on_gpu.then(|| gpu::adapter_name().unwrap_or_else(|| "GPU".into()));
         let mut looks = Vec::new();
         for (look, prompts) in LOOKS {
-            let embs = clip.embed_texts(&prompts.iter().map(|s| s.to_string()).collect::<Vec<_>>())?;
+            let embs =
+                clip.embed_texts(&prompts.iter().map(|s| s.to_string()).collect::<Vec<_>>())?;
             let mut mean = vec![0f32; embs[0].len()];
             for e in &embs {
                 mean.iter_mut().zip(e).for_each(|(m, v)| *m += v);
@@ -292,8 +336,12 @@ impl Analyzer {
 
     fn index(tagger: Option<&Tagger>, custom: &[CustomCharacter]) -> NameIndex {
         let tags = || tagger.iter().flat_map(|t| &t.tags);
-        let keys: Vec<String> = tags().filter(|t| t.category == CATEGORY_CHARACTER).map(|t| t.name.clone()).collect();
-        let general: HashSet<String> = tags().filter(|t| t.category == CATEGORY_GENERAL).map(|t| names::squash_key(&t.name)).collect();
+        let keys: Vec<String> =
+            tags().filter(|t| t.category == CATEGORY_CHARACTER).map(|t| t.name.clone()).collect();
+        let general: HashSet<String> = tags()
+            .filter(|t| t.category == CATEGORY_GENERAL)
+            .map(|t| names::squash_key(&t.name))
+            .collect();
         NameIndex::new(&keys, &general, custom)
     }
 
@@ -317,7 +365,11 @@ impl Analyzer {
         let img = image::load_from_memory(bytes)?;
         let Some(tagger) = &mut self.tagger else {
             let look = self.look(&img)?;
-            return Ok(Analysis { tags: Vec::new(), rating: None, folder: image_folder(&[], Some(look)) });
+            return Ok(Analysis {
+                tags: Vec::new(),
+                rating: None,
+                folder: image_folder(&[], Some(look)),
+            });
         };
         let scores = tagger.scores(&img)?;
         let mut tags: Vec<NewTag> = Vec::new();
@@ -382,7 +434,14 @@ impl Analyzer {
             .find(|c| names::squash_key(&c.fandom) == names::squash_key(key))
             .map(|c| c.fandom.clone())
             .unwrap_or_else(|| names::fandom_name(key));
-        NewTag { kind: TagKind::Fandom, key: names::squash_key(key), name, fandom: None, score: 1.0, source }
+        NewTag {
+            kind: TagKind::Fandom,
+            key: names::squash_key(key),
+            name,
+            fandom: None,
+            score: 1.0,
+            source,
+        }
     }
 
     /// Characters and fandoms named in the post text. `model_fandoms` are fandom
@@ -414,11 +473,19 @@ impl Analyzer {
 
     fn look(&mut self, img: &image::DynamicImage) -> Result<(Look, f32)> {
         let emb = self.clip.embed_image(img)?;
-        let logits: Vec<f32> = self.looks.iter().map(|(_, l)| 100.0 * l.iter().zip(&emb).map(|(a, b)| a * b).sum::<f32>()).collect();
+        let logits: Vec<f32> = self
+            .looks
+            .iter()
+            .map(|(_, l)| 100.0 * l.iter().zip(&emb).map(|(a, b)| a * b).sum::<f32>())
+            .collect();
         let max = logits.iter().cloned().fold(f32::MIN, f32::max);
         let exp: Vec<f32> = logits.iter().map(|l| (l - max).exp()).collect();
         let sum: f32 = exp.iter().sum();
-        let (i, p) = exp.iter().enumerate().map(|(i, e)| (i, e / sum)).fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
+        let (i, p) = exp
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (i, e / sum))
+            .fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
         Ok((self.looks[i].0, p))
     }
 }
@@ -450,21 +517,43 @@ mod tests {
     #[test]
     fn folders() {
         // comic beats meme and art
-        assert_eq!(decide_folder(tags(&[("comic", 0.9), ("meme", 0.6), ("1girl", 0.9)]), true, None), FolderKind::Comics);
-        assert_eq!(decide_folder(tags(&[("meme", 0.7), ("1girl", 0.9)]), true, None), FolderKind::Memes);
+        assert_eq!(
+            decide_folder(tags(&[("comic", 0.9), ("meme", 0.6), ("1girl", 0.9)]), true, None),
+            FolderKind::Comics
+        );
+        assert_eq!(
+            decide_folder(tags(&[("meme", 0.7), ("1girl", 0.9)]), true, None),
+            FolderKind::Memes
+        );
         // a drawn character with a photo inset is still art: CLIP is not asked
-        assert_eq!(decide_folder(tags(&[("animal_ears", 0.9)]), false, Some((Look::Photo, 0.9))), FolderKind::Art);
+        assert_eq!(
+            decide_folder(tags(&[("animal_ears", 0.9)]), false, Some((Look::Photo, 0.9))),
+            FolderKind::Art
+        );
         assert_eq!(decide_folder(tags(&[]), true, None), FolderKind::Art);
         // nothing drawn: CLIP decides
-        assert_eq!(decide_folder(tags(&[("plant", 0.8)]), false, Some((Look::Photo, 0.8))), FolderKind::Photos);
-        assert_eq!(decide_folder(tags(&[("text_focus", 0.6)]), false, Some((Look::Screenshot, 0.7))), FolderKind::Screenshots);
+        assert_eq!(
+            decide_folder(tags(&[("plant", 0.8)]), false, Some((Look::Photo, 0.8))),
+            FolderKind::Photos
+        );
+        assert_eq!(
+            decide_folder(tags(&[("text_focus", 0.6)]), false, Some((Look::Screenshot, 0.7))),
+            FolderKind::Screenshots
+        );
         assert_eq!(decide_folder(tags(&[]), false, Some((Look::Meme, 0.6))), FolderKind::Memes);
         assert_eq!(decide_folder(tags(&[]), false, Some((Look::Photo, 0.3))), FolderKind::Other);
     }
 
     #[test]
     fn names_in_the_post_do_not_make_a_photo_art() {
-        let t = |kind, key: &str, score, source| NewTag { kind, key: key.into(), name: key.into(), fandom: None, score, source };
+        let t = |kind, key: &str, score, source| NewTag {
+            kind,
+            key: key.into(),
+            name: key.into(),
+            fandom: None,
+            score,
+            source,
+        };
         // a figure photo in r/LookingGlass titled with the character's name
         let tags = vec![
             t(TagKind::Character, "white_rabbit_(looking_glass)", 0.9, TagSource::Text),
@@ -474,7 +563,8 @@ mod tests {
         assert!(!image_is_drawn(&tags));
         assert_eq!(image_folder(&tags, Some((Look::Photo, 0.8))), FolderKind::Photos);
         // the model itself saw the character
-        let seen = vec![t(TagKind::Character, "white_rabbit_(looking_glass)", 0.65, TagSource::Model)];
+        let seen =
+            vec![t(TagKind::Character, "white_rabbit_(looking_glass)", 0.65, TagSource::Model)];
         assert!(image_is_drawn(&seen));
         assert_eq!(image_folder(&seen, None), FolderKind::Art);
     }

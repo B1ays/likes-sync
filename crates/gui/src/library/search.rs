@@ -62,7 +62,8 @@ fn load<H: Host>(s: &mut H, offset: usize, limit: usize, cx: &mut Context<H>) {
                 return;
             }
             lib.loading = false;
-            let advance = lib.viewer.as_mut().is_some_and(|v| std::mem::take(&mut v.waiting_for_next));
+            let advance =
+                lib.viewer.as_mut().is_some_and(|v| std::mem::take(&mut v.waiting_for_next));
             if let Some(res) = res {
                 let added = more && !res.items.is_empty();
                 if added && let Some(v) = lib.viewer.as_mut() {
@@ -150,7 +151,8 @@ pub(super) fn enter<H: Host>(s: &mut H, text: &str) {
     let typed = phrase(text);
     let on_pictures = s.lib().text_hits.as_ref().is_some_and(|(q, n)| *n > 0 && *q == typed);
     let lib = s.lib_mut();
-    if !rest.is_empty() && (on_pictures || tags.is_empty()) && likes_core::text::searchable(&typed) {
+    if !rest.is_empty() && (on_pictures || tags.is_empty()) && likes_core::text::searchable(&typed)
+    {
         lib.pick_text = Some(typed);
     } else if !tags.is_empty() {
         lib.pending = Some((tags, rest));
@@ -158,7 +160,12 @@ pub(super) fn enter<H: Host>(s: &mut H, text: &str) {
 }
 
 /// Called from render, which has the window: looks for the phrase on the pictures.
-pub(super) fn pick_text<H: Host>(s: &mut H, phrase: String, window: &mut Window, cx: &mut Context<H>) {
+pub(super) fn pick_text<H: Host>(
+    s: &mut H,
+    phrase: String,
+    window: &mut Window,
+    cx: &mut Context<H>,
+) {
     let (tags, rest) = before_last_part(s, cx);
     let lib = s.lib_mut();
     lib.text_hits = None;
@@ -223,7 +230,9 @@ pub(super) fn parse_query<H: Host>(s: &H, text: &str) -> (Vec<TagRef>, String) {
     let mut exact: HashMap<String, TagRef> = HashMap::new();
     for (i, list) in s.lib().facets.iter().enumerate() {
         for t in list {
-            exact.entry(norm(&t.name)).or_insert_with(|| TagRef { kind: KINDS[i], name: t.name.clone() });
+            exact
+                .entry(norm(&t.name))
+                .or_insert_with(|| TagRef { kind: KINDS[i], name: t.name.clone() });
         }
     }
     let (mut tags, rest) = parse_with(text, &exact, |w| matches(s, w, 1).into_iter().next());
@@ -231,7 +240,11 @@ pub(super) fn parse_query<H: Host>(s: &H, text: &str) -> (Vec<TagRef>, String) {
     (tags, rest)
 }
 
-fn parse_with(text: &str, exact: &HashMap<String, TagRef>, fallback: impl Fn(&str) -> Option<TagRef>) -> (Vec<TagRef>, String) {
+fn parse_with(
+    text: &str,
+    exact: &HashMap<String, TagRef>,
+    fallback: impl Fn(&str) -> Option<TagRef>,
+) -> (Vec<TagRef>, String) {
     let mut tags: Vec<TagRef> = Vec::new();
     let mut rest: Vec<String> = Vec::new();
     let add = |t: TagRef, tags: &mut Vec<TagRef>| {
@@ -247,7 +260,9 @@ fn parse_with(text: &str, exact: &HashMap<String, TagRef>, fallback: impl Fn(&st
         let words: Vec<&str> = part.split(' ').collect();
         let mut i = 0;
         while i < words.len() {
-            let found = (i + 1..=words.len().min(i + 6)).rev().find_map(|j| exact.get(&words[i..j].join(" ")).map(|t| (j, t.clone())));
+            let found = (i + 1..=words.len().min(i + 6))
+                .rev()
+                .find_map(|j| exact.get(&words[i..j].join(" ")).map(|t| (j, t.clone())));
             match found {
                 Some((j, t)) => {
                     add(t, &mut tags);
@@ -273,7 +288,13 @@ pub(super) fn pick<H: Host>(s: &mut H, t: TagRef, window: &mut Window, cx: &mut 
     add_tags(s, tags, rest, window, cx);
 }
 
-pub(super) fn add_tags<H: Host>(s: &mut H, tags: Vec<TagRef>, rest: String, window: &mut Window, cx: &mut Context<H>) {
+pub(super) fn add_tags<H: Host>(
+    s: &mut H,
+    tags: Vec<TagRef>,
+    rest: String,
+    window: &mut Window,
+    cx: &mut Context<H>,
+) {
     let input = s.lib().input.clone();
     input.update(cx, |i, cx| i.set_value(rest, window, cx));
     let lib = s.lib_mut();
@@ -294,7 +315,12 @@ mod tests {
     fn several_tags_in_one_line() {
         let tag = |kind, name: &str| TagRef { kind, name: name.into() };
         let mut exact = HashMap::new();
-        for t in [tag(TagKind::Character, "White Rabbit"), tag(TagKind::General, "rain"), tag(TagKind::General, "long hair"), tag(TagKind::General, "hair")] {
+        for t in [
+            tag(TagKind::Character, "White Rabbit"),
+            tag(TagKind::General, "rain"),
+            tag(TagKind::General, "long hair"),
+            tag(TagKind::General, "hair"),
+        ] {
             exact.insert(norm(&t.name), t);
         }
         let fallback = |w: &str| (w == "umbre").then(|| tag(TagKind::General, "umbrella"));

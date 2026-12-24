@@ -1,10 +1,10 @@
 //! How each service looks and what its page says. The facts (feeds, cookies, ways
 //! to sign in) are in `likes_core::service`.
 
-use likes_core::i18n::Msg;
-use likes_core::msg;
 use gpui_kit::*;
+use likes_core::i18n::Msg;
 use likes_core::model::{AuthMode, Platform};
+use likes_core::msg;
 use std::collections::HashMap;
 use std::sync::Arc;
 

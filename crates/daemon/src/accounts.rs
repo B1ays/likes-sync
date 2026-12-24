@@ -16,7 +16,12 @@ use crate::app::App;
 
 /// Starts an interactive login in the background. `link` is a Reddit one-time
 /// sign-in link; it is a credential, so it is never logged.
-pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>, tumblr: Option<(String, String)>) -> Result<()> {
+pub fn start_login(
+    app: &Arc<App>,
+    platform: Platform,
+    link: Option<String>,
+    tumblr: Option<(String, String)>,
+) -> Result<()> {
     let (title, key) = (platform.title(), platform.as_str());
     let way = app.settings().sign_in(platform);
     match way {
@@ -24,7 +29,12 @@ pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>, tum
         SignIn::OAuth(o) if o.on_server && app.is_server() => {
             bail!(t!(error.use_oauth_link, title = title, key = key))
         }
-        SignIn::OAuth(o) if o.with_secret && tumblr.as_ref().is_none_or(|(id, secret)| id.trim().is_empty() || secret.trim().is_empty()) => {
+        SignIn::OAuth(o)
+            if o.with_secret
+                && tumblr.as_ref().is_none_or(|(id, secret)| {
+                    id.trim().is_empty() || secret.trim().is_empty()
+                }) =>
+        {
             bail!(t!(error.keys_in_window))
         }
         SignIn::OAuth(_) | SignIn::Site(_) => {}
@@ -63,15 +73,30 @@ pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>, tum
             Ok(Some(cred)) => match finish(&app, platform, mode, cred).await {
                 Ok(name) => {
                     app.set_account_error(platform, None);
-                    app.log(LogLevel::Info, t!(log.signed_in, platform = platform.title(), name = name));
+                    app.log(
+                        LogLevel::Info,
+                        t!(log.signed_in, platform = platform.title(), name = name),
+                    );
                 }
                 Err(e) => {
-                    app.log(LogLevel::Error, t!(log.sign_in_unchecked, platform = platform.title(), e = format_args!("{e:#}")));
+                    app.log(
+                        LogLevel::Error,
+                        t!(
+                            log.sign_in_unchecked,
+                            platform = platform.title(),
+                            e = format_args!("{e:#}")
+                        ),
+                    );
                 }
             },
-            Ok(None) => app.log(LogLevel::Info, t!(log.sign_in_cancelled, platform = platform.title())),
+            Ok(None) => {
+                app.log(LogLevel::Info, t!(log.sign_in_cancelled, platform = platform.title()))
+            }
             Err(e) => {
-                app.log(LogLevel::Error, t!(log.sign_in_failed, platform = platform.title(), e = format_args!("{e:#}")));
+                app.log(
+                    LogLevel::Error,
+                    t!(log.sign_in_failed, platform = platform.title(), e = format_args!("{e:#}")),
+                );
             }
         }
     });
@@ -79,7 +104,12 @@ pub fn start_login(app: &Arc<App>, platform: Platform, link: Option<String>, tum
 }
 
 /// Verifies the credential with the API and stores it with the account name.
-pub(crate) async fn finish(app: &App, platform: Platform, mode: AuthMode, mut cred: Credential) -> Result<String> {
+pub(crate) async fn finish(
+    app: &App,
+    platform: Platform,
+    mode: AuthMode,
+    mut cred: Credential,
+) -> Result<String> {
     let provider = likes_providers::build(platform, mode, cred.clone())?;
     // Only a session the service rejects is a failed login; any other error while
     // reading the user name (API changes, network) must not throw the session away.
@@ -98,7 +128,11 @@ pub(crate) async fn finish(app: &App, platform: Platform, mode: AuthMode, mut cr
 
 /// Signs in with cookies copied from a browser. They are checked with the
 /// service first; their values are never logged.
-pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: BTreeMap<String, String>) -> Result<String> {
+pub async fn sign_in_with_cookies(
+    app: &Arc<App>,
+    platform: Platform,
+    cookies: BTreeMap<String, String>,
+) -> Result<String> {
     let Some(site) = platform.site_login() else {
         let instead = match app.settings().sign_in(platform) {
             SignIn::AppPassword => t!(error.with_app_password),
@@ -121,16 +155,33 @@ pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: B
         }
         clean.insert(name.to_string(), value.to_string());
     }
-    let missing: Vec<&str> = site.cookies.iter().copied().filter(|n| !clean.contains_key(*n)).collect();
+    let missing: Vec<&str> =
+        site.cookies.iter().copied().filter(|n| !clean.contains_key(*n)).collect();
     if !missing.is_empty() {
         bail!(t!(error.cookies_missing, names = missing.join(", ")));
     }
     if let Some(c) = site.visitor(&clean) {
-        bail!(t!(error.visitor_cookie, platform = platform.title(), cookie = c.name, hint = c.hint));
+        bail!(t!(
+            error.visitor_cookie,
+            platform = platform.title(),
+            cookie = c.name,
+            hint = c.hint
+        ));
     }
-    let name = finish(app, platform, AuthMode::Cookie, Credential { cookies: clean, ..Default::default() })
-        .await
-        .map_err(|e| anyhow::anyhow!(t!(error.cookies_rejected, platform = platform.title(), e = format_args!("{e:#}"))))?;
+    let name = finish(
+        app,
+        platform,
+        AuthMode::Cookie,
+        Credential { cookies: clean, ..Default::default() },
+    )
+    .await
+    .map_err(|e| {
+        anyhow::anyhow!(t!(
+            error.cookies_rejected,
+            platform = platform.title(),
+            e = format_args!("{e:#}")
+        ))
+    })?;
     app.set_account_error(platform, None);
     app.log(LogLevel::Info, t!(log.signed_in, platform = platform.title(), name = name));
     Ok(name)
@@ -138,7 +189,12 @@ pub async fn sign_in_with_cookies(app: &Arc<App>, platform: Platform, cookies: B
 
 /// Signs in with a password made for this program. Neither the name nor the password is logged; only the
 /// session tokens are stored.
-pub async fn sign_in_with_app_password(app: &Arc<App>, platform: Platform, identifier: &str, password: &str) -> Result<()> {
+pub async fn sign_in_with_app_password(
+    app: &Arc<App>,
+    platform: Platform,
+    identifier: &str,
+    password: &str,
+) -> Result<()> {
     let cred = likes_providers::sign_in_with_app_password(platform, identifier, password).await?;
     let name = finish(app, platform, AuthMode::OAuth, cred).await?;
     app.set_account_error(platform, None);
@@ -192,7 +248,11 @@ async fn cookie_login(platform: Platform, link: Option<String>) -> Result<Option
     Ok(Some(Credential { cookies, ..Default::default() }))
 }
 
-async fn oauth_login(app: &App, platform: Platform, tumblr: Option<(String, String)>) -> Result<Option<Credential>> {
+async fn oauth_login(
+    app: &App,
+    platform: Platform,
+    tumblr: Option<(String, String)>,
+) -> Result<Option<Credential>> {
     let (client_id, secret) = match tumblr {
         Some((id, secret)) => (id, Some(secret)),
         None => (app.settings().platform(platform).client_id.clone(), None),

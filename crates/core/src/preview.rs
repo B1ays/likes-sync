@@ -106,7 +106,9 @@ fn scale(img: DynamicImage, (min, max): (u32, u32)) -> DynamicImage {
     let nh = ((h as f64 * k).round() as u32).max(1);
     // area averaging: no aliasing on big reductions
     match img {
-        DynamicImage::ImageRgba8(_) | DynamicImage::ImageLumaA8(_) => DynamicImage::ImageRgba8(image::imageops::thumbnail(&img.to_rgba8(), nw, nh)),
+        DynamicImage::ImageRgba8(_) | DynamicImage::ImageLumaA8(_) => {
+            DynamicImage::ImageRgba8(image::imageops::thumbnail(&img.to_rgba8(), nw, nh))
+        }
         _ => DynamicImage::ImageRgb8(image::imageops::thumbnail(&img.to_rgb8(), nw, nh)),
     }
 }

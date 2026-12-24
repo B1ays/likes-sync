@@ -42,7 +42,10 @@ fn mix(from: f32, to: f32, t: f32) -> f32 {
 }
 
 impl Shell {
-    fn hover(cx: &mut Context<Self>, spot: Spot) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+    fn hover(
+        cx: &mut Context<Self>,
+        spot: Spot,
+    ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
         cx.listener(move |s, over: &bool, _, cx| {
             // a finger leaves no cursor behind
             let next = match *over {
@@ -86,8 +89,10 @@ impl Shell {
         let collapsed = self.sidebar_collapsed;
 
         let on_button = self.sidebar_hover == Some(Spot::Logo);
-        let toggle_icon = if collapsed { IconName::PanelLeftOpen } else { IconName::PanelLeftClose };
-        let layer = || div().absolute().top_0().left_0().size_full().flex().items_center().justify_center();
+        let toggle_icon =
+            if collapsed { IconName::PanelLeftOpen } else { IconName::PanelLeftClose };
+        let layer =
+            || div().absolute().top_0().left_0().size_full().flex().items_center().justify_center();
         let logo = div()
             .id("sidebar-toggle")
             .size(px(LOGO))
@@ -100,8 +105,13 @@ impl Shell {
                 SpringAnimation::new(FADE).to(if on_button { 1.0f32 } else { 0. }),
                 move |d, t| {
                     let t = t.clamp(0., 1.);
-                    d.child(layer().opacity(1. - t).child(ui::app_logo(LOGO)))
-                        .child(layer().opacity(t).rounded(px(8.)).bg(p.seg).child(ui::icon(toggle_icon, 18., p.text)))
+                    d.child(layer().opacity(1. - t).child(ui::app_logo(LOGO))).child(
+                        layer().opacity(t).rounded(px(8.)).bg(p.seg).child(ui::icon(
+                            toggle_icon,
+                            18.,
+                            p.text,
+                        )),
+                    )
                 },
             ));
 
@@ -164,7 +174,9 @@ impl Shell {
                 let t = t.clamp(0., 1.);
                 // gone by the middle of the way
                 let words = (1. - 2. * t).max(0.);
-                let label = |text: &'static str| div().flex_none().whitespace_nowrap().opacity(words).child(text);
+                let label = |text: &'static str| {
+                    div().flex_none().whitespace_nowrap().opacity(words).child(text)
+                };
                 d.w(px(mix(WIDE, NARROW, t)))
                     .overflow_hidden()
                     .bg(p.side)
@@ -186,7 +198,11 @@ impl Shell {
                             .pt(px(2.))
                             .pb(px(18.))
                             .child(logo)
-                            .child(label("Likes Sync").text_size(px(15.)).font_weight(FontWeight::BOLD)),
+                            .child(
+                                label("Likes Sync")
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::BOLD),
+                            ),
                     )
                     .children(nav.into_iter().map(|(row, text)| row.child(label(text.get()))))
                     .child(div().flex_1())
@@ -212,13 +228,28 @@ impl Shell {
                                             .gap(px(8.))
                                             .text_size(px(13.))
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .child(div().size(px(8.)).flex_none().rounded_full().bg(dot))
+                                            .child(
+                                                div()
+                                                    .size(px(8.))
+                                                    .flex_none()
+                                                    .rounded_full()
+                                                    .bg(dot),
+                                            )
                                             .child(label(title)),
                                     )
-                                    .child(div().text_size(px(12.)).text_color(p.muted).opacity(words).child(note)),
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(p.muted)
+                                            .opacity(words)
+                                            .child(note),
+                                    ),
                             ),
                     )
-                    .children(sign_out.map(|d| d.pl(px(mix(10., 11.5, t))).child(label(t!(common.sign_out)))))
+                    .children(
+                        sign_out
+                            .map(|d| d.pl(px(mix(10., 11.5, t))).child(label(t!(common.sign_out)))),
+                    )
             },
         )
     }

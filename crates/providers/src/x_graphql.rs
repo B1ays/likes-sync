@@ -51,8 +51,10 @@ struct Lookup {
     id: &'static str,
 }
 
-const LIKES: Lookup = Lookup { name: "likesQuery", route: "/i/history/likes", id: "dmYqzDdGR3P7vR1zMsh0zA" };
-const BOOKMARKS: Lookup = Lookup { name: "BookmarkTimeline", route: "/i/history/", id: "n0r4aAQ7LEfRRVzxpudPGg" };
+const LIKES: Lookup =
+    Lookup { name: "likesQuery", route: "/i/history/likes", id: "dmYqzDdGR3P7vR1zMsh0zA" };
+const BOOKMARKS: Lookup =
+    Lookup { name: "BookmarkTimeline", route: "/i/history/", id: "n0r4aAQ7LEfRRVzxpudPGg" };
 const FLAG_PREFIX: &str = "__relay_internal__pv__";
 const KNOWN_FLAGS: [&str; 15] = [
     "xclientsfeaturesappviewerisloggedinrelayprovider",
@@ -78,7 +80,11 @@ impl WebQuery {
     }
 
     fn known(l: &Lookup) -> Self {
-        Self::new(l.name, l.id.into(), KNOWN_FLAGS.iter().map(|f| format!("{FLAG_PREFIX}{f}")).collect())
+        Self::new(
+            l.name,
+            l.id.into(),
+            KNOWN_FLAGS.iter().map(|f| format!("{FLAG_PREFIX}{f}")).collect(),
+        )
     }
 }
 
@@ -114,9 +120,9 @@ impl XGraphql {
         let (Some(_), Some(ct0)) = (get("auth_token"), get("ct0")) else {
             anyhow::bail!("auth_token/ct0 cookies are missing; log in again");
         };
-        let user_id = get("twid")
-            .and_then(|t| user_id_from_twid(&t))
-            .ok_or_else(|| anyhow::anyhow!("the twid cookie is missing or has no account number; log in again"))?;
+        let user_id = get("twid").and_then(|t| user_id_from_twid(&t)).ok_or_else(|| {
+            anyhow::anyhow!("the twid cookie is missing or has no account number; log in again")
+        })?;
         let username = match cred.username.clone() {
             Some(u) => OnceCell::new_with(Some(u)),
             None => OnceCell::new(),
@@ -201,7 +207,10 @@ impl XGraphql {
             match self.web_page(session, query, source, cursor).await {
                 // neither says anything about the query itself
                 Err(e) if !matches!(e, ProviderError::RateLimited(_) | ProviderError::Http(_)) => {
-                    tracing::warn!("x: {} failed, using the query of the previous client: {e}", query.name);
+                    tracing::warn!(
+                        "x: {} failed, using the query of the previous client: {e}",
+                        query.name
+                    );
                     query.failed.store(true, Ordering::Relaxed);
                 }
                 other => return other,
@@ -210,7 +219,13 @@ impl XGraphql {
         parse_timeline(&self.legacy(session, source, cursor).await?)
     }
 
-    async fn web_page(&self, session: &Session, query: &WebQuery, source: Source, cursor: Option<&str>) -> Result<Page> {
+    async fn web_page(
+        &self,
+        session: &Session,
+        query: &WebQuery,
+        source: Source,
+        cursor: Option<&str>,
+    ) -> Result<Page> {
         let url = format!("https://x.com/i/api/graphql/{}/{}", query.id, query.name);
         // X names the variables it misses one at a time; add them (as false) and retry.
         for _ in 0..10 {
@@ -224,25 +239,38 @@ impl XGraphql {
             for f in query.flags.lock().await.iter() {
                 variables[f] = json!(f.contains("viewerisloggedin"));
             }
-            let resp = self.request(session, &url).query(&[("variables", variables.to_string())]).send().await?;
+            let resp = self
+                .request(session, &url)
+                .query(&[("variables", variables.to_string())])
+                .send()
+                .await?;
             if resp.status() == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
                 let body = resp.text().await.unwrap_or_default();
                 let missing = undefined_variables(&body);
                 if missing.is_empty() {
-                    return Err(ProviderError::Parse(format!("HTTP 422: {}", truncate(&body, 300))));
+                    return Err(ProviderError::Parse(format!(
+                        "HTTP 422: {}",
+                        truncate(&body, 300)
+                    )));
                 }
                 query.flags.lock().await.extend(missing);
                 continue;
             }
             let text = check(resp).await?.text().await?;
-            let v: Value = serde_json::from_str(&text).map_err(|_| ProviderError::Parse(truncate(&text, 200)))?;
+            let v: Value = serde_json::from_str(&text)
+                .map_err(|_| ProviderError::Parse(truncate(&text, 200)))?;
             return parse_timeline(&v);
         }
         Err(ProviderError::Parse("X keeps asking for more variables".into()))
     }
 
     /// The same feeds through the queries of the previous web client.
-    async fn legacy(&self, session: &Session, source: Source, cursor: Option<&str>) -> Result<Value> {
+    async fn legacy(
+        &self,
+        session: &Session,
+        source: Source,
+        cursor: Option<&str>,
+    ) -> Result<Value> {
         let (qid, op, mut variables) = match source {
             Source::XLikes => (
                 LEGACY_LIKES,
@@ -285,7 +313,10 @@ impl XGraphql {
                 let body = resp.text().await.unwrap_or_default();
                 let missing = missing_features(&body);
                 if missing.is_empty() {
-                    return Err(ProviderError::Parse(format!("HTTP 400: {}", truncate(&body, 300))));
+                    return Err(ProviderError::Parse(format!(
+                        "HTTP 400: {}",
+                        truncate(&body, 300)
+                    )));
                 }
                 let mut f = self.features.lock().await;
                 for name in missing {
@@ -298,7 +329,8 @@ impl XGraphql {
                 *self.session.lock().await = None;
             }
             let text = check(resp).await?.text().await?;
-            return serde_json::from_str(&text).map_err(|_| ProviderError::Parse(truncate(&text, 200)));
+            return serde_json::from_str(&text)
+                .map_err(|_| ProviderError::Parse(truncate(&text, 200)));
         }
         Err(ProviderError::Parse("X keeps rejecting feature flags".into()))
     }
@@ -321,15 +353,21 @@ async fn startup_js(http: &reqwest::Client, html: &str) -> anyhow::Result<String
     let name = match startup_script(html) {
         Some(name) => name,
         None => {
-            let entry = entry_script(html).ok_or_else(|| anyhow::anyhow!("no entry script in the page"))?;
-            startup_script(&public_script(http, &entry).await?).ok_or_else(|| anyhow::anyhow!("no startup script in {entry}"))?
+            let entry =
+                entry_script(html).ok_or_else(|| anyhow::anyhow!("no entry script in the page"))?;
+            startup_script(&public_script(http, &entry).await?)
+                .ok_or_else(|| anyhow::anyhow!("no startup script in {entry}"))?
         }
     };
     public_script(http, &format!("{WEB_ASSETS}/{name}")).await
 }
 
 /// Builds the request signer from the page and the script that holds the key indices.
-async fn signer(http: &reqwest::Client, html: &str, startup: &str) -> anyhow::Result<ClientTransaction> {
+async fn signer(
+    http: &reqwest::Client,
+    html: &str,
+    startup: &str,
+) -> anyhow::Result<ClientTransaction> {
     let name = signing_script_name(startup).ok_or_else(|| anyhow::anyhow!("no signing script"))?;
     let js = public_script(http, &format!("{WEB_ASSETS}/{name}")).await?;
     ClientTransaction::new(&key_parts(html)?, &js).map_err(|e| anyhow::anyhow!("{e}"))
@@ -368,15 +406,27 @@ fn find_query(js: &str, name: &str) -> Option<(String, BTreeSet<String>)> {
     let c = re.captures(js)?;
     // up to the end of the query's parameters; the flags are the last of them
     let params = js[c.get(0)?.end()..].split('}').next()?;
-    let flags = params.split_once("providedVariables:{").map_or("", |(_, f)| f).split(',').filter_map(|p| p.split(':').next());
-    Some((c[1].to_string(), flags.filter(|f| f.starts_with(FLAG_PREFIX)).map(str::to_string).collect()))
+    let flags = params
+        .split_once("providedVariables:{")
+        .map_or("", |(_, f)| f)
+        .split(',')
+        .filter_map(|p| p.split(':').next());
+    Some((
+        c[1].to_string(),
+        flags.filter(|f| f.starts_with(FLAG_PREFIX)).map(str::to_string).collect(),
+    ))
 }
 
 /// Names from errors like `{"message":"must be defined","path":["variable","name"]}`.
 fn undefined_variables(body: &str) -> Vec<String> {
     let v: Value = serde_json::from_str(body).unwrap_or_default();
     let errors = v["errors"].as_array().cloned().unwrap_or_default();
-    errors.iter().filter(|e| e["path"][0] == "variable").filter_map(|e| e["path"][1].as_str()).map(str::to_string).collect()
+    errors
+        .iter()
+        .filter(|e| e["path"][0] == "variable")
+        .filter_map(|e| e["path"][1].as_str())
+        .map(str::to_string)
+        .collect()
 }
 
 /// Scripts are public, so the session cookies stay out of these requests.
@@ -395,7 +445,9 @@ fn startup_script(text: &str) -> Option<String> {
 
 /// The only script imported just to call its default export.
 fn signing_script_name(js: &str) -> Option<String> {
-    let re = Regex::new(r#"import\([`"']\./([\w-]+\.js)[`"']\)\.then\(\(?\w+\)?=>\w+\.default\(\)\)"#).unwrap();
+    let re =
+        Regex::new(r#"import\([`"']\./([\w-]+\.js)[`"']\)\.then\(\(?\w+\)?=>\w+\.default\(\)\)"#)
+            .unwrap();
     re.captures(js).map(|c| c[1].to_string())
 }
 
@@ -403,13 +455,22 @@ fn signing_script_name(js: &str) -> Option<String> {
 /// `<svg>` after the animation's style sheet for a frame, and a signed-in page has others.
 fn key_parts(html: &str) -> anyhow::Result<String> {
     let meta = Regex::new(r#"<meta[^>]*name="twitter-site-verification"[^>]*>"#).unwrap();
-    let mut parts = meta.find(html).ok_or_else(|| anyhow::anyhow!("no verification key in the page"))?.as_str().to_string();
+    let mut parts = meta
+        .find(html)
+        .ok_or_else(|| anyhow::anyhow!("no verification key in the page"))?
+        .as_str()
+        .to_string();
     let path = Regex::new(r#"<path[^>]*? d="([^"]*)""#).unwrap();
     for n in 0..4 {
         let id = format!(r#"id="loading-x-anim-{n}""#);
-        let svg = html.split_once(&id).and_then(|(_, rest)| rest.split_once("</svg>")).map(|(svg, _)| svg);
+        let svg = html
+            .split_once(&id)
+            .and_then(|(_, rest)| rest.split_once("</svg>"))
+            .map(|(svg, _)| svg);
         // the first path is the logo, the second one holds the numbers
-        let data = svg.and_then(|s| path.captures_iter(s).nth(1)).ok_or_else(|| anyhow::anyhow!("no animation frame {n} in the page"))?;
+        let data = svg
+            .and_then(|s| path.captures_iter(s).nth(1))
+            .ok_or_else(|| anyhow::anyhow!("no animation frame {n} in the page"))?;
         parts += &format!(r#"<svg id="loading-x-anim-{n}"><path d="{}"/></svg>"#, &data[1]);
     }
     Ok(parts)
@@ -438,7 +499,8 @@ impl Provider for XGraphql {
                 }
                 // older endpoint; X answers 404 here since its 2026 web app update
                 let url = "https://x.com/i/api/1.1/account/settings.json";
-                let v: Value = check(self.request(&session, url).send().await?).await?.json().await?;
+                let v: Value =
+                    check(self.request(&session, url).send().await?).await?.json().await?;
                 v.get("screen_name")
                     .and_then(Value::as_str)
                     .map(str::to_string)
@@ -471,23 +533,36 @@ fn instructions(v: &Value) -> Option<&Vec<Value>> {
 
 pub fn parse_timeline(v: &Value) -> Result<Page> {
     let Some(instr) = instructions(v) else {
-        let err = v.pointer("/errors/0/message").and_then(Value::as_str).unwrap_or("no timeline in response");
+        let err = v
+            .pointer("/errors/0/message")
+            .and_then(Value::as_str)
+            .unwrap_or("no timeline in response");
         return Err(ProviderError::Parse(err.to_string()));
     };
     let mut page = Page::default();
     for i in instr {
-        let entries: Vec<&Value> = match i.get("type").or_else(|| i.get("__typename")).and_then(Value::as_str) {
-            Some("TimelineAddEntries") => i.get("entries").and_then(Value::as_array).map(|a| a.iter().collect()).unwrap_or_default(),
-            Some("TimelineReplaceEntry") => i.get("entry").into_iter().collect(),
-            _ => Vec::new(),
-        };
+        let entries: Vec<&Value> =
+            match i.get("type").or_else(|| i.get("__typename")).and_then(Value::as_str) {
+                Some("TimelineAddEntries") => i
+                    .get("entries")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().collect())
+                    .unwrap_or_default(),
+                Some("TimelineReplaceEntry") => i.get("entry").into_iter().collect(),
+                _ => Vec::new(),
+            };
         for e in entries {
-            let id = e.get("entryId").or_else(|| e.get("entry_id")).and_then(Value::as_str).unwrap_or("");
+            let id = e
+                .get("entryId")
+                .or_else(|| e.get("entry_id"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
             if id.starts_with("tweet-") {
                 if let Some(t) = e.pointer("/content/itemContent/tweet_results/result")
-                    && let Some(post) = parse_tweet(t) {
-                        page.posts.push(post);
-                    }
+                    && let Some(post) = parse_tweet(t)
+                {
+                    page.posts.push(post);
+                }
             } else if id.starts_with("cursor-bottom-") {
                 page.next = e
                     .pointer("/content/value")
@@ -613,7 +688,10 @@ fn default_features() -> BTreeMap<String, Value> {
         "responsive_web_grok_community_note_auto_translation_is_enabled",
         "responsive_web_enhance_cards_enabled",
     ];
-    on.iter().map(|k| (k.to_string(), json!(true))).chain(off.iter().map(|k| (k.to_string(), json!(false)))).collect()
+    on.iter()
+        .map(|k| (k.to_string(), json!(true)))
+        .chain(off.iter().map(|k| (k.to_string(), json!(false))))
+        .collect()
 }
 
 #[cfg(test)]
@@ -632,7 +710,8 @@ mod tests {
 
     #[test]
     fn parses_likes_fixture() {
-        let v: Value = serde_json::from_str(include_str!("../tests/fixtures/x_likes.json")).unwrap();
+        let v: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/x_likes.json")).unwrap();
         let page = parse_timeline(&v).unwrap();
         assert_eq!(page.next.as_deref(), Some("CURSOR-NEXT"));
         assert_eq!(page.posts.len(), 3);
@@ -654,9 +733,15 @@ mod tests {
     #[test]
     fn finds_the_signing_script() {
         let page = r#"<script type="module" src="https://abs.twimg.com/x-web/x-web/entry-client-logged-out-c8986d.js"></script>"#;
-        assert_eq!(entry_script(page).as_deref(), Some("https://abs.twimg.com/x-web/x-web/entry-client-logged-out-c8986d.js"));
+        assert_eq!(
+            entry_script(page).as_deref(),
+            Some("https://abs.twimg.com/x-web/x-web/entry-client-logged-out-c8986d.js")
+        );
         assert_eq!(startup_script(page), None);
-        assert_eq!(startup_script(r#"["assets/startup-dynamic-c7788c.js"]"#).as_deref(), Some("startup-dynamic-c7788c.js"));
+        assert_eq!(
+            startup_script(r#"["assets/startup-dynamic-c7788c.js"]"#).as_deref(),
+            Some("startup-dynamic-c7788c.js")
+        );
         let js = "a=K(()=>import(`./cc08.js`).then(e=>({default:e.X})));b??=K(()=>import(`./cc49.js`).then(e=>e.default()),d([0]))";
         assert_eq!(signing_script_name(js).as_deref(), Some("cc49.js"));
         assert_eq!(signing_script_name("import(`./a.js`)"), None);
@@ -664,7 +749,11 @@ mod tests {
 
     #[test]
     fn keeps_only_the_animation_frames() {
-        let frame = |n| format!(r#"<svg class="a" id="loading-x-anim-{n}"><g><path d="M1 2C3"></path><path d="M 10,30 C {n}" fill="b"></path></g></svg>"#);
+        let frame = |n| {
+            format!(
+                r#"<svg class="a" id="loading-x-anim-{n}"><g><path d="M1 2C3"></path><path d="M 10,30 C {n}" fill="b"></path></g></svg>"#
+            )
+        };
         let head = r#"<meta name="twitter-site-verification" content="KEY"/><style id="loading-x-anim-css"></style><svg><path d="M0 C 9"/></svg>"#;
         let page = |count| format!("{head}{}", (0..count).map(frame).collect::<String>());
         let kept = key_parts(&page(4)).unwrap();
@@ -704,7 +793,10 @@ mod tests {
         let q = "params:{id:`other`,metadata:{},name:`viewerQuery`,text:null}};params:{id:`Ab-1_x`,metadata:{},name:`likesQuery`,operationKind:`query`,text:null,providedVariables:{__relay_internal__pv__one:D,__relay_internal__pv__two:se}}";
         let (id, flags) = find_query(q, "likesQuery").unwrap();
         assert_eq!(id, "Ab-1_x");
-        assert_eq!(flags.into_iter().collect::<Vec<_>>(), ["__relay_internal__pv__one", "__relay_internal__pv__two"]);
+        assert_eq!(
+            flags.into_iter().collect::<Vec<_>>(),
+            ["__relay_internal__pv__one", "__relay_internal__pv__two"]
+        );
         assert_eq!(find_query(q, "viewerQuery").unwrap().1.len(), 0);
         assert!(find_query(q, "BookmarkTimeline").is_none());
 
@@ -716,13 +808,18 @@ mod tests {
     #[test]
     fn parses_the_current_client() {
         let user = json!({"user_results": {"result": {"__typename": "User", "core": {"screen_name": "artist"}}}});
-        let photo = json!({"type": "photo", "media_url_https": "https://pbs.twimg.com/media/AAA.jpg"});
+        let photo =
+            json!({"type": "photo", "media_url_https": "https://pbs.twimg.com/media/AAA.jpg"});
         let gif = json!({"type": "animated_gif", "media_url_https": "https://pbs.twimg.com/t/G.jpg",
             "video_info": {"variants": [{"content_type": "video/mp4", "bitrate": 0, "url": "https://video.twimg.com/tweet_video/G.mp4"}]}});
-        let tweet = |id: &str, media: Value| json!({"__typename": "Tweet", "rest_id": id, "core": user, "media_entities2": media,
-            "details": {"full_text": "hello", "created_at_ms": 1_766_000_000_123_i64}, "legacy": {"possibly_sensitive": id == "2"}});
-        let entry = |id: &str, result: Value| json!({"entry_id": format!("tweet-{id}"),
-            "content": {"__typename": "TimelineTimelineItem", "itemContent": {"tweet_results": {"result": result}}}});
+        let tweet = |id: &str, media: Value| {
+            json!({"__typename": "Tweet", "rest_id": id, "core": user, "media_entities2": media,
+            "details": {"full_text": "hello", "created_at_ms": 1_766_000_000_123_i64}, "legacy": {"possibly_sensitive": id == "2"}})
+        };
+        let entry = |id: &str, result: Value| {
+            json!({"entry_id": format!("tweet-{id}"),
+            "content": {"__typename": "TimelineTimelineItem", "itemContent": {"tweet_results": {"result": result}}}})
+        };
         let v = json!({"data": {"user_result_by_rest_id": {"result": {"favorites_by_time_timeline_v2": {"timeline": {"instructions": [
             {"__typename": "TimelineAddEntries", "entries": [
                 entry("1", tweet("1", json!([photo, gif]))),
@@ -734,7 +831,10 @@ mod tests {
         assert_eq!(page.next.as_deref(), Some("NEXT"));
         assert_eq!(page.posts.len(), 2);
         let p = &page.posts[0];
-        assert_eq!((p.id.as_str(), p.author.as_str(), p.title.as_str(), p.nsfw), ("1", "artist", "hello", false));
+        assert_eq!(
+            (p.id.as_str(), p.author.as_str(), p.title.as_str(), p.nsfw),
+            ("1", "artist", "hello", false)
+        );
         assert_eq!(p.created_at.unwrap().timestamp(), 1_766_000_000);
         assert_eq!(p.media[0].url, "https://pbs.twimg.com/media/AAA?format=jpg&name=orig");
         assert_eq!(p.media[1].kind, MediaKind::Gif);
@@ -747,7 +847,9 @@ mod tests {
         assert_eq!(user_id_from_twid("\"u=9\"").as_deref(), Some("9"));
         assert_eq!(user_id_from_twid("x"), None);
         assert_eq!(
-            missing_features(r#"{"errors":[{"message":"The following features cannot be null: a_enabled, b"}]}"#),
+            missing_features(
+                r#"{"errors":[{"message":"The following features cannot be null: a_enabled, b"}]}"#
+            ),
             vec!["a_enabled", "b"]
         );
     }

@@ -17,7 +17,13 @@ pub(super) struct Slide {
 impl Slide {
     fn grab(&mut self, now: Instant, ms: f64) {
         let (offset, _) = self.frame(now);
-        *self = Self { origin: offset, offset, last_move_ms: Some(ms), velocity: Some(0.), ..Self::default() };
+        *self = Self {
+            origin: offset,
+            offset,
+            last_move_ms: Some(ms),
+            velocity: Some(0.),
+            ..Self::default()
+        };
     }
 
     fn drag(&mut self, dx: f32, width: f32, has_neighbor: bool, ms: f64) {
@@ -65,7 +71,8 @@ impl Slide {
         }
         // A Hermite tangent of 1.5 starts with zero acceleration and then
         // decelerates. Even a held swipe moves immediately. Buttons start at rest.
-        let slope = self.velocity.map_or(0., |speed| (-speed * duration / self.offset).clamp(1.5, 2.5));
+        let slope =
+            self.velocity.map_or(0., |speed| (-speed * duration / self.offset).clamp(1.5, 2.5));
         let position = self.offset * (1. - t).powi(2) * (1. + (2. - slope) * t);
         (position, true)
     }
@@ -93,8 +100,13 @@ fn distance(d: Point<f32>) -> f32 {
 }
 
 pub fn handle_touch<H: Host>(
-    s: &mut H, phase: FingerEvent, id: i32, pos: Point<f32>, ms: f64,
-    window: &Window, cx: &mut Context<H>,
+    s: &mut H,
+    phase: FingerEvent,
+    id: i32,
+    pos: Point<f32>,
+    ms: f64,
+    window: &Window,
+    cx: &mut Context<H>,
 ) -> bool {
     let handled = track(s, phase, id, pos, ms, window, cx);
     // A lifted finger is forgotten even when the gesture was ignored (the
@@ -110,8 +122,13 @@ pub fn handle_touch<H: Host>(
 }
 
 fn track<H: Host>(
-    s: &mut H, phase: FingerEvent, id: i32, pos: Point<f32>, ms: f64,
-    window: &Window, cx: &mut Context<H>,
+    s: &mut H,
+    phase: FingerEvent,
+    id: i32,
+    pos: Point<f32>,
+    ms: f64,
+    window: &Window,
+    cx: &mut Context<H>,
 ) -> bool {
     let Some(v) = &s.lib().viewer else { return false };
     if v.info || !crate::library::is_compact(s, window) {
@@ -128,7 +145,9 @@ fn track<H: Host>(
     let lib = s.lib();
     let Some(i) = lib.items.iter().position(|m| m.id == active_id) else { return false };
     let has_next = i + 1 < lib.items.len();
-    let fetch_more = !has_next && (lib.items.len() as u64) < lib.total && !lib.loading
+    let fetch_more = !has_next
+        && (lib.items.len() as u64) < lib.total
+        && !lib.loading
         && !lib.viewer.as_ref().is_some_and(|v| v.requested_page);
     let Some(v) = &mut s.lib_mut().viewer else { return false };
     let delta = gesture(v, &g, phase, id, pos, ms);
@@ -139,7 +158,9 @@ fn track<H: Host>(
         } else {
             v.slide = Slide::default();
         }
-    } else if phase == FingerEvent::Move && v.zoom.is_none() && v.touch.moved
+    } else if phase == FingerEvent::Move
+        && v.zoom.is_none()
+        && v.touch.moved
         && let Some(start) = v.touch.start
     {
         let d = pos - start;
@@ -160,7 +181,14 @@ fn track<H: Host>(
     true
 }
 
-fn gesture(v: &mut Viewer, g: &Geo, phase: FingerEvent, id: i32, pos: Point<f32>, ms: f64) -> Option<isize> {
+fn gesture(
+    v: &mut Viewer,
+    g: &Geo,
+    phase: FingerEvent,
+    id: i32,
+    pos: Point<f32>,
+    ms: f64,
+) -> Option<isize> {
     let centre = point(g.w / 2., g.top + g.h / 2.);
     let t = &mut v.touch;
     if phase == FingerEvent::Down {
@@ -228,7 +256,14 @@ mod tests {
     use gpui_kit::size;
 
     fn stage() -> Geo {
-        Geo { w: 360., h: 532., top: 56., natural: Some(size(328., 500.)), pixels: None, upscale: true }
+        Geo {
+            w: 360.,
+            h: 532.,
+            top: 56.,
+            natural: Some(size(328., 500.)),
+            pixels: None,
+            upscale: true,
+        }
     }
 
     #[test]
@@ -299,7 +334,12 @@ mod tests {
     fn release_velocity_is_continuous_and_fast_flicks_never_overshoot() {
         let start = Instant::now();
         for speed in [-5.0_f32, -40., 5., 40.] {
-            let mut slide = Slide { offset: -0.75 * speed.signum(), velocity: Some(speed), released: Some(start), ..Default::default() };
+            let mut slide = Slide {
+                offset: -0.75 * speed.signum(),
+                velocity: Some(speed),
+                released: Some(start),
+                ..Default::default()
+            };
             let mut prev = slide.offset;
             for ms in 1..=310 {
                 let x = slide.frame(start + std::time::Duration::from_millis(ms)).0;
@@ -326,7 +366,9 @@ mod tests {
     #[test]
     fn swipe_only_when_horizontal_and_fitted() {
         let mut v = Viewer::new(1);
-        for (x, y, expected) in [(60., 310., Some(1)), (300., 310., Some(-1)), (100., 480., None), (155., 310., None)] {
+        for (x, y, expected) in
+            [(60., 310., Some(1)), (300., 310., Some(-1)), (100., 480., None), (155., 310., None)]
+        {
             gesture(&mut v, &stage(), Down, 1, point(180., 300.), 0.);
             assert_eq!(gesture(&mut v, &stage(), Up, 1, point(x, y), 150.), expected);
         }

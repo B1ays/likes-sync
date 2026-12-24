@@ -31,7 +31,13 @@ impl Db {
     /// Records the post and its media. Returns true when the post is new for this source.
     /// `feed_order`: place in the library, larger is newer. `reorder` also moves files
     /// this source already has: a first sync that was cut short starts over from the top.
-    pub fn upsert_post(&mut self, post: &Post, source: Source, feed_order: i64, reorder: bool) -> Result<bool> {
+    pub fn upsert_post(
+        &mut self,
+        post: &Post,
+        source: Source,
+        feed_order: i64,
+        reorder: bool,
+    ) -> Result<bool> {
         let now = ts(Utc::now());
         let tx = self.conn.transaction()?;
         tx.execute(
@@ -69,7 +75,12 @@ impl Db {
         Ok(new)
     }
 
-    pub fn has_post_source(&self, platform: Platform, post_id: &str, source: Source) -> Result<bool> {
+    pub fn has_post_source(
+        &self,
+        platform: Platform,
+        post_id: &str,
+        source: Source,
+    ) -> Result<bool> {
         Ok(self
             .conn
             .query_row(
@@ -164,7 +175,12 @@ impl Db {
     /// Parks pending 18+ media as skipped, or puts it back in the queue when allowed.
     /// Files skipped because the image looked 18+ come back when 18+ is allowed or
     /// when that check is turned off (`image_check`).
-    pub fn set_nsfw_allowed(&self, platform: Platform, allowed: bool, image_check: bool) -> Result<u64> {
+    pub fn set_nsfw_allowed(
+        &self,
+        platform: Platform,
+        allowed: bool,
+        image_check: bool,
+    ) -> Result<u64> {
         let p = platform.as_str();
         let mut n = 0;
         if allowed {
@@ -203,10 +219,10 @@ impl Db {
 
     /// Retry failed downloads (UI action).
     pub fn reset_failed(&self) -> Result<u64> {
-        Ok(self
-            .conn
-            .execute("UPDATE media SET status = 'pending', attempts = 0 WHERE status = 'failed'", [])?
-            as u64)
+        Ok(self.conn.execute(
+            "UPDATE media SET status = 'pending', attempts = 0 WHERE status = 'failed'",
+            [],
+        )? as u64)
     }
 }
 

@@ -4,8 +4,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::component::{Icon, IconName};
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::i18n::Msg;
@@ -45,7 +45,15 @@ pub(crate) struct Onboarding {
 
 impl Default for Onboarding {
     fn default() -> Self {
-        Self { step: Step::Welcome, open: None, shown: None, way: None, body: Rc::default(), ai: AiLevel::Full, gpu: true }
+        Self {
+            step: Step::Welcome,
+            open: None,
+            shown: None,
+            way: None,
+            body: Rc::default(),
+            ai: AiLevel::Full,
+            gpu: true,
+        }
     }
 }
 
@@ -82,7 +90,12 @@ fn about(mb: u32) -> String {
 
 /// What the choice still has to download.
 fn missing_mb(s: &Shell) -> u32 {
-    let installed = s.status.as_ref().and_then(|st| st.components.as_ref()).map(|c| c.installed.clone()).unwrap_or_default();
+    let installed = s
+        .status
+        .as_ref()
+        .and_then(|st| st.components.as_ref())
+        .map(|c| c.installed.clone())
+        .unwrap_or_default();
     let wanted = s.onboarding.ai.components(s.caps.windows && s.onboarding.gpu);
     wanted.into_iter().filter(|c| !installed.contains(c)).map(size_mb).sum()
 }
@@ -107,8 +120,21 @@ pub(crate) fn render(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         .flex()
         .items_center()
         .gap(px(5.))
-        .children((0..3).map(|i| div().w(px(28.)).h(px(4.)).rounded_full().bg(if i < number { p.accent } else { p.track })))
-        .child(div().ml(px(7.)).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(p.muted).child(t!(onboarding.step, n = number)));
+        .children((0..3).map(|i| {
+            div().w(px(28.)).h(px(4.)).rounded_full().bg(if i < number {
+                p.accent
+            } else {
+                p.track
+            })
+        }))
+        .child(
+            div()
+                .ml(px(7.))
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.muted)
+                .child(t!(onboarding.step, n = number)),
+        );
     let body = match step {
         Step::Welcome => welcome(s, p),
         Step::Services => services(s, p, cx),
@@ -118,7 +144,13 @@ pub(crate) fn render(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         .flex_1()
         .flex()
         .flex_col()
-        .map(|d| if compact { d.px(px(16.)).pt(px(20.)).pb(px(16.)) } else { d.px(px(64.)).pt(px(44.)).pb(px(36.)) })
+        .map(|d| {
+            if compact {
+                d.px(px(16.)).pt(px(20.)).pb(px(16.))
+            } else {
+                d.px(px(64.)).pt(px(44.)).pb(px(36.))
+            }
+        })
         .child(bar)
         .child(body)
         .child(div().flex_1().min_h(px(24.)))
@@ -144,7 +176,15 @@ pub(crate) fn side(s: &Shell, p: &Palette, window: &Window, cx: &App) -> Option<
         Step::Services => liked(p),
         Step::Ai => findings(s, p),
     };
-    Some(gradient(s, cx).w(px(460.)).h_full().flex_none().border_r_1().border_color(p.border).child(art))
+    Some(
+        gradient(s, cx)
+            .w(px(460.))
+            .h_full()
+            .flex_none()
+            .border_r_1()
+            .border_color(p.border)
+            .child(art),
+    )
 }
 
 /// A picture shipped with the program.
@@ -159,7 +199,8 @@ fn gradient(_: &Shell, cx: &App) -> Div {
         static LIGHT: std::sync::Arc<Image> = shipped(include_bytes!("../../assets/app/gradient-light.svg"));
         static DARK: std::sync::Arc<Image> = shipped(include_bytes!("../../assets/app/gradient-dark.svg"));
     }
-    let image = if cx.theme().is_dark() { DARK.with(|i| i.clone()) } else { LIGHT.with(|i| i.clone()) };
+    let image =
+        if cx.theme().is_dark() { DARK.with(|i| i.clone()) } else { LIGHT.with(|i| i.clone()) };
     div()
         .relative()
         .overflow_hidden()
@@ -167,7 +208,11 @@ fn gradient(_: &Shell, cx: &App) -> Div {
 }
 
 fn title(s: &Shell, text: &str) -> Div {
-    div().text_size(px(if s.compact { 22. } else { 26. })).line_height(relative(1.3)).font_weight(FontWeight::BOLD).child(text.to_string())
+    div()
+        .text_size(px(if s.compact { 22. } else { 26. }))
+        .line_height(relative(1.3))
+        .font_weight(FontWeight::BOLD)
+        .child(text.to_string())
 }
 
 fn lead(p: &Palette, text: impl Into<SharedString>) -> Div {
@@ -189,21 +234,23 @@ fn welcome(s: &Shell, p: &Palette) -> Div {
     let facts = [
         (t!(onboarding.downloads), t!(onboarding.downloads_note)),
         (t!(onboarding.finds), t!(onboarding.finds_note)),
-        (t!(onboarding.keeps), if s.caps.local { t!(onboarding.keeps_note) } else { t!(onboarding.keeps_note_remote) }),
+        (
+            t!(onboarding.keeps),
+            if s.caps.local { t!(onboarding.keeps_note) } else { t!(onboarding.keeps_note_remote) },
+        ),
     ];
     div()
         .flex()
         .flex_col()
         .when(!s.compact, |d| d.child(div().mt(px(60.)).child(ui::app_logo(56.))))
-        .child(head(s, p, t!(onboarding.welcome), t!(onboarding.welcome_note)).when(!s.compact, |d| d.mt(px(18.))))
+        .child(
+            head(s, p, t!(onboarding.welcome), t!(onboarding.welcome_note))
+                .when(!s.compact, |d| d.mt(px(18.))),
+        )
         .children(facts.into_iter().map(|(name, note)| {
-            ui::row_divider(p)
-                .py(px(12.))
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(ui::h2(name))
-                .child(div().text_size(px(13.5)).line_height(px(21.)).text_color(p.muted).child(note))
+            ui::row_divider(p).py(px(12.)).flex().flex_col().gap(px(2.)).child(ui::h2(name)).child(
+                div().text_size(px(13.5)).line_height(px(21.)).text_color(p.muted).child(note),
+            )
         }))
 }
 
@@ -231,7 +278,13 @@ impl ServiceRow {
         let (before, after) = ((1. - 2. * t).max(0.), (2. * t - 1.).max(0.));
         let layer = |d: Div, opacity: f32| d.absolute().top_0().opacity(opacity);
         // a hidden button must not take clicks
-        let end = div().relative().h(px(34.)).flex().items_center().justify_end().child(self.back.opacity(after).when(after == 0., |d| d.invisible()));
+        let end = div()
+            .relative()
+            .h(px(34.))
+            .flex()
+            .items_center()
+            .justify_end()
+            .child(self.back.opacity(after).when(after == 0., |d| d.invisible()));
         div()
             .h(px(ROW))
             .flex_none()
@@ -244,7 +297,13 @@ impl ServiceRow {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).child(self.pl.title()))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .line_height(px(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.pl.title()),
+                    )
                     .child(
                         div()
                             .relative()
@@ -256,7 +315,12 @@ impl ServiceRow {
                             .child(layer(self.status, after)),
                     ),
             )
-            .child(end.when(before > 0., |d| d.child(layer(div().h_full().right_0().flex().items_center().child(self.chevron), before))))
+            .child(end.when(before > 0., |d| {
+                d.child(layer(
+                    div().h_full().right_0().flex().items_center().child(self.chevron),
+                    before,
+                ))
+            }))
     }
 }
 
@@ -280,7 +344,11 @@ fn service_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoEle
         let status = || status_line(s, pl, &p).text_size(px(12.));
         ServiceRow {
             pl,
-            feeds: if connected(pl) { status() } else { div().text_color(p.muted).child(feeds.get()) },
+            feeds: if connected(pl) {
+                status()
+            } else {
+                div().text_color(p.muted).child(feeds.get())
+            },
             status: status(),
             chevron: ui::icon(IconName::ChevronRight, 18., p.muted),
             back: div().child(ui::button(
@@ -305,7 +373,17 @@ fn service_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoEle
                 .hover(move |d| d.bg(hover))
                 .child(row(pl, feeds, cx).draw(0.))
                 // over the row, so that every one is as high as the next
-                .when(i > 0, |d| d.child(div().absolute().top_0().left_0().right_0().border_t_1().border_color(p.divider)))
+                .when(i > 0, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .border_t_1()
+                            .border_color(p.divider),
+                    )
+                })
                 .on_click(Shell::on(cx, move |s, _, _| unfold(s, Some(pl))));
             (pl, d)
         })
@@ -332,7 +410,9 @@ fn service_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoEle
         SpringAnimation::new(UNFOLD).to(if open { 1.0f32 } else { 0. }),
         move |card, t| {
             let t = t.clamp(0., 1.);
-            let list = |rows: Vec<(Platform, Stateful<Div>)>| div().flex().flex_col().children(rows.into_iter().map(|r| r.1));
+            let list = |rows: Vec<(Platform, Stateful<Div>)>| {
+                div().flex().flex_col().children(rows.into_iter().map(|r| r.1))
+            };
             let Some((pl, at, head, body, height)) = block.filter(|_| open || t > 0.) else {
                 return card.child(list(rows));
             };
@@ -341,7 +421,8 @@ fn service_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoEle
             }
             let top = mix(at as f32 * ROW, 0., t);
             let full = |d: Div, y: f32| d.absolute().left_0().right_0().top(px(y));
-            let rows = rows.into_iter().map(|(x, d)| (x, d.when(x == pl, |d| d.invisible()))).collect();
+            let rows =
+                rows.into_iter().map(|(x, d)| (x, d.when(x == pl, |d| d.invisible()))).collect();
             // the border of the card is inside its height
             card.relative()
                 .h(px(mix(rows_height(), ROW + height.get(), t) + 2.))
@@ -368,10 +449,28 @@ fn signed_in(pl: Platform, feeds: Msg, p: &Palette, cx: &mut Context<Shell>) -> 
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(t!(service.signed_in)))
-                .child(div().text_size(px(12.)).line_height(px(18.)).text_color(p.muted).child(t!(onboarding.sync_after, feeds = feeds.get()))),
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(t!(service.signed_in)),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(px(18.))
+                        .text_color(p.muted)
+                        .child(t!(onboarding.sync_after, feeds = feeds.get())),
+                ),
         )
-        .child(ui::button("first-logout", p, Kind::Danger, None, t!(common.sign_out), Shell::on(cx, move |s, _, cx| s.send(Request::Logout { platform: pl }, cx))))
+        .child(ui::button(
+            "first-logout",
+            p,
+            Kind::Danger,
+            None,
+            t!(common.sign_out),
+            Shell::on(cx, move |s, _, cx| s.send(Request::Logout { platform: pl }, cx)),
+        ))
 }
 
 fn services(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
@@ -382,7 +481,10 @@ fn services(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         .flex_col()
         .child(head(s, p, t!(onboarding.services), t!(onboarding.services_note)))
         .child(service_card(s, p, cx))
-        .children(failed.map(|text| div().mt(px(12.)).text_size(px(13.)).text_color(p.danger).child(text)))
+        .children(
+            failed
+                .map(|text| div().mt(px(12.)).text_size(px(13.)).text_color(p.danger).child(text)),
+        )
 }
 
 fn ai(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
@@ -406,7 +508,19 @@ fn ai(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .bg(p.surf)
                 .cursor_pointer()
                 .relative()
-                .when(!on, |d| d.child(div().absolute().top(px(-1.)).left(px(-1.)).right(px(-1.)).bottom(px(-1.)).rounded(px(9.)).border_1().border_color(p.border)))
+                .when(!on, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(-1.))
+                            .left(px(-1.))
+                            .right(px(-1.))
+                            .bottom(px(-1.))
+                            .rounded(px(9.))
+                            .border_1()
+                            .border_color(p.border),
+                    )
+                })
                 .child(
                     div()
                         .mt(px(2.))
@@ -427,13 +541,23 @@ fn ai(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                                 .justify_between()
                                 .gap(px(8.))
                                 .child(ui::h2(name.get()))
-                                .child(div().flex_none().text_size(px(12.)).text_color(p.muted).child(if size == 0 {
-                                    t!(onboarding.no_download).to_string()
-                                } else {
-                                    t!(onboarding.mb, n = size)
-                                })),
+                                .child(
+                                    div().flex_none().text_size(px(12.)).text_color(p.muted).child(
+                                        if size == 0 {
+                                            t!(onboarding.no_download).to_string()
+                                        } else {
+                                            t!(onboarding.mb, n = size)
+                                        },
+                                    ),
+                                ),
                         )
-                        .child(div().text_size(px(13.5)).line_height(px(21.)).text_color(p.muted).child(note.get())),
+                        .child(
+                            div()
+                                .text_size(px(13.5))
+                                .line_height(px(21.))
+                                .text_color(p.muted)
+                                .child(note.get()),
+                        ),
                 )
                 .on_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
                     s.onboarding.ai = level;
@@ -447,10 +571,14 @@ fn ai(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
             .pt(px(10.))
             .flex()
             .gap(px(12.))
-            .child(div().pt(px(2.)).child(Switch::new("first-gpu").checked(s.onboarding.gpu).on_click(cx.listener(|s, v: &bool, _, cx| {
-                s.onboarding.gpu = *v;
-                cx.notify();
-            }))))
+            .child(div().pt(px(2.)).child(
+                Switch::new("first-gpu").checked(s.onboarding.gpu).on_click(cx.listener(
+                    |s, v: &bool, _, cx| {
+                        s.onboarding.gpu = *v;
+                        cx.notify();
+                    },
+                )),
+            ))
             .child(
                 div()
                     .flex_1()
@@ -461,55 +589,116 @@ fn ai(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                             .items_center()
                             .justify_between()
                             .gap(px(8.))
-                            .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(t!(sorting.use_gpu)))
                             .child(
-                                div().flex_none().text_size(px(12.)).text_color(p.muted)
-                                    .child(t!(onboarding.more_mb, n = size_mb(likes_core::model::Component::DirectMl))),
-                            ),
+                                div()
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(t!(sorting.use_gpu)),
+                            )
+                            .child(div().flex_none().text_size(px(12.)).text_color(p.muted).child(
+                                t!(
+                                    onboarding.more_mb,
+                                    n = size_mb(likes_core::model::Component::DirectMl)
+                                ),
+                            )),
                     )
-                    .child(div().text_size(px(12.)).line_height(px(18.)).text_color(p.muted).child(t!(onboarding.gpu_note))),
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .text_color(p.muted)
+                            .child(t!(onboarding.gpu_note)),
+                    ),
             )
     });
     div()
         .flex()
         .flex_col()
-        .child(head(s, p, t!(onboarding.ai), if s.caps.local { t!(onboarding.ai_note) } else { t!(onboarding.ai_note_remote) }))
+        .child(head(
+            s,
+            p,
+            t!(onboarding.ai),
+            if s.caps.local { t!(onboarding.ai_note) } else { t!(onboarding.ai_note_remote) },
+        ))
         .child(div().flex().flex_col().gap(px(10.)).children(options).children(gpu))
 }
 
 fn footer(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     let back = |step: Step, cx: &mut Context<Shell>| {
-        ui::button("first-back", p, Kind::Normal, Some(IconName::ArrowLeft), t!(onboarding.back), go(cx, step)).into_any_element()
+        ui::button(
+            "first-back",
+            p,
+            Kind::Normal,
+            Some(IconName::ArrowLeft),
+            t!(onboarding.back),
+            go(cx, step),
+        )
+        .into_any_element()
     };
-    let small = |text: String| div().text_size(px(12.)).line_height(px(18.)).text_color(p.muted).child(text);
+    let small = |text: String| {
+        div().text_size(px(12.)).line_height(px(18.)).text_color(p.muted).child(text)
+    };
     let row = div().flex().items_center().justify_between().gap(px(12.));
     match s.onboarding.step {
         Step::Welcome => row
             .child(if s.compact { div() } else { small(t!(onboarding.takes).into()) })
-            .child(ui::button("first-start", p, Kind::Primary, None, t!(onboarding.start), go(cx, Step::Services))),
+            .child(ui::button(
+                "first-start",
+                p,
+                Kind::Primary,
+                None,
+                t!(onboarding.start),
+                go(cx, Step::Services),
+            )),
         Step::Services => {
-            let (kind, label) = if s.accounts.iter().any(|a| a.connected) { (Kind::Primary, t!(onboarding.next)) } else { (Kind::Normal, t!(onboarding.skip)) };
-            row.child(back(Step::Welcome, cx)).child(ui::button("first-next", p, kind, None, label, go(cx, Step::Ai)))
+            let (kind, label) = if s.accounts.iter().any(|a| a.connected) {
+                (Kind::Primary, t!(onboarding.next))
+            } else {
+                (Kind::Normal, t!(onboarding.skip))
+            };
+            row.child(back(Step::Welcome, cx)).child(ui::button(
+                "first-next",
+                p,
+                kind,
+                None,
+                label,
+                go(cx, Step::Ai),
+            ))
         }
         Step::Ai => {
             let mb = missing_mb(s);
             let label = if mb == 0 { t!(common.done) } else { t!(onboarding.download) };
             let size = (mb > 0).then(|| {
                 let size = about(mb);
-                small(if s.compact { t!(onboarding.will_download_short, size = size) } else { t!(onboarding.will_download, size = size) })
+                small(if s.compact {
+                    t!(onboarding.will_download_short, size = size)
+                } else {
+                    t!(onboarding.will_download, size = size)
+                })
             });
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(18.))
-                .children(size)
-                .child(row.child(back(Step::Services, cx)).child(ui::button("first-finish", p, Kind::Primary, None, label, Shell::on(cx, finish))))
+            div().flex().flex_col().gap(px(18.)).children(size).child(
+                row.child(back(Step::Services, cx)).child(ui::button(
+                    "first-finish",
+                    p,
+                    Kind::Primary,
+                    None,
+                    label,
+                    Shell::on(cx, finish),
+                )),
+            )
         }
     }
 }
 
 /// A card of an imaginary library.
-fn sample(p: &Palette, folder: &str, pl: Platform, height: f32, color: usize, tags: &[(TagKind, &'static str)]) -> Div {
+fn sample(
+    p: &Palette,
+    folder: &str,
+    pl: Platform,
+    height: f32,
+    color: usize,
+    tags: &[(TagKind, &'static str)],
+) -> Div {
     ui::card(p)
         .p(px(6.))
         .child(
@@ -533,25 +722,79 @@ fn sample(p: &Palette, folder: &str, pl: Platform, height: f32, color: usize, ta
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(folder.to_string()),
                 )
-                .child(div().absolute().right(px(6.)).bottom(px(6.)).child(badge(pl, 24.).rounded(px(5.)))),
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(6.))
+                        .bottom(px(6.))
+                        .child(badge(pl, 24.).rounded(px(5.))),
+                ),
         )
         .child(
-            div().pt(px(7.)).px(px(2.)).pb(px(2.)).flex().gap(px(4.)).children(tags.iter().map(|&(kind, name)| ui::tag_chip(p, kind, name))),
+            div()
+                .pt(px(7.))
+                .px(px(2.))
+                .pb(px(2.))
+                .flex()
+                .gap(px(4.))
+                .children(tags.iter().map(|&(kind, name)| ui::tag_chip(p, kind, name))),
         )
 }
 
 fn cards(p: &Palette, phone: bool) -> Div {
     use TagKind::{Character, General};
     let left = [
-        sample(p, t!(folders.art), Platform::X, 210., 1, &[(Character, "Robin Hood"), (General, "portrait")]),
-        sample(p, t!(folders.art), Platform::Reddit, 230., 0, &[(Character, "Alice"), (General, "rain")]),
+        sample(
+            p,
+            t!(folders.art),
+            Platform::X,
+            210.,
+            1,
+            &[(Character, "Robin Hood"), (General, "portrait")],
+        ),
+        sample(
+            p,
+            t!(folders.art),
+            Platform::Reddit,
+            230.,
+            0,
+            &[(Character, "Alice"), (General, "rain")],
+        ),
         sample(p, t!(folders.photos), Platform::Tumblr, 210., 4, &[(General, "night")]),
     ];
     let right = [
-        sample(p, t!(folders.comics), Platform::Pixiv, 200., 2, &[(Character, "Mad Hatter"), (General, "sky")]),
-        sample(p, t!(folders.memes), Platform::Reddit, 190., 3, &[(General, "meme"), (General, "english text")]),
-        sample(p, t!(folders.art), Platform::Bluesky, 230., 1, &[(Character, "Snow Queen"), (General, "hat")]),
-        sample(p, t!(folders.art), Platform::X, 200., 0, &[(Character, "White Rabbit"), (General, "clock")]),
+        sample(
+            p,
+            t!(folders.comics),
+            Platform::Pixiv,
+            200.,
+            2,
+            &[(Character, "Mad Hatter"), (General, "sky")],
+        ),
+        sample(
+            p,
+            t!(folders.memes),
+            Platform::Reddit,
+            190.,
+            3,
+            &[(General, "meme"), (General, "english text")],
+        ),
+        sample(
+            p,
+            t!(folders.art),
+            Platform::Bluesky,
+            230.,
+            1,
+            &[(Character, "Snow Queen"), (General, "hat")],
+        ),
+        sample(
+            p,
+            t!(folders.art),
+            Platform::X,
+            200.,
+            0,
+            &[(Character, "White Rabbit"), (General, "clock")],
+        ),
     ];
     let column = || div().flex_1().min_w_0().max_w(px(196.)).flex().flex_col().gap(px(14.));
     div()
@@ -570,7 +813,16 @@ fn cards(p: &Palette, phone: bool) -> Div {
 
 /// Puts the art in the middle of the panel.
 fn centered(art: Div) -> Div {
-    div().absolute().top_0().left_0().size_full().flex().flex_col().items_center().justify_center().child(art)
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .child(art)
 }
 
 fn liked(p: &Palette) -> Div {
@@ -584,15 +836,37 @@ fn liked(p: &Palette) -> Div {
         .flex_col()
         .gap(px(10.))
         .child(
-            div().flex().items_center().gap(px(10.)).child(badge(Platform::X, 28.).rounded(px(6.))).child(
-                div()
-                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("@artist_name"))
-                    .child(div().text_size(px(12.)).text_color(p.muted).child(t!(onboarding.liked_post))),
-            ),
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(badge(Platform::X, 28.).rounded(px(6.)))
+                .child(
+                    div()
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("@artist_name"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(p.muted)
+                                .child(t!(onboarding.liked_post)),
+                        ),
+                ),
         )
         .child(div().h(px(220.)).rounded(px(6.)).bg(p.thumbs[0]))
         .child(img(HEART.with(|h| h.clone())).size(px(20.)));
-    let arrow = div().size(px(34.)).rounded_full().bg(p.surf).flex().items_center().justify_center().child(ui::icon(IconName::ArrowDown, 16., p.text));
+    let arrow = div()
+        .size(px(34.))
+        .rounded_full()
+        .bg(p.surf)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(ui::icon(IconName::ArrowDown, 16., p.text));
     let file = ui::card(p)
         .w_full()
         .p(px(10.))
@@ -602,10 +876,27 @@ fn liked(p: &Palette) -> Div {
         .child(div().size(px(52.)).flex_none().rounded(px(6.)).bg(p.thumbs[0]))
         .child(
             div()
-                .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child("x_1234567890_0.jpg"))
-                .child(div().text_size(px(12.)).text_color(p.muted).child(t!(onboarding.in_library))),
+                .child(
+                    div()
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("x_1234567890_0.jpg"),
+                )
+                .child(
+                    div().text_size(px(12.)).text_color(p.muted).child(t!(onboarding.in_library)),
+                ),
         );
-    centered(div().w(px(300.)).flex().flex_col().items_center().gap(px(14.)).child(post).child(arrow).child(file))
+    centered(
+        div()
+            .w(px(300.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(14.))
+            .child(post)
+            .child(arrow)
+            .child(file),
+    )
 }
 
 /// What the chosen features find out about a picture.
@@ -614,13 +905,31 @@ fn findings(s: &Shell, p: &Palette) -> Div {
     let full = level == AiLevel::Full;
     let nothing = || div().text_color(p.muted).child("—");
     let chips = |list: &[(TagKind, &'static str)]| {
-        if full { div().flex().flex_wrap().gap(px(4.)).children(list.iter().map(|&(k, n)| ui::tag_chip(p, k, n))) } else { nothing() }
+        if full {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(4.))
+                .children(list.iter().map(|&(k, n)| ui::tag_chip(p, k, n)))
+        } else {
+            nothing()
+        }
     };
     let rows = [
-        (t!(storage.folder), if level == AiLevel::None { nothing() } else { div().child(t!(folders.art)) }),
+        (
+            t!(storage.folder),
+            if level == AiLevel::None { nothing() } else { div().child(t!(folders.art)) },
+        ),
         (t!(library.characters), chips(&[(TagKind::Character, "Alice")])),
         (t!(library.fandom), chips(&[(TagKind::Fandom, "Alice in Wonderland")])),
-        (t!(library.tags), chips(&[(TagKind::General, "rain"), (TagKind::General, "hat"), (TagKind::General, "umbrella")])),
+        (
+            t!(library.tags),
+            chips(&[
+                (TagKind::General, "rain"),
+                (TagKind::General, "hat"),
+                (TagKind::General, "umbrella"),
+            ]),
+        ),
         (t!(onboarding.captions), if full { div().child("hello!") } else { nothing() }),
     ];
     let bubble = div()
@@ -640,14 +949,28 @@ fn findings(s: &Shell, p: &Palette) -> Div {
         .w(px(328.))
         .p(px(14.))
         .child(div().relative().h(px(236.)).rounded(px(6.)).bg(p.thumbs[0]).child(bubble))
-        .child(div().py(px(12.)).text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child("x_1234567890_0.jpg"))
+        .child(
+            div()
+                .py(px(12.))
+                .text_size(px(13.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("x_1234567890_0.jpg"),
+        )
         .children(rows.into_iter().map(|(name, value)| {
             ui::row_divider(p)
                 .h(px(39.))
                 .flex()
                 .items_center()
                 .text_size(px(13.))
-                .child(div().w(px(100.)).flex_none().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(p.muted).child(name))
+                .child(
+                    div()
+                        .w(px(100.))
+                        .flex_none()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.muted)
+                        .child(name),
+                )
                 .child(value)
         }));
     centered(div().flex().flex_col().items_center().gap(px(12.)).child(card).child(
@@ -661,8 +984,12 @@ mod tests {
 
     #[::std::prelude::v1::test]
     fn sizes_match_the_components() {
-        let size = |level: AiLevel, gpu| level.components(gpu).into_iter().map(size_mb).sum::<u32>();
-        assert_eq!([size(AiLevel::None, true), size(AiLevel::Basic, false), size(AiLevel::Full, false)], [0, 166, 692]);
+        let size =
+            |level: AiLevel, gpu| level.components(gpu).into_iter().map(size_mb).sum::<u32>();
+        assert_eq!(
+            [size(AiLevel::None, true), size(AiLevel::Basic, false), size(AiLevel::Full, false)],
+            [0, 166, 692]
+        );
         assert_eq!(about(size(AiLevel::Basic, false)), "166 МБ");
         assert_eq!(about(size(AiLevel::Full, false)), "690 МБ");
         assert_eq!(about(size(AiLevel::Full, true)), "1,2 ГБ");

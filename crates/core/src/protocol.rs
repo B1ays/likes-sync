@@ -13,7 +13,9 @@ pub enum Request {
     Status,
     SyncNow,
     /// Sync a single platform.
-    SyncPlatform { platform: Platform },
+    SyncPlatform {
+        platform: Platform,
+    },
     Accounts,
     /// Start interactive login: the daemon opens a browser window (cookie mode)
     /// or the system browser (OAuth mode).
@@ -24,30 +26,56 @@ pub enum Request {
         link: Option<String>,
     },
     /// Desktop IPC only. Never include the secret in Settings.
-    StartTumblrLogin { client_id: String, client_secret: String },
-    Logout { platform: Platform },
+    StartTumblrLogin {
+        client_id: String,
+        client_secret: String,
+    },
+    Logout {
+        platform: Platform,
+    },
     /// Sign in with session cookies copied from a browser (servers without a
     /// screen); checked with the service before they are kept.
-    SignInWithCookies { platform: Platform, cookies: std::collections::BTreeMap<String, String> },
+    SignInWithCookies {
+        platform: Platform,
+        cookies: std::collections::BTreeMap<String, String>,
+    },
     /// Bluesky: exchange an app password for a session. The password is not kept.
-    SignInWithAppPassword { platform: Platform, identifier: String, password: String },
+    SignInWithAppPassword {
+        platform: Platform,
+        identifier: String,
+        password: String,
+    },
     Stats,
-    RecentMedia { limit: usize },
-    RecentRuns { limit: usize },
+    RecentMedia {
+        limit: usize,
+    },
+    RecentRuns {
+        limit: usize,
+    },
     GetSettings,
-    SetSettings { settings: Settings },
+    SetSettings {
+        settings: Settings,
+    },
     RetryFailed,
     /// Re-analyze every stored file and sort it again.
     Reclassify,
     /// None installs all missing components for the current configuration.
-    DownloadComponents { component: Option<Component> },
+    DownloadComponents {
+        component: Option<Component>,
+    },
     /// Stored files matching tags / folder.
-    Search { query: MediaQuery },
+    Search {
+        query: MediaQuery,
+    },
     /// Show this copy of a picture in the library instead of the current one.
     /// Answers with its record.
-    ShowCopy { id: i64 },
+    ShowCopy {
+        id: i64,
+    },
     /// Give every copy of this picture its own card, for good.
-    SeparateCopies { id: i64 },
+    SeparateCopies {
+        id: i64,
+    },
     /// Most used characters, fandoms or content tags.
     TopTags {
         #[serde(default)]
@@ -55,11 +83,18 @@ pub enum Request {
         limit: usize,
     },
     /// Password for the library in a browser; None removes it (and signs everyone out).
-    SetWebPassword { password: Option<String> },
+    SetWebPassword {
+        password: Option<String>,
+    },
     /// Tokens for scripts and other programs (web API).
     ApiTokens,
-    CreateApiToken { name: String, read_only: bool },
-    RevokeApiToken { id: String },
+    CreateApiToken {
+        name: String,
+        read_only: bool,
+    },
+    RevokeApiToken {
+        id: String,
+    },
     Subscribe,
     Shutdown,
 }
@@ -68,8 +103,12 @@ pub enum Request {
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Response {
     Ok,
-    Pong { version: String },
-    Error { message: String },
+    Pong {
+        version: String,
+    },
+    Error {
+        message: String,
+    },
     Status(DaemonStatus),
     Accounts(Vec<AccountStatus>),
     Stats(StorageStats),
@@ -80,7 +119,10 @@ pub enum Response {
     Tags(Vec<TagCount>),
     ApiTokens(Vec<ApiTokenInfo>),
     /// The token itself is in this answer only.
-    ApiTokenCreated { token: String, info: ApiTokenInfo },
+    ApiTokenCreated {
+        token: String,
+        info: ApiTokenInfo,
+    },
     Event(Event),
 }
 
@@ -98,7 +140,10 @@ pub enum Event {
     SyncFinished(SyncRun),
     AccountsChanged,
     SettingsChanged,
-    Log { level: LogLevel, message: String },
+    Log {
+        level: LogLevel,
+        message: String,
+    },
     /// The user quit the program (tray, `Shutdown`): the window closes too and does
     /// not start the background service again. Not sent on a restart.
     Quitting,

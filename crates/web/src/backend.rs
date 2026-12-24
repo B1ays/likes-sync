@@ -1,11 +1,11 @@
 //! The shared interface's link to the daemon in a browser: the web API.
 
-use likes_core::t;
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::component::IconName;
 use gpui_kit::*;
 use likes_core::model::MediaRecord;
 use likes_core::protocol::Request;
+use likes_core::t;
 use likes_gui::backend::{Backend, Caps, Msg, Reply};
 use likes_gui::library::{self, Action, Thumb};
 use likes_gui::shell::Shell;
@@ -22,19 +22,36 @@ pub struct WebBackend {
 pub fn preview_url(m: &MediaRecord, size: Thumb) -> Option<ImageSource> {
     m.path.as_ref()?;
     let size = match size {
-        Thumb::Original => return Some(SharedString::from(format!("{}/api/v1/media/{}/file", http::origin(), m.id)).into()),
+        Thumb::Original => {
+            return Some(
+                SharedString::from(format!("{}/api/v1/media/{}/file", http::origin(), m.id)).into(),
+            );
+        }
         Thumb::Small => "small",
         Thumb::Grid => "grid",
         Thumb::Detail => "detail",
     };
-    Some(SharedString::from(format!("{}/api/v1/media/{}/preview/{size}", http::origin(), m.id)).into())
+    Some(
+        SharedString::from(format!("{}/api/v1/media/{}/preview/{size}", http::origin(), m.id))
+            .into(),
+    )
 }
 
 pub fn file_actions(m: &MediaRecord) -> Vec<Action> {
     let file = format!("/api/v1/media/{}/file", m.id);
-    let mut out = vec![Action { id: "lib-open", icon: IconName::File, label: t!(common.open), run: Box::new(move |_, _, _| http::open_tab(&file)) }];
+    let mut out = vec![Action {
+        id: "lib-open",
+        icon: IconName::File,
+        label: t!(common.open),
+        run: Box::new(move |_, _, _| http::open_tab(&file)),
+    }];
     if let Some(link) = library::post_url(m) {
-        out.push(Action { id: "lib-post", icon: IconName::ExternalLink, label: t!(library.post), run: Box::new(move |_, _, _| http::open_tab(&link)) });
+        out.push(Action {
+            id: "lib-post",
+            icon: IconName::ExternalLink,
+            label: t!(library.post),
+            run: Box::new(move |_, _, _| http::open_tab(&link)),
+        });
     }
     out
 }
@@ -76,7 +93,12 @@ impl Backend for WebBackend {
         clipboard::copy_text(text)
     }
 
-    fn change_password(&self, current: String, new: String, cx: &mut App) -> Task<Result<(), String>> {
+    fn change_password(
+        &self,
+        current: String,
+        new: String,
+        cx: &mut App,
+    ) -> Task<Result<(), String>> {
         cx.spawn(async move |_| {
             http::change_password(current, new).await?;
             // the server ended every session; give the page a moment to say so
@@ -92,7 +114,12 @@ impl Backend for WebBackend {
         cx.spawn(async move |_| http::tumblr_start(client_id).await)
     }
 
-    fn tumblr_finish(&self, callback: String, secret: String, cx: &mut App) -> Task<Result<(), String>> {
+    fn tumblr_finish(
+        &self,
+        callback: String,
+        secret: String,
+        cx: &mut App,
+    ) -> Task<Result<(), String>> {
         cx.spawn(async move |_| http::tumblr_finish(callback, secret).await)
     }
 

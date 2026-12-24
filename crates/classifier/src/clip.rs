@@ -28,12 +28,18 @@ pub struct Clip {
 impl Clip {
     /// Loads both CLIP towers into the shared onnxruntime environment.
     /// `towers` replaces the quantized pair (the fp16 models on the card).
-    pub fn load(env: &Environment, paths: &AssetPaths, towers: Option<(&Path, &Path)>, gpu: bool) -> Result<Self> {
+    pub fn load(
+        env: &Environment,
+        paths: &AssetPaths,
+        towers: Option<(&Path, &Path)>,
+        gpu: bool,
+    ) -> Result<Self> {
         let (vision, text) = towers.unwrap_or((&paths.vision, &paths.text));
         Ok(Self {
             vision: crate::session(env, vision, gpu)?,
             text: crate::session(env, text, gpu)?,
-            tokenizer: tokenizers::from_file(&paths.tokenizer).map_err(|e| anyhow!("tokenizer: {e}"))?,
+            tokenizer: tokenizers::from_file(&paths.tokenizer)
+                .map_err(|e| anyhow!("tokenizer: {e}"))?,
             _env: env.clone(),
         })
     }
@@ -57,7 +63,9 @@ impl Clip {
         let wants_mask = self.text.inputs().iter().any(|i| i.name() == "attention_mask");
         let ids = Tensor::from_array(ids)?;
         let outputs = if wants_mask {
-            self.text.run(ort::inputs!["input_ids" => ids, "attention_mask" => Tensor::from_array(mask)?])?
+            self.text.run(
+                ort::inputs!["input_ids" => ids, "attention_mask" => Tensor::from_array(mask)?],
+            )?
         } else {
             self.text.run(ort::inputs!["input_ids" => ids])?
         };
@@ -75,7 +83,8 @@ impl Clip {
 
     pub fn embed_image(&mut self, img: &DynamicImage) -> Result<Vec<f32>> {
         let input = preprocess(img);
-        let outputs = self.vision.run(ort::inputs!["pixel_values" => Tensor::from_array(input)?])?;
+        let outputs =
+            self.vision.run(ort::inputs!["pixel_values" => Tensor::from_array(input)?])?;
         let out = outputs.get("image_embeds").context("vision model has no image_embeds output")?;
         let mut v: Vec<f32> = out.try_extract_array::<f32>()?.iter().cloned().collect();
         normalize(&mut v);
@@ -87,7 +96,10 @@ impl Clip {
 pub fn preprocess(img: &DynamicImage) -> Array4<f32> {
     let (w, h) = (img.width().max(1), img.height().max(1));
     let scale = SIZE as f32 / w.min(h) as f32;
-    let (nw, nh) = (((w as f32 * scale).round() as u32).max(SIZE), ((h as f32 * scale).round() as u32).max(SIZE));
+    let (nw, nh) = (
+        ((w as f32 * scale).round() as u32).max(SIZE),
+        ((h as f32 * scale).round() as u32).max(SIZE),
+    );
     let resized = img.resize_exact(nw, nh, FilterType::CatmullRom).to_rgb8();
     let (x0, y0) = ((nw - SIZE) / 2, (nh - SIZE) / 2);
     let mut arr = Array4::<f32>::zeros((1, 3, SIZE as usize, SIZE as usize));

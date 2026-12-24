@@ -16,7 +16,11 @@ fn draw(svg: &str, size: u32) -> tiny_skia::Pixmap {
 }
 
 fn rgba(map: &tiny_skia::Pixmap) -> Vec<u8> {
-    map.pixels().iter().map(|p| p.demultiply()).flat_map(|c| [c.red(), c.green(), c.blue(), c.alpha()]).collect()
+    map.pixels()
+        .iter()
+        .map(|p| p.demultiply())
+        .flat_map(|c| [c.red(), c.green(), c.blue(), c.alpha()])
+        .collect()
 }
 
 /// An .ico entry: PNG for 256, otherwise a 32-bit bitmap, which every reader understands.
@@ -63,11 +67,15 @@ fn main() -> std::io::Result<()> {
     let small = std::fs::read_to_string(app.join("icon-small.svg"))?;
     let at = |n: u32| draw(if n <= 32 { &small } else { &big }, n);
 
-    let entries: Vec<_> = [16, 20, 24, 32, 40, 48, 64, 128, 256].map(|n| (n, ico_entry(&at(n)))).into();
+    let entries: Vec<_> =
+        [16, 20, 24, 32, 40, 48, 64, 128, 256].map(|n| (n, ico_entry(&at(n)))).into();
     std::fs::write(app.join("icon.ico"), ico(&entries))?;
     // the Linux tray and login window take raw pixels
     std::fs::write(app.join("icon-32.rgba"), rgba(&at(32)))?;
-    std::fs::write(root.join("packaging/linux/likes-sync.png"), at(256).encode_png().expect("png"))?;
+    std::fs::write(
+        root.join("packaging/linux/likes-sync.png"),
+        at(256).encode_png().expect("png"),
+    )?;
     // phones round the corners themselves, so theirs is a full square
     let tile = r#"x="8" y="8" width="240" height="240" rx="56""#;
     assert!(big.contains(tile), "the tile changed: update the phone icon too");

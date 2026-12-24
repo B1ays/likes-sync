@@ -8,12 +8,14 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
-use gpui_kit::component::{ActiveTheme, IconName, Theme, ThemeMode};
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::*;
+use gpui_kit::component::{ActiveTheme, IconName, Theme, ThemeMode};
 use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
 use likes_core::config::{Settings, ThemeChoice};
-use likes_core::model::{AccountStatus, DaemonStatus, MediaRecord, Platform, StorageStats, SyncPhase, TagCount, TagKind};
+use likes_core::model::{
+    AccountStatus, DaemonStatus, MediaRecord, Platform, StorageStats, SyncPhase, TagCount, TagKind,
+};
 use likes_core::protocol::{Event, LogLevel, Request, Response};
 
 use crate::backend::{Backend, Caps, Msg};
@@ -94,7 +96,12 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(backend: Rc<dyn Backend>, settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        backend: Rc<dyn Backend>,
+        settings: Settings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let caps = backend.caps();
         let sidebar_collapsed = backend.sidebar_collapsed();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Msg>();
@@ -246,7 +253,12 @@ impl Shell {
                             Some(m) if run.errors > 0 => (LogLevel::Warn, m.clone()),
                             _ => (
                                 LogLevel::Info,
-                                t!(log.sync_done, posts = run.new_posts, files = run.new_files, errors = run.errors),
+                                t!(
+                                    log.sync_done,
+                                    posts = run.new_posts,
+                                    files = run.new_files,
+                                    errors = run.errors
+                                ),
                             ),
                         };
                         s.journal.push_front(LogLine { at, level, text });
@@ -270,16 +282,24 @@ impl Shell {
                 s.stats = Some(st);
             }
         });
-        self.request(Request::TopTags { kind: Some(TagKind::Character), limit: 8 }, cx, |s, r, _| {
-            if let Response::Tags(t) = r {
-                s.top_characters = t;
-            }
-        });
-        self.request(Request::TopTags { kind: Some(TagKind::General), limit: 16 }, cx, |s, r, _| {
-            if let Response::Tags(t) = r {
-                s.top_tags = t;
-            }
-        });
+        self.request(
+            Request::TopTags { kind: Some(TagKind::Character), limit: 8 },
+            cx,
+            |s, r, _| {
+                if let Response::Tags(t) = r {
+                    s.top_characters = t;
+                }
+            },
+        );
+        self.request(
+            Request::TopTags { kind: Some(TagKind::General), limit: 16 },
+            cx,
+            |s, r, _| {
+                if let Response::Tags(t) = r {
+                    s.top_tags = t;
+                }
+            },
+        );
     }
 
     fn refresh_recent(&mut self, cx: &mut Context<Self>) {
@@ -354,7 +374,12 @@ impl Shell {
         self.notify_copied(r, done, cx);
     }
 
-    pub(crate) fn notify_copied(&mut self, r: Result<(), String>, done: &'static str, cx: &mut Context<Self>) {
+    pub(crate) fn notify_copied(
+        &mut self,
+        r: Result<(), String>,
+        done: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         self.notices += 1;
         let id = self.notices;
         let error = r.is_err();
@@ -376,7 +401,8 @@ impl Shell {
     fn notice(&self, p: &Palette, window: &Window) -> Option<impl IntoElement + use<>> {
         let n = self.notice.as_ref()?;
         let covered = covered_bottom(window);
-        let (icon, color) = if n.error { (IconName::TriangleAlert, p.danger) } else { (IconName::Check, p.ok) };
+        let (icon, color) =
+            if n.error { (IconName::TriangleAlert, p.danger) } else { (IconName::Check, p.ok) };
         Some(
             div()
                 .absolute()
@@ -460,8 +486,13 @@ impl Shell {
         cx.notify();
     }
 
-    fn new_settings_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Entity<SettingsPage> {
-        let (st, shell, backend) = (self.settings.clone(), cx.entity().downgrade(), self.backend.clone());
+    fn new_settings_page(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SettingsPage> {
+        let (st, shell, backend) =
+            (self.settings.clone(), cx.entity().downgrade(), self.backend.clone());
         cx.new(|cx| SettingsPage::new(st, shell, backend, window, cx))
     }
 
@@ -542,10 +573,15 @@ impl Shell {
             .bg(p.side)
             .border_b_1()
             .border_color(p.border)
+            .child(ui::app_logo(30.))
             .child(
-                ui::app_logo(30.),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(title),
             )
-            .child(div().flex_1().min_w_0().text_size(px(16.)).font_weight(FontWeight::BOLD).child(title))
             .when(!self.caps.local, |d| {
                 d.child(
                     div()
@@ -619,7 +655,11 @@ impl TabBar {
     pub fn new(window: &Window) -> Self {
         let width = f32::from(window.viewport_size().width);
         let horizontal = crate::library::phone_landscape(window) && width >= 520.;
-        Self { height: if horizontal { 44. } else { 60. }, horizontal, label_size: (width / 33.).clamp(9., 11.) }
+        Self {
+            height: if horizontal { 44. } else { 60. },
+            horizontal,
+            label_size: (width / 33.).clamp(9., 11.),
+        }
     }
 }
 
@@ -685,14 +725,21 @@ impl Render for Shell {
         let first_run = self.first_run();
         let page: AnyElement = match self.page {
             // a window without saved settings: the daemon knows whether the program is new
-            _ if first_run && self.caps.local && !self.settings_loaded => {
-                div().h_full().flex().items_center().justify_center().text_color(p.muted).child(t!(overview.connecting)).into_any_element()
-            }
+            _ if first_run && self.caps.local && !self.settings_loaded => div()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(p.muted)
+                .child(t!(overview.connecting))
+                .into_any_element(),
             _ if first_run => crate::pages::onboarding::render(self, &p, cx).into_any_element(),
             Page::Overview => crate::pages::overview::render(self, &p, cx).into_any_element(),
             Page::Library => crate::pages::library::render(self, &p, window, cx).into_any_element(),
             Page::Accounts => crate::pages::accounts::render(self, &p, cx).into_any_element(),
-            Page::Service(pl) => crate::pages::service::render(self, pl, &p, window, cx).into_any_element(),
+            Page::Service(pl) => {
+                crate::pages::service::render(self, pl, &p, window, cx).into_any_element()
+            }
             Page::Storage => crate::pages::storage::render(self, &p, cx).into_any_element(),
             Page::Settings => {
                 let page = match &self.settings_page {
@@ -704,7 +751,11 @@ impl Render for Shell {
             }
         };
         crate::pages::library::preload_viewer(self, window, cx);
-        let overlay = if self.page == Page::Library && !first_run { crate::library::overlay(self, &p, window, cx) } else { None };
+        let overlay = if self.page == Page::Library && !first_run {
+            crate::library::overlay(self, &p, window, cx)
+        } else {
+            None
+        };
         // the scrollbar is a sibling of the scrolled area, so it stays in place
         let main = div()
             .relative()
@@ -712,27 +763,53 @@ impl Render for Shell {
             .min_w_0()
             .min_h_0()
             .h_full()
-            .child(div().id("main").size_full()
-                .when(cfg!(target_family = "wasm"), |d| d.overflow_hidden())
-                .when(!cfg!(target_family = "wasm"), |d| d.overflow_y_scroll())
-                .track_scroll(&self.main_scroll).child(page)
-                // the end of the page can be scrolled out from under the address bar
-                .when(self.compact, |d| d.child(div().h(covered_bottom(window)))))
+            .child(
+                div()
+                    .id("main")
+                    .size_full()
+                    .when(cfg!(target_family = "wasm"), |d| d.overflow_hidden())
+                    .when(!cfg!(target_family = "wasm"), |d| d.overflow_y_scroll())
+                    .track_scroll(&self.main_scroll)
+                    .child(page)
+                    // the end of the page can be scrolled out from under the address bar
+                    .when(self.compact, |d| d.child(div().h(covered_bottom(window)))),
+            )
             .when(!cfg!(target_family = "wasm"), |d| {
-                d.child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(&self.main_scroll)))
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .child(Scrollbar::vertical(&self.main_scroll)),
+                )
             });
         #[cfg(target_family = "wasm")]
         let main = {
             let shell = cx.entity().downgrade();
             // Read the final scroll range after layout, including asynchronous images.
-            main.child(canvas(|_, _, _| (), move |_, _, window, cx| {
-                if let Some(entity) = shell.upgrade() {
-                    let s = entity.read(cx);
-                    if let Some(frame) = &s.browser_frame {
-                        frame(s, -f32::from(s.main_scroll.offset().y), f32::from(s.main_scroll.max_offset().y), window, cx);
-                    }
-                }
-            }).absolute().size_full())
+            main.child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, cx| {
+                        if let Some(entity) = shell.upgrade() {
+                            let s = entity.read(cx);
+                            if let Some(frame) = &s.browser_frame {
+                                frame(
+                                    s,
+                                    -f32::from(s.main_scroll.offset().y),
+                                    f32::from(s.main_scroll.max_offset().y),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
         };
         let root = div()
             .image_cache(self.images.clone())
@@ -744,12 +821,21 @@ impl Render for Shell {
             .text_size(px(14.))
             .font_family(self.caps.font);
         let root = if first_run {
-            root.children((self.settings_loaded || !self.caps.local).then(|| crate::pages::onboarding::side(self, &p, window, cx)).flatten()).child(main)
+            root.children(
+                (self.settings_loaded || !self.caps.local)
+                    .then(|| crate::pages::onboarding::side(self, &p, window, cx))
+                    .flatten(),
+            )
+            .child(main)
         } else if self.compact {
             // on its side a phone keeps the canvas at the old height while the address bar
             // slides away: tabs drawn here would show next to the browser's own
             let bar = TabBar::new(window);
-            let tabs = if cfg!(target_family = "wasm") && bar.horizontal && overlay.is_none() && !self.component_dialog {
+            let tabs = if cfg!(target_family = "wasm")
+                && bar.horizontal
+                && overlay.is_none()
+                && !self.component_dialog
+            {
                 div().h(px(bar.height)).flex_none().into_any_element()
             } else {
                 self.tab_bar(&p, window, cx).into_any_element()
@@ -758,18 +844,21 @@ impl Render for Shell {
         } else {
             root.child(self.sidebar(&p, cx)).child(main).children(self.sidebar_tip(&p))
         };
-        root.children(overlay).children(crate::components::dialog(self, &p, cx)).children(self.notice(&p, window)).when(!self.caps.local, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size(px(1.))
-                    .overflow_hidden()
-                    .opacity(0.01)
-                    .children(PRELOAD_ICONS.into_iter().map(|i| ui::icon(i, 1., p.text))),
-            )
-        })
+        root.children(overlay)
+            .children(crate::components::dialog(self, &p, cx))
+            .children(self.notice(&p, window))
+            .when(!self.caps.local, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size(px(1.))
+                        .overflow_hidden()
+                        .opacity(0.01)
+                        .children(PRELOAD_ICONS.into_iter().map(|i| ui::icon(i, 1., p.text))),
+                )
+            })
     }
 }
 

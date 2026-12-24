@@ -1,11 +1,11 @@
 //! Changing the settings, whole or in part.
 
-use likes_core::t;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use likes_core::config::Settings;
+use likes_core::t;
 use likes_ipc::Request as IpcRequest;
 use serde_json::Value;
 
@@ -59,7 +59,7 @@ pub(super) async fn patch_settings(State(ctx): State<Ctx>, Json(patch): Json<Val
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    
+
     use super::*;
 
     #[test]

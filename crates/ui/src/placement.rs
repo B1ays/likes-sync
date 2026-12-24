@@ -32,7 +32,12 @@ struct Area {
 
 impl Area {
     fn of(b: Bounds<Pixels>) -> Self {
-        Self { x: b.origin.x.as_f32(), y: b.origin.y.as_f32(), width: b.size.width.as_f32(), height: b.size.height.as_f32() }
+        Self {
+            x: b.origin.x.as_f32(),
+            y: b.origin.y.as_f32(),
+            width: b.size.width.as_f32(),
+            height: b.size.height.as_f32(),
+        }
     }
 
     fn bounds(self) -> Bounds<Pixels> {
@@ -45,7 +50,10 @@ impl Area {
         let width = self.width.min(screen.width).max(MIN_SIZE.0);
         let height = self.height.min(screen.height).max(MIN_SIZE.1);
         let (cx, cy) = (self.x + width / 2., self.y + height / 2.);
-        let reachable = cx > screen.x && cx < screen.x + screen.width && self.y >= screen.y && cy < screen.y + screen.height;
+        let reachable = cx > screen.x
+            && cx < screen.x + screen.width
+            && self.y >= screen.y
+            && cy < screen.y + screen.height;
         if reachable {
             return Self { width, height, ..self };
         }
@@ -98,7 +106,9 @@ fn display_name(display: &dyn PlatformDisplay) -> Option<String> {
 pub fn restore(cx: &App) -> (WindowBounds, Option<DisplayId>) {
     let default_size = size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1));
     let Some(saved) = load() else { return (WindowBounds::centered(None, default_size, cx), None) };
-    let display = saved.display.as_ref().and_then(|name| cx.displays().into_iter().find(|d| display_name(d.as_ref()).as_ref() == Some(name)));
+    let display = saved.display.as_ref().and_then(|name| {
+        cx.displays().into_iter().find(|d| display_name(d.as_ref()).as_ref() == Some(name))
+    });
     let area = match &display {
         Some(d) => saved.area.fit(Area::of(d.visible_bounds())).bounds(),
         // that screen is gone: the same size in the middle of the main one
@@ -124,11 +134,17 @@ pub fn restore(cx: &App) -> (WindowBounds, Option<DisplayId>) {
 fn snapped(window: &Window, normal: Area) -> Option<Area> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{HWND, RECT};
-    use windows::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, GetWindowRect, WINDOWPLACEMENT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowPlacement, GetWindowRect, WINDOWPLACEMENT,
+    };
 
-    let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw() else { return None };
+    let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw()
+    else {
+        return None;
+    };
     let hwnd = HWND(handle.hwnd.get() as *mut _);
-    let mut kept = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    let mut kept =
+        WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
     let mut shown = RECT::default();
     // SAFETY: the window is alive while GPUI lends it, both structures are ours
     unsafe {
@@ -136,7 +152,10 @@ fn snapped(window: &Window, normal: Area) -> Option<Area> {
         GetWindowRect(hwnd, &mut shown).ok()?;
     }
     let kept = kept.rcNormalPosition;
-    let (dw, dh) = ((shown.right - shown.left) - (kept.right - kept.left), (shown.bottom - shown.top) - (kept.bottom - kept.top));
+    let (dw, dh) = (
+        (shown.right - shown.left) - (kept.right - kept.left),
+        (shown.bottom - shown.top) - (kept.bottom - kept.top),
+    );
     if dw == 0 && dh == 0 {
         return None;
     }
@@ -161,7 +180,11 @@ fn current(window: &Window, cx: &App, before: Option<&Placement>) -> Placement {
         WindowBounds::Maximized(b) => (Mode::Maximized, b),
         WindowBounds::Fullscreen(b) => (Mode::Fullscreen, b),
     };
-    let mut placement = Placement { mode, area: Area::of(normal), display: window.display(cx).and_then(|d| display_name(d.as_ref())) };
+    let mut placement = Placement {
+        mode,
+        area: Area::of(normal),
+        display: window.display(cx).and_then(|d| display_name(d.as_ref())),
+    };
     if window.visibility() == WindowVisibility::Hidden {
         // a minimized window calls itself a normal one: it returns to what it was before
         placement.mode = before.map(|p| p.mode).unwrap_or_default();
@@ -238,7 +261,14 @@ mod tests {
 
     #[test]
     fn the_file_reads_back() {
-        let p = Placement { mode: Mode::Maximized, area: area(1., 2., 1200., 800.), display: Some("id".into()) };
-        assert_eq!(serde_json::from_str::<Placement>(&serde_json::to_string(&p).unwrap()).unwrap(), p);
+        let p = Placement {
+            mode: Mode::Maximized,
+            area: area(1., 2., 1200., 800.),
+            display: Some("id".into()),
+        };
+        assert_eq!(
+            serde_json::from_str::<Placement>(&serde_json::to_string(&p).unwrap()).unwrap(),
+            p
+        );
     }
 }

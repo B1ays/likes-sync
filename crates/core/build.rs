@@ -19,13 +19,27 @@ fn read(dir: &Path, code: &str, plural: &[&str]) -> BTreeMap<(String, String), F
     let table: toml::Table = text.parse().unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut out = BTreeMap::new();
     for (section, texts) in table {
-        let texts = texts.as_table().unwrap_or_else(|| panic!("{code}.toml: {section} is not a section")).clone();
+        let texts = texts
+            .as_table()
+            .unwrap_or_else(|| panic!("{code}.toml: {section} is not a section"))
+            .clone();
         for (key, value) in texts {
             let forms = match value {
                 toml::Value::String(s) => vec![s],
                 toml::Value::Table(t) => {
-                    assert_eq!(t.len(), plural.len(), "{code}.toml: {section}.{key} needs the forms {plural:?}");
-                    let form = |f: &&str| t.get(*f).and_then(|v| v.as_str()).unwrap_or_else(|| panic!("{code}.toml: {section}.{key} has no form {f:?}")).to_string();
+                    assert_eq!(
+                        t.len(),
+                        plural.len(),
+                        "{code}.toml: {section}.{key} needs the forms {plural:?}"
+                    );
+                    let form = |f: &&str| {
+                        t.get(*f)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_else(|| {
+                                panic!("{code}.toml: {section}.{key} has no form {f:?}")
+                            })
+                            .to_string()
+                    };
                     plural.iter().map(form).collect()
                 }
                 _ => panic!("{code}.toml: {section}.{key} is not a text"),
@@ -43,8 +57,12 @@ fn params(forms: &Forms) -> BTreeSet<String> {
     for form in forms {
         let mut rest = form.as_str();
         while let Some((_, tail)) = rest.split_once('{') {
-            let (name, tail) = tail.split_once('}').unwrap_or_else(|| panic!("no closing brace: {form}"));
-            assert!(!name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'), "bad parameter {name:?}: {form}");
+            let (name, tail) =
+                tail.split_once('}').unwrap_or_else(|| panic!("no closing brace: {form}"));
+            assert!(
+                !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+                "bad parameter {name:?}: {form}"
+            );
             out.insert(name.to_string());
             rest = tail;
         }
@@ -58,7 +76,10 @@ fn main() {
     for (i, (code, _)) in LANGS.iter().enumerate().skip(1) {
         let missing: Vec<_> = all[0].keys().filter(|k| !all[i].contains_key(*k)).collect();
         let extra: Vec<_> = all[i].keys().filter(|k| !all[0].contains_key(*k)).collect();
-        assert!(missing.is_empty() && extra.is_empty(), "{code}.toml: no translation for {missing:?}, unknown {extra:?}");
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "{code}.toml: no translation for {missing:?}, unknown {extra:?}"
+        );
     }
 
     let mut table = String::new();
@@ -71,8 +92,19 @@ fn main() {
         table.push_str("    [");
         for ((code, _), lang) in LANGS.iter().zip(&all) {
             let forms = &lang[key];
-            assert_eq!(params(forms), wanted, "{code}.toml: {}.{} has other parameters", key.0, key.1);
-            assert!(!counted || wanted.contains("n"), "{}.{} depends on a number: it needs {{n}}", key.0, key.1);
+            assert_eq!(
+                params(forms),
+                wanted,
+                "{code}.toml: {}.{} has other parameters",
+                key.0,
+                key.1
+            );
+            assert!(
+                !counted || wanted.contains("n"),
+                "{}.{} depends on a number: it needs {{n}}",
+                key.0,
+                key.1
+            );
             write!(table, "&{forms:?}, ").unwrap();
         }
         table.push_str("],\n");
@@ -92,13 +124,26 @@ fn main() {
         }
         let fields: String = wanted
             .iter()
-            .map(|p| if counted && p == "n" { "pub n: &'a u64, ".to_string() } else { format!("pub {p}: &'a dyn Display, ") })
+            .map(|p| {
+                if counted && p == "n" {
+                    "pub n: &'a u64, ".to_string()
+                } else {
+                    format!("pub {p}: &'a dyn Display, ")
+                }
+            })
             .collect();
         let values: String = wanted
             .iter()
-            .map(|p| if counted && p == "n" { "(\"n\", &num(*self.n)), ".to_string() } else { format!("(\"{p}\", self.{p}), ") })
+            .map(|p| {
+                if counted && p == "n" {
+                    "(\"n\", &num(*self.n)), ".to_string()
+                } else {
+                    format!("(\"{p}\", self.{p}), ")
+                }
+            })
             .collect();
-        let template = if counted { format!("Msg({n}).form(*self.n)") } else { format!("Msg({n}).get()") };
+        let template =
+            if counted { format!("Msg({n}).form(*self.n)") } else { format!("Msg({n}).get()") };
         writeln!(
             modules,
             "    pub struct {name}<'a> {{ {fields}}}\n    impl {name}<'_> {{ pub fn text(self) -> String {{ fill({template}, &[{values}]) }} }}"
