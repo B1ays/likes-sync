@@ -5,6 +5,7 @@ use gpui_kit::*;
 use likes_core::i18n::Msg;
 use likes_core::model::{AuthMode, Platform};
 use likes_core::msg;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -14,6 +15,8 @@ pub struct Brand {
     color: u32,
     /// The logo's share of the badge.
     scale: f32,
+    /// Side of the plain one-colour sign, so that all of them look equally large.
+    sign: f32,
     /// "Download of …"
     pub feeds: Msg,
     /// What counts as 18+ here.
@@ -39,6 +42,7 @@ static REDDIT: Brand = Brand {
     logo: include_bytes!("../../assets/brands/reddit.svg"),
     color: 0xFF4500,
     scale: 0.62,
+    sign: 13.,
     feeds: msg!(brand.reddit_feeds),
     nsfw: msg!(brand.reddit_nsfw),
     skipped: None,
@@ -50,6 +54,7 @@ static X: Brand = Brand {
     logo: include_bytes!("../../assets/brands/x.svg"),
     color: 0x000000,
     scale: 0.5,
+    sign: 11.,
     feeds: msg!(brand.x_feeds),
     nsfw: msg!(brand.x_nsfw),
     skipped: None,
@@ -61,6 +66,7 @@ static TUMBLR: Brand = Brand {
     logo: include_bytes!("../../assets/brands/tumblr.svg"),
     color: 0x36465D,
     scale: 0.56,
+    sign: 12.,
     feeds: msg!(brand.tumblr_feeds),
     nsfw: msg!(brand.tumblr_nsfw),
     skipped: None,
@@ -72,6 +78,7 @@ static BLUESKY: Brand = Brand {
     logo: include_bytes!("../../assets/brands/bluesky.svg"),
     color: 0x1185FE,
     scale: 0.58,
+    sign: 13.,
     feeds: msg!(brand.x_feeds),
     nsfw: msg!(brand.bluesky_nsfw),
     skipped: None,
@@ -82,7 +89,8 @@ static BLUESKY: Brand = Brand {
 static PIXIV: Brand = Brand {
     logo: include_bytes!("../../assets/brands/pixiv.svg"),
     color: 0x0096FA,
-    scale: 0.77,
+    scale: 0.436,
+    sign: 12.,
     feeds: msg!(brand.pixiv_feeds),
     nsfw: msg!(brand.pixiv_nsfw),
     skipped: Some(msg!(brand.pixiv_skipped)),
@@ -107,6 +115,26 @@ fn logo(pl: Platform) -> Arc<Image> {
             Platform::ALL.into_iter().map(|p| (p, Arc::new(Image::from_bytes(ImageFormat::Svg, brand(p).logo.to_vec())))).collect();
     }
     LOGOS.with(|l| l[&pl].clone())
+}
+
+/// The logo in one quiet color, for the cards of the library.
+pub fn sign(pl: Platform, color: Hsla) -> Img {
+    thread_local! {
+        static SIGNS: RefCell<HashMap<(Platform, u32), Arc<Image>>> = RefCell::default();
+    }
+    let size = brand(pl).sign;
+    let color = u32::from(Rgba::from(color)) >> 8;
+    let image = SIGNS.with_borrow_mut(|signs| {
+        let new = || {
+            // drawn at its own size: a large image scaled down this much gets ragged
+            let svg = String::from_utf8_lossy(brand(pl).logo)
+                .replace("#fff", &format!("#{color:06x}"))
+                .replace("\"256\"", &format!("\"{size}\""));
+            Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
+        };
+        signs.entry((pl, color)).or_insert_with(new).clone()
+    });
+    img(image).size(px(size)).flex_none()
 }
 
 /// The service's logo on its color.

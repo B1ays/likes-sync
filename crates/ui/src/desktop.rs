@@ -63,7 +63,7 @@ impl Backend for Desktop {
     fn actions(&self, m: &MediaRecord) -> Vec<Action> {
         let path = m.path.clone().unwrap_or_default();
         let (p1, p2) = (path.clone(), path);
-        let mut out = vec![
+        vec![
             Action {
                 id: "lib-open",
                 icon: IconName::File,
@@ -76,16 +76,7 @@ impl Backend for Desktop {
                 label: t!(library.in_folder),
                 run: Box::new(move |_, _, _| ui::show_in_folder(&p2)),
             },
-        ];
-        if let Some(link) = likes_gui::library::post_url(m) {
-            out.push(Action {
-                id: "lib-post",
-                icon: IconName::ExternalLink,
-                label: t!(library.post),
-                run: Box::new(move |_, _, _| ui::open_file(&link)),
-            });
-        }
-        out
+        ]
     }
 
     fn open_url(&self, url: &str) {

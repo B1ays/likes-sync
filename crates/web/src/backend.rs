@@ -7,7 +7,7 @@ use likes_core::model::MediaRecord;
 use likes_core::protocol::Request;
 use likes_core::t;
 use likes_gui::backend::{Backend, Caps, Msg, Reply};
-use likes_gui::library::{self, Action, Thumb};
+use likes_gui::library::{Action, Thumb};
 use likes_gui::shell::Shell;
 
 use crate::{clipboard, events, http};
@@ -39,21 +39,12 @@ pub fn preview_url(m: &MediaRecord, size: Thumb) -> Option<ImageSource> {
 
 pub fn file_actions(m: &MediaRecord) -> Vec<Action> {
     let file = format!("/api/v1/media/{}/file", m.id);
-    let mut out = vec![Action {
+    vec![Action {
         id: "lib-open",
         icon: IconName::File,
         label: t!(common.open),
         run: Box::new(move |_, _, _| http::open_tab(&file)),
-    }];
-    if let Some(link) = library::post_url(m) {
-        out.push(Action {
-            id: "lib-post",
-            icon: IconName::ExternalLink,
-            label: t!(library.post),
-            run: Box::new(move |_, _, _| http::open_tab(&link)),
-        });
-    }
-    out
+    }]
 }
 
 impl Backend for WebBackend {

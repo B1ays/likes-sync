@@ -38,7 +38,7 @@ use search::{
 
 pub use compact::overlay;
 pub use detail::post_url;
-pub(crate) use detail::{copies, picture_text};
+pub(crate) use detail::{copies, origin, picture_text, place_of};
 pub(crate) use grid::reveal;
 pub use search::{refresh_facets, search, toggle};
 

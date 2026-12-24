@@ -655,12 +655,7 @@ pub fn render<H: Host>(
                 .map(|t| ui::tag_chip(p, t.kind, t.name.clone()).self_center()),
         );
     }
-    let place = match (&m.community, m.platform) {
-        (Some(c), _) => format!("r/{c}"),
-        (None, likes_core::model::Platform::X) => format!("@{}", m.author),
-        (None, _) => m.platform.title().to_string(),
-    };
-    let mut meta = format!("{place} · {}", m.source.title());
+    let mut meta = m.source.title().to_string();
     if let Some(t) = m.downloaded_at {
         meta += &format!(" · {}", fmt::short_date(t.with_timezone(&chrono::Local)));
     }
@@ -736,7 +731,16 @@ pub fn render<H: Host>(
                 .gap(px(16.))
                 .text_size(px(12.))
                 .text_color(p.muted)
-                .child(div().flex_1().min_w_0().truncate().child(meta))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(post_link(p, &m, cx))
+                        .child(div().min_w_0().truncate().child(meta)),
+                )
                 .child(div().flex_none().child(t!(viewer.keys_hint))),
         )
     };
@@ -760,6 +764,26 @@ pub fn render<H: Host>(
             .when_some(sheet, |d, x| d.child(x))
             .into_any_element(),
     )
+}
+
+/// The service and the place the file came from; a click opens the post.
+fn post_link<H: Host>(p: &Palette, m: &MediaRecord, cx: &mut Context<H>) -> Stateful<Div> {
+    let place = crate::library::place_of(m.platform, m.community.as_deref(), &m.author);
+    let link = div()
+        .id("viewer-post")
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_color(p.text)
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(crate::pages::brand::badge(m.platform, 18.).rounded(px(5.)))
+        .child(place);
+    let Some(url) = crate::library::post_url(m) else { return link };
+    link.cursor_pointer()
+        .hover(|d| d.underline())
+        .child(ui::icon(IconName::ExternalLink, 13., p.muted))
+        .on_click(cx.listener(move |s: &mut H, _: &ClickEvent, _, _| s.open_url(&url)))
 }
 
 /// The whole picture small, with the part in view outlined (zoomed past the stage).
@@ -873,12 +897,7 @@ fn info_sheet<H: Host>(
             .child(div().w(px(96.)).flex_none().text_color(p.muted).child(k.to_string()))
             .child(div().flex_1().min_w_0().child(v))
     };
-    let place = match (&m.community, m.platform) {
-        (Some(c), _) => format!("r/{c}"),
-        (None, likes_core::model::Platform::X) => format!("@{}", m.author),
-        (None, _) => m.platform.title().to_string(),
-    };
-    let mut rows = vec![row(t!(viewer.from), format!("{place} · {}", m.source.title()))];
+    let mut rows = Vec::new();
     if let Some(t) = m.downloaded_at {
         rows.push(row(t!(viewer.downloaded), fmt::short_date(t.with_timezone(&chrono::Local))));
     }
@@ -966,7 +985,10 @@ fn info_sheet<H: Host>(
                                 .on_click(hide(cx)),
                         ),
                 )
-                .children(crate::library::copies(p, m, true, cx))
+                .child(
+                    crate::library::copies(p, m, true, cx)
+                        .unwrap_or_else(|| crate::library::origin(p, m, true, cx)),
+                )
                 .children(crate::library::picture_text(s, p, m, true, cx))
                 .children(group(
                     t!(viewer.characters_fandoms),

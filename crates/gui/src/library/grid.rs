@@ -192,26 +192,7 @@ fn card<H: Host>(
                             .child(folder.clone()),
                     )
                 })
-                .when(m.copies.len() > 1, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top(px(6.))
-                            .right(px(6.))
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .px(px(7.))
-                            .py(px(1.))
-                            .rounded_full()
-                            .bg(p.surf)
-                            .text_color(p.text)
-                            .child(ui::icon(IconName::Copy, 11., p.text))
-                            .child(m.copies.len().to_string()),
-                    )
-                }),
+                .child(services(p, m)),
         )
         .when(compact, |d| {
             d.child(
@@ -263,6 +244,42 @@ fn card<H: Host>(
             }
             cx.notify();
         }))
+}
+
+/// Where the picture came from, and how many copies of it there are.
+fn services(p: &Palette, m: &MediaRecord) -> Div {
+    let mut from = vec![m.platform];
+    for c in &m.copies {
+        if !from.contains(&c.platform) {
+            from.push(c.platform);
+        }
+    }
+    let copies = m.copies.len();
+    div()
+        .absolute()
+        .top(px(6.))
+        .right(px(6.))
+        .h(px(20.))
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .px(px(if copies > 1 { 7. } else { 5. }))
+        .rounded_full()
+        .bg(p.surf)
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.muted)
+        .children(from.into_iter().map(|pl| crate::pages::brand::sign(pl, p.muted)))
+        .when(copies > 1, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(3.))
+                    .child(ui::icon(IconName::Copy, 11., p.muted))
+                    .child(copies.to_string()),
+            )
+        })
 }
 
 /// Scrolls the page so the card's row is fully in view, measured from the last frame.

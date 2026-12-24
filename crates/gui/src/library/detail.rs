@@ -4,7 +4,7 @@ use gpui_kit::component::IconName;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::model::{MediaCopy, MediaRecord, TagKind};
+use likes_core::model::{MediaCopy, MediaRecord, Platform, TagKind};
 use likes_core::t;
 
 use super::search::{refresh_facets, reload};
@@ -63,18 +63,8 @@ fn file_info<H: Host>(
         .as_deref()
         .map(|x| x.rsplit(['/', '\\']).next().unwrap_or(x).to_string())
         .unwrap_or_default();
-    let place = match (&m.community, m.platform) {
-        (Some(c), _) => format!("r/{c}"),
-        (None, likes_core::model::Platform::X) => format!("@{}", m.author),
-        (None, _) => m.platform.title().to_string(),
-    };
-    let mut meta = format!("{place} · {}", m.source.title());
-    if let Some(t) = m.downloaded_at {
-        meta += &format!(" · {}", fmt::short_date(t.with_timezone(&chrono::Local)));
-    }
-    if let Some(b) = m.size {
-        meta += &format!(", {}", fmt::bytes(b));
-    }
+    let date = m.downloaded_at.map(|t| fmt::short_date(t.with_timezone(&chrono::Local)));
+    let facts = date.into_iter().chain(m.size.map(fmt::bytes)).collect::<Vec<_>>().join(", ");
     let group =
         |title: &str, kind: TagKind, limit: usize| {
             let list: Vec<_> = m.tags.iter().filter(|t| t.kind == kind).take(limit).collect();
@@ -100,12 +90,18 @@ fn file_info<H: Host>(
             .font_weight(FontWeight::SEMIBOLD)
             .overflow_hidden()
             .child(name),
-        div().text_size(px(12.)).text_color(p.muted).child(meta).child(div().child(t!(
+    ];
+    let copies = copies(p, m, false, cx);
+    if copies.is_none() {
+        out.push(origin(p, m, false, cx));
+    }
+    out.push(div().text_size(px(12.)).text_color(p.muted).child(facts).child(
+        div().child(t!(
             library.folder,
             folder = ui::folder_label(s.folders(), m.category.as_deref())
-        ))),
-    ];
-    out.extend(copies(p, m, false, cx));
+        )),
+    ));
+    out.extend(copies);
     out.extend(picture_text(s, p, m, false, cx));
     out.extend(group(t!(library.characters), TagKind::Character, 12));
     out.extend(group(t!(library.fandom), TagKind::Fandom, 4));
@@ -277,11 +273,7 @@ pub(crate) fn copies<H: Host>(
     if m.copies.len() < 2 {
         return None;
     }
-    let (tile, corner, text, line, hit, glyph, pad) = if compact {
-        (28., 8., 14., 20., 40., 18., 10.)
-    } else {
-        (24., 6., 12., 17., 28., 15., 8.)
-    };
+    let (text, line, pad) = if compact { (14., 20., 10.) } else { (12., 17., 8.) };
     let shown = m.id;
     let rows: Vec<Div> = m
         .copies
@@ -302,6 +294,8 @@ pub(crate) fn copies<H: Host>(
                 div().text_color(p.muted).child(t!(library.exact_copy)).into_any_element()
             } else {
                 let click = on(cx, move |s: &mut H, _, cx| {
+                    // the row around the link opens the post
+                    cx.stop_propagation();
                     s.show_copy(
                         id,
                         cx,
@@ -336,40 +330,15 @@ pub(crate) fn copies<H: Host>(
                     )
                     .into_any_element()
             };
-            let post = link_of(c.permalink.as_deref()).map(|url| {
-                div()
-                    .id(SharedString::from(format!("copy-post-{id}")))
-                    .size(px(hit))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(corner))
-                    .cursor_pointer()
-                    .hover(|d| d.bg(p.side))
-                    .child(ui::icon(IconName::ExternalLink, glyph, p.muted))
-                    .on_click(on(cx, move |s: &mut H, _, _| s.open_url(&url)))
-            });
+            let facts = format!("{} · {}", c.source.title(), dimensions(c));
+            let place = place_of(c.platform, c.community.as_deref(), &c.author);
+            let link = link_of(c.permalink.as_deref());
+            let who = (id, c.platform);
+            let row = post_row(p, who, place, facts, link, compact, Some(state), cx);
             div()
-                .flex()
-                .items_start()
-                .gap(px(10.))
-                .py(px(pad))
+                .py(px(pad - ROW_PAD))
                 .when(i > 0, |d| d.border_t_1().border_color(p.divider))
-                .child(crate::pages::brand::badge(c.platform, tile).rounded(px(corner)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(text))
-                        .line_height(px(line))
-                        .child(
-                            div().font_weight(FontWeight::SEMIBOLD).truncate().child(place_of(c)),
-                        )
-                        .child(div().text_color(p.muted).child(dimensions(c)))
-                        .child(state),
-                )
-                .children(post)
+                .child(row)
         })
         .collect();
     // exact copies are one file: there is nothing to put on another card
@@ -409,10 +378,75 @@ pub(crate) fn copies<H: Host>(
     )
 }
 
-fn place_of(c: &MediaCopy) -> String {
-    match &c.community {
-        Some(r) => format!("r/{r}"),
-        None => c.platform.account_name(&c.author),
+/// Space around a post's row, seen when the pointer is over it.
+const ROW_PAD: f32 = 4.;
+
+/// The post a picture came from, when it is the only one.
+pub(crate) fn origin<H: Host>(
+    p: &Palette,
+    m: &MediaRecord,
+    compact: bool,
+    cx: &mut Context<H>,
+) -> Div {
+    let place = place_of(m.platform, m.community.as_deref(), &m.author);
+    let feed = m.source.title().to_string();
+    div().child(post_row(p, (m.id, m.platform), place, feed, post_url(m), compact, None, cx))
+}
+
+/// A service with the place and feed a picture came from; a click opens the post.
+#[allow(clippy::too_many_arguments)]
+fn post_row<H: Host>(
+    p: &Palette,
+    (id, platform): (i64, Platform),
+    place: String,
+    facts: String,
+    link: Option<String>,
+    compact: bool,
+    state: Option<AnyElement>,
+    cx: &mut Context<H>,
+) -> Stateful<Div> {
+    let (tile, corner, text, line, glyph) =
+        if compact { (28., 8., 14., 20., 18.) } else { (24., 6., 12., 17., 15.) };
+    let row = div()
+        .id(SharedString::from(format!("post-{id}")))
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .mx(px(-6.))
+        .px(px(6.))
+        .py(px(ROW_PAD))
+        .rounded(px(8.))
+        .child(crate::pages::brand::badge(platform, tile).rounded(px(corner)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(text))
+                .line_height(px(line))
+                .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(place))
+                .child(div().text_color(p.muted).child(facts))
+                .children(state),
+        );
+    let Some(url) = link else { return row };
+    row.cursor_pointer()
+        .hover(|d| d.bg(p.side))
+        .child(
+            div().h(px(tile)).flex_none().flex().items_center().justify_center().child(ui::icon(
+                IconName::ExternalLink,
+                glyph,
+                p.muted,
+            )),
+        )
+        .on_click(on(cx, move |s: &mut H, _, _| s.open_url(&url)))
+}
+
+/// "Reddit · r/pictures", "X · @artist_name"
+pub(crate) fn place_of(platform: Platform, community: Option<&str>, author: &str) -> String {
+    let service = platform.title();
+    match community {
+        Some(c) => format!("{service} · r/{c}"),
+        None if author.is_empty() => service.to_string(),
+        None => format!("{service} · {}", platform.account_name(author)),
     }
 }
 
