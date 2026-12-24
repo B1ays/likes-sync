@@ -37,6 +37,9 @@ pub fn is_bluesky_app_password(s: &str) -> bool {
 /// What to say when it is not one.
 pub const NOT_APP_PASSWORD: Msg = msg!(error.not_app_password);
 
+/// Internal credential key prefix for cookies from the separate Photos media origin.
+pub const GOOGLE_PHOTOS_MEDIA_COOKIE_PREFIX: &str = "photos-media:";
+
 /// Parses a Cookie request header copied from the user's signed-in Google Photos page.
 /// Accept only cookie pairs, not another HTTP header, and do not echo the input on errors.
 pub fn google_photos_cookies(raw: &str) -> Option<std::collections::BTreeMap<String, String>> {

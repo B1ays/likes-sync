@@ -176,13 +176,25 @@ fn photo_cookie_jar(cookies: &std::collections::BTreeMap<String, String>) -> Arc
     let jar = Arc::new(Jar::default());
     let url = Url::parse(SITE).unwrap();
     let media = Url::parse(MEDIA_SITE).unwrap();
+    let media_prefix = likes_core::links::GOOGLE_PHOTOS_MEDIA_COOKIE_PREFIX;
     for (name, value) in cookies {
+        if name.starts_with(media_prefix) {
+            // An explicit media header is applied in a second pass; never send it to the page.
+            continue;
+        }
         let cookie = format!("{name}={value}; Path=/; Secure");
         // Host-only cookies: page session on Photos; only shared account names on
         // the exact Google Photos media origin. No cookies to ordinary CDNs.
         jar.add_cookie_str(&cookie, &url);
         if shared_google_cookie(name) {
             jar.add_cookie_str(&cookie, &media);
+        }
+    }
+    for (name, value) in cookies {
+        if let Some(media_name) = name.strip_prefix(media_prefix) {
+            if !media_name.is_empty() {
+                jar.add_cookie_str(&format!("{media_name}={value}; Path=/; Secure"), &media);
+            }
         }
     }
     jar
@@ -354,11 +366,32 @@ impl GooglePhotos {
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| url.join(v).ok())
                     .ok_or_else(|| parse_error("invalid original redirect"))?;
-                if page_host && next.host_str() == Some("accounts.google.com") {
-                    return Err(ProviderError::Auth(t!(error.google_photos_session).into()));
+                if next.host_str() == Some("accounts.google.com") {
+                    if page_host {
+                        return Err(ProviderError::Auth(t!(error.google_photos_session).into()));
+                    }
+                    return Err(parse_error(
+                        "media service requires the separate image Cookie header",
+                    ));
                 }
                 if !download_host(&next) {
-                    return Err(parse_error("unexpected original redirect host"));
+                    // Report only a recognized Google host, never its path, query,
+                    // private identifiers or any non-Google subdomain.
+                    let host = next.host_str().unwrap_or_default();
+                    let label = if host == "google.com"
+                        || host.ends_with(".google.com")
+                        || host == "googleusercontent.com"
+                        || host.ends_with(".googleusercontent.com")
+                        || host == "googleapis.com"
+                        || host.ends_with(".googleapis.com")
+                    {
+                        host
+                    } else {
+                        "untrusted host"
+                    };
+                    return Err(parse_error(&format!(
+                        "unexpected original redirect host ({label})"
+                    )));
                 }
                 url = next;
                 continue;
@@ -767,6 +800,27 @@ mod tests {
         assert!(jar.cookies(&Url::parse("https://accounts.google.com/").unwrap()).is_none());
         assert!(jar.cookies(&Url::parse("https://lh3.googleusercontent.com/").unwrap()).is_none());
     }
+    #[test]
+    fn explicit_media_cookie_header_is_independently_scoped() {
+        let cookies = [
+            ("SID".into(), "page-sid".into()),
+            ("OSID".into(), "page-only".into()),
+            ("photos-media:SID".into(), "media-sid".into()),
+            ("photos-media:__Secure-OSID".into(), "media-only".into()),
+        ]
+        .into_iter()
+        .collect();
+        let jar = photo_cookie_jar(&cookies);
+        let page = jar.cookies(&Url::parse(SITE).unwrap()).unwrap();
+        let page = page.to_str().unwrap();
+        assert!(page.contains("SID=page-sid") && page.contains("OSID=page-only"));
+        assert!(!page.contains("media-only") && !page.contains("media-sid"));
+        let media = jar.cookies(&Url::parse(MEDIA_SITE).unwrap()).unwrap();
+        let media = media.to_str().unwrap();
+        assert!(media.contains("SID=media-sid") && media.contains("__Secure-OSID=media-only"));
+        assert!(!media.contains("page-only") && !media.contains("page-sid"));
+    }
+
     #[test]
     fn context_is_parsed_without_evaluating_script() {
         let html = "<script>window.WIZ_global_data = {\"FdrFJe\":\"sid\",\"cfb2h\":\"build\",\"SNlM0e\":\"csrf\",\"Im6cmf\":\"/u/0/_\",\"oPEP7c\":\"name\"};</script>";

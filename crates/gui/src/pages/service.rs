@@ -85,7 +85,7 @@ impl ServiceInputs {
         let mut cookies = Vec::new();
         for &pl in Platform::ALL.iter() {
             let names: Vec<&'static str> = if pl == Platform::GooglePhotos {
-                vec!["Cookie"]
+                vec!["Cookie", "Media Cookie"]
             } else {
                 pl.site_login()
                     .into_iter()
@@ -180,12 +180,21 @@ fn sign_in_with_cookies(s: &mut Shell, pl: Platform, window: &mut Window, cx: &m
     for (name, input) in &inputs {
         let v = input.read(cx).value().trim().to_string();
         if pl == Platform::GooglePhotos {
+            let media = *name == "Media Cookie";
+            if media && v.is_empty() {
+                continue;
+            }
             let Some(parsed) = likes_core::links::google_photos_cookies(&v) else {
                 s.service_inputs.cookie_result =
                     Some((pl, Err(t!(service.google_photos_cookie_invalid).into())));
                 return;
             };
-            cookies = parsed;
+            if media {
+                let prefix = likes_core::links::GOOGLE_PHOTOS_MEDIA_COOKIE_PREFIX;
+                cookies.extend(parsed.into_iter().map(|(k, v)| (format!("{prefix}{k}"), v)));
+            } else {
+                cookies.extend(parsed);
+            }
             continue;
         }
         if v.is_empty() && pl.site_login().is_some_and(|site| site.optional_cookies.contains(name))
@@ -1191,7 +1200,9 @@ fn cookie_fields(
             .when(across, |d| d.flex_1().min_w_0())
             .child(ui::lbl(
                 p,
-                if site.optional_cookies.contains(name) {
+                if pl == Platform::GooglePhotos && *name == "Media Cookie" {
+                    t!(service.google_photos_media_cookie).to_string()
+                } else if site.optional_cookies.contains(name) {
                     format!("{} ({})", name, t!(service.cookie_optional))
                 } else {
                     name.to_string()
@@ -1217,6 +1228,15 @@ fn cookie_fields(
                 .map(|d| if across { d.gap(px(12.)) } else { d.flex_col().gap(px(8.)) })
                 .children(inputs),
         )
+        .when(pl == Platform::GooglePhotos && result.is_some(), |d| {
+            d.child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(relative(1.5))
+                    .text_color(p.muted)
+                    .child(t!(service.google_photos_cookie_steps)),
+            )
+        })
         .child(div().text_size(px(12.)).line_height(relative(1.5)).text_color(color).child(note))
         .child(div().flex().gap(px(8.)).child(ui::button(
             SharedString::from(format!("cookies-save-{}", pl.as_str())),

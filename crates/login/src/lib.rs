@@ -90,6 +90,16 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
                         jar.insert(c.name().to_string(), c.value().to_string());
                     }
                 }
+                if platform == Platform::GooglePhotos {
+                    if let Ok(cookies) =
+                        webview.cookies_for_url("https://photos.fife.usercontent.google.com/")
+                    {
+                        let prefix = likes_core::links::GOOGLE_PHOTOS_MEDIA_COOKIE_PREFIX;
+                        for c in cookies {
+                            jar.insert(format!("{prefix}{}", c.name()), c.value().to_string());
+                        }
+                    }
+                }
                 let photo_ready = platform != Platform::GooglePhotos
                     || ["OSID", "__Secure-OSID"]
                         .iter()
