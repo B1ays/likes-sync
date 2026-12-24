@@ -60,6 +60,7 @@ fn main() -> anyhow::Result<()> {
         "runs" => Request::RecentRuns { limit: 5 },
         "settings" => Request::GetSettings,
         "sync" => Request::SyncNow,
+        "cancel-sync" => Request::CancelSync,
         "reclassify" => Request::Reclassify,
         "retry" => Request::RetryFailed,
         "login-reddit" => Request::StartLogin { platform: Platform::Reddit, link: None },

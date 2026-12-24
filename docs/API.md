@@ -93,6 +93,7 @@ since the program started.
 | Method and address | Body | Answer |
 |---|---|---|
 | `POST /api/v1/sync` | empty or `{"platform": "reddit"\|"x"\|"tumblr"\|"bluesky"\|"pixiv"\|"google_photos"}` | 204, the sync has started |
+| `POST /api/v1/sync/cancel` | empty | 204, safe cancellation requested (or already idle) |
 | `POST /api/v1/media/retry-failed` | — | 204, retry the failed downloads |
 | `POST /api/v1/components/download` | `{"component":"clip"}` or `{}` | 204, download one component (`clip`, `tagger`, `ocr`, `runtime`, `direct_ml`) or everything the current settings still need. The state is in `components` of `/api/v1/status` and of the `status` events |
 | `POST /api/v1/library/reclassify` | — | 204, analyse and sort all files again |

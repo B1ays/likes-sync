@@ -297,6 +297,16 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/v1/sync/cancel:
+    post:
+      tags: [sync]
+      summary: Cancel the current sync safely
+      description: Stops new work, drains active writes, preserves pending rows and pauses the schedule until an explicit sync in this session.
+      responses:
+        "204": { description: Cancellation requested or no active sync }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/v1/media/retry-failed:
     post:
       tags: [sync]
@@ -842,6 +852,8 @@ components:
       properties:
         version: { type: string }
         phase: { $ref: "#/components/schemas/SyncPhase" }
+        sync_cancelling: { type: boolean }
+        sync_cancelled: { type: boolean }
         current_source:
           oneOf: [{ $ref: "#/components/schemas/Source" }, { type: "null" }]
         progress_done: { type: integer }
@@ -1052,7 +1064,7 @@ components:
       type: object
       required: [level, message]
       properties:
-        level: { type: string, enum: [info, warn, error] }
+        level: { type: string, enum: [info, warn, error, cancelled] }
         message: { type: string }
 
     SourceToggles:

@@ -217,6 +217,10 @@ pub struct DaemonStatus {
     pub components: Option<ComponentStatus>,
     pub version: String,
     pub phase: SyncPhase,
+    #[serde(default)]
+    pub sync_cancelling: bool,
+    #[serde(default)]
+    pub sync_cancelled: bool,
     pub current_source: Option<Source>,
     pub progress_done: u64,
     pub progress_total: u64,

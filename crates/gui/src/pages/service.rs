@@ -487,6 +487,7 @@ pub fn render(
 ) -> impl IntoElement + use<> {
     let conn = connection(s, pl);
     let connected = matches!(conn, Conn::Connected(_));
+    let has_sync_button = !matches!(conn, Conn::Disconnected);
     let ps = s.settings.platform(pl).clone();
     let brand = brand(pl);
     let ways = pl.service().sign_in;
@@ -512,7 +513,11 @@ pub fn render(
                 Kind::Normal,
                 Some(IconName::RefreshCw),
                 t!(service.sync),
-                Shell::on(cx, move |s, _, cx| s.send(Request::SyncPlatform { platform: pl }, cx)),
+                Shell::on(cx, move |s, _, cx| {
+                    if !s.is_busy() {
+                        s.send(Request::SyncPlatform { platform: pl }, cx);
+                    }
+                }),
             )
             .into_any_element(),
             ui::button(
@@ -527,7 +532,13 @@ pub fn render(
         ],
     };
 
-    if connected && window_login && pl == Platform::GooglePhotos {
+    if s.is_busy() {
+        if has_sync_button {
+            actions.remove(0);
+        }
+        actions.push(super::overview::cancel_button(s, p, cx));
+    }
+    if connected && window_login && pl == Platform::GooglePhotos && !s.is_busy() {
         actions.push(
             ui::button(
                 "google-sample",

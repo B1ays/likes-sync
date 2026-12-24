@@ -36,6 +36,10 @@ pub(super) fn routes() -> Router<Ctx> {
         .route("/events", get(events::events))
         .route("/sync", post(sync::sync_now))
         .route(
+            "/sync/cancel",
+            post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::CancelSync).await }),
+        )
+        .route(
             "/accounts",
             get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Accounts).await }),
         )

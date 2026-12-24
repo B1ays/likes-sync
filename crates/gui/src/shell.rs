@@ -249,17 +249,21 @@ impl Shell {
                 if let Response::Runs(runs) = r {
                     for run in runs.into_iter().rev() {
                         let Some(at) = run.finished_at else { continue };
-                        let (level, text) = match &run.message {
-                            Some(m) if run.errors > 0 => (LogLevel::Warn, m.clone()),
-                            _ => (
-                                LogLevel::Info,
-                                t!(
-                                    log.sync_done,
-                                    posts = run.new_posts,
-                                    files = run.new_files,
-                                    errors = run.errors
-                                ),
-                            ),
+                        let cancelled = run.message.as_deref() == Some("cancelled");
+                        let level = LogLevel::sync_outcome(cancelled, run.new_files, run.errors);
+                        let text = if let Some(message) = &run.message
+                            && !cancelled
+                            && run.errors > 0
+                        {
+                            message.clone()
+                        } else {
+                            likes_core::protocol::sync_summary(
+                                &run.trigger,
+                                cancelled,
+                                run.new_posts,
+                                run.new_files,
+                                run.errors,
+                            )
                         };
                         s.journal.push_front(LogLine { at, level, text });
                     }

@@ -255,12 +255,19 @@ async fn api_flow() {
     // CSRF: another site's page cannot change anything with the cookie
     let evil = [("cookie", session.as_str()), ("origin", "https://evil.example")];
     assert_eq!(c.send("POST", "/api/v1/sync", &evil, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.send("POST", "/api/v1/sync/cancel", &evil, None).await.0, StatusCode::FORBIDDEN);
     let same = [("cookie", session.as_str()), ("origin", "https://likes.example.com")];
     assert_eq!(
         c.send("POST", "/api/v1/media/retry-failed", &same, None).await.0,
         StatusCode::NO_CONTENT
     );
 
+    // Cancel a queued request before the scheduler consumes it, then request again.
+    assert_eq!(c.send("POST", "/api/v1/sync/cancel", &same, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(c.send("GET", "/api/v1/status", &me, None).await.2["sync_cancelled"], true);
+    assert_eq!(c.send("POST", "/api/v1/sync", &same, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(c.send("POST", "/api/v1/sync", &same, None).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(c.send("POST", "/api/v1/sync/cancel", &same, None).await.0, StatusCode::NO_CONTENT);
     // cookie sign-in: checked before anything is stored
     let (s, _, e) = c
         .send("PUT", "/api/v1/accounts/x/cookies", &me, Some(json!({ "cookie_header": "ct0=abc" })))
@@ -332,6 +339,7 @@ async fn api_flow() {
         StatusCode::OK
     );
     assert_eq!(c.send("POST", "/api/v1/sync", &ro, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.send("POST", "/api/v1/sync/cancel", &ro, None).await.0, StatusCode::FORBIDDEN);
     assert_eq!(c.send("GET", "/api/v1/tokens", &ro, None).await.0, StatusCode::FORBIDDEN);
     let (_, _, list) = c.send("GET", "/api/v1/tokens", &me, None).await;
     assert!(list[0]["last_used"].is_string());

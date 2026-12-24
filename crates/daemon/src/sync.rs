@@ -14,7 +14,7 @@ use likes_core::model::*;
 use likes_ipc::{Event, LogLevel};
 use likes_providers::{FileRequest, Provider, ProviderError, oauth};
 
-use crate::app::App;
+use crate::app::{App, SyncCancel};
 use crate::library;
 
 #[derive(Default)]
@@ -25,7 +25,13 @@ struct Counters {
 }
 
 /// Runs a full sync. Errors of individual sources/files are logged and counted.
-pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>, sample: bool) {
+pub async fn run(
+    app: &Arc<App>,
+    trigger: &str,
+    only: Option<Platform>,
+    sample: bool,
+    cancel: &SyncCancel,
+) {
     let settings = app.settings();
     let run_id = app.db.lock().unwrap().start_run(trigger).ok();
     let mut c = Counters::default();
@@ -43,6 +49,9 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>, sample: 
     );
 
     for platform in Platform::ALL {
+        if cancel.cancelled() {
+            break;
+        }
         if only.is_some_and(|o| o != platform) {
             continue;
         }
@@ -71,18 +80,35 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>, sample: 
         };
         let mut platform_ok = true;
         for source in sources {
+            if cancel.cancelled() {
+                platform_ok = false;
+                break;
+            }
             app.update_status(|s| {
                 s.phase = SyncPhase::Fetching;
                 s.current_source = Some(source);
                 s.progress_done = 0;
                 s.progress_total = 0;
             });
-            match fetch_source(app, &settings, provider.as_ref(), source, sample).await {
+            match fetch_source(app, &settings, provider.as_ref(), source, sample, cancel).await {
                 Ok(n) => {
                     c.new_posts += n;
+                    if cancel.cancelled() {
+                        platform_ok = false;
+                        break;
+                    }
                     app.log(
                         LogLevel::Info,
-                        t!(log.feed_new, platform = platform.title(), feed = source.title(), n = n),
+                        if platform == Platform::GooglePhotos {
+                            t!(log.google_feed_new, n = n)
+                        } else {
+                            t!(
+                                log.feed_new,
+                                platform = platform.title(),
+                                feed = source.title(),
+                                n = n
+                            )
+                        },
                     );
                 }
                 Err(e) => {
@@ -109,45 +135,62 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>, sample: 
         }
     }
 
-    match download_pending(app, &settings, google_photos, sample).await {
-        Ok((files, errs)) => {
-            c.new_files += files;
-            c.errors += errs;
-        }
-        Err(e) => {
-            c.errors += 1;
-            app.log(LogLevel::Error, t!(log.downloads_failed, e = format_args!("{e:#}")));
+    if !cancel.cancelled() {
+        match download_pending(app, &settings, google_photos, sample, cancel).await {
+            Ok((files, errs)) => {
+                c.new_files += files;
+                c.errors += errs;
+            }
+            Err(e) => {
+                c.errors += 1;
+                app.log(LogLevel::Error, t!(log.downloads_failed, e = format_args!("{e:#}")));
+            }
         }
     }
 
-    if !sample {
-        library::spawn(app, library::Pass::Missing);
-    }
-
-    let now = chrono::Utc::now();
-    if let Some(id) = run_id {
-        let db = app.db.lock().unwrap();
-        let _ = db.finish_run(id, c.new_posts, c.new_files, c.errors, None);
-        if let Ok(runs) = db.recent_runs(1)
-            && let Some(r) = runs.into_iter().next()
-        {
-            app.emit(Event::SyncFinished(r));
+    app.finish_sync(|cancelled| {
+        let now = chrono::Utc::now();
+        if let Some(id) = run_id {
+            let db = app.db.lock().unwrap();
+            let _ = db.finish_run(
+                id,
+                c.new_posts,
+                c.new_files,
+                c.errors,
+                cancelled.then_some("cancelled"),
+            );
+            if let Ok(runs) = db.recent_runs(1)
+                && let Some(r) = runs.into_iter().next()
+            {
+                app.emit(Event::SyncFinished(r));
+            }
         }
-    }
-    app.update_status(|s| {
-        s.phase = SyncPhase::Idle;
-        s.current_source = None;
-        s.progress_done = 0;
-        s.progress_total = 0;
-        s.last_sync = Some(now);
+        app.update_status(|s| {
+            s.phase = SyncPhase::Idle;
+            s.current_source = None;
+            s.progress_done = 0;
+            s.progress_total = 0;
+            s.sync_cancelling = false;
+            s.sync_cancelled = cancelled;
+            if !cancelled {
+                s.last_sync = Some(now);
+            }
+        });
+        app.log(
+            LogLevel::sync_outcome(cancelled, c.new_files, c.errors),
+            likes_core::protocol::sync_summary(
+                trigger,
+                cancelled,
+                c.new_posts,
+                c.new_files,
+                c.errors,
+            ),
+        );
+        if !sample && !cancelled {
+            library::spawn(app, library::Pass::Missing);
+            crate::reading::spawn(app);
+        }
     });
-    app.log(
-        LogLevel::Info,
-        t!(log.sync_done, posts = c.new_posts, files = c.new_files, errors = c.errors),
-    );
-    if !sample {
-        crate::reading::spawn(app);
-    }
 }
 
 /// Builds a provider from the stored credential, refreshing OAuth tokens when needed.
@@ -175,14 +218,18 @@ async fn provider_for(
 }
 
 /// Pages through a feed until it reaches already known posts. Returns the number of new posts.
-async fn fetch_source(
+pub async fn fetch_source(
     app: &App,
     settings: &Settings,
     provider: &dyn Provider,
     source: Source,
     sample: bool,
+    cancel: &SyncCancel,
 ) -> Result<u64> {
-    let initial = !app.db.lock().unwrap().initial_done(source)?;
+    let (initial, interrupted) = {
+        let db = app.db.lock().unwrap();
+        (!db.initial_done(source)?, !sample && db.begin_source_scan(source)?)
+    };
     // Google Photos is an archive, not a likes feed: scan the whole timeline,
     // including media newly uploaded with an old capture date.
     let full_library = source == Source::GooglePhotosLibrary;
@@ -197,7 +244,8 @@ async fn fetch_source(
     let mut new_posts = 0u64;
     let mut seen = 0u64;
     loop {
-        let page = match provider.fetch_page(source, cursor.clone()).await {
+        let response = tokio::select! { biased; _ = cancel.wait() => return Ok(new_posts), result = provider.fetch_page(source, cursor.clone()) => result };
+        let page = match response {
             Err(ProviderError::RateLimited(wait))
                 if !full_library && wait <= Duration::from_secs(900) =>
             {
@@ -210,7 +258,7 @@ async fn fetch_source(
                         secs = wait.as_secs()
                     ),
                 );
-                tokio::time::sleep(wait).await;
+                tokio::select! { biased; _ = cancel.wait() => return Ok(new_posts), _ = tokio::time::sleep(wait) => {} }
                 continue;
             }
             other => other?,
@@ -219,6 +267,9 @@ async fn fetch_source(
         {
             let mut db = app.db.lock().unwrap();
             for (post, i) in page.posts.iter().zip(seen as i64..) {
+                if cancel.cancelled() {
+                    return Ok(new_posts + new_on_page);
+                }
                 // 18+ media is stored too; download_pending skips or requeues it per setting.
                 if db.upsert_post(post, source, started - i, initial && !sample)? {
                     new_on_page += 1;
@@ -230,7 +281,8 @@ async fn fetch_source(
         app.update_status(|s| s.progress_done = seen);
 
         // Feeds are newest-first: a page without anything new means we caught up.
-        let caught_up = !full_library && !initial && !page.posts.is_empty() && new_on_page == 0;
+        let caught_up =
+            !full_library && !initial && !interrupted && !page.posts.is_empty() && new_on_page == 0;
         if (full_library && sample)
             || caught_up
             || page.next.is_none()
@@ -244,7 +296,7 @@ async fn fetch_source(
         }
         cursor = page.next;
     }
-    if !sample {
+    if !sample && !cancel.cancelled() {
         app.db.lock().unwrap().set_source_synced(source)?;
     }
     Ok(new_posts)
@@ -346,7 +398,11 @@ pub async fn download_pending(
     settings: &Settings,
     google_photos: Option<Arc<dyn Provider>>,
     sample: bool,
+    cancel: &SyncCancel,
 ) -> Result<(u64, u64)> {
+    if cancel.cancelled() {
+        return Ok((0, 0));
+    }
     let mut pending = {
         let db = app.db.lock().unwrap();
         for p in Platform::ALL {
@@ -378,6 +434,9 @@ pub async fn download_pending(
         return Ok((0, 0));
     }
     ensure_classifier_ready(app, settings).await;
+    if cancel.cancelled() {
+        return Ok((0, 0));
+    }
     let total = pending.len() as u64;
     app.update_status(|s| {
         s.phase = SyncPhase::Downloading;
@@ -396,19 +455,23 @@ pub async fn download_pending(
     let google_limit = Arc::new(tokio::sync::Semaphore::new(if sample { 1 } else { 4 }));
 
     futures::stream::iter(pending)
+        .take_while(|_| futures::future::ready(!cancel.cancelled()))
         .map(|m| {
             let (app, http, settings, pacer) =
                 (app.clone(), http.clone(), settings.clone(), pacer.clone());
             let (google_photos, gate, google_limit, deferred) =
                 (google_photos.clone(), gate.clone(), google_limit.clone(), deferred.clone());
+            let cancel = cancel.clone();
             async move {
+                if cancel.cancelled() { return; }
                 let google = m.platform == Platform::GooglePhotos;
                 let video = unsupported_video(&m);
                 let _permit = if google && !video {
-                    Some(google_limit.acquire().await.expect("open semaphore"))
+                    Some(tokio::select! { biased; _ = cancel.wait() => return, permit = google_limit.acquire() => permit.expect("open semaphore") })
                 } else {
                     None
                 };
+                if cancel.cancelled() { return; }
                 if google && !video && gate.lock().unwrap().blocked {
                     // Deferred, not failed: no HTTP request or database mutation.
                     // Count it separately from completed/attempted files.
@@ -420,8 +483,9 @@ pub async fn download_pending(
                     app.update_status(|s| s.progress_attempted += 1);
                 }
                 let result =
-                    process_media(&app, &http, &settings, &pacer, google_photos.as_deref(), m)
+                    process_media(&app, &http, &settings, &pacer, google_photos.as_deref(), m, &cancel)
                         .await;
+                if result.is_err() && cancel.cancelled() { return; }
                 match &result {
                     Ok(_) if google && !video => gate.lock().unwrap().success(),
                     Err(e) if google => {
@@ -474,11 +538,15 @@ pub async fn download_pending(
         .for_each(|_| async {})
         .await;
     app.update_status(|s| {
-        s.progress_deferred = deferred.load(std::sync::atomic::Ordering::Relaxed)
+        s.progress_deferred = if cancel.cancelled() {
+            total.saturating_sub(s.progress_done)
+        } else {
+            deferred.load(std::sync::atomic::Ordering::Relaxed)
+        }
     });
     let st = app.status();
     app.log(
-        LogLevel::Info,
+        LogLevel::sync_outcome(cancel.cancelled(), st.progress_saved, st.progress_failed),
         t!(
             log.download_summary,
             attempted = st.progress_attempted,
@@ -521,25 +589,37 @@ async fn process_media(
     pacer: &Pacer,
     google_photos: Option<&dyn Provider>,
     m: PendingMedia,
+    cancel: &SyncCancel,
 ) -> Result<bool> {
+    anyhow::ensure!(!cancel.cancelled(), "cancelled");
     if unsupported_video(&m) {
         app.db.lock().unwrap().mark_skipped(m.id, "video is not supported yet")?;
         return Ok(false);
     }
-    pacer.wait().await;
-    let bytes = if m.platform == Platform::GooglePhotos {
+    tokio::select! { biased; _ = cancel.wait() => anyhow::bail!("cancelled"), _ = pacer.wait() => {} };
+    let bytes = tokio::select! { biased; _ = cancel.wait() => anyhow::bail!("cancelled"), bytes = async { let bytes = if m.platform == Platform::GooglePhotos {
         let google = google_photos.context("connect Google Photos to download the library")?;
         match google.download_original(&m.post_id).await {
             Ok(bytes) => axum::body::Bytes::from(bytes),
-            Err(ProviderError::UnsupportedMedia) => {
-                app.db.lock().unwrap().mark_skipped(m.id, "unsupported image format")?;
-                return Ok(false);
-            }
             Err(e) => return Err(e.into()),
         }
     } else {
         download(http, likes_providers::file_requests(m.platform, &m.url), OPTIONAL_WAIT).await?
+    }; Ok::<_, anyhow::Error>(bytes) } => bytes };
+    anyhow::ensure!(!cancel.cancelled(), "cancelled");
+    let bytes = match bytes {
+        Err(e)
+            if matches!(
+                e.downcast_ref::<ProviderError>(),
+                Some(ProviderError::UnsupportedMedia)
+            ) =>
+        {
+            app.db.lock().unwrap().mark_skipped(m.id, "unsupported image format")?;
+            return Ok(false);
+        }
+        other => other?,
     };
+    // From here, finish the classification and atomic save; never drop a file writer.
     let hash = blake3::hash(&bytes).to_hex().to_string();
     {
         let db = app.db.lock().unwrap();

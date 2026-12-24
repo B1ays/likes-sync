@@ -16,6 +16,34 @@ pub enum Mode {
     Server(crate::web::ServerConfig),
 }
 
+/// Run-scoped signal: waiting for cancellation is race-free even if it was sent first.
+#[derive(Clone)]
+pub struct SyncCancel(tokio::sync::watch::Sender<bool>);
+impl Default for SyncCancel {
+    fn default() -> Self {
+        Self(tokio::sync::watch::channel(false).0)
+    }
+}
+impl SyncCancel {
+    pub fn cancelled(&self) -> bool {
+        *self.0.borrow()
+    }
+    pub fn cancel(&self) {
+        self.0.send_replace(true);
+    }
+    pub async fn wait(&self) {
+        let mut rx = self.0.subscribe();
+        let _ = rx.wait_for(|v| *v).await;
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct SyncControl {
+    pending: Option<(Option<Platform>, bool)>,
+    running: Option<SyncCancel>,
+    paused: bool,
+}
+
 /// Shared daemon state.
 pub struct App {
     pub mode: Mode,
@@ -26,9 +54,7 @@ pub struct App {
     pub status: Mutex<DaemonStatus>,
     /// Wakes the scheduler: manual sync or changed interval.
     pub wake: Notify,
-    pub sync_requested: std::sync::atomic::AtomicBool,
-    /// Restricts the requested sync to one platform (None = all).
-    pub sync_only: Mutex<Option<(Platform, bool)>>,
+    pub(crate) sync_control: Mutex<SyncControl>,
     /// A Google rate-limit cooldown is shared across scheduled/manual runs.
     pub google_retry_at: Mutex<Option<tokio::time::Instant>>,
     pub classifier: Arc<Mutex<Option<Analyzer>>>,
@@ -86,6 +112,8 @@ impl App {
             status: Mutex::new(DaemonStatus {
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 phase: SyncPhase::Idle,
+                sync_cancelling: false,
+                sync_cancelled: false,
                 current_source: None,
                 progress_done: 0,
                 progress_total: 0,
@@ -108,8 +136,7 @@ impl App {
                 web: Default::default(),
             }),
             wake: Notify::new(),
-            sync_requested: Default::default(),
-            sync_only: Mutex::new(None),
+            sync_control: Default::default(),
             google_retry_at: Mutex::new(None),
             classifier: Arc::new(Mutex::new(None)),
             classifier_used: Mutex::new(std::time::Instant::now()),
@@ -165,7 +192,7 @@ impl App {
     pub fn log(&self, level: LogLevel, message: impl Into<String>) {
         let message = message.into();
         match level {
-            LogLevel::Info => tracing::info!("{message}"),
+            LogLevel::Info | LogLevel::Cancelled => tracing::info!("{message}"),
             LogLevel::Warn => tracing::warn!("{message}"),
             LogLevel::Error => tracing::error!("{message}"),
         }
@@ -183,23 +210,95 @@ impl App {
         });
     }
 
-    pub fn request_sync(&self) {
-        *self.sync_only.lock().unwrap() = None;
-        self.sync_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+    fn queue_sync(&self, target: Option<Platform>, sample: bool) -> bool {
+        let mut control = self.sync_control.lock().unwrap();
+        if control.running.is_some() || control.pending.is_some() {
+            return false;
+        }
+        control.pending = Some((target, sample));
+        control.paused = false;
+        self.update_status(|s| {
+            s.phase = SyncPhase::Fetching;
+            s.sync_cancelled = false;
+        });
         self.wake.notify_one();
+        true
+    }
+    pub fn request_sync(&self) -> bool {
+        self.queue_sync(None, false)
+    }
+    pub fn request_platform_sync(&self, p: Platform) -> bool {
+        self.queue_sync(Some(p), false)
+    }
+    pub fn request_google_sample(&self) -> bool {
+        self.queue_sync(Some(Platform::GooglePhotos), true)
     }
 
-    pub fn request_platform_sync(&self, p: Platform) {
-        *self.sync_only.lock().unwrap() = Some((p, false));
-        self.sync_requested.store(true, std::sync::atomic::Ordering::SeqCst);
-        self.wake.notify_one();
+    pub fn cancel_sync(&self) -> bool {
+        let mut control = self.sync_control.lock().unwrap();
+        if let Some(token) = &control.running {
+            token.cancel();
+            control.paused = true;
+            self.update_status(|s| {
+                s.sync_cancelling = true;
+                s.next_sync = None;
+            });
+            true
+        } else if let Some((_, sample)) = control.pending.take() {
+            control.paused = true;
+            self.update_status(|s| {
+                s.phase = SyncPhase::Idle;
+                s.sync_cancelled = true;
+                s.next_sync = None;
+            });
+            self.log(
+                LogLevel::Cancelled,
+                likes_core::protocol::sync_summary(
+                    if sample { "google_sample" } else { "manual" },
+                    true,
+                    0,
+                    0,
+                    0,
+                ),
+            );
+            self.wake.notify_one();
+            true
+        } else {
+            false
+        }
     }
-
-    /// One page and at most five still images; requested only explicitly.
-    pub fn request_google_sample(&self) {
-        *self.sync_only.lock().unwrap() = Some((Platform::GooglePhotos, true));
-        self.sync_requested.store(true, std::sync::atomic::Ordering::SeqCst);
-        self.wake.notify_one();
+    pub(crate) fn sync_paused(&self) -> bool {
+        self.sync_control.lock().unwrap().paused
+    }
+    pub(crate) fn begin_sync(
+        &self,
+        scheduled: bool,
+    ) -> Option<(Option<Platform>, bool, SyncCancel)> {
+        let mut control = self.sync_control.lock().unwrap();
+        if control.running.is_some() {
+            return None;
+        }
+        let (target, sample) = match control.pending.take() {
+            Some(p) => p,
+            None if scheduled && !control.paused => (None, false),
+            None => return None,
+        };
+        let token = SyncCancel::default();
+        control.running = Some(token.clone());
+        self.update_status(|s| {
+            s.phase = SyncPhase::Fetching;
+            s.sync_cancelled = false;
+            s.sync_cancelling = false;
+            s.next_sync = None;
+        });
+        Some((target, sample, token))
+    }
+    /// Serialize final status/history with a late cancellation or next start.
+    pub(crate) fn finish_sync(&self, finish: impl FnOnce(bool)) {
+        let mut control = self.sync_control.lock().unwrap();
+        let cancelled = control.running.as_ref().is_some_and(SyncCancel::cancelled);
+        finish(cancelled);
+        control.running = None;
     }
 
     pub fn set_account_error(&self, p: Platform, e: Option<String>) {

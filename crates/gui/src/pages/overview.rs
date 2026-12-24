@@ -28,22 +28,25 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
             .into_any_element(),
         );
     }
-    actions.push(
-        ui::button(
-            "sync-now",
-            p,
-            Kind::Primary,
-            Some(IconName::RefreshCw),
-            if busy { t!(overview.syncing) } else { t!(overview.sync_now) },
-            Shell::on(cx, move |s, _, cx| {
-                if !s.is_busy() {
-                    s.send(Request::SyncNow, cx);
-                }
-            }),
-        )
-        .into_any_element(),
-    );
-
+    if busy {
+        actions.push(cancel_button(s, p, cx));
+    } else {
+        actions.push(
+            ui::button(
+                "sync-now",
+                p,
+                Kind::Primary,
+                Some(IconName::RefreshCw),
+                if busy { t!(overview.syncing) } else { t!(overview.sync_now) },
+                Shell::on(cx, move |s, _, cx| {
+                    if !s.is_busy() {
+                        s.send(Request::SyncNow, cx);
+                    }
+                }),
+            )
+            .into_any_element(),
+        );
+    }
     super::frame_for(s.compact)
         .child(super::header(p, t!(nav.overview), t!(overview.subtitle), actions))
         .children(s.status.as_ref().and_then(|st| st.components.as_ref()).and_then(|state| {
@@ -76,15 +79,41 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
         )
 }
 
+pub(super) fn cancel_button(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> AnyElement {
+    let cancelling = s.status.as_ref().is_some_and(|st| st.sync_cancelling);
+    ui::button(
+        "cancel-sync",
+        p,
+        Kind::Danger,
+        None,
+        if cancelling { t!(overview.cancelling) } else { t!(overview.cancel_sync) },
+        Shell::on(cx, |s, _, cx| {
+            if s.is_busy() && !s.status.as_ref().is_some_and(|st| st.sync_cancelling) {
+                s.send(Request::CancelSync, cx);
+            }
+        }),
+    )
+    .into_any_element()
+}
+
 fn status_card(s: &Shell, p: &Palette) -> Div {
     let st = s.status.clone();
     let (tag, line, frac) = match &st {
         None => (t!(overview.no_connection), t!(overview.connecting).to_string(), None),
+        Some(st) if st.sync_cancelling => {
+            (t!(overview.cancelling), t!(overview.cancelling_note).into(), None)
+        }
+        Some(st) if st.sync_cancelled => {
+            (t!(overview.cancelled), t!(overview.cancelled_note).into(), None)
+        }
         Some(st) => match st.phase {
             SyncPhase::Idle => (t!(overview.idle), t!(overview.all_done).to_string(), None),
             SyncPhase::Fetching => (
                 t!(overview.fetching),
                 match st.current_source {
+                    Some(src) if src.platform() == likes_core::model::Platform::GooglePhotos => {
+                        t!(overview.google_items_seen, n = fmt::num(st.progress_done))
+                    }
                     Some(src) => t!(
                         overview.posts_seen,
                         platform = src.platform().title(),
@@ -455,6 +484,7 @@ fn journal(s: &Shell, p: &Palette) -> Div {
         .children(s.journal.iter().take(9).map(|l| {
             let (mark, color) = match l.level {
                 LogLevel::Info => (t!(overview.level_ok), p.ok),
+                LogLevel::Cancelled => ("■", p.muted),
                 LogLevel::Warn => ("!", p.warn),
                 LogLevel::Error => ("×", p.danger),
             };

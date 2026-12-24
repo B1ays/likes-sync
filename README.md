@@ -302,6 +302,8 @@ libraries keep their own licenses. The service logos are trademarks of their own
 The models are downloaded separately under the terms of their authors.
 
 
+**Cancel sync** stops new requests and lets any active file write finish safely. Saved files remain, unfinished items stay queued, and the automatic schedule stays paused for this daemon session until you manually start a sync again. Cancellation is recorded separately from failures.
+
 ### Google Photos
 
 Open **Accounts → Google Photos** and use the website sign-in, or paste the complete Cookie request header from the signed-in photos.google.com document into the single masked field. Google may reject embedded login; use the manual form in that case. These cookies grant access to your Google account: never share them or send them over unencrypted connections. On Windows the existing credential vault uses DPAPI.

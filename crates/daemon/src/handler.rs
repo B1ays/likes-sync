@@ -18,22 +18,32 @@ impl Handler for IpcHandler {
             Request::Status => Response::Status(crate::components::status(app)),
             Request::DownloadComponents { component } => crate::components::start(app, component),
             Request::SyncNow => {
-                app.request_sync();
-                Response::Ok
+                if app.request_sync() {
+                    Response::Ok
+                } else {
+                    Response::error(t!(error.sync_busy))
+                }
             }
             Request::SyncPlatform { platform } => {
-                app.request_platform_sync(platform);
+                if app.request_platform_sync(platform) {
+                    Response::Ok
+                } else {
+                    Response::error(t!(error.sync_busy))
+                }
+            }
+            Request::CancelSync => {
+                app.cancel_sync();
                 Response::Ok
             }
             Request::SyncGooglePhotosSample => {
-                if app.is_server()
-                    || !app.idle()
-                    || app.sync_requested.load(std::sync::atomic::Ordering::SeqCst)
-                {
+                if app.is_server() || !app.idle() {
                     return Response::error(t!(error.google_sample_busy));
                 }
-                app.request_google_sample();
-                Response::Ok
+                if app.request_google_sample() {
+                    Response::Ok
+                } else {
+                    Response::error(t!(error.google_sample_busy))
+                }
             }
             Request::Accounts => Response::Accounts(app.accounts()),
             Request::StartLogin { platform, link } => {
@@ -90,14 +100,17 @@ impl Handler for IpcHandler {
             }
             Request::GetSettings => Response::Settings(app.settings()),
             Request::SetSettings { settings } => set_settings(app, settings).await,
-            Request::RetryFailed => match app.db.lock().unwrap().reset_failed() {
-                Ok(n) => {
-                    app.log(LogLevel::Info, t!(log.retrying, n = n));
-                    app.request_sync();
-                    Response::Ok
+            Request::RetryFailed => {
+                let result = app.db.lock().unwrap().reset_failed();
+                match result {
+                    Ok(n) => {
+                        app.log(LogLevel::Info, t!(log.retrying, n = n));
+                        app.request_sync();
+                        Response::Ok
+                    }
+                    Err(e) => Response::error(e),
                 }
-                Err(e) => Response::error(e),
-            },
+            }
             Request::Reclassify => {
                 library::spawn(app, library::Pass::All);
                 Response::Ok

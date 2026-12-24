@@ -156,6 +156,7 @@ pub async fn call(req: Request) -> Result<Response, String> {
         }
         Request::Status => Response::Status(get("/api/v1/status").await?),
         Request::SyncNow => post_ok("/api/v1/sync", None).await?,
+        Request::CancelSync => post_ok("/api/v1/sync/cancel", None).await?,
         Request::SyncPlatform { platform } => {
             post_ok("/api/v1/sync", Some(json!({ "platform": platform }))).await?
         }
