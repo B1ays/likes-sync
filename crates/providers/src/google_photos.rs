@@ -165,10 +165,7 @@ impl GooglePhotos {
             return Err(parse_error("invalid media identifier"));
         }
         let data = self.rpc("VrseUb", json!([key, null, null, null, null])).await?;
-        let path = text(&data[7])
-            .or_else(|| text(&data[1]))
-            .ok_or_else(|| parse_error("original download not available"))?;
-        let mut url = validated_download(path)?;
+        let mut url = original_address(&data)?;
         for _ in 0..6 {
             let mut req = self.http.get(url.clone()).header(REFERER, format!("{SITE}/"));
             if photos_host(&url) {
@@ -193,6 +190,16 @@ impl GooglePhotos {
         }
         Err(parse_error("too many original redirects"))
     }
+}
+
+fn original_address(data: &Value) -> Result<Url> {
+    if let Some(path) = text(&data[7]).or_else(|| text(&data[1])) {
+        return validated_download(path);
+    }
+    // The full-size download suffix is used by the website when the original link is absent.
+    let base =
+        text(&data[0][1][0]).ok_or_else(|| parse_error("original download not available"))?;
+    validated_download(&format!("{base}=d"))
 }
 
 fn status(resp: reqwest::Response) -> Result<reqwest::Response> {
@@ -268,7 +275,16 @@ fn valid_key(key: &str) -> bool {
 }
 
 fn parse_page(data: &Value) -> Result<Page> {
-    let rows = data[0].as_array().ok_or_else(|| parse_error("missing media list"))?;
+    let rows = match data[0].as_array() {
+        Some(rows) => rows,
+        None if data.as_array().is_some_and(|a| !a.is_empty())
+            && data[0].is_null()
+            && data[1].is_null() =>
+        {
+            return Ok(Page::default());
+        }
+        None => return Err(parse_error("missing media list")),
+    };
     let mut posts = Vec::with_capacity(rows.len());
     for row in rows {
         let key = text(&row[0])
@@ -356,10 +372,17 @@ mod tests {
         assert!(parse_page(&parse_rpc(&body, "lcxiM").unwrap()).unwrap().posts.is_empty());
         assert!(parse_page(&json!([[], "loop"])).is_err());
         assert!(parse_page(&json!(null)).is_err());
+        assert!(parse_page(&json!([null, null])).unwrap().posts.is_empty());
         assert!(parse_rpc(&body, "another").is_err());
     }
     #[test]
     fn download_domains_are_restricted() {
+        assert_eq!(
+            original_address(&json!([["id", ["https://lh3.googleusercontent.com/abc"]]]))
+                .unwrap()
+                .as_str(),
+            "https://lh3.googleusercontent.com/abc=d"
+        );
         assert!(validated_download("https://lh3.googleusercontent.com/a").is_ok());
         assert!(validated_download("/a").is_ok());
         for url in [

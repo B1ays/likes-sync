@@ -175,6 +175,10 @@ fn sign_in_with_cookies(s: &mut Shell, pl: Platform, window: &mut Window, cx: &m
     let mut cookies = std::collections::BTreeMap::new();
     for (name, input) in &inputs {
         let v = input.read(cx).value().trim().to_string();
+        if v.is_empty() && pl.site_login().is_some_and(|site| site.optional_cookies.contains(name))
+        {
+            continue;
+        }
         if v.is_empty() {
             s.service_inputs.cookie_result = Some((pl, Err(t!(service.paste_value, name = name))));
             return;
@@ -1105,7 +1109,6 @@ fn cookie_form(
     cx: &mut Context<Shell>,
 ) -> Div {
     let open = !s.caps.local || s.service_inputs.cookies_open;
-    let across = across && pl != Platform::GooglePhotos;
     let result = s.service_inputs.cookie_result.as_ref().filter(|r| r.0 == pl).map(|r| r.1.clone());
     let block = ui::row_divider(p).pt(px(12.)).flex().flex_col().gap(px(8.));
     if !open {

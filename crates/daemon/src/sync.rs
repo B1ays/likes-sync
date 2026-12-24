@@ -250,7 +250,7 @@ fn is_auth_error(e: &anyhow::Error) -> bool {
 
 /// Downloads every pending media item. Returns (stored files, errors).
 pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u64, u64)> {
-    let pending = {
+    let mut pending = {
         let db = app.db.lock().unwrap();
         for p in Platform::ALL {
             db.set_nsfw_allowed(
@@ -261,6 +261,21 @@ pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u6
         }
         db.pending_media(100_000)?
     };
+    // A disconnected or switched-off Google account must not consume queued retries.
+    let google_photos = if settings.sources.enabled(Source::GooglePhotosLibrary)
+        && pending.iter().any(|m| m.platform == Platform::GooglePhotos)
+    {
+        app.secrets
+            .get(Platform::GooglePhotos, AuthMode::Cookie)?
+            .map(likes_providers::google_photos::GooglePhotos::new)
+            .transpose()?
+            .map(Arc::new)
+    } else {
+        None
+    };
+    if google_photos.is_none() {
+        pending.retain(|m| m.platform != Platform::GooglePhotos);
+    }
     if pending.is_empty() {
         return Ok((0, 0));
     }
@@ -277,15 +292,6 @@ pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u6
         .user_agent(likes_providers::BROWSER_UA)
         .timeout(Duration::from_secs(120))
         .build()?;
-    let google_photos = if pending.iter().any(|m| m.platform == Platform::GooglePhotos) {
-        app.secrets
-            .get(Platform::GooglePhotos, AuthMode::Cookie)?
-            .map(likes_providers::google_photos::GooglePhotos::new)
-            .transpose()?
-            .map(Arc::new)
-    } else {
-        None
-    };
     let parallel = settings.max_parallel_downloads.max(1) as usize;
     let pacer = Arc::new(Pacer::new(Duration::from_millis(settings.download_delay_ms as u64)));
 
