@@ -1,4 +1,7 @@
-<img src="crates/gui/assets/app/icon.svg" alt="" width="96" height="96">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/cover-en-dark.webp">
+  <img src="docs/images/cover-en.webp" alt="Likes Sync: the pictures you liked, in one library on your computer">
+</picture>
 
 # Likes Sync
 
@@ -10,6 +13,11 @@ Likes Sync downloads the pictures from posts you liked or saved on Reddit, X, Tu
 Bluesky and Pixiv and sorts them into folders with tags: characters, fandoms, what is in the picture. It runs
 on Windows and Linux: as a regular windowed program, in the background with a tray
 icon, or on a headless server with a web interface.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/flow-en-dark.webp">
+  <img src="docs/images/flow-en.webp" alt="You like a post, Likes Sync looks at the picture on your computer and puts it in a folder">
+</picture>
 
 ## Features
 
@@ -40,6 +48,11 @@ icon, or on a headless server with a web interface.
   [OpenAPI spec](docs/openapi.yaml).
 - **Themes:** system, light and dark.
 - **Languages:** English and Russian. The texts are in [`locales`](locales/README.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/library-en-dark.webp">
+  <img src="docs/images/library-en.webp" alt="The library: filters by service, character, fandom and tag, cards with pictures, and the details of the selected one">
+</picture>
 
 ## Modes
 

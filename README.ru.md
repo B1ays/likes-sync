@@ -1,4 +1,7 @@
-<img src="crates/gui/assets/app/icon.svg" alt="" width="96" height="96">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/cover-ru-dark.webp">
+  <img src="docs/images/cover-ru.webp" alt="Likes Sync: картинки, которые вам понравились, в одной библиотеке на вашем компьютере">
+</picture>
 
 # Likes Sync
 
@@ -10,6 +13,11 @@ Likes Sync скачивает картинки из постов, которые
 и сам раскладывает их по папкам с тегами: персонажи, фэндомы, что изображено. Работает
 на Windows и Linux: как обычная программа с окном, в фоне со значком у часов или на
 сервере без экрана с веб-интерфейсом.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/flow-ru-dark.webp">
+  <img src="docs/images/flow-ru.webp" alt="Вы ставите лайк, программа разбирает картинку на вашем компьютере и кладёт её в папку">
+</picture>
 
 ## Возможности
 
@@ -40,6 +48,11 @@ Likes Sync скачивает картинки из постов, которые
   [спецификация OpenAPI](docs/openapi.yaml).
 - **Темы:** системная, светлая и тёмная.
 - **Языки:** русский и английский. Тексты лежат в [`locales`](locales/README.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/library-ru-dark.webp">
+  <img src="docs/images/library-ru.webp" alt="Библиотека: фильтры по сервисам, персонажам, фэндомам и тегам, карточки с картинками и сведения о выбранной">
+</picture>
 
 ## Режимы запуска
 
