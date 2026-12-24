@@ -1,70 +1,75 @@
-Likes Sync {VERSION} — portable-версия
+Likes Sync {VERSION}, portable version
 ======================================
 
-Скачивает картинки из понравившихся и сохранённых постов Reddit, X, Tumblr,
-Bluesky и Pixiv и раскладывает их по папкам с тегами: персонажи, фэндомы, что изображено.
+Downloads the pictures from posts you liked or saved on Reddit, X, Tumblr,
+Bluesky and Pixiv, and sorts them into folders with tags: characters, fandoms
+and what is in the picture.
 
-Запуск
-------
-Распакуйте папку в любое место и запустите likes-sync.exe. Установка не нужна.
-Программа сама запускает свою фоновую часть: она продолжает синхронизацию после
-закрытия окна, её значок — в области уведомлений рядом с часами.
+Start
+-----
+Unpack the folder anywhere and run likes-sync.exe. Nothing has to be installed.
+The program starts its background part itself. That part keeps syncing after you
+close the window; its icon is in the notification area next to the clock.
 
-Режимы запуска (для командной строки):
-  likes-sync.exe                 окно программы
-  likes-sync.exe --background    только фоновая работа, со значком у часов
-  likes-sync.exe server          режим сервера: без окна, только веб-интерфейс
-                                 (подробнее: likes-sync.exe server --help)
+Modes (for the command line):
+  likes-sync.exe                 the program's window
+  likes-sync.exe --background    background work only, with an icon by the clock
+  likes-sync.exe server          server mode: no window, only the web interface
+                                 (more: likes-sync.exe server --help)
 
-Что нужно на компьютере
+What the computer needs
 -----------------------
-* Windows 10 или 11, 64-битная.
-* Microsoft Edge WebView2 Runtime — для входа в Reddit, X и Pixiv. В Windows 11 уже
-  есть; для Windows 10: https://developer.microsoft.com/microsoft-edge/webview2/
-* Распространяемый пакет Visual C++ 2015–2022 (x64). Обычно уже установлен;
-  если программа не запускается с ошибкой про VCRUNTIME140.dll:
+* Windows 10 or 11, 64-bit.
+* Microsoft Edge WebView2 Runtime, for signing in to Reddit, X and Pixiv.
+  Windows 11 already has it; for Windows 10:
+  https://developer.microsoft.com/microsoft-edge/webview2/
+* Visual C++ Redistributable 2015-2022 (x64). It is usually installed already;
+  if the program does not start and reports VCRUNTIME140.dll:
   https://aka.ms/vs/17/release/vc_redist.x64.exe
 
-Первый запуск
--------------
-Программа предложит войти в один из сервисов и выбрать ИИ-функции: нет, базовые
-(папки, около 170 МБ) или полные (ещё персонажи, теги и поиск по надписям, около
-690 МБ). Для ускорения на видеокарте нужно ещё около 520 МБ. Модели скачиваются с
-huggingface.co, github.com и nuget.org. Выбор меняется в настройках.
+First start
+-----------
+The program offers to sign in to one of the services and to choose the AI
+features: none, basic (folders, about 170 MB) or full (also characters, tags and
+search by the text on pictures, about 690 MB). Using the graphics card takes
+about 520 MB more. The models are downloaded from huggingface.co, github.com and
+nuget.org. You can change the choice in the settings.
 
-Где хранятся данные
--------------------
-Программа не пишет в свою папку, поэтому её можно перенести или заменить
-новой версией, ничего не потеряв:
-* настройки:            %APPDATA%\likes-sync
-* база, модели, журнал: %LOCALAPPDATA%\likes-sync
-* скачанные картинки:   папка из настроек (по умолчанию Изображения\LikesSync)
-Токены и cookie аккаунтов хранятся зашифрованными средствами Windows и
-открываются только под вашей учётной записью на этом компьютере.
+Where the data is
+-----------------
+The program does not write to its own folder, so you can move it or replace it
+with a new version without losing anything:
+* settings:              %APPDATA%\likes-sync
+* database, models, log: %LOCALAPPDATA%\likes-sync
+* downloaded pictures:   the folder from the settings (by default LikesSync in
+                         your Pictures folder)
+Account tokens and cookies are encrypted by Windows and can only be opened under
+your user account on this computer.
 
 <web>
-Веб-сервер
+Web server
 ----------
-Вся программа в браузере, по паролю. Включается в «Настройки» → «Веб-сервер»:
-задайте пароль, включите и сохраните. Папка web рядом с программой нужна для
-этой функции. Доступ из домашней сети включается отдельно; соединение там не
-шифруется.
+The whole program in a browser, with a password. Turn it on under "Settings",
+"Web server": set a password, turn the server on and save. It needs the web
+folder next to the program. Access from the home network is a separate switch;
+the connection is not encrypted.
 
 </web>
-Обновление
-----------
-Закройте программу (значок у часов → «Quit») и замените likes-sync.exe и папку
-web новыми. Файлы likes-syncd.exe и likes-login.exe от старых версий больше не
-нужны, их можно удалить. Настройки и данные останутся.
-
-Удаление
+Updating
 --------
-1. Если включён запуск вместе с Windows — выключите его в настройках.
-2. Закройте программу (значок у часов → «Quit») и удалите её папку.
-3. Чтобы удалить и данные: папки %APPDATA%\likes-sync и %LOCALAPPDATA%\likes-sync.
-   Скачанные картинки удаляются отдельно, из папки загрузок.
+Close the program (icon by the clock, "Quit") and replace likes-sync.exe and the
+web folder with the new ones. The files likes-syncd.exe and likes-login.exe from
+old versions are no longer needed and can be deleted. Settings and data stay.
 
-Сторонние компоненты
+Removing the program
 --------------------
-Likes Sync распространяется по лицензии MIT. Её текст, а также лицензии шрифтов
-Inter и DejaVu и значков Lucide — в папке licenses.
+1. If it starts with Windows, turn that off in the settings.
+2. Close the program (icon by the clock, "Quit") and delete its folder.
+3. To delete the data too: the folders %APPDATA%\likes-sync and
+   %LOCALAPPDATA%\likes-sync. The downloaded pictures are deleted separately,
+   from their own folder.
+
+Third-party components
+----------------------
+Likes Sync is released under the MIT license. Its text and the licenses of the
+Inter and DejaVu fonts and the Lucide icons are in the licenses folder.

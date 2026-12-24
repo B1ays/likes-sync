@@ -68,11 +68,13 @@ LUCIDE="$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -path '*gpui-kit-asset
 if [ "$LICENSES" = 1 ]; then
     cargo about generate --workspace --fail --locked -c packaging/licenses/about.toml -o "$STAGE/licenses/Rust-libraries.txt" packaging/licenses/about.hbs
 fi
-if [ "$WEB" = 1 ]; then
-    sed -e "s/{VERSION}/$VERSION/g" -e '/^<web>$/d' -e '/^<\/web>$/d' packaging/linux/README.txt > "$STAGE/README.txt"
-else
-    sed -e "s/{VERSION}/$VERSION/g" -e '/^<web>$/,/^<\/web>$/d' packaging/linux/README.txt > "$STAGE/README.txt"
-fi
+for f in README.txt README.ru.txt; do
+    if [ "$WEB" = 1 ]; then
+        sed -e "s/{VERSION}/$VERSION/g" -e '/^<web>$/d' -e '/^<\/web>$/d' "packaging/linux/$f" > "$STAGE/$f"
+    else
+        sed -e "s/{VERSION}/$VERSION/g" -e '/^<web>$/,/^<\/web>$/d' "packaging/linux/$f" > "$STAGE/$f"
+    fi
+done
 
 tar -C "$OUT" -czf "$OUT/$NAME.tar.gz" "$NAME"
 echo "tar.gz:   $OUT/$NAME.tar.gz"
@@ -93,7 +95,7 @@ if [ "$DEB" = 1 ]; then
     ln -s /opt/likes-sync/likes-sync "$PKG/usr/bin/likes-sync"
     install -m 644 packaging/linux/likes-sync.desktop "$PKG/usr/share/applications/"
     install -m 644 packaging/linux/likes-sync.png "$PKG/usr/share/icons/hicolor/256x256/apps/"
-    install -m 644 "$STAGE/README.txt" "$PKG/usr/share/doc/likes-sync/"
+    install -m 644 "$STAGE/README.txt" "$STAGE/README.ru.txt" "$PKG/usr/share/doc/likes-sync/"
     SIZE="$(du -sk --exclude=DEBIAN "$PKG" | cut -f1)"
     cat > "$PKG/DEBIAN/control" <<EOF
 Package: likes-sync
@@ -105,7 +107,7 @@ Depends: libc6 (>= 2.39), libdbus-1-3, libxcb1, libxkbcommon0, libxkbcommon-x11-
 Recommends: libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, gnome-keyring | kwalletmanager
 Section: graphics
 Priority: optional
-Description: Downloads pictures from liked Reddit and X posts
+Description: Downloads the pictures you like and sorts them into folders
  A window, a background service with a tray icon, or a server without a
  screen (likes-sync server): syncs liked and saved posts, downloads their
  pictures and sorts them by characters, fandoms and tags recognised by local

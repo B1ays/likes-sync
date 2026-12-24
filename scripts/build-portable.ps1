@@ -8,7 +8,7 @@
 #   -Licenses  add the licenses of the Rust libraries (needs cargo-about); for releases
 #   -Out    where to put the result (default .\dist)
 #
-# The folder holds the program (likes-sync.exe), the browser client, README.txt and the
+# The folder holds the program (likes-sync.exe), the browser client, README files and the
 # third-party licenses. Models and ONNX Runtime are not bundled: the program
 # downloads them on first start, as it does when built from source.
 
@@ -55,12 +55,15 @@ if (-not $NoWeb) {
     Copy-Item -Recurse $web (Join-Path $dir "web")
 }
 
-# README with the version filled in
-$readme = Get-Content (Join-Path $PSScriptRoot "portable\README.txt") -Raw -Encoding UTF8
-$readme = $readme.Replace("{VERSION}", $version)
-if ($NoWeb) { $readme = [regex]::Replace($readme, "(?s)<web>.*?</web>\r?\n?", "") }
-else { $readme = $readme.Replace("<web>", "").Replace("</web>", "") }
-[System.IO.File]::WriteAllText((Join-Path $dir "README.txt"), $readme, (New-Object System.Text.UTF8Encoding $true))
+# README in English and Russian with the version filled in
+foreach ($name in "README.txt", "README.ru.txt") {
+    $readme = Get-Content (Join-Path $PSScriptRoot "portable\$name") -Raw -Encoding UTF8
+    $readme = $readme.Replace("{VERSION}", $version)
+    if ($NoWeb) { $readme = [regex]::Replace($readme, "(?s)<web>.*?</web>\r?\n?", "") }
+    else { $readme = [regex]::Replace($readme, "</?web>\r?\n", "") }
+    $readme = [regex]::Replace($readme, "\r?\n", "`r`n")
+    [System.IO.File]::WriteAllText((Join-Path $dir $name), $readme, (New-Object System.Text.UTF8Encoding $true))
+}
 
 # licenses of what ships inside the programs
 $lic = Join-Path $dir "licenses"

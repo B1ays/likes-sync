@@ -1,75 +1,77 @@
-Likes Sync {VERSION} для Linux
+Likes Sync {VERSION} for Linux
 ==============================
 
-Скачивает картинки из понравившихся и сохранённых постов Reddit, X, Tumblr,
-Bluesky и Pixiv и раскладывает их по папкам с тегами: персонажи, фэндомы, что изображено.
+Downloads the pictures from posts you liked or saved on Reddit, X, Tumblr,
+Bluesky and Pixiv, and sorts them into folders with tags: characters, fandoms
+and what is in the picture.
 
-Варианты
+Packages
 --------
-* likes-sync_{VERSION}_amd64.deb — пакет для Ubuntu 24.04+, Debian 13+ и
-  основанных на них (Linux Mint 22, Pop!_OS 24.04, Zorin OS 18…):
+* likes-sync_{VERSION}_amd64.deb: a package for Ubuntu 24.04+, Debian 13+ and
+  systems based on them (Linux Mint 22, Pop!_OS 24.04, Zorin OS 18...):
       sudo apt install ./likes-sync_{VERSION}_amd64.deb
-  Программа появится в меню приложений.
-* LikesSync-{VERSION}-x86_64.AppImage — один файл, без установки:
+  The program appears in the applications menu.
+* LikesSync-{VERSION}-x86_64.AppImage: one file, no installation:
       chmod +x LikesSync-{VERSION}-x86_64.AppImage && ./LikesSync-{VERSION}-x86_64.AppImage
-  Для запуска нужен libfuse2 (в Ubuntu 24.04: sudo apt install libfuse2t64).
-* LikesSync-{VERSION}-linux-x64.tar.gz — папка с программой: распакуйте и
-  запустите ./likes-sync. Этот же архив — для сервера без экрана
-  (likes-sync server), см. server/SERVER.ru.md.
+  It needs libfuse2 (on Ubuntu 24.04: sudo apt install libfuse2t64).
+* LikesSync-{VERSION}-linux-x64.tar.gz: a folder with the program. Unpack it and
+  run ./likes-sync. The same archive is for a server without a screen
+  (likes-sync server), see server/SERVER.md.
 
-Режимы запуска
---------------
-  likes-sync                 окно программы
-  likes-sync --background    только фоновая работа, со значком в трее
-  likes-sync server          режим сервера: без окна, только веб-интерфейс
+Modes
+-----
+  likes-sync                 the program's window
+  likes-sync --background    background work only, with a tray icon
+  likes-sync server          server mode: no window, only the web interface
 
-Что нужно в системе (для AppImage и архива; пакет .deb ставит это сам)
------------------------------------------------------------------------
-glibc 2.39 или новее (Ubuntu 24.04 и новее) и библиотеки:
+What the system needs (AppImage and archive; the .deb installs this itself)
+---------------------------------------------------------------------------
+glibc 2.39 or newer (Ubuntu 24.04 and later) and these libraries:
     sudo apt install libdbus-1-3 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libvulkan1
-Для окна входа в Reddit, X и Pixiv (likes-login) ещё:
+The sign-in window for Reddit, X and Pixiv (likes-login) also needs:
     sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0t64
-Без них войти можно вставкой cookie на странице сервиса.
+Without them you can sign in by pasting cookies on the page of the service.
 
-Значок в трее
+Tray icon
+---------
+The sync service works in the background with an icon in the notification area.
+In GNOME the icon needs the AppIndicator extension. Ubuntu has it turned on; in
+plain GNOME install "AppIndicator and KStatusNotifierItem Support". KDE,
+Cinnamon, XFCE and MATE need nothing extra. The service also works without the
+icon; you can close it from the program.
+
+Passwords and tokens
+--------------------
+Account tokens and cookies are kept in an encrypted file. Its key is in the
+password store of the desktop (GNOME Keyring, KWallet). Without such a store the
+file is not encrypted, but only your user can read it.
+
+Graphics card
 -------------
-Служба синхронизации работает в фоне со значком в области уведомлений.
-В GNOME (стандартная Ubuntu) значок виден благодаря расширению AppIndicator —
-в Ubuntu оно включено. В чистом GNOME поставьте расширение
-«AppIndicator and KStatusNotifierItem Support». В KDE, Cinnamon, XFCE, MATE
-ничего ставить не нужно. Без значка служба тоже работает; закрыть её можно
-из программы.
+On Linux the pictures are analysed on the processor.
 
-Пароли и токены
----------------
-Токены и cookie аккаунтов хранятся в зашифрованном файле, ключ к нему — в
-хранилище паролей рабочего стола (GNOME Keyring, KWallet). Если хранилища
-нет, файл не шифруется, но читать его может только ваш пользователь.
-
-Ускорение на видеокарте
------------------------
-В версии для Linux разбор картинок идёт на процессоре.
-
-Где хранятся данные
--------------------
-* настройки:            ~/.config/likes-sync
-* база, модели, журнал: ~/.local/share/likes-sync
-* скачанные картинки:   папка из настроек (по умолчанию LikesSync в папке
-                        «Изображения», или ~/Pictures/LikesSync)
-При первом запуске программа предложит выбрать ИИ-функции: нет, базовые (папки,
-около 170 МБ) или полные (ещё персонажи, теги и поиск по надписям, около 690 МБ).
-Модели скачиваются с huggingface.co и github.com. Выбор меняется в настройках.
+Where the data is
+-----------------
+* settings:              ~/.config/likes-sync
+* database, models, log: ~/.local/share/likes-sync
+* downloaded pictures:   the folder from the settings (by default LikesSync in
+                         your pictures folder, or ~/Pictures/LikesSync)
+On the first start the program asks you to choose the AI features: none, basic
+(folders, about 170 MB) or full (also characters, tags and search by the text on
+pictures, about 690 MB). The models are downloaded from huggingface.co and
+github.com. You can change the choice in the settings.
 <web>
-Веб-сервер
+Web server
 ----------
-Вся программа в браузере, по паролю. Включается в «Настройки» → «Веб-сервер»:
-задайте пароль, включите и сохраните. Доступ из домашней сети включается
-отдельно; соединение там не шифруется. Если включён брандмауэр, откройте в нём
-порт 8790.
+The whole program in a browser, with a password. Turn it on under "Settings",
+"Web server": set a password, turn the server on and save. Access from the home
+network is a separate switch; the connection is not encrypted. If a firewall is
+on, open port 8790 in it.
 </web>
-Удаление
---------
-1. Если включён запуск при входе в систему — выключите его в настройках.
-2. Закройте программу (значок в трее → «Quit»).
-3. Пакет: sudo apt remove likes-sync. AppImage и архив: удалите файл или папку.
-4. Чтобы удалить и данные: ~/.config/likes-sync и ~/.local/share/likes-sync.
+Removing the program
+--------------------
+1. If it starts when you sign in to the system, turn that off in the settings.
+2. Close the program (tray icon, "Quit").
+3. Package: sudo apt remove likes-sync. AppImage and archive: delete the file or
+   the folder.
+4. To delete the data too: ~/.config/likes-sync and ~/.local/share/likes-sync.
