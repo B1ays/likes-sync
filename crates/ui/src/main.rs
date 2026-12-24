@@ -11,6 +11,7 @@ mod bridge;
 mod clipboard;
 mod console;
 mod desktop;
+mod placement;
 mod server;
 mod thumbs;
 mod ui;
