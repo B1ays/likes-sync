@@ -292,6 +292,7 @@ puts them into a draft release.
 - [docs/openapi.yaml](docs/openapi.yaml): the OpenAPI 3.1 spec (English).
 - [docs/WEB-BUILD.md](docs/WEB-BUILD.md): building the web client (Russian).
 - [docs/DESKTOP-BENCH.md](docs/DESKTOP-BENCH.md): size and speed of the desktop build profiles (Russian).
+- [SECURITY.md](SECURITY.md): how to report a vulnerability (English).
 
 ## License
 
