@@ -2,6 +2,8 @@
 
 # Likes Sync
 
+[![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
+
 [English](README.md) · **Русский**
 
 Likes Sync скачивает картинки из постов, которые вы лайкнули или сохранили в Reddit, X, Tumblr, Bluesky и Pixiv,
@@ -240,6 +242,14 @@ scripts/build-linux.sh                  # пакеты для сборки: pack
 cargo run -p likes-ui                   # окно, отладочная сборка
 cargo test --workspace --exclude likes-web
 ```
+
+### Проверки и выпуск версий
+
+GitHub Actions при каждом push и pull request запускают clippy и тесты в Windows и Linux
+и собирают веб-клиент ([ci.yml](.github/workflows/ci.yml)); раз в неделю зависимости
+проверяются на известные уязвимости. Чтобы выпустить версию, укажите её в `Cargo.toml` и
+отправьте тег `v<версия>`: [release.yml](.github/workflows/release.yml) соберёт все пакеты
+и положит их в черновик релиза.
 
 ### Устройство проекта
 

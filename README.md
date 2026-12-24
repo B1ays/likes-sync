@@ -2,6 +2,8 @@
 
 # Likes Sync
 
+[![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
+
 **English** · [Русский](README.ru.md)
 
 Likes Sync downloads the pictures from posts you liked or saved on Reddit, X, Tumblr,
@@ -244,6 +246,14 @@ scripts/build-linux.sh                  # build packages: packaging/linux/BUILD.
 cargo run -p likes-ui                   # the window, debug build
 cargo test --workspace --exclude likes-web
 ```
+
+### Checks and releases
+
+GitHub Actions run clippy and the tests on Windows and Linux and build the web client for
+every push and pull request ([ci.yml](.github/workflows/ci.yml)); dependencies are checked
+for known vulnerabilities weekly. To release, set the version in `Cargo.toml` and push the
+tag `v<version>`: [release.yml](.github/workflows/release.yml) builds all the packages and
+puts them into a draft release.
 
 ### Layout
 

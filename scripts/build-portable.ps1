@@ -1,10 +1,11 @@
 # Builds the portable version of Likes Sync: a folder and a zip in .\dist that
 # run on another computer without installing anything.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\build-portable.ps1 [-NoWeb] [-NoZip] [-Out <dir>]
+#   powershell -ExecutionPolicy Bypass -File scripts\build-portable.ps1 [-NoWeb] [-NoZip] [-Licenses] [-Out <dir>]
 #
 #   -NoWeb  skip the library in a browser (no wasm32 target or Node.js needed)
 #   -NoZip  only the folder, no archive
+#   -Licenses  add the licenses of the Rust libraries (needs cargo-about); for releases
 #   -Out    where to put the result (default .\dist)
 #
 # The folder holds the program (likes-sync.exe), the browser client, README.txt and the
@@ -14,6 +15,7 @@
 param(
     [switch]$NoWeb,
     [switch]$NoZip,
+    [switch]$Licenses,
     [string]$Out = ""
 )
 $ErrorActionPreference = "Stop"
@@ -72,6 +74,11 @@ $assets = $meta.packages | Where-Object { $_.name -eq "gpui-kit-assets" } | Sele
 if ($assets) {
     $lucide = Join-Path (Split-Path -Parent $assets.manifest_path) "LICENSE-LUCIDE"
     if (Test-Path $lucide) { Copy-Item $lucide (Join-Path $lic "Lucide-icons.txt") }
+}
+
+if ($Licenses) {
+    & cargo about generate --workspace --fail --locked -c packaging/licenses/about.toml -o (Join-Path $lic "Rust-libraries.txt") packaging/licenses/about.hbs
+    if ($LASTEXITCODE -ne 0) { throw "cargo about failed" }
 }
 
 if (-not $NoZip) {

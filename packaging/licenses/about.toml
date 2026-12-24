@@ -1,0 +1,10 @@
+# Licenses of the Rust libraries inside the packages; see scripts/build-*.
+accepted = [
+    "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "MIT-0", "0BSD", "ISC", "Zlib",
+    "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "Unlicense", "CC0-1.0", "Unicode-3.0",
+    "MPL-2.0", "NCSA", "CDLA-Permissive-2.0",
+]
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+private = { ignore = true }

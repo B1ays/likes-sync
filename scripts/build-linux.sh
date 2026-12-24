@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Builds Likes Sync for Linux x86_64: a .tar.gz, a .deb and an AppImage in dist/linux.
 #
-#   scripts/build-linux.sh [--no-web] [--no-deb] [--no-appimage] [--out DIR]
+#   scripts/build-linux.sh [--no-web] [--no-deb] [--no-appimage] [--licenses] [--out DIR]
 #
 #   --no-web       without the browser client
 #   --no-deb       skip the .deb package
 #   --no-appimage  skip the AppImage
+#   --licenses     add the licenses of the Rust libraries (needs cargo-about); for releases
 #   --out DIR      where to put the result (default dist/linux)
 #
 # Needs: Rust 1.100+, the -dev packages listed in packaging/linux/BUILD.md
@@ -19,12 +20,13 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-WEB=1; DEB=1; APPIMAGE=1; OUT="$ROOT/dist/linux"
+WEB=1; DEB=1; APPIMAGE=1; LICENSES=0; OUT="$ROOT/dist/linux"
 while [ $# -gt 0 ]; do
     case "$1" in
         --no-web) WEB=0 ;;
         --no-deb) DEB=0 ;;
         --no-appimage) APPIMAGE=0 ;;
+        --licenses) LICENSES=1 ;;
         --out) OUT="$2"; shift ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
@@ -63,6 +65,9 @@ cp crates/web/fonts/Inter-LICENSE.txt "$STAGE/licenses/Inter-OFL.txt"
 cp crates/web/fonts/DejaVu-LICENSE.txt "$STAGE/licenses/DejaVu.txt"
 LUCIDE="$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -path '*gpui-kit-assets-*/LICENSE-LUCIDE' 2>/dev/null | head -n1)"
 [ -n "$LUCIDE" ] && cp "$LUCIDE" "$STAGE/licenses/Lucide-icons.txt"
+if [ "$LICENSES" = 1 ]; then
+    cargo about generate --workspace --fail --locked -c packaging/licenses/about.toml -o "$STAGE/licenses/Rust-libraries.txt" packaging/licenses/about.hbs
+fi
 if [ "$WEB" = 1 ]; then
     sed -e "s/{VERSION}/$VERSION/g" -e '/^<web>$/d' -e '/^<\/web>$/d' packaging/linux/README.txt > "$STAGE/README.txt"
 else
@@ -115,7 +120,9 @@ if [ "$APPIMAGE" = 1 ]; then
     TOOL="$ROOT/tools/appimagetool-x86_64.AppImage"
     if [ ! -x "$TOOL" ]; then
         mkdir -p "$ROOT/tools"
-        curl -fsSL -o "$TOOL" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+        curl -fsSL -o "$TOOL.part" https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+        echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $TOOL.part" | sha256sum -c --quiet
+        mv "$TOOL.part" "$TOOL"
         chmod +x "$TOOL"
     fi
     APPDIR="$OUT/AppDir"; rm -rf "$APPDIR"
