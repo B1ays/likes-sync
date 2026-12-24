@@ -7,7 +7,7 @@ use gpui_kit::*;
 use likes_core::config::Settings;
 use likes_core::links::{NOT_APP_PASSWORD, is_bluesky_app_password};
 use likes_core::model::{AuthMode, Platform};
-use likes_core::protocol::Request;
+use likes_core::protocol::{LogLevel, Request};
 use likes_core::service::{OAuthLogin, SignIn, SiteLogin};
 
 use super::accounts::{Conn, connection, last_download_text, status_line};
@@ -127,11 +127,13 @@ fn sign_in_with_cookies(s: &mut Shell, pl: Platform, window: &mut Window, cx: &m
         input.update(cx, |i, cx| i.set_value("", window, cx));
     }
     s.service_inputs.cookie_result = None;
-    s.try_request(Request::SignInWithCookies { platform: pl, cookies }, cx, move |s, r, _| {
-        s.service_inputs.cookie_result = Some((pl, r.map(|_| ())));
-        if s.service_inputs.cookie_result.as_ref().is_some_and(|r| r.1.is_ok()) {
-            s.service_inputs.cookies_open = false;
-        }
+    with_way(s, pl, AuthMode::Cookie, cx, move |s, cx| {
+        s.try_request(Request::SignInWithCookies { platform: pl, cookies }, cx, move |s, r, _| {
+            s.service_inputs.cookie_result = Some((pl, r.map(|_| ())));
+            if s.service_inputs.cookie_result.as_ref().is_some_and(|r| r.1.is_ok()) {
+                s.service_inputs.cookies_open = false;
+            }
+        });
     });
 }
 
@@ -143,15 +145,35 @@ pub fn login_with_link(s: &mut Shell, window: &mut Window, cx: &mut Context<Shel
         Some(link) => {
             s.service_inputs.link_error = None;
             input.update(cx, |i, cx| i.set_value("", window, cx));
-            s.send(Request::StartLogin { platform: Platform::Reddit, link: Some(link) }, cx);
+            with_way(s, Platform::Reddit, AuthMode::Cookie, cx, move |s, cx| {
+                s.send(Request::StartLogin { platform: Platform::Reddit, link: Some(link) }, cx);
+            });
         }
         None => s.service_inputs.link_error = Some(t!(service.mail_link_needed)),
     }
     cx.notify();
 }
 
+/// Runs `then` with `mode` as the chosen way to sign in and the typed client id saved:
+/// the daemon goes by its settings.
+fn with_way(s: &mut Shell, pl: Platform, mode: AuthMode, cx: &mut Context<Shell>, then: impl FnOnce(&mut Shell, &mut Context<Shell>) + 'static) {
+    let mut st = s.settings.clone();
+    st.platform_mut(pl).mode = mode;
+    if mode == AuthMode::OAuth {
+        st.platform_mut(pl).client_id = s.service_inputs.input(pl).read(cx).value().trim().to_string();
+    }
+    if st == s.settings {
+        return then(s, cx);
+    }
+    s.settings = st.clone();
+    s.try_request(Request::SetSettings { settings: st }, cx, move |s, r, cx| match r {
+        Ok(_) => then(s, cx),
+        Err(message) => s.push_log(LogLevel::Error, message),
+    });
+}
+
 /// Opens the service's sign-in window on this computer.
-pub(super) fn sign_in(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Context<Shell>) {
+fn sign_in(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Context<Shell>) {
     if matches!(s.settings.sign_in(pl), SignIn::OAuth(o) if o.with_secret) {
         let client_id = s.service_inputs.input(pl).read(cx).value().trim().to_string();
         let input = s.service_inputs.tumblr_secret.clone();
@@ -161,27 +183,149 @@ pub(super) fn sign_in(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut
         }
         s.send(Request::StartTumblrLogin { client_id, client_secret }, cx);
     } else {
-        s.send(Request::StartLogin { platform: pl, link: None }, cx);
+        let mode = s.settings.sign_in(pl).mode();
+        with_way(s, pl, mode, cx, move |s, cx| s.send(Request::StartLogin { platform: pl, link: None }, cx));
     }
 }
 
-/// What has to be filled in to sign in, for the first-run steps; None when a click
-/// opens the service's own window.
-pub(super) fn first_run_form(s: &Shell, pl: Platform, p: &Palette, cx: &mut Context<Shell>) -> Option<Div> {
-    let way = s.settings.sign_in(pl);
+/// A way to sign in as the first-run steps list it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Way {
+    /// The site in the program's own window.
+    Window,
+    /// A one-time link from the service's email.
+    Link,
+    /// Cookies copied from a browser.
+    Cookies,
+    /// The official API with the user's own app.
+    Api,
+    AppPassword,
+}
+
+/// The ways that work from here: a browser cannot open the program's windows.
+pub(super) fn ways(pl: Platform, local: bool, server: bool) -> Vec<Way> {
+    let mut out = Vec::new();
+    for way in pl.service().sign_in {
+        match way {
+            SignIn::Site(site) => {
+                if local {
+                    out.push(Way::Window);
+                    out.extend(site.mail_link.map(|_| Way::Link));
+                }
+                out.push(Way::Cookies);
+            }
+            SignIn::OAuth(app) if local || server && app.on_server => out.push(Way::Api),
+            SignIn::OAuth(_) => {}
+            SignIn::AppPassword => out.push(Way::AppPassword),
+        }
+    }
+    out
+}
+
+/// All the ways to sign in to `pl` for the first-run steps. The window opens at once,
+/// the forms of the others unfold in place; the only one is open from the start.
+pub(super) fn first_run_ways(s: &Shell, pl: Platform, p: &Palette, cx: &mut Context<Shell>) -> Div {
+    let ways = ways(pl, s.caps.local, s.caps.server);
+    let small = |text: SharedString| div().text_size(px(12.)).line_height(px(18.)).text_color(p.muted).child(text);
+    let block = div().flex().flex_col();
+    let elsewhere = !s.caps.local && !s.caps.server;
+    if let [only] = ways[..] {
+        return block.child(
+            ui::row_divider(p)
+                .p(px(16.))
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(way_form(s, pl, only, p, cx))
+                .when(elsewhere && only == Way::Cookies, |d| d.child(small(t!(onboarding.other_ways).into()))),
+        );
+    }
+    if ways.is_empty() {
+        return block.child(ui::row_divider(p).p(px(16.)).child(small(t!(service.oauth_in_window, title = pl.title()).into())));
+    }
+    let title = pl.title();
+    block.children(ways.into_iter().map(|way| {
+        let (name, note): (&'static str, String) = match way {
+            Way::Window => (t!(onboarding.way_window), t!(onboarding.way_window_note, service = title)),
+            Way::Link => (t!(onboarding.way_link), t!(onboarding.way_link_note, service = title)),
+            Way::Cookies => (t!(onboarding.way_cookies), t!(onboarding.way_cookies_note, service = title)),
+            Way::Api => (t!(service.way_api), t!(onboarding.way_api_note, service = title)),
+            Way::AppPassword => (t!(service.way_app_password), String::new()),
+        };
+        let open = s.onboarding.way == Some(way);
+        let head = div()
+            .id(SharedString::from(format!("way-{way:?}")))
+            .px(px(16.))
+            .py(px(11.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(name))
+                    .child(small(note.into())),
+            );
+        let head = if way == Way::Window {
+            head.child(ui::button("way-window", p, Kind::Primary, None, t!(common.sign_in), Shell::on(cx, move |s, _, cx| {
+                with_way(s, pl, AuthMode::Cookie, cx, move |s, cx| s.send(Request::StartLogin { platform: pl, link: None }, cx));
+            })))
+        } else {
+            let hover = p.bg;
+            head.cursor_pointer()
+                .hover(move |d| d.bg(hover))
+                .child(ui::icon(if open { IconName::ChevronUp } else { IconName::ChevronDown }, 18., p.muted))
+                .on_click(Shell::on(cx, move |s, _, _| {
+                    s.onboarding.way = if s.onboarding.way == Some(way) { None } else { Some(way) };
+                }))
+        };
+        ui::row_divider(p)
+            .child(head)
+            .when(open, |d| d.child(div().px(px(16.)).pb(px(16.)).pt(px(6.)).child(way_form(s, pl, way, p, cx))))
+    }))
+}
+
+fn way_form(s: &Shell, pl: Platform, way: Way, p: &Palette, cx: &mut Context<Shell>) -> Div {
     let block = div().flex().flex_col().min_w_0().gap(px(12.));
-    let note = || div().text_size(px(12.)).line_height(relative(1.5)).text_color(p.muted).child(connection_note(pl, way, false, s.caps.local, s.caps.server));
-    Some(match way {
-        SignIn::AppPassword => bluesky_form(s, p, true, cx),
-        SignIn::Site(_) if s.caps.local => return None,
-        SignIn::Site(site) => block.child(note()).child(cookie_form(s, pl, site, p, cx)),
-        SignIn::OAuth(app) if app.on_server && s.caps.server => block.child(note()).child(tumblr_form(s, p, cx)),
-        SignIn::OAuth(app) if s.caps.local => block
-            .child(note())
-            .children(oauth_app_fields(s, pl, app, p, cx))
-            .child(div().flex().child(ui::button("first-login", p, Kind::Primary, None, t!(common.sign_in), Shell::on(cx, move |s, window, cx| sign_in(s, pl, window, cx))))),
-        SignIn::OAuth(_) => block.child(note()),
-    })
+    let across = !s.compact;
+    match way {
+        Way::Window => block,
+        Way::Link => mail_link_fields(s, t!(onboarding.link_once), p, Kind::Primary, cx),
+        Way::Cookies => match pl.site_login() {
+            Some(site) => cookie_fields(s, pl, site, across, p, cx),
+            None => block,
+        },
+        Way::AppPassword => bluesky_form(s, p, true, cx),
+        Way::Api => {
+            let Some(app) = pl.service().sign_in.iter().find_map(|w| if let SignIn::OAuth(a) = w { Some(a) } else { None }) else {
+                return block;
+            };
+            // the list above already says that an app is needed; Tumblr has no such list
+            let note = app.with_secret.then(|| {
+                div().text_size(px(12.)).line_height(relative(1.5)).text_color(p.muted)
+                    .child(connection_note(pl, s.settings.sign_in(pl), false, s.caps.local, s.caps.server))
+            });
+            let block = block.children(note);
+            if app.on_server && s.caps.server {
+                return block.child(tumblr_form(s, p, cx));
+            }
+            block.children(oauth_app_fields(s, pl, app, across, p, cx)).child(div().flex().child(ui::button(
+                "way-api",
+                p,
+                Kind::Primary,
+                None,
+                t!(common.sign_in),
+                Shell::on(cx, move |s, window, cx| {
+                    // the only way there is, with the secret typed above
+                    if app.with_secret {
+                        return sign_in(s, pl, window, cx);
+                    }
+                    with_way(s, pl, AuthMode::OAuth, cx, move |s, cx| s.send(Request::StartLogin { platform: pl, link: None }, cx));
+                }),
+            )))
+        }
+    }
 }
 
 fn section(p: &Palette, title: &str) -> Div {
@@ -307,7 +451,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
             }
             // an id is kept in the settings; a secret is typed for each sign-in
             if !app.with_secret || window_login && !connected {
-                conn_card = conn_card.children(oauth_app_fields(s, pl, app, p, cx));
+                conn_card = conn_card.children(oauth_app_fields(s, pl, app, false, p, cx));
             }
         }
     }
@@ -424,30 +568,39 @@ fn connection_note(pl: Platform, way: &SignIn, connected: bool, window_login: bo
 
 /// Reddit's one-time sign-in link from an email.
 fn mail_link_form(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
-    let err = s.service_inputs.link_error;
     ui::row_divider(p)
         .pt(px(12.))
         .flex()
         .flex_col()
         .gap(px(6.))
         .child(ui::lbl(p, t!(service.mail_link)))
+        .child(mail_link_fields(s, t!(service.mail_link_note), p, Kind::Normal, cx))
+}
+
+fn mail_link_fields(s: &Shell, note: &'static str, p: &Palette, kind: Kind, cx: &mut Context<Shell>) -> Div {
+    let err = s.service_inputs.link_error;
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
         .child(
             div()
                 .flex()
                 .gap(px(8.))
                 .child(div().flex_1().min_w_0().child(Input::new(&s.service_inputs.magic_link)))
-                .child(ui::button("link-login", p, Kind::Normal, None, t!(service.mail_link_button), Shell::on(cx, login_with_link))),
+                .child(ui::button("link-login", p, kind, None, t!(service.mail_link_button), Shell::on(cx, login_with_link))),
         )
         .child(
             div()
                 .text_size(px(12.))
                 .text_color(if err.is_some() { p.danger } else { p.muted })
-                .child(err.unwrap_or(t!(service.mail_link_note))),
+                .child(err.unwrap_or(note)),
         )
 }
 
 /// The keys of the user's registered app and the address to register it with.
-fn oauth_app_fields(s: &Shell, pl: Platform, app: &'static OAuthLogin, p: &Palette, cx: &mut Context<Shell>) -> Vec<Div> {
+/// `across`: with the id and the secret side by side.
+fn oauth_app_fields(s: &Shell, pl: Platform, app: &'static OAuthLogin, across: bool, p: &Palette, cx: &mut Context<Shell>) -> Vec<Div> {
     let id = div()
         .flex()
         .flex_col()
@@ -479,13 +632,20 @@ fn oauth_app_fields(s: &Shell, pl: Platform, app: &'static OAuthLogin, p: &Palet
             t!(common.copy),
             Shell::on(cx, move |s, _, cx| s.copy_text(app.redirect_uri, t!(service.address_copied), cx)),
         )));
-    let mut out = vec![id];
-    if app.with_secret {
-        out.push(ui::lbl(p, "Secret Key"));
-        out.push(div().child(Input::new(&s.service_inputs.tumblr_secret)));
+    if !app.with_secret {
+        return vec![id, redirect];
     }
-    out.push(redirect);
-    out
+    let secret = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(ui::lbl(p, "Secret Key"))
+        .child(Input::new(&s.service_inputs.tumblr_secret).mask_toggle());
+    if across {
+        vec![div().flex().gap(px(12.)).child(id.flex_1().min_w_0()).child(secret.flex_1().min_w_0()), redirect]
+    } else {
+        vec![id, secret, redirect]
+    }
 }
 
 /// Checks the input here, so an account's main password never leaves this form.
@@ -658,6 +818,12 @@ fn cookie_form(s: &Shell, pl: Platform, site: &SiteLogin, p: &Palette, cx: &mut 
             ))
             .when_some(result.filter(|r| r.is_ok()), |d, _| d.child(div().text_size(px(12.)).text_color(p.ok).child(t!(service.signed_in))));
     }
+    block.child(ui::lbl(p, t!(service.cookie_title))).child(cookie_fields(s, pl, site, false, p, cx))
+}
+
+/// `across`: with the cookies side by side.
+fn cookie_fields(s: &Shell, pl: Platform, site: &SiteLogin, across: bool, p: &Palette, cx: &mut Context<Shell>) -> Div {
+    let result = s.service_inputs.cookie_result.as_ref().filter(|r| r.0 == pl).map(|r| r.1.clone());
     let names = match site.cookies {
         [first @ .., last] if !first.is_empty() => t!(service.and, list = first.join(", "), last = last),
         one => one.concat(),
@@ -667,6 +833,7 @@ fn cookie_form(s: &Shell, pl: Platform, site: &SiteLogin, p: &Palette, cx: &mut 
             .flex()
             .flex_col()
             .gap(px(4.))
+            .when(across, |d| d.flex_1().min_w_0())
             .child(ui::lbl(p, name.to_string()))
             .child(Input::new(input).mask_toggle())
     });
@@ -678,9 +845,11 @@ fn cookie_form(s: &Shell, pl: Platform, site: &SiteLogin, p: &Palette, cx: &mut 
             p.muted,
         ),
     };
-    block
-        .child(ui::lbl(p, t!(service.cookie_title)))
-        .children(inputs)
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(div().flex().map(|d| if across { d.gap(px(12.)) } else { d.flex_col().gap(px(8.)) }).children(inputs))
         .child(div().text_size(px(12.)).line_height(relative(1.5)).text_color(color).child(note))
         .child(
             div().flex().gap(px(8.)).child(ui::button(
@@ -696,9 +865,31 @@ fn cookie_form(s: &Shell, pl: Platform, site: &SiteLogin, p: &Palette, cx: &mut 
 
 #[cfg(test)]
 mod tests {
-    use super::connection_note;
+    use super::{Way, connection_note, ways};
     use likes_core::config::Settings;
     use likes_core::model::{AuthMode, Platform};
+
+    #[test]
+    fn first_steps_offer_every_way_that_works_from_here() {
+        use Way::*;
+        let cases = [
+            // the program's window
+            (Platform::Reddit, true, false, vec![Window, Link, Cookies, Api]),
+            (Platform::X, true, false, vec![Window, Cookies, Api]),
+            (Platform::Pixiv, true, false, vec![Window, Cookies]),
+            (Platform::Bluesky, true, false, vec![AppPassword]),
+            (Platform::Tumblr, true, false, vec![Api]),
+            // a browser: the desktop program, then a server
+            (Platform::Reddit, false, false, vec![Cookies]),
+            (Platform::Tumblr, false, false, vec![]),
+            (Platform::X, false, true, vec![Cookies]),
+            (Platform::Tumblr, false, true, vec![Api]),
+            (Platform::Bluesky, false, true, vec![AppPassword]),
+        ];
+        for (pl, local, server, want) in cases {
+            assert_eq!(ways(pl, local, server), want, "{} {local} {server}", pl.title());
+        }
+    }
 
     #[test]
     fn notes_fit_the_place_and_the_way() {

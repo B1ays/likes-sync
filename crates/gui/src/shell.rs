@@ -633,7 +633,7 @@ pub const NAV: [(Page, IconName, i18n::Msg); 5] = [
 
 /// Icons the browser should fetch before they are needed: it does not redraw
 /// an icon that arrives after the frame that first asked for it.
-pub const PRELOAD_ICONS: [IconName; 28] = [
+pub const PRELOAD_ICONS: [IconName; 29] = [
     IconName::LayoutDashboard,
     IconName::Search,
     IconName::User,
@@ -644,6 +644,7 @@ pub const PRELOAD_ICONS: [IconName; 28] = [
     IconName::ChevronRight,
     IconName::ChevronLeft,
     IconName::ChevronDown,
+    IconName::ChevronUp,
     IconName::RefreshCw,
     IconName::TriangleAlert,
     IconName::Copy,

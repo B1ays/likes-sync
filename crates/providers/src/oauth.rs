@@ -40,7 +40,7 @@ pub fn begin_tumblr_server(client_id: &str) -> Result<PendingLogin> {
 fn build_login(platform: Platform, client_id: &str, state: String) -> Result<PendingLogin> {
     let app = platform.oauth_login().with_context(|| format!("{} has no OAuth sign-in", platform.title()))?;
     if client_id.trim().is_empty() {
-        bail!("set the OAuth client id of your {} app in Settings first", platform.title());
+        bail!(t!(error.enter_client_id, service = platform.title()));
     }
     let verifier = random_token(48);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));

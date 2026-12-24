@@ -1,17 +1,21 @@
 //! The first-run steps of a new installation: what the program does, signing in to
 //! a service, and which AI features to use. They fill the window instead of its pages.
 
-use gpui_kit::component::IconName;
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::i18n::Msg;
 use likes_core::model::{AiLevel, Platform, TagKind};
-use likes_core::protocol::LogLevel;
+use likes_core::protocol::{LogLevel, Request};
 use likes_core::{msg, t};
 
 use super::accounts::{Conn, connection, status_line};
 use super::brand::badge;
+use super::service::{Way, first_run_ways};
 use crate::components::size_mb;
 use crate::palette::Palette;
 use crate::shell::{Page, Shell};
@@ -27,15 +31,21 @@ enum Step {
 /// The choices made so far; saved by the last step.
 pub(crate) struct Onboarding {
     step: Step,
-    /// The service whose sign-in form is unfolded.
+    /// The service whose block is unfolded; the others are hidden then.
     open: Option<Platform>,
+    /// The last unfolded one: it is still seen while its block folds.
+    shown: Option<Platform>,
+    /// Its way to sign in whose form is open.
+    pub(super) way: Option<Way>,
+    /// Height of the block below the service's name, measured as it is drawn.
+    body: Rc<Cell<f32>>,
     ai: AiLevel,
     gpu: bool,
 }
 
 impl Default for Onboarding {
     fn default() -> Self {
-        Self { step: Step::Welcome, open: None, ai: AiLevel::Full, gpu: true }
+        Self { step: Step::Welcome, open: None, shown: None, way: None, body: Rc::default(), ai: AiLevel::Full, gpu: true }
     }
 }
 
@@ -43,7 +53,7 @@ impl Default for Onboarding {
 const SERVICES: [(Platform, Msg); 5] = [
     (Platform::Reddit, msg!(onboarding.reddit)),
     (Platform::X, msg!(onboarding.x)),
-    (Platform::Bluesky, msg!(onboarding.bluesky)),
+    (Platform::Bluesky, msg!(onboarding.x)),
     (Platform::Pixiv, msg!(onboarding.pixiv)),
     (Platform::Tumblr, msg!(onboarding.tumblr)),
 ];
@@ -197,61 +207,181 @@ fn welcome(s: &Shell, p: &Palette) -> Div {
         }))
 }
 
-fn services(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
-    let rows = SERVICES.into_iter().enumerate().map(|(i, (pl, feeds))| {
-        let connected = !matches!(connection(s, pl), Conn::Disconnected);
-        let form = if connected { None } else { super::service::first_run_form(s, pl, p, cx) };
-        let open = form.is_some() && s.onboarding.open == Some(pl);
-        let unfolds = form.is_some();
-        let label = if open { t!(onboarding.fold) } else { t!(common.sign_in) };
-        let action = Shell::on(cx, move |s, window, cx| {
-            if unfolds {
-                s.onboarding.open = if s.onboarding.open == Some(pl) { None } else { Some(pl) };
-            } else {
-                super::service::sign_in(s, pl, window, cx);
-            }
-        });
-        let end = if connected {
-            ui::icon(IconName::Check, 18., p.ok).into_any_element()
-        } else {
-            ui::button(SharedString::from(format!("first-{}", pl.as_str())), p, Kind::Normal, None, label, action).into_any_element()
-        };
+/// Height of a service in the list and of its name above the unfolded block.
+const ROW: f32 = 63.;
+const UNFOLD: SpringConfig = SpringConfig::new(576., 48., 1.);
+
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// The badge and the name are the same in the list and above the block; what stands
+/// under the name and at the end fades from one into the other as `t` goes from 0 to 1.
+struct ServiceRow {
+    pl: Platform,
+    feeds: Div,
+    status: Div,
+    chevron: Icon,
+    back: Div,
+}
+
+impl ServiceRow {
+    fn draw(self, t: f32) -> Div {
+        // one is gone before the other appears: two texts over each other read as noise
+        let (before, after) = ((1. - 2. * t).max(0.), (2. * t - 1.).max(0.));
+        let layer = |d: Div, opacity: f32| d.absolute().top_0().opacity(opacity);
+        // a hidden button must not take clicks
+        let end = div().relative().h(px(34.)).flex().items_center().justify_end().child(self.back.opacity(after).when(after == 0., |d| d.invisible()));
         div()
-            .when(i > 0, |d| d.border_t_1().border_color(p.divider))
+            .h(px(ROW))
+            .flex_none()
             .px(px(14.))
-            .py(px(13.))
             .flex()
-            .flex_col()
-            .gap(px(14.))
+            .items_center()
+            .gap(px(12.))
+            .child(badge(self.pl, 36.).rounded(px(7.)))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(badge(pl, 36.).rounded(px(7.)))
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).child(self.pl.title()))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(pl.title()))
-                            .child(if connected {
-                                status_line(s, pl, p).text_size(px(12.))
-                            } else {
-                                div().text_size(px(12.)).text_color(p.muted).child(feeds.get())
-                            }),
-                    )
-                    .child(end),
+                            .relative()
+                            .h(px(18.))
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .whitespace_nowrap()
+                            .child(layer(self.feeds, before))
+                            .child(layer(self.status, after)),
+                    ),
             )
-            .children(form.filter(|_| open).map(|f| f.when(!s.compact, |d| d.pl(px(48.)))))
+            .child(end.when(before > 0., |d| d.child(layer(div().h_full().right_0().flex().items_center().child(self.chevron), before))))
+    }
+}
+
+/// Unfolds the service in the list, or folds it back.
+fn unfold(s: &mut Shell, pl: Option<Platform>) {
+    let o = &mut s.onboarding;
+    o.open = pl;
+    if pl.is_some() {
+        o.shown = pl;
+        o.way = None;
+        o.body.set(0.);
+    }
+}
+
+/// The list of services. The chosen one moves to the top of the card and becomes the
+/// head of its own block, while the others fade: one spring drives it all.
+fn service_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let p = *p;
+    let connected = |pl: Platform| !matches!(connection(s, pl), Conn::Disconnected);
+    let row = |pl: Platform, feeds: Msg, cx: &mut Context<Shell>| {
+        let status = || status_line(s, pl, &p).text_size(px(12.));
+        ServiceRow {
+            pl,
+            feeds: if connected(pl) { status() } else { div().text_color(p.muted).child(feeds.get()) },
+            status: status(),
+            chevron: ui::icon(IconName::ChevronRight, 18., p.muted),
+            back: div().child(ui::button(
+                "first-all",
+                &p,
+                Kind::Normal,
+                Some(IconName::ChevronUp),
+                if s.compact { t!(onboarding.all) } else { t!(onboarding.all_services) },
+                Shell::on(cx, |s, _, _| unfold(s, None)),
+            )),
+        }
+    };
+    let rows: Vec<(Platform, Stateful<Div>)> = SERVICES
+        .into_iter()
+        .enumerate()
+        .map(|(i, (pl, feeds))| {
+            let hover = p.bg;
+            let d = div()
+                .id(SharedString::from(format!("first-{}", pl.as_str())))
+                .relative()
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover))
+                .child(row(pl, feeds, cx).draw(0.))
+                // over the row, so that every one is as high as the next
+                .when(i > 0, |d| d.child(div().absolute().top_0().left_0().right_0().border_t_1().border_color(p.divider)))
+                .on_click(Shell::on(cx, move |s, _, _| unfold(s, Some(pl))));
+            (pl, d)
+        })
+        .collect();
+    let open = s.onboarding.open.is_some();
+    let block = s.onboarding.shown.and_then(|pl| {
+        let at = SERVICES.iter().position(|x| x.0 == pl)?;
+        let feeds = SERVICES[at].1;
+        let body = match connection(s, pl) {
+            Conn::Connected(_) => signed_in(pl, feeds, &p, cx),
+            _ => first_run_ways(s, pl, &p, cx),
+        };
+        let height = s.onboarding.body.clone();
+        // the wrapper sees the whole block even while the card cuts it
+        let body = div().flex_none().child(body).on_children_prepainted(move |b, _, _| {
+            if let Some(b) = b.first() {
+                height.set(b.size.height.into());
+            }
+        });
+        Some((pl, at, row(pl, feeds, cx), body, s.onboarding.body.clone()))
     });
-    let rows: Vec<Div> = rows.collect();
+    ui::card(&p).overflow_hidden().with_spring(
+        "first-unfold",
+        SpringAnimation::new(UNFOLD).to(if open { 1.0f32 } else { 0. }),
+        move |card, t| {
+            let t = t.clamp(0., 1.);
+            let list = |rows: Vec<(Platform, Stateful<Div>)>| div().flex().flex_col().children(rows.into_iter().map(|r| r.1));
+            let Some((pl, at, head, body, height)) = block.filter(|_| open || t > 0.) else {
+                return card.child(list(rows));
+            };
+            if open && t == 1. {
+                return card.child(head.draw(1.)).child(body);
+            }
+            let top = mix(at as f32 * ROW, 0., t);
+            let full = |d: Div, y: f32| d.absolute().left_0().right_0().top(px(y));
+            let rows = rows.into_iter().map(|(x, d)| (x, d.when(x == pl, |d| d.invisible()))).collect();
+            // the border of the card is inside its height
+            card.relative()
+                .h(px(mix(rows_height(), ROW + height.get(), t) + 2.))
+                .child(full(list(rows), 0.).opacity((1. - 2. * t).max(0.)))
+                .child(full(body, top + ROW).opacity((2. * t - 1.).max(0.)))
+                .child(full(div(), top).bg(p.surf).child(head.draw(t)))
+        },
+    )
+}
+
+fn rows_height() -> f32 {
+    ROW * SERVICES.len() as f32
+}
+
+/// The block of a service that is connected.
+fn signed_in(pl: Platform, feeds: Msg, p: &Palette, cx: &mut Context<Shell>) -> Div {
+    ui::row_divider(p)
+        .px(px(16.))
+        .py(px(11.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(t!(service.signed_in)))
+                .child(div().text_size(px(12.)).line_height(px(18.)).text_color(p.muted).child(t!(onboarding.sync_after, feeds = feeds.get()))),
+        )
+        .child(ui::button("first-logout", p, Kind::Danger, None, t!(common.sign_out), Shell::on(cx, move |s, _, cx| s.send(Request::Logout { platform: pl }, cx))))
+}
+
+fn services(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     // the sign-in window reports only to the journal, which these steps do not show
     let failed = s.journal.front().filter(|l| l.level == LogLevel::Error).map(|l| l.text.clone());
     div()
         .flex()
         .flex_col()
         .child(head(s, p, t!(onboarding.services), t!(onboarding.services_note)))
-        .child(ui::card(p).children(rows))
+        .child(service_card(s, p, cx))
         .children(failed.map(|text| div().mt(px(12.)).text_size(px(13.)).text_color(p.danger).child(text)))
 }
 
