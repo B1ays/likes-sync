@@ -19,6 +19,7 @@ use url::Url;
 use crate::{Page, Provider, ProviderError, Result};
 
 const SITE: &str = "https://photos.google.com";
+const MEDIA_SITE: &str = "https://photos.fife.usercontent.google.com";
 const PAGE: usize = 200;
 
 pub struct GooglePhotos {
@@ -74,6 +75,14 @@ fn photos_host(url: &Url) -> bool {
         && url.password().is_none()
 }
 
+fn media_session_host(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str() == Some("photos.fife.usercontent.google.com")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
 fn download_host(url: &Url) -> bool {
     photos_host(url) || cdn_host(url)
 }
@@ -86,7 +95,9 @@ fn cdn_host(url: &Url) -> bool {
         && url.host_str().is_some_and(|h| {
             matches!(
                 h,
-                "lh3.googleusercontent.com"
+                "photos.fife.usercontent.google.com"
+                    | "lh3.google.com"
+                    | "lh3.googleusercontent.com"
                     | "lh4.googleusercontent.com"
                     | "lh5.googleusercontent.com"
                     | "lh6.googleusercontent.com"
@@ -137,12 +148,42 @@ fn base_download(base: &Url) -> Result<Url> {
     Ok(url)
 }
 
+// These are Google-wide account cookies (the browser sends them to .google.com
+// services). A raw Photos page header does not prove that host-only cookies
+// belong to the media origin: never replay OSID, COMPASS, or arbitrary cookies
+// there. The exact Photos image service alone can receive this shared subset.
+fn shared_google_cookie(name: &str) -> bool {
+    matches!(
+        name,
+        "SID"
+            | "HSID"
+            | "SSID"
+            | "APISID"
+            | "SAPISID"
+            | "SIDCC"
+            | "__Secure-1PSID"
+            | "__Secure-3PSID"
+            | "__Secure-1PAPISID"
+            | "__Secure-3PAPISID"
+            | "__Secure-1PSIDTS"
+            | "__Secure-3PSIDTS"
+            | "__Secure-1PSIDCC"
+            | "__Secure-3PSIDCC"
+    )
+}
+
 fn photo_cookie_jar(cookies: &std::collections::BTreeMap<String, String>) -> Arc<Jar> {
     let jar = Arc::new(Jar::default());
     let url = Url::parse(SITE).unwrap();
+    let media = Url::parse(MEDIA_SITE).unwrap();
     for (name, value) in cookies {
-        // Host-only scope prevents accidentally reusing a Google login on any other host.
-        jar.add_cookie_str(&format!("{name}={value}; Path=/; Secure"), &url);
+        let cookie = format!("{name}={value}; Path=/; Secure");
+        // Host-only cookies: page session on Photos; only shared account names on
+        // the exact Google Photos media origin. No cookies to ordinary CDNs.
+        jar.add_cookie_str(&cookie, &url);
+        if shared_google_cookie(name) {
+            jar.add_cookie_str(&cookie, &media);
+        }
     }
     jar
 }
@@ -182,7 +223,7 @@ impl GooglePhotos {
     ) -> reqwest::RequestBuilder {
         // Google may set a refreshed OSID/COMPASS while the page is loaded. The jar
         // tracks that response, and the complete header is attached only to Photos.
-        debug_assert!(photos_host(url));
+        debug_assert!(photos_host(url) || media_session_host(url));
         if let Some(mut value) = self.jar.cookies(url) {
             value.set_sensitive(true);
             request.header(COOKIE, value)
@@ -296,7 +337,8 @@ impl GooglePhotos {
             if !download_host(&url) || url.fragment().is_some() {
                 return Err(parse_error("unexpected original redirect host"));
             }
-            let authenticated = photos_host(&url);
+            let page_host = photos_host(&url);
+            let authenticated = page_host || media_session_host(&url);
             let req = if authenticated {
                 self.photo_request(self.http.get(url.clone()), &url)
             } else {
@@ -312,7 +354,7 @@ impl GooglePhotos {
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| url.join(v).ok())
                     .ok_or_else(|| parse_error("invalid original redirect"))?;
-                if authenticated && next.host_str() == Some("accounts.google.com") {
+                if page_host && next.host_str() == Some("accounts.google.com") {
                     return Err(ProviderError::Auth(t!(error.google_photos_session).into()));
                 }
                 if !download_host(&next) {
@@ -322,8 +364,12 @@ impl GooglePhotos {
                 continue;
             }
             // A rejected CDN signature is not a rejected Google account session.
-            if !authenticated && matches!(resp.status().as_u16(), 401 | 403) {
-                return Err(parse_error("CDN address rejected"));
+            if !page_host && matches!(resp.status().as_u16(), 401 | 403) {
+                return Err(parse_error(if authenticated {
+                    "Photos media service rejected the session"
+                } else {
+                    "CDN address rejected"
+                }));
             }
             let resp = status(resp)?;
             let bytes = resp.bytes().await.map_err(|e| e.without_url())?;
@@ -406,18 +452,23 @@ fn stop_fallback(error: &ProviderError) -> bool {
 /// does not discard the other or the CDN base. Do not send unknown hosts requests.
 fn original_addresses(data: &Value) -> Vec<Url> {
     let mut urls = Vec::new();
-    for value in [&data[7], &data[1]] {
+    // Current Photos returns the original file at [1]; [7] may redirect.
+    for value in [&data[1], &data[7]] {
         if let Some(url) = text(value).and_then(|s| validated_download(s).ok())
             && !urls.contains(&url)
         {
             urls.push(url);
         }
     }
-    if let Some(url) =
-        text(&data[0][1][0]).and_then(|s| Url::parse(s).ok()).and_then(|u| base_download(&u).ok())
-        && !urls.contains(&url)
-    {
-        urls.push(url);
+    let sparse_thumbnail =
+        data.as_array().and_then(|v| v.last()).map(|v| &v["13"]).unwrap_or(&Value::Null);
+    for value in [&data[0][1][0], &data[12], sparse_thumbnail] {
+        if let Some(url) =
+            text(value).and_then(|s| Url::parse(s).ok()).and_then(|u| base_download(&u).ok())
+            && !urls.contains(&url)
+        {
+            urls.push(url);
+        }
     }
     urls
 }
@@ -672,9 +723,16 @@ mod tests {
             "https://lh3.googleusercontent.com/abc=d"
         );
         assert!(validated_download("https://lh3.googleusercontent.com/a").is_ok());
+        assert!(
+            validated_download("https://photos.fife.usercontent.google.com/pw/synthetic").is_ok()
+        );
+        assert!(validated_download("https://lh3.google.com/test").is_ok());
         assert!(validated_download("/a").is_ok());
         for url in [
             "https://photos.google.com.evil.example/a",
+            "https://photos.fife.usercontent.google.com.evil.example/a",
+            "https://drive.fife.usercontent.google.com/a",
+            "https://mail.google.com/a",
             "https://a.googleusercontent.com.evil.example/a",
             "http://photos.google.com/a",
             "https://x@photos.google.com/a",
@@ -699,6 +757,13 @@ mod tests {
         for pair in ["SID=test", "OSID=photo", "COMPASS=ui", "__Secure-OSID=secure"] {
             assert!(header.contains(pair));
         }
+        let media = jar.cookies(&Url::parse(MEDIA_SITE).unwrap()).unwrap();
+        assert_eq!(media.to_str().unwrap(), "SID=test");
+        assert!(
+            jar.cookies(&Url::parse("https://drive.fife.usercontent.google.com/").unwrap())
+                .is_none()
+        );
+        assert!(jar.cookies(&Url::parse("https://lh3.google.com/").unwrap()).is_none());
         assert!(jar.cookies(&Url::parse("https://accounts.google.com/").unwrap()).is_none());
         assert!(jar.cookies(&Url::parse("https://lh3.googleusercontent.com/").unwrap()).is_none());
     }
@@ -759,6 +824,52 @@ mod tests {
             choices.iter().map(Url::as_str).collect::<Vec<_>>(),
             ["https://lh4.googleusercontent.com/other", "https://lh3.googleusercontent.com/base=d"]
         );
+    }
+
+    #[test]
+    fn current_photos_media_server_and_sparse_item_are_supported() {
+        let (page, addresses) = parse_page(&json!([
+            [[
+                "synthetic",
+                ["https://photos.fife.usercontent.google.com/pw/synthetic?authuser=0", 80, 120],
+                1700000000000i64,
+                null,
+                null,
+                {}
+            ]],
+            null,
+            null
+        ]))
+        .unwrap();
+        assert_eq!(page.posts.len(), 1);
+        let base = addresses["synthetic"].base.as_ref().unwrap();
+        assert_eq!(
+            base_download(base).unwrap().as_str(),
+            "https://photos.fife.usercontent.google.com/pw/synthetic=d?authuser=0"
+        );
+        let data = json!([
+            null,
+            "https://photos.fife.usercontent.google.com/pw/original",
+            null,
+            null,
+            null,
+            null,
+            null,
+            "https://lh3.google.com/redirect"
+        ]);
+        assert_eq!(
+            original_addresses(&data)[0].host_str(),
+            Some("photos.fife.usercontent.google.com")
+        );
+        let sparse = json!([null, null, null, null, {"13": "https://photos.fife.usercontent.google.com/pw/sparse"}]);
+        assert_eq!(
+            original_addresses(&sparse)[0].as_str(),
+            "https://photos.fife.usercontent.google.com/pw/sparse=d"
+        );
+        assert!(media_session_host(base));
+        assert!(!media_session_host(
+            &Url::parse("https://lh3.googleusercontent.com/synthetic").unwrap()
+        ));
     }
 
     #[tokio::test]
