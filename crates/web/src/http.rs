@@ -231,7 +231,8 @@ pub async fn call(req: Request) -> Result<Response, String> {
             send("DELETE", &format!("/api/v1/tokens/{id}"), None).await?;
             Response::Ok
         }
-        Request::StartTumblrLogin { .. }
+        Request::SyncGooglePhotosSample
+        | Request::StartTumblrLogin { .. }
         | Request::SetWebPassword { .. }
         | Request::Subscribe
         | Request::Shutdown => {

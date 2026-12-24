@@ -203,6 +203,7 @@ tagger = "Распознавание тегов и персонажей, сло�
 clip = "Модели текста и изображений, токенизатор"
 
 [error]
+google_sample_busy = "Дождитесь окончания текущей синхронизации перед проверкой."
 enter_client_id = "введите Client ID своего приложения {service}"
 not_app_password = "Нужен пароль приложения вида xxxx-xxxx-xxxx-xxxx, а не пароль от аккаунта"
 cookies_rejected = "{platform} не принял эти cookie: {e}"
@@ -358,6 +359,11 @@ post = "Пост"
 in_folder = "В папке"
 
 [log]
+google_sample_start = "Проверка загрузки Google Фото: не более пяти изображений с первой страницы"
+google_sample_empty = "Проверка Google Фото: на первой странице нет ожидающих изображений"
+google_paused = "Загрузка Google Фото приостановлена; остальные файлы остались в очереди: {e}"
+google_cooldown = "Ограничение Google Фото: повтор через {secs} с"
+download_summary = "Загрузка: попытки {attempted}, сохранено {saved}, ошибок {failed}, пропущено/дубликаты {skipped}, отложено {deferred}"
 reading_done = "Чтение текста завершено: прочитано картинок {done}, с текстом {found}"
 reading_failed = "Чтение текста на картинках: {e}"
 signed_out = "{platform}: выход выполнен"
@@ -409,6 +415,7 @@ storage = "Хранилище"
 sections = "Разделы"
 
 [overview]
+download_counts = "Обработано {done} из {total} · Попытки {attempted} · Сохранено {saved} · Ошибок {failed} · Пропущено/дубликаты {skipped} · Отложено {deferred}"
 sorting_basic = "Включена · 5 папок"
 picture_text = "Текст на картинках"
 reading = "Чтение: {done} из {total}"
@@ -482,6 +489,7 @@ every_hour = "Каждый час"
 every_30_min = "Каждые 30 мин"
 
 [service]
+google_sample = "Проверить скачивание (5)"
 pixiv_cookie_hint = "она начинается с номера и знака _"
 cookie_optional = "необязательно"
 google_photos_cookie_invalid = "Вставьте полное значение заголовка Cookie запроса, а не одну cookie."

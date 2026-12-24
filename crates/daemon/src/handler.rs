@@ -25,6 +25,16 @@ impl Handler for IpcHandler {
                 app.request_platform_sync(platform);
                 Response::Ok
             }
+            Request::SyncGooglePhotosSample => {
+                if app.is_server()
+                    || !app.idle()
+                    || app.sync_requested.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    return Response::error(t!(error.google_sample_busy));
+                }
+                app.request_google_sample();
+                Response::Ok
+            }
             Request::Accounts => Response::Accounts(app.accounts()),
             Request::StartLogin { platform, link } => {
                 match accounts::start_login(app, platform, link, None) {

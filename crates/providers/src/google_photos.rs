@@ -1,6 +1,8 @@
 //! Read-only Google Photos website integration. Protocol based on xob0t's
 //! google_photos_web_client (MIT); no browser process is needed for sync.
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -24,6 +26,17 @@ pub struct GooglePhotos {
     public_http: reqwest::Client,
     jar: Arc<Jar>,
     context: OnceCell<Context>,
+    // These private, potentially signed addresses exist only for this run.
+    media: RwLock<HashMap<String, ScannedMedia>>,
+    rpc_failures: AtomicUsize,
+    // 0: primary source path, 1: one root probe in flight, 2: root works, 3: root failed.
+    item_source: AtomicU8,
+}
+
+#[derive(Clone, Default)]
+struct ScannedMedia {
+    base: Option<Url>,
+    dimensions: Option<(u32, u32)>,
 }
 
 struct Context {
@@ -62,20 +75,64 @@ fn photos_host(url: &Url) -> bool {
 }
 
 fn download_host(url: &Url) -> bool {
-    photos_host(url)
-        || (url.scheme() == "https"
-            && url.port().is_none()
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.host_str().is_some_and(|h| h.ends_with(".googleusercontent.com")))
+    photos_host(url) || cdn_host(url)
+}
+
+fn cdn_host(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.host_str().is_some_and(|h| {
+            matches!(
+                h,
+                "lh3.googleusercontent.com"
+                    | "lh4.googleusercontent.com"
+                    | "lh5.googleusercontent.com"
+                    | "lh6.googleusercontent.com"
+                    | "photos.googleusercontent.com"
+                    | "video-downloads.googleusercontent.com"
+            )
+        })
 }
 
 fn validated_download(url: &str) -> Result<Url> {
     let url = Url::parse(url)
-        .or_else(|_| Url::parse(SITE).and_then(|b| b.join(url)))
+        .or_else(|e| {
+            if url.starts_with('/') { Url::parse(SITE).and_then(|b| b.join(url)) } else { Err(e) }
+        })
         .map_err(|_| parse_error("invalid download address"))?;
-    if !download_host(&url) {
+    if !download_host(&url) || url.fragment().is_some() {
         return Err(parse_error("unexpected download host"));
+    }
+    Ok(url)
+}
+
+/// Base URLs in timeline rows are raw media addresses. Only the known CDN
+/// full-download suffix is used; do not silently save a resized thumbnail.
+fn base_download(base: &Url) -> Result<Url> {
+    if !cdn_host(base) || base.fragment().is_some() {
+        return Err(parse_error("unexpected media base host"));
+    }
+    let mut url = base.clone();
+    let path = base.path();
+    if path == "/" || path.ends_with('/') {
+        return Err(parse_error("missing media path"));
+    }
+    if let Some((stem, suffix)) = path.rsplit_once('=') {
+        // A known display-size suffix may be present. Do not append a second
+        // image transform or alter an unknown signed file path.
+        if suffix == "d" {
+            return Ok(url);
+        }
+        if !matches!(suffix.as_bytes().first(), Some(b'w' | b'h' | b's'))
+            || !suffix.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
+        {
+            return Err(parse_error("unknown media size suffix"));
+        }
+        url.set_path(&format!("{stem}=d"));
+    } else {
+        url.set_path(&format!("{path}=d"));
     }
     Ok(url)
 }
@@ -107,7 +164,15 @@ impl GooglePhotos {
         };
         let http = client().cookie_provider(jar.clone()).build()?;
         let public_http = client().build()?;
-        Ok(Self { http, public_http, jar, context: OnceCell::new() })
+        Ok(Self {
+            http,
+            public_http,
+            jar,
+            context: OnceCell::new(),
+            media: RwLock::new(HashMap::new()),
+            rpc_failures: AtomicUsize::new(0),
+            item_source: AtomicU8::new(0),
+        })
     }
 
     fn photo_request(
@@ -161,14 +226,23 @@ impl GooglePhotos {
     }
 
     async fn rpc(&self, rpc: &str, data: Value) -> Result<Value> {
+        self.rpc_at(rpc, data, None).await
+    }
+
+    async fn rpc_at(&self, rpc: &str, data: Value, source: Option<&str>) -> Result<Value> {
         let c = self.context().await?;
-        let payload = json!([[[rpc, data.to_string(), null, "generic"]]]).to_string();
+        let id = if rpc == "VrseUb" {
+            format!("{:032x}", rand::random::<u128>())
+        } else {
+            "generic".into()
+        };
+        let payload = json!([[[rpc, data.to_string(), null, id]]]).to_string();
         let response = self
             .photo_request(self.http.post(c.endpoint.clone()), &c.endpoint)
             .header(REFERER, format!("{SITE}/"))
             .query(&[
                 ("rpcids", rpc),
-                ("source-path", c.source_path.as_str()),
+                ("source-path", source.unwrap_or(c.source_path.as_str())),
                 ("f.sid", &c.sid),
                 ("bl", &c.build),
                 ("rt", "c"),
@@ -181,16 +255,49 @@ impl GooglePhotos {
         parse_rpc(&body, rpc)
     }
 
-    /// Resolve on every attempt: signed media addresses expire and must not be stored in SQLite.
-    /// A redirect to a CDN does not receive session cookies.
+    async fn item_info(&self, key: &str) -> Result<Value> {
+        let data = json!([key, null, null, null, null]);
+        if self.item_source.load(Ordering::Relaxed) == 2 {
+            return self.rpc_at("VrseUb", data, Some("/")).await;
+        }
+        let result = self.rpc("VrseUb", data.clone()).await;
+        // The reference client uses source-path=/ for the primary account. Keep
+        // the successful timeline route untouched; try root only once on an
+        // item-info rejection and remember it if it actually works.
+        if matches!(&result, Err(ProviderError::Parse(msg)) if msg == "Google Photos: RPC rejected")
+            && self.context().await?.source_path != "/"
+            && self.item_source.compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+        {
+            let root = self.rpc_at("VrseUb", data, Some("/")).await;
+            self.item_source.store(if root.is_ok() { 2 } else { 3 }, Ordering::Relaxed);
+            return root;
+        }
+        result
+    }
+
+    /// Reuse the timeline's validated CDN address instead of making an RPC for
+    /// every picture. Never write signed URLs to a database or logs.
     pub async fn download_original(&self, key: &str) -> Result<Vec<u8>> {
         if !valid_key(key) {
             return Err(parse_error("invalid media identifier"));
         }
-        let data = self.rpc("VrseUb", json!([key, null, null, null, null])).await?;
-        let mut url = original_address(&data)?;
+        let cached = self.media.read().unwrap().get(key).cloned().unwrap_or_default();
+        resolve_original(
+            cached,
+            &self.rpc_failures,
+            |url, dimensions| self.get_image(url, dimensions),
+            || self.item_info(key),
+        )
+        .await
+    }
+
+    async fn get_image(&self, mut url: Url, dimensions: Option<(u32, u32)>) -> Result<Vec<u8>> {
         for _ in 0..6 {
-            let req = if photos_host(&url) {
+            if !download_host(&url) || url.fragment().is_some() {
+                return Err(parse_error("unexpected original redirect host"));
+            }
+            let authenticated = photos_host(&url);
+            let req = if authenticated {
                 self.photo_request(self.http.get(url.clone()), &url)
             } else {
                 // The CDN client has no cookie jar at all.
@@ -205,27 +312,158 @@ impl GooglePhotos {
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| url.join(v).ok())
                     .ok_or_else(|| parse_error("invalid original redirect"))?;
+                if authenticated && next.host_str() == Some("accounts.google.com") {
+                    return Err(ProviderError::Auth(t!(error.google_photos_session).into()));
+                }
                 if !download_host(&next) {
                     return Err(parse_error("unexpected original redirect host"));
                 }
                 url = next;
                 continue;
             }
+            // A rejected CDN signature is not a rejected Google account session.
+            if !authenticated && matches!(resp.status().as_u16(), 401 | 403) {
+                return Err(parse_error("CDN address rejected"));
+            }
             let resp = status(resp)?;
-            return resp.bytes().await.map(|b| b.to_vec()).map_err(|e| e.without_url().into());
+            let bytes = resp.bytes().await.map_err(|e| e.without_url())?;
+            validate_image(&bytes, dimensions)?;
+            return Ok(bytes.to_vec());
         }
         Err(parse_error("too many original redirects"))
     }
 }
 
-fn original_address(data: &Value) -> Result<Url> {
-    if let Some(path) = text(&data[7]).or_else(|| text(&data[1])) {
-        return validated_download(path);
+/// Transport-independent selection allows fixtures to verify the exact ordered
+/// routing and stopping behavior without connecting to a real account or CDN.
+async fn resolve_original<F, Fetch, R, Rpc>(
+    cached: ScannedMedia,
+    rpc_failures: &AtomicUsize,
+    mut fetch: F,
+    rpc: R,
+) -> Result<Vec<u8>>
+where
+    F: FnMut(Url, Option<(u32, u32)>) -> Fetch,
+    Fetch: std::future::Future<Output = Result<Vec<u8>>>,
+    R: FnOnce() -> Rpc,
+    Rpc: std::future::Future<Output = Result<Value>>,
+{
+    let direct = cached.base.as_ref().and_then(|base| base_download(base).ok());
+    if let Some(url) = direct.clone() {
+        match fetch(url, cached.dimensions).await {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) if stop_fallback(&e) => return Err(e),
+            Err(_) => {} // an expired CDN link or non-image: try a safe alternate
+        }
     }
-    // The full-size download suffix is used by the website when the original link is absent.
-    let base =
-        text(&data[0][1][0]).ok_or_else(|| parse_error("original download not available"))?;
-    validated_download(&format!("{base}=d"))
+    // A changed item-info RPC must not be hammered for the entire archive.
+    // Direct CDN downloads are still allowed even after this fallback closes.
+    if rpc_failures.load(Ordering::Relaxed) >= 3 {
+        return Err(ProviderError::Deferred(
+            "Google Photos item-info fallback paused after repeated failures".into(),
+        ));
+    }
+    let data = match rpc().await {
+        Ok(data) => data,
+        Err(e) => {
+            if !stop_fallback(&e) {
+                rpc_failures.fetch_add(1, Ordering::Relaxed);
+            }
+            return Err(e);
+        }
+    };
+    let candidates = original_addresses(&data);
+    if candidates.is_empty() {
+        rpc_failures.fetch_add(1, Ordering::Relaxed);
+        return Err(parse_error("no trusted original address"));
+    }
+    let mut last = parse_error("original download not available");
+    for url in candidates {
+        if direct.as_ref() == Some(&url) {
+            continue;
+        }
+        match fetch(url, cached.dimensions).await {
+            Ok(bytes) => {
+                rpc_failures.store(0, Ordering::Relaxed);
+                return Ok(bytes);
+            }
+            Err(e) if stop_fallback(&e) => return Err(e),
+            Err(e) => last = e,
+        }
+    }
+    rpc_failures.fetch_add(1, Ordering::Relaxed);
+    Err(last)
+}
+
+fn stop_fallback(error: &ProviderError) -> bool {
+    matches!(
+        error,
+        ProviderError::Auth(_) | ProviderError::RateLimited(_) | ProviderError::UnsupportedMedia
+    )
+}
+
+/// The two item-info URL fields are independent; one untrusted/unsupported URL
+/// does not discard the other or the CDN base. Do not send unknown hosts requests.
+fn original_addresses(data: &Value) -> Vec<Url> {
+    let mut urls = Vec::new();
+    for value in [&data[7], &data[1]] {
+        if let Some(url) = text(value).and_then(|s| validated_download(s).ok())
+            && !urls.contains(&url)
+        {
+            urls.push(url);
+        }
+    }
+    if let Some(url) =
+        text(&data[0][1][0]).and_then(|s| Url::parse(s).ok()).and_then(|u| base_download(&u).ok())
+        && !urls.contains(&url)
+    {
+        urls.push(url);
+    }
+    urls
+}
+
+/// Reject HTML and thumbnails without decoding an entire large image in memory.
+/// EXIF rotation can swap width and height: compare sorted dimensions, not axes.
+fn validate_image(bytes: &[u8], expected: Option<(u32, u32)>) -> Result<()> {
+    use image::{ImageFormat, ImageReader};
+    let format = match image::guess_format(bytes) {
+        Ok(format) => format,
+        // Recognize ISO Base Media camera formats that the current app cannot
+        // decode, without confusing a login/error HTML response with an image.
+        Err(_)
+            if bytes.len() >= 12
+                && &bytes[4..8] == b"ftyp"
+                && [b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1", b"crx "]
+                    .iter()
+                    .any(|brand| bytes[8..12] == brand[..]) =>
+        {
+            return Err(ProviderError::UnsupportedMedia);
+        }
+        Err(_) => return Err(parse_error("original response is not an image")),
+    };
+    if !matches!(
+        format,
+        ImageFormat::Jpeg
+            | ImageFormat::Png
+            | ImageFormat::Gif
+            | ImageFormat::WebP
+            | ImageFormat::Bmp
+    ) {
+        return Err(ProviderError::UnsupportedMedia);
+    }
+    let (width, height) = ImageReader::with_format(std::io::Cursor::new(bytes), format)
+        .into_dimensions()
+        .map_err(|_| parse_error("invalid image data"))?;
+    if width == 0 || height == 0 {
+        return Err(parse_error("invalid image dimensions"));
+    }
+    if let Some((w, h)) = expected {
+        let actual = [width.min(height), width.max(height)];
+        if actual[0] < w.min(h) || actual[1] < w.max(h) {
+            return Err(parse_error("download is smaller than the library image"));
+        }
+    }
+    Ok(())
 }
 
 fn status(resp: reqwest::Response) -> Result<reqwest::Response> {
@@ -301,24 +539,34 @@ fn valid_key(key: &str) -> bool {
         && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
 
-fn parse_page(data: &Value) -> Result<Page> {
+fn parse_page(data: &Value) -> Result<(Page, HashMap<String, ScannedMedia>)> {
     let rows = match data[0].as_array() {
         Some(rows) => rows,
         None if data.as_array().is_some_and(|a| !a.is_empty())
             && data[0].is_null()
             && data[1].is_null() =>
         {
-            return Ok(Page::default());
+            return Ok((Page::default(), HashMap::new()));
         }
         None => return Err(parse_error("missing media list")),
     };
     let mut posts = Vec::with_capacity(rows.len());
+    let mut addresses = HashMap::new();
     for row in rows {
         let key = text(&row[0])
             .filter(|k| valid_key(k))
             .ok_or_else(|| parse_error("invalid library media key"))?;
         let meta = row.as_array().and_then(|r| r.last()).unwrap_or(&Value::Null);
         let kind = if !meta["76647426"][0].is_null() { MediaKind::Video } else { MediaKind::Image };
+        if kind != MediaKind::Video {
+            let base = text(&row[1][0])
+                .and_then(|s| Url::parse(s).ok())
+                .filter(|u| base_download(u).is_ok());
+            let dimension =
+                |v: &Value| integer(v).and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0);
+            let dimensions = dimension(&row[1][1]).zip(dimension(&row[1][2]));
+            addresses.insert(key.to_owned(), ScannedMedia { base, dimensions });
+        }
         let url = format!("{SITE}/photo/{key}");
         let description = text(&meta["396644657"][0]).unwrap_or_default();
         posts.push(Post {
@@ -340,7 +588,7 @@ fn parse_page(data: &Value) -> Result<Page> {
     if rows.is_empty() && next.is_some() {
         return Err(parse_error("empty page with continuation"));
     }
-    Ok(Page { posts, next })
+    Ok((Page { posts, next }, addresses))
 }
 
 #[async_trait]
@@ -374,7 +622,15 @@ impl Provider for GooglePhotos {
                 ]),
             )
             .await?;
-        parse_page(&data)
+        let (page, addresses) = parse_page(&data)?;
+        self.media.write().unwrap().extend(addresses);
+        Ok(page)
+    }
+    async fn download_original(&self, key: &str) -> Result<Vec<u8>> {
+        GooglePhotos::download_original(self, key).await
+    }
+    fn scanned_media(&self, key: &str) -> bool {
+        self.media.read().unwrap().contains_key(key)
     }
 }
 
@@ -384,7 +640,13 @@ mod tests {
     #[test]
     fn library_page_uses_stable_ids_and_cursor() {
         let data = json!([[ ["abc_123", ["https://lh3.googleusercontent.com/secret", 100, 100], 1700000000000i64, "hash", 0, 0, {"396644657":["text"]}], ["video-2", null, 1700000000001i64, null, null, null, {"76647426":[1000]}] ], "next", "1700000000000"]);
-        let p = parse_page(&data).unwrap();
+        let (p, cache) = parse_page(&data).unwrap();
+        assert_eq!(
+            cache["abc_123"].base.as_ref().unwrap().as_str(),
+            "https://lh3.googleusercontent.com/secret"
+        );
+        assert_eq!(cache["abc_123"].dimensions, Some((100, 100)));
+        assert!(!cache.contains_key("video-2"));
         assert_eq!(p.posts[0].media[0].url, "https://photos.google.com/photo/abc_123");
         assert_eq!(p.posts[1].media[0].kind, MediaKind::Video);
         assert_eq!(p.posts[0].title, "text");
@@ -396,17 +658,16 @@ mod tests {
     fn rpc_framing_and_malformed_pages() {
         let body =
             format!(")]}}'\n\n123\n{}", json!([["wrb.fr", "lcxiM", "[[],null,null]"], ["di", 1]]));
-        assert!(parse_page(&parse_rpc(&body, "lcxiM").unwrap()).unwrap().posts.is_empty());
+        assert!(parse_page(&parse_rpc(&body, "lcxiM").unwrap()).unwrap().0.posts.is_empty());
         assert!(parse_page(&json!([[], "loop"])).is_err());
         assert!(parse_page(&json!(null)).is_err());
-        assert!(parse_page(&json!([null, null])).unwrap().posts.is_empty());
+        assert!(parse_page(&json!([null, null])).unwrap().0.posts.is_empty());
         assert!(parse_rpc(&body, "another").is_err());
     }
     #[test]
     fn download_domains_are_restricted() {
         assert_eq!(
-            original_address(&json!([["id", ["https://lh3.googleusercontent.com/abc"]]]))
-                .unwrap()
+            original_addresses(&json!([["id", ["https://lh3.googleusercontent.com/abc"]]]))[0]
                 .as_str(),
             "https://lh3.googleusercontent.com/abc=d"
         );
@@ -449,5 +710,165 @@ mod tests {
         assert_eq!(c.endpoint.as_str(), "https://photos.google.com/u/0/_/data/batchexecute");
         assert!(parse_context("<html>login</html>", "/").is_err());
         assert!(parse_context(&html.replace("/u/0/_", "//malicious.example"), "/").is_err());
+    }
+
+    #[test]
+    fn full_size_suffix_and_dimensions_are_validated() {
+        let url = Url::parse("https://lh3.googleusercontent.com/fixture=w100-h60?dummy=1").unwrap();
+        assert_eq!(
+            base_download(&url).unwrap().as_str(),
+            "https://lh3.googleusercontent.com/fixture=d?dummy=1"
+        );
+        assert!(
+            base_download(&Url::parse("https://example.googleusercontent.com/fixture").unwrap())
+                .is_err()
+        );
+        assert!(
+            base_download(
+                &Url::parse("https://lh3.googleusercontent.com/fixture=unknown").unwrap()
+            )
+            .is_err()
+        );
+        assert!(validated_download("not-an-original-url").is_err());
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(80, 120)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let bytes = bytes.into_inner();
+        assert!(validate_image(&bytes, Some((80, 120))).is_ok());
+        assert!(validate_image(&bytes, Some((120, 80))).is_ok());
+        assert!(validate_image(&bytes, None).is_ok());
+        assert!(validate_image(&bytes, Some((160, 120))).is_err());
+        assert!(validate_image(b"<html>login</html>", None).is_err());
+    }
+
+    #[test]
+    fn invalid_explicit_addresses_do_not_discard_safe_alternatives() {
+        let data = json!([
+            ["id", ["https://lh3.googleusercontent.com/base"]],
+            "https://lh4.googleusercontent.com/other",
+            null,
+            null,
+            null,
+            null,
+            null,
+            "https://evil.invalid/secret"
+        ]);
+        let choices = original_addresses(&data);
+        assert_eq!(
+            choices.iter().map(Url::as_str).collect::<Vec<_>>(),
+            ["https://lh4.googleusercontent.com/other", "https://lh3.googleusercontent.com/base=d"]
+        );
+    }
+
+    #[tokio::test]
+    async fn cached_base_success_never_resolves_item_rpc() {
+        let cache = ScannedMedia {
+            base: Url::parse("https://lh3.googleusercontent.com/base").ok(),
+            dimensions: Some((10, 20)),
+        };
+        let failures = AtomicUsize::new(0);
+        let bytes = resolve_original(
+            cache,
+            &failures,
+            |url, dims| async move {
+                assert_eq!(url.as_str(), "https://lh3.googleusercontent.com/base=d");
+                assert_eq!(dims, Some((10, 20)));
+                Ok(vec![1])
+            },
+            || async { panic!("RPC must not be used") },
+        )
+        .await
+        .unwrap();
+        assert_eq!(bytes, vec![1]);
+    }
+
+    #[tokio::test]
+    async fn fallback_tries_safe_alternates_and_circuit_spares_direct_downloads() {
+        let cache = ScannedMedia {
+            base: Url::parse("https://lh3.googleusercontent.com/base").ok(),
+            dimensions: None,
+        };
+        let failures = AtomicUsize::new(0);
+        let tried = std::sync::Mutex::new(Vec::new());
+        let fetch = |url: Url, _| {
+            let result = if url.host_str() == Some("lh4.googleusercontent.com") {
+                Ok(vec![2])
+            } else {
+                Err(parse_error("address rejected"))
+            };
+            tried.lock().unwrap().push(url.to_string());
+            async move { result }
+        };
+        let bytes = resolve_original(cache.clone(), &failures, fetch, || async {
+            Ok(json!([
+                ["id", ["https://lh3.googleusercontent.com/base"]],
+                "https://lh4.googleusercontent.com/other",
+                null,
+                null,
+                null,
+                null,
+                null,
+                "https://evil.invalid/not-requested"
+            ]))
+        })
+        .await
+        .unwrap();
+        assert_eq!(bytes, vec![2]);
+        assert_eq!(
+            *tried.lock().unwrap(),
+            ["https://lh3.googleusercontent.com/base=d", "https://lh4.googleusercontent.com/other"]
+        );
+        for _ in 0..3 {
+            assert!(
+                resolve_original(
+                    cache.clone(),
+                    &failures,
+                    |_, _| async { Err(parse_error("CDN rejected")) },
+                    || async { Err(parse_error("RPC rejected")) }
+                )
+                .await
+                .is_err()
+            );
+        }
+        assert!(
+            resolve_original(
+                cache.clone(),
+                &failures,
+                |_, _| async { Err(parse_error("CDN rejected")) },
+                || async { panic!("fallback circuit must stay closed") }
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            resolve_original(
+                cache,
+                &failures,
+                |_, _| async { Ok(vec![3]) },
+                || async { panic!("direct route must still work") }
+            )
+            .await
+            .unwrap(),
+            vec![3]
+        );
+    }
+
+    #[tokio::test]
+    async fn rate_limit_stops_before_fallback() {
+        let cache = ScannedMedia {
+            base: Url::parse("https://lh3.googleusercontent.com/base").ok(),
+            dimensions: None,
+        };
+        let failures = AtomicUsize::new(0);
+        let result = resolve_original(
+            cache,
+            &failures,
+            |_, _| async { Err(ProviderError::RateLimited(Duration::from_secs(60))) },
+            || async { panic!("no RPC during rate limit") },
+        )
+        .await;
+        assert!(matches!(result, Err(ProviderError::RateLimited(_))));
+        assert_eq!(failures.load(Ordering::Relaxed), 0);
     }
 }

@@ -220,6 +220,16 @@ pub struct DaemonStatus {
     pub current_source: Option<Source>,
     pub progress_done: u64,
     pub progress_total: u64,
+    #[serde(default)]
+    pub progress_attempted: u64,
+    #[serde(default)]
+    pub progress_saved: u64,
+    #[serde(default)]
+    pub progress_failed: u64,
+    #[serde(default)]
+    pub progress_skipped: u64,
+    #[serde(default)]
+    pub progress_deferred: u64,
     pub last_sync: Option<DateTime<Utc>>,
     pub next_sync: Option<DateTime<Utc>>,
     pub classifier_ready: bool,

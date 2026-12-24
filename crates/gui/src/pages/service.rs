@@ -499,7 +499,7 @@ pub fn render(
     // an app password is typed into the form below, here and in a browser alike
     let login_button = window_login && !matches!(way, SignIn::AppPassword);
 
-    let actions: Vec<AnyElement> = match conn {
+    let mut actions: Vec<AnyElement> = match conn {
         Conn::Disconnected if !login_button => vec![],
         Conn::Disconnected => vec![
             ui::button("login", p, Kind::Primary, None, t!(common.sign_in), login(cx))
@@ -526,6 +526,20 @@ pub fn render(
             .into_any_element(),
         ],
     };
+
+    if connected && window_login && pl == Platform::GooglePhotos {
+        actions.push(
+            ui::button(
+                "google-sample",
+                p,
+                Kind::Normal,
+                None,
+                t!(service.google_sample),
+                Shell::on(cx, |s, _, cx| s.send(Request::SyncGooglePhotosSample, cx)),
+            )
+            .into_any_element(),
+        );
+    }
 
     let header = div()
         .flex()

@@ -28,7 +28,9 @@ pub struct App {
     pub wake: Notify,
     pub sync_requested: std::sync::atomic::AtomicBool,
     /// Restricts the requested sync to one platform (None = all).
-    pub sync_only: Mutex<Option<Platform>>,
+    pub sync_only: Mutex<Option<(Platform, bool)>>,
+    /// A Google rate-limit cooldown is shared across scheduled/manual runs.
+    pub google_retry_at: Mutex<Option<tokio::time::Instant>>,
     pub classifier: Arc<Mutex<Option<Analyzer>>>,
     /// Last time the models were needed: they are unloaded after a while without work.
     pub classifier_used: Mutex<std::time::Instant>,
@@ -87,6 +89,11 @@ impl App {
                 current_source: None,
                 progress_done: 0,
                 progress_total: 0,
+                progress_attempted: 0,
+                progress_saved: 0,
+                progress_failed: 0,
+                progress_skipped: 0,
+                progress_deferred: 0,
                 last_sync,
                 next_sync: None,
                 components: Some(components),
@@ -103,6 +110,7 @@ impl App {
             wake: Notify::new(),
             sync_requested: Default::default(),
             sync_only: Mutex::new(None),
+            google_retry_at: Mutex::new(None),
             classifier: Arc::new(Mutex::new(None)),
             classifier_used: Mutex::new(std::time::Instant::now()),
             resort_running: Default::default(),
@@ -182,7 +190,14 @@ impl App {
     }
 
     pub fn request_platform_sync(&self, p: Platform) {
-        *self.sync_only.lock().unwrap() = Some(p);
+        *self.sync_only.lock().unwrap() = Some((p, false));
+        self.sync_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.wake.notify_one();
+    }
+
+    /// One page and at most five still images; requested only explicitly.
+    pub fn request_google_sample(&self) {
+        *self.sync_only.lock().unwrap() = Some((Platform::GooglePhotos, true));
         self.sync_requested.store(true, std::sync::atomic::Ordering::SeqCst);
         self.wake.notify_one();
     }

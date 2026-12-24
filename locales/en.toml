@@ -201,6 +201,7 @@ tagger = "Recognises tags and characters, vocabulary"
 clip = "Text and picture models, tokenizer"
 
 [error]
+google_sample_busy = "Stop the current sync or wait for it to finish before the test."
 enter_client_id = "enter the Client ID of your {service} app"
 not_app_password = "An app password like xxxx-xxxx-xxxx-xxxx is needed, not the account password"
 cookies_rejected = "{platform} did not accept these cookies: {e}"
@@ -356,6 +357,11 @@ post = "Post"
 in_folder = "In folder"
 
 [log]
+google_sample_start = "Google Photos download test: at most five images from the first page"
+google_sample_empty = "Google Photos test: no pending images on the first page"
+google_paused = "Google Photos paused; remaining images kept pending: {e}"
+google_cooldown = "Google Photos rate limit: retry in {secs} seconds"
+download_summary = "Downloads: attempted {attempted}, saved {saved}, failed {failed}, skipped/duplicates {skipped}, deferred {deferred}"
 reading_done = "Reading text finished: pictures read {done}, with text {found}"
 reading_failed = "Reading text in pictures: {e}"
 signed_out = "{platform}: signed out"
@@ -407,6 +413,7 @@ storage = "Storage"
 sections = "Sections"
 
 [overview]
+download_counts = "Processed {done} of {total} · Attempts {attempted} · Saved {saved} · Failed {failed} · Skipped/duplicates {skipped} · Deferred {deferred}"
 sorting_basic = "On · 5 folders"
 picture_text = "Text in pictures"
 reading = "Reading: {done} of {total}"
@@ -480,6 +487,7 @@ every_hour = "Every hour"
 every_30_min = "Every 30 min"
 
 [service]
+google_sample = "Test download (5)"
 pixiv_cookie_hint = "it starts with a number and an underscore"
 cookie_optional = "optional"
 google_photos_cookie_invalid = "Paste the complete Cookie request header, not a single cookie value."

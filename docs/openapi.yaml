@@ -846,6 +846,11 @@ components:
           oneOf: [{ $ref: "#/components/schemas/Source" }, { type: "null" }]
         progress_done: { type: integer }
         progress_total: { type: integer }
+        progress_attempted: { type: integer }
+        progress_saved: { type: integer }
+        progress_failed: { type: integer }
+        progress_skipped: { type: integer }
+        progress_deferred: { type: integer }
         last_sync:
           oneOf: [{ $ref: "#/components/schemas/DateTime" }, { type: "null" }]
         next_sync:

@@ -98,18 +98,28 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
             SyncPhase::Downloading => (
                 t!(overview.downloading),
                 t!(
-                    overview.files_done,
+                    overview.download_counts,
                     done = fmt::num(st.progress_done),
-                    total = fmt::num(st.progress_total)
+                    total = fmt::num(st.progress_total),
+                    attempted = fmt::num(st.progress_attempted),
+                    saved = fmt::num(st.progress_saved),
+                    failed = fmt::num(st.progress_failed),
+                    skipped = fmt::num(st.progress_skipped),
+                    deferred = fmt::num(st.progress_deferred)
                 ),
                 Some(st.progress_done as f32 / st.progress_total.max(1) as f32),
             ),
             SyncPhase::Classifying => (
                 t!(overview.sorting),
                 t!(
-                    overview.files_done,
+                    overview.download_counts,
                     done = fmt::num(st.progress_done),
-                    total = fmt::num(st.progress_total)
+                    total = fmt::num(st.progress_total),
+                    attempted = fmt::num(st.progress_attempted),
+                    saved = fmt::num(st.progress_saved),
+                    failed = fmt::num(st.progress_failed),
+                    skipped = fmt::num(st.progress_skipped),
+                    deferred = fmt::num(st.progress_deferred)
                 ),
                 Some(st.progress_done as f32 / st.progress_total.max(1) as f32),
             ),

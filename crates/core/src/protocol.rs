@@ -16,6 +16,8 @@ pub enum Request {
     SyncPlatform {
         platform: Platform,
     },
+    /// Native desktop diagnostic: scan a single Google Photos page and try at most five images.
+    SyncGooglePhotosSample,
     Accounts,
     /// Start interactive login: the daemon opens a browser window (cookie mode)
     /// or the system browser (OAuth mode).

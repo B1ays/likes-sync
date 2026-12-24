@@ -35,6 +35,13 @@ pub trait Provider: Send + Sync {
     /// Verifies the credential and returns the account name.
     async fn whoami(&self) -> Result<String>;
     async fn fetch_page(&self, source: Source, cursor: Option<String>) -> Result<Page>;
+    /// A source with short-lived addresses resolves them against its current scan.
+    async fn download_original(&self, _key: &str) -> Result<Vec<u8>> {
+        Err(ProviderError::Other(anyhow::anyhow!("original download unavailable")))
+    }
+    fn scanned_media(&self, _key: &str) -> bool {
+        false
+    }
 }
 
 /// Builds the provider for a platform/mode from a stored credential.

@@ -57,7 +57,9 @@ pub async fn scheduler(app: Arc<App>) {
     loop {
         let settings = app.settings();
         // nothing on schedule until the first-run steps are done
-        let interval = if settings.onboarding { 0 } else { settings.sync_interval_minutes };
+        let manual_only = std::env::var_os("LIKES_SYNC_MANUAL_SYNC_ONLY").is_some_and(|v| v == "1");
+        let interval =
+            if manual_only || settings.onboarding { 0 } else { settings.sync_interval_minutes };
         if interval == 0 {
             next = None;
         } else if next.is_none() {
@@ -83,7 +85,20 @@ pub async fn scheduler(app: Arc<App>) {
         }
         app.update_status(|s| s.next_sync = None);
         let only = if manual { app.sync_only.lock().unwrap().take() } else { None };
-        sync::run(&app, if manual { "manual" } else { "schedule" }, only).await;
+        let (platform, sample) = only.map_or((None, false), |(p, sample)| (Some(p), sample));
+        sync::run(
+            &app,
+            if sample {
+                "google_sample"
+            } else if manual {
+                "manual"
+            } else {
+                "schedule"
+            },
+            platform,
+            sample,
+        )
+        .await;
         app.sync_requested.store(false, Ordering::SeqCst);
         next = None;
     }
