@@ -56,13 +56,13 @@ if (-not $NoWeb) {
 }
 
 # README in English and Russian with the version filled in
-foreach ($name in "README.txt", "README.ru.txt") {
-    $readme = Get-Content (Join-Path $PSScriptRoot "portable\$name") -Raw -Encoding UTF8
+foreach ($file in "README.txt", "README.ru.txt") {
+    $readme = Get-Content (Join-Path $PSScriptRoot "portable\$file") -Raw -Encoding UTF8
     $readme = $readme.Replace("{VERSION}", $version)
     if ($NoWeb) { $readme = [regex]::Replace($readme, "(?s)<web>.*?</web>\r?\n?", "") }
     else { $readme = [regex]::Replace($readme, "</?web>\r?\n", "") }
     $readme = [regex]::Replace($readme, "\r?\n", "`r`n")
-    [System.IO.File]::WriteAllText((Join-Path $dir $name), $readme, (New-Object System.Text.UTF8Encoding $true))
+    [System.IO.File]::WriteAllText((Join-Path $dir $file), $readme, (New-Object System.Text.UTF8Encoding $true))
 }
 
 # licenses of what ships inside the programs
