@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n::{self, Lang, Msg};
 use crate::msg;
-use crate::model::{AuthMode, FolderKind, Platform, Source};
+use crate::model::{AiLevel, AuthMode, FolderKind, Platform, Source};
 use crate::service::SignIn;
 #[cfg(feature = "native")]
 use crate::paths;
@@ -39,6 +39,9 @@ pub struct Settings {
     pub autostart: bool,
     /// Experimental: the library in a browser.
     pub web: WebSettings,
+    /// The first-run steps are still to be shown. Until then nothing is analyzed,
+    /// installed or synced on schedule. Off in files written before it existed.
+    pub onboarding: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -106,6 +109,7 @@ impl Default for Settings {
             viewer: ViewerChoice::Builtin,
             autostart: false,
             web: WebSettings::default(),
+            onboarding: false,
         }
     }
 }
@@ -183,6 +187,8 @@ pub struct PlatformSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClassifierSettings {
+    /// Which models are used at all; everything below works within it.
+    pub ai: AiLevel,
     /// Sort files into folders by type; when off every file goes to the storage root.
     pub enabled: bool,
     /// Folder names on disk, per folder kind.
@@ -204,6 +210,7 @@ pub struct ClassifierSettings {
 impl Default for ClassifierSettings {
     fn default() -> Self {
         Self {
+            ai: AiLevel::Full,
             enabled: true,
             folders: FolderNames::default(),
             tag_threshold: 0.5,
@@ -288,6 +295,11 @@ impl Settings {
         ways.iter().find(|w| w.mode() == self.platform(p).mode).unwrap_or(&ways[0])
     }
 
+    /// The AI features in effect: none until the first-run steps are done.
+    pub fn ai(&self) -> AiLevel {
+        if self.onboarding { AiLevel::None } else { self.classifier.ai }
+    }
+
     pub fn platform(&self, p: Platform) -> &PlatformSettings {
         match p {
             Platform::Reddit => &self.reddit,
@@ -313,6 +325,7 @@ impl Settings {
         if !path.exists() {
             let mut fresh = Self::default();
             fresh.classifier.folders = FolderNames::in_lang(i18n::system());
+            fresh.onboarding = true;
             return Ok(fresh);
         }
         let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
@@ -431,6 +444,22 @@ mod tests {
         s.save_to(&path).unwrap();
         assert_eq!(Settings::load_from(&path).unwrap(), s);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn only_a_new_installation_gets_the_first_run_steps() {
+        let missing = std::env::temp_dir().join(format!("likes-sync-none-{}.toml", std::process::id()));
+        let mut fresh = Settings::load_from(&missing).unwrap();
+        assert!(fresh.onboarding);
+        assert_eq!(fresh.ai(), AiLevel::None, "nothing is needed before the choice");
+        fresh.onboarding = false;
+        assert_eq!(fresh.ai(), AiLevel::Full);
+        // an older version's file: every feature stays on, no steps
+        let old: Settings = toml::from_str("[classifier]\nenabled = true\ngpu = true").unwrap();
+        assert!(!old.onboarding && old.classifier.gpu);
+        assert_eq!(old.ai(), AiLevel::Full);
+        let basic: Settings = toml::from_str("[classifier]\nai = \"basic\"").unwrap();
+        assert_eq!(basic.ai(), AiLevel::Basic);
     }
 
     #[test]

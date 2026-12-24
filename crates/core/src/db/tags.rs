@@ -19,6 +19,18 @@ pub struct AnalysisTarget {
     pub category: Option<String>,
     pub title: String,
     pub community: Option<String>,
+    /// Went through the full analysis: its tags and folder are the best there are.
+    pub tagged: bool,
+}
+
+/// Which stored files to go over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Targets {
+    All,
+    /// Never analyzed.
+    New,
+    /// Never analyzed, or only sorted into folders without tags.
+    Untagged,
 }
 
 impl Db {
@@ -75,15 +87,16 @@ impl Db {
         Ok(())
     }
 
-    /// Stored files, all of them or only those never analyzed.
-    pub fn analysis_targets(&self, only_missing: bool) -> Result<Vec<AnalysisTarget>> {
+    /// Stored files to analyze.
+    pub fn analysis_targets(&self, which: Targets) -> Result<Vec<AnalysisTarget>> {
         let mut st = self.conn.prepare(
-            "SELECT m.id, m.platform, m.path, m.category, p.title, p.community
+            "SELECT m.id, m.platform, m.path, m.category, p.title, p.community, m.analyzed_at IS NOT NULL AND m.untagged = 0
              FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id
-             WHERE m.status = 'done' AND m.path IS NOT NULL AND (?1 = 0 OR m.analyzed_at IS NULL)
+             WHERE m.status = 'done' AND m.path IS NOT NULL
+               AND (?1 = 0 OR m.analyzed_at IS NULL OR (?1 = 2 AND m.untagged = 1))
              ORDER BY m.id",
         )?;
-        let rows = st.query_map([only_missing as i64], |r| {
+        let rows = st.query_map([match which { Targets::All => 0, Targets::New => 1, Targets::Untagged => 2 }], |r| {
             Ok(AnalysisTarget {
                 id: r.get(0)?,
                 platform: Platform::parse(&r.get::<_, String>(1)?).unwrap_or(Platform::Reddit),
@@ -91,6 +104,7 @@ impl Db {
                 category: r.get(3)?,
                 title: r.get(4)?,
                 community: r.get(5)?,
+                tagged: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -101,8 +115,14 @@ impl Db {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM media_tags WHERE media_id = ?1", [id])?;
         Self::insert_tags(&tx, id, tags)?;
-        tx.execute("UPDATE media SET analyzed_at = ?2, rating = ?3 WHERE id = ?1", params![id, ts(Utc::now()), rating])?;
+        tx.execute("UPDATE media SET analyzed_at = ?2, rating = ?3, untagged = 0 WHERE id = ?1", params![id, ts(Utc::now()), rating])?;
         tx.commit()?;
+        Ok(())
+    }
+
+    /// The folder of a file was determined without looking for tags.
+    pub fn set_sorted(&self, id: i64) -> Result<()> {
+        self.conn.execute("UPDATE media SET analyzed_at = ?2, untagged = 1 WHERE id = ?1", params![id, ts(Utc::now())])?;
         Ok(())
     }
 

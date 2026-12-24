@@ -70,6 +70,9 @@ pub struct Shell {
     /// Talks to the daemon: IPC in the window, HTTP in the browser.
     pub backend: Rc<dyn Backend>,
     pub caps: Caps,
+    pub(crate) onboarding: crate::pages::onboarding::Onboarding,
+    /// The settings came from the daemon, not from the file the window read by itself.
+    settings_loaded: bool,
     /// Phone layout this frame (browser only).
     pub compact: bool,
     /// The navigation shows only icons; remembered by this window or browser.
@@ -147,6 +150,8 @@ impl Shell {
             top_tags: Vec::new(),
             backend,
             caps,
+            onboarding: Default::default(),
+            settings_loaded: false,
             compact: false,
             sidebar_collapsed,
             sidebar_hover: None,
@@ -409,6 +414,7 @@ impl Shell {
 
     fn set_settings(&mut self, st: Settings, cx: &mut Context<Self>) {
         let theme_changed = st.theme != self.settings.theme;
+        self.settings_loaded = true;
         self.settings = st;
         self.relabel |= apply_language(self.settings.language);
         if theme_changed {
@@ -508,6 +514,11 @@ impl Shell {
             .map(|s| s.storage_root.clone())
             .unwrap_or_else(|| self.settings.storage_root.to_string_lossy().into_owned());
         self.backend.open_folder(&root);
+    }
+
+    /// The first-run steps are shown instead of the pages.
+    pub fn first_run(&self) -> bool {
+        self.settings.onboarding
     }
 
     /// The section highlighted in the navigation.
@@ -622,13 +633,14 @@ pub const NAV: [(Page, IconName, i18n::Msg); 5] = [
 
 /// Icons the browser should fetch before they are needed: it does not redraw
 /// an icon that arrives after the frame that first asked for it.
-pub const PRELOAD_ICONS: [IconName; 27] = [
+pub const PRELOAD_ICONS: [IconName; 28] = [
     IconName::LayoutDashboard,
     IconName::Search,
     IconName::User,
     IconName::HardDrive,
     IconName::Settings,
     IconName::ArrowLeft,
+    IconName::ArrowDown,
     IconName::ChevronRight,
     IconName::ChevronLeft,
     IconName::ChevronDown,
@@ -669,7 +681,13 @@ impl Render for Shell {
         }
         self.compact = crate::library::is_compact(self, window);
         let p = Self::palette(cx);
+        let first_run = self.first_run();
         let page: AnyElement = match self.page {
+            // a window without saved settings: the daemon knows whether the program is new
+            _ if first_run && self.caps.local && !self.settings_loaded => {
+                div().h_full().flex().items_center().justify_center().text_color(p.muted).child(t!(overview.connecting)).into_any_element()
+            }
+            _ if first_run => crate::pages::onboarding::render(self, &p, cx).into_any_element(),
             Page::Overview => crate::pages::overview::render(self, &p, cx).into_any_element(),
             Page::Library => crate::pages::library::render(self, &p, window, cx).into_any_element(),
             Page::Accounts => crate::pages::accounts::render(self, &p, cx).into_any_element(),
@@ -685,7 +703,7 @@ impl Render for Shell {
             }
         };
         crate::pages::library::preload_viewer(self, window, cx);
-        let overlay = if self.page == Page::Library { crate::library::overlay(self, &p, window, cx) } else { None };
+        let overlay = if self.page == Page::Library && !first_run { crate::library::overlay(self, &p, window, cx) } else { None };
         // the scrollbar is a sibling of the scrolled area, so it stays in place
         let main = div()
             .relative()
@@ -724,7 +742,9 @@ impl Render for Shell {
             .text_color(p.text)
             .text_size(px(14.))
             .font_family(self.caps.font);
-        let root = if self.compact {
+        let root = if first_run {
+            root.children((self.settings_loaded || !self.caps.local).then(|| crate::pages::onboarding::side(self, &p, window, cx)).flatten()).child(main)
+        } else if self.compact {
             // on its side a phone keeps the canvas at the old height while the address bar
             // slides away: tabs drawn here would show next to the browser's own
             let bar = TabBar::new(window);

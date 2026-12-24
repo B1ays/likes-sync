@@ -1,6 +1,7 @@
 use likes_core::t;
 use std::sync::Arc;
 
+use likes_core::model::AiLevel;
 use likes_ipc::{Event, Handler, LogLevel, Request, Response};
 
 use crate::app::App;
@@ -152,21 +153,33 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
             let _ = db.set_nsfw_allowed(p, new.platform(p).download_nsfw, nc.nsfw_from_image);
         }
     }
-    if nc.gpu != oc.gpu {
+    if new.ai() != old.ai() || nc.gpu != oc.gpu {
         crate::components::refresh(app);
-        let gpu_missing = nc.gpu
-            && crate::components::inventory(true).missing().any(|c| c == likes_core::model::Component::DirectMl);
-        if app.is_server() && nc.gpu {
+        let missing: Vec<_> = crate::components::inventory(&new).missing().collect();
+        // the page says that saving downloads what is missing
+        if !missing.is_empty() {
             crate::components::start(app, None);
         }
         // Without DirectML a reload would only drop working CPU models; the
         // installer reloads them once it is in place.
-        if !gpu_missing {
+        if new.ai() != old.ai() || !missing.contains(&likes_core::model::Component::DirectMl) {
             let app = app.clone();
-            tokio::spawn(async move { crate::sync::reload_classifier(&app).await });
+            tokio::spawn(async move {
+                crate::sync::reload_classifier(&app).await;
+                // files that missed it, or have only a folder so far
+                library::spawn(&app, library::Pass::Missing);
+            });
         }
     }
-    if nc.read_text && !oc.read_text {
+    if old.onboarding && !new.onboarding {
+        // starts the schedule, with the services signed in to during the first steps
+        if app.accounts().iter().any(|a| a.connected) {
+            app.request_sync();
+        } else {
+            app.wake.notify_one();
+        }
+    }
+    if new.ai() == AiLevel::Full && nc.read_text && (!oc.read_text || old.ai() != AiLevel::Full) {
         crate::reading::spawn(app);
     }
     if nc.characters != oc.characters {

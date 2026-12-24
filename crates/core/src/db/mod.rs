@@ -18,7 +18,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 
 pub use queue::{MAX_ATTEMPTS, NSFW_IMAGE_SKIP, NSFW_SKIP, PendingMedia};
-pub use tags::{AnalysisTarget, CHARACTER_MIN_SCORE};
+pub use tags::{AnalysisTarget, CHARACTER_MIN_SCORE, Targets};
 
 pub struct Db {
     conn: Connection,

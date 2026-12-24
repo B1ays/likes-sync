@@ -144,9 +144,40 @@ impl Component {
     pub const ALL: [Self; 5] = [Self::Clip, Self::Tagger, Self::Ocr, Self::Runtime, Self::DirectMl];
 }
 
+/// How much the program finds out about pictures with its models.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiLevel {
+    /// Files are only downloaded: no folders, no tags, no components.
+    None,
+    /// CLIP picks the folder by the look of a picture.
+    Basic,
+    /// Everything: folders, characters, tags and the text on pictures.
+    #[default]
+    Full,
+}
+
+impl AiLevel {
+    /// What has to be installed; `gpu` = also for the graphics card (DirectML).
+    pub fn components(self, gpu: bool) -> Vec<Component> {
+        let mut list = match self {
+            Self::None => return Vec::new(),
+            Self::Basic => vec![Component::Clip, Component::Runtime],
+            Self::Full => vec![Component::Clip, Component::Tagger, Component::Ocr, Component::Runtime],
+        };
+        if gpu {
+            list.push(Component::DirectMl);
+        }
+        list
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ComponentStatus {
     pub installed: Vec<Component>,
+    /// What the chosen AI features and the graphics card setting need.
+    #[serde(default)]
+    pub required: Vec<Component>,
     pub gpu_required: bool,
     pub download: Option<ComponentDownload>,
     pub error: Option<String>,
@@ -154,7 +185,7 @@ pub struct ComponentStatus {
 
 impl ComponentStatus {
     pub fn missing(&self) -> impl Iterator<Item = Component> + '_ {
-        Component::ALL.into_iter().filter(|c| (*c != Component::DirectMl || self.gpu_required) && !self.installed.contains(c))
+        self.required.iter().copied().filter(|c| !self.installed.contains(c))
     }
 }
 

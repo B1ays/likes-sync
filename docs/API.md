@@ -165,6 +165,19 @@ curl -X PATCH https://likes.example.com/api/v1/settings \
   -d '{"sync_interval_minutes": 120, "x": {"download_nsfw": false}}'
 ```
 
+`classifier.ai` задаёт ИИ-функции: `none` (картинки только скачиваются), `basic`
+(CLIP раскладывает их по папкам) или `full` (ещё персонажи, фэндомы, теги и текст на
+картинках). При переходе на больший вариант недостающие компоненты скачиваются сами.
+
+`onboarding: true` — новая установка, первые шаги ещё не пройдены: компоненты не
+скачиваются и расписание не работает. Без веб-интерфейса их можно завершить так:
+
+```bash
+curl -X PATCH https://likes.example.com/api/v1/settings \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"onboarding": false, "classifier": {"ai": "basic"}}'
+```
+
 ## Поток событий
 
 `GET /api/v1/events` отдаёт `text/event-stream`. Первое событие — текущий `status`,

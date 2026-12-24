@@ -87,18 +87,22 @@ both, with nginx and Caddy examples (it is in Russian).
 
 ### First start
 
-The desktop app offers to download missing components at startup. Choose
-**Скачать** (Download) or **Позже** (Later). You can download individual
-components or retry under **Настройки → Компоненты** (Settings → Components).
-The overview and settings show progress while you use the app. A headless
-server downloads missing components automatically.
+A new installation starts with three steps: a short introduction, signing in to a
+service (you can skip it) and choosing the AI features. A headless server shows the
+same steps in the browser and waits for them.
 
-Approximate downloads include
+| AI features | What they do | Download |
+|---|---|---|
+| None | pictures are only downloaded; copies are still found | nothing |
+| Basic | CLIP sorts pictures into folders: art, memes, photos, screenshots | about 170 MB |
+| Full | also a folder for comics, characters, fandoms, tags and search by text on pictures | about 690 MB |
 
-- the models, about 670 MB from HuggingFace;
-- ONNX Runtime, about 10 MB from GitHub;
-- about 520 MB more for optional GPU acceleration on Windows: DirectML from
-  nuget.org and the fp16 CLIP from Hugging Face.
+GPU acceleration on Windows adds about 520 MB: DirectML from nuget.org and the fp16
+CLIP from Hugging Face. The rest comes from Hugging Face and GitHub (ONNX Runtime).
+
+The overview shows the progress, and you can use the app meanwhile. The choice can be
+changed under **Settings → AI features**; missing components are downloaded after
+saving. **Settings → Components** retries a failed download.
 
 The installer checks SHA-256 for the models, tag list and runtime packages.
 

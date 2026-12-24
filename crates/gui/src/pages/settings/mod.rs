@@ -17,7 +17,7 @@ use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::config::Settings;
-use likes_core::model::{ApiTokenInfo, FolderKind};
+use likes_core::model::{AiLevel, ApiTokenInfo, FolderKind};
 use likes_core::protocol::{Request, Response};
 
 use crate::backend::{Backend, Caps};
@@ -318,6 +318,7 @@ impl Render for SettingsPage {
         }
         let p = Shell::palette(cx);
         let dirty = self.dirty();
+        let ai = self.draft.classifier.ai;
         let compact = self.shell.upgrade().is_some_and(|s| s.read(cx).compact);
 
         let header_actions = vec![
@@ -340,7 +341,8 @@ impl Render for SettingsPage {
                         .child(self.viewing_section(&p, compact, cx))
                         .child(self.sync_section(&p, compact))
                         .child(self.general_section(&p, compact, cx))
-                        .child(self.tags_section(&p, cx)))
+                        .child(self.ai_section(&p, cx))
+                        .when(ai != AiLevel::None, |d| d.child(self.tags_section(&p, cx))))
                     .child(
                         div()
                             .flex_grow(1.15)
@@ -350,9 +352,11 @@ impl Render for SettingsPage {
                             .flex()
                             .flex_col()
                             .gap(px(16.))
-                            .child(crate::components::settings(&p, self.shell.clone(), self.caps.windows, cx))
-                            .child(self.sorting_section(&p, compact, cx))
-                            .child(self.characters_section(&p, compact, cx))
+                            .when(ai != AiLevel::None, |d| {
+                                d.child(crate::components::settings(&p, self.shell.clone(), ai, self.caps.windows, cx))
+                                    .child(self.sorting_section(&p, compact, cx))
+                            })
+                            .when(ai == AiLevel::Full, |d| d.child(self.characters_section(&p, compact, cx)))
                             .child(self.web_card(&p, cx))
                             .child(self.tokens_section(&p, compact, cx)),
                     ),

@@ -9,7 +9,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::config::{CustomCharacter, Settings};
-use likes_core::model::FolderKind;
+use likes_core::model::{AiLevel, FolderKind};
 use likes_core::protocol::Request;
 
 use crate::palette::Palette;
@@ -37,32 +37,75 @@ fn split_aliases(s: &str) -> Vec<String> {
 }
 
 impl SettingsPage {
-    pub(super) fn tags_section(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+    /// Which models are used, and where they run.
+    pub(super) fn ai_section(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
         let cls = &self.draft.classifier;
-        let device = self.shell.upgrade().and_then(|s| s.read(cx).status.as_ref().and_then(|st| st.classifier_device.clone()));
-        let toggle = |id: &'static str, on: bool, title: &str, note: String, f: fn(&mut Settings, bool), cx: &mut Context<Self>| {
-            div()
-                .flex()
-                .items_start()
-                .gap(px(12.))
-                .child(div().pt(px(2.)).child(Switch::new(id).checked(on).on_click(cx.listener(move |this, v: &bool, _, cx| {
-                    f(&mut this.draft, *v);
-                    cx.notify();
-                }))))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_w_0()
-                        .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(title.to_string()))
-                        .child(div().text_size(px(12.)).text_color(p.muted).child(note)),
-                )
-        };
+        let status = self.shell.upgrade().and_then(|s| s.read(cx).status.clone());
+        let device = status.as_ref().and_then(|st| st.classifier_device.clone());
         let gpu_note = match (&device, cls.gpu) {
             (Some(dev), true) if dev != "CPU" => t!(sorting.gpu_on, dev = dev),
             (_, true) => t!(sorting.gpu_unused).to_string(),
             (_, false) => t!(sorting.gpu_needs).to_string(),
         };
+        let item = |label: &str, level: AiLevel, cx: &mut Context<Self>| -> (SharedString, bool, ui::Handler) {
+            (label.to_string().into(), cls.ai == level, Self::on(cx, move |this, _, cx| {
+                this.draft.classifier.ai = level;
+                cx.notify();
+            }))
+        };
+        let items = vec![
+            item(t!(ai.none), AiLevel::None, cx),
+            item(t!(ai.basic), AiLevel::Basic, cx),
+            item(t!(ai.full), AiLevel::Full, cx),
+        ];
+        let note = match cls.ai {
+            AiLevel::None => t!(ai.none_note),
+            AiLevel::Basic => t!(ai.basic_note),
+            AiLevel::Full => t!(ai.full_note),
+        };
+        let small = |text: &str| div().text_size(px(12.)).text_color(p.muted).child(text.to_string());
+        // only what this choice adds: files missing from before have their own buttons
+        let changed = cls.ai != self.server.classifier.ai || cls.gpu != self.server.classifier.gpu;
+        let missing = changed
+            && status.and_then(|st| st.components).is_some_and(|c| {
+                cls.ai.components(self.caps.windows && cls.gpu).iter().any(|x| !c.installed.contains(x))
+            });
+        section(p, t!(ai.title))
+            .gap(px(12.))
+            .child(ui::segmented(p, "ai-level", items))
+            .child(small(note))
+            // DirectML is Windows only; on Linux the models run on the processor
+            .when(self.caps.windows && cls.ai != AiLevel::None, |d| {
+                d.child(self.toggle(p, "gpu", cls.gpu, (t!(sorting.use_gpu), gpu_note), |s, v| s.classifier.gpu = v, cx))
+            })
+            .when(missing, |d| d.child(small(t!(ai.will_download))))
+    }
+
+    /// A switch with its explanation.
+    fn toggle(&self, p: &Palette, id: &'static str, on: bool, (title, note): (&str, String), f: fn(&mut Settings, bool), cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(12.))
+            .child(div().pt(px(2.)).child(Switch::new(id).checked(on).on_click(cx.listener(move |this, v: &bool, _, cx| {
+                f(&mut this.draft, *v);
+                cx.notify();
+            }))))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(title.to_string()))
+                    .child(div().text_size(px(12.)).text_color(p.muted).child(note)),
+            )
+    }
+
+    pub(super) fn tags_section(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let cls = &self.draft.classifier;
+        if cls.ai != AiLevel::Full {
+            return section(p, t!(sorting.tags_and_text)).child(div().text_size(px(12.)).text_color(p.muted).child(t!(ai.only_full)));
+        }
         section(p, t!(sorting.tags_and_text))
             .child(
                 div()
@@ -79,40 +122,39 @@ impl SettingsPage {
                     .child(Slider::new(&self.threshold))
                     .child(div().text_size(px(12.)).text_color(p.muted).child(t!(sorting.confidence_note))),
             )
-            .child(toggle(
+            .child(self.toggle(
+                p,
                 "write-tags",
                 cls.write_tags,
-                t!(sorting.write_tags),
-                if self.caps.windows {
+                (t!(sorting.write_tags), if self.caps.windows {
                     t!(sorting.write_tags_windows).into()
                 } else {
                     t!(sorting.write_tags_other).into()
-                },
+                }),
                 |s, v| s.classifier.write_tags = v,
                 cx,
             ))
-            .child(toggle(
+            .child(self.toggle(
+                p,
                 "nsfw-image",
                 cls.nsfw_from_image,
-                t!(sorting.detect_nsfw),
-                t!(sorting.detect_nsfw_note).into(),
+                (t!(sorting.detect_nsfw), t!(sorting.detect_nsfw_note).into()),
                 |s, v| s.classifier.nsfw_from_image = v,
                 cx,
             ))
-            .child(toggle(
+            .child(self.toggle(
+                p,
                 "read-text",
                 cls.read_text,
-                t!(sorting.read_text),
-                t!(sorting.read_text_note).into(),
+                (t!(sorting.read_text), t!(sorting.read_text_note).into()),
                 |s, v| s.classifier.read_text = v,
                 cx,
             ))
-            // DirectML is Windows only; on Linux the models run on the processor
-            .when(self.caps.windows, |d| d.child(toggle("gpu", cls.gpu, t!(sorting.use_gpu), gpu_note, |s, v| s.classifier.gpu = v, cx)))
     }
 
     pub(super) fn sorting_section(&self, p: &Palette, compact: bool, cx: &mut Context<Self>) -> Div {
         let cls = &self.draft.classifier;
+        let basic = cls.ai == AiLevel::Basic;
         ui::card(p)
             .px(px(18.))
             .py(px(16.))
@@ -130,9 +172,13 @@ impl SettingsPage {
                         cx.notify();
                     }))),
             )
-            .child(div().text_size(px(12.)).text_color(p.muted).child(t!(sorting.folders_note)))
+            .child(div().text_size(px(12.)).text_color(p.muted).child(if basic { t!(sorting.folders_by_look) } else { t!(sorting.folders_note) }))
             .children(self.folders.iter().map(|(k, input)| {
-                let hint = FOLDER_HINTS.iter().find(|h| h.0 == *k).map_or("", |h| h.1.get());
+                let hint = match k {
+                    FolderKind::Comics if basic => t!(sorting.comics_full),
+                    FolderKind::Memes if basic => t!(sorting.memes_look),
+                    _ => FOLDER_HINTS.iter().find(|h| h.0 == *k).map_or("", |h| h.1.get()),
+                };
                 ui::row_divider(p)
                     .flex()
                     .when(compact, |d| d.flex_col().gap(px(4.)))

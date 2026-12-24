@@ -373,7 +373,8 @@ pub fn marked(p: &Palette, text: impl Into<SharedString>, parts: Vec<std::ops::R
 pub fn folder_label(folders: &likes_core::config::FolderNames, key: Option<&str>) -> String {
     match key.and_then(likes_core::model::FolderKind::parse) {
         Some(f) => folders.get(f).to_string(),
-        None => key.unwrap_or("—").to_string(),
+        // downloaded without AI features; "unsorted" is how the statistics call it
+        None => key.filter(|k| *k != "unsorted").unwrap_or(likes_core::t!(library.no_folder)).to_string(),
     }
 }
 

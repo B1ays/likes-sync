@@ -125,6 +125,10 @@ pub(super) const SCHEMA: &[&str] = &[
     r"
     ALTER TABLE media ADD COLUMN text TEXT;
     ",
+    // v7: only the folder was determined (basic AI features): tags are still to be found.
+    r"
+    ALTER TABLE media ADD COLUMN untagged INTEGER NOT NULL DEFAULT 0;
+    ",
 ];
 
 /// Brings a database of any earlier version up to date.

@@ -49,7 +49,9 @@ pub async fn scheduler(app: Arc<App>) {
     // first automatic sync shortly after start
     let mut next = Some(tokio::time::Instant::now() + Duration::from_secs(20));
     loop {
-        let interval = app.settings().sync_interval_minutes;
+        let settings = app.settings();
+        // nothing on schedule until the first-run steps are done
+        let interval = if settings.onboarding { 0 } else { settings.sync_interval_minutes };
         if interval == 0 {
             next = None;
         } else if next.is_none() {

@@ -3,7 +3,7 @@ use chrono::{Duration, Local, NaiveDate};
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::model::{Source, TagCount, TagKind};
+use likes_core::model::{AiLevel, Source, TagCount, TagKind};
 use likes_core::protocol::Request;
 
 use crate::fmt;
@@ -15,10 +15,14 @@ use crate::ui::{self, Kind};
 pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let st = s.stats.clone().unwrap_or_default();
     let root = if st.storage_root.is_empty() { s.settings.storage_root.to_string_lossy().into_owned() } else { st.storage_root.clone() };
-    let mut actions = vec![
-        ui::button("reclassify", p, Kind::Normal, Some(IconName::RefreshCw), t!(storage.resort), Shell::on(cx, |s, _, cx| s.send(Request::Reclassify, cx)))
-            .into_any_element(),
-    ];
+    let mut actions = Vec::new();
+    // without AI features there is nothing to sort by
+    if s.settings.ai() != AiLevel::None {
+        actions.push(
+            ui::button("reclassify", p, Kind::Normal, Some(IconName::RefreshCw), t!(storage.resort), Shell::on(cx, |s, _, cx| s.send(Request::Reclassify, cx)))
+                .into_any_element(),
+        );
+    }
     if s.caps.local {
         actions.push(
             ui::button("open-folder-2", p, Kind::Normal, Some(IconName::FolderOpen), t!(common.open_folder), Shell::on(cx, |s, _, _| s.open_storage()))

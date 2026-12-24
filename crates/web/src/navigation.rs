@@ -139,7 +139,7 @@ pub fn install(entity: &Entity<Shell>, mut window: AsyncWindowContext, cx: &mut 
     let shown = Cell::new(None::<Tabs>);
     let named = Cell::new(None::<Lang>);
     let frame = move |s: &Shell, y: f32, max: f32, window: &Window, cx: &App| {
-        let tabs = s.compact.then(|| Tabs { bar: TabBar::new(window), current: s.nav_page(), dark: cx.theme().is_dark(), lang: i18n::current() });
+        let tabs = (s.compact && !s.first_run()).then(|| Tabs { bar: TabBar::new(window), current: s.nav_page(), dark: cx.theme().is_dark(), lang: i18n::current() });
         if named.replace(Some(i18n::current())) != Some(i18n::current()) {
             name_page();
         }

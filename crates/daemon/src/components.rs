@@ -1,16 +1,20 @@
 //! Installation is owned by the daemon, shared by IPC and browser clients.
 use likes_core::t;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use likes_classifier::assets;
+use likes_core::config::Settings;
 use likes_core::model::{Component, ComponentDownload, ComponentStatus, DaemonStatus};
 use likes_ipc::{LogLevel, Response};
 
 use crate::{App, library, reading, sync};
 
-pub fn inventory(gpu: bool) -> ComponentStatus {
+pub fn inventory(settings: &Settings) -> ComponentStatus {
+    let required = settings.ai().components(cfg!(windows) && settings.classifier.gpu);
     let mut state = ComponentStatus {
-        gpu_required: cfg!(windows) && gpu,
+        gpu_required: required.contains(&Component::DirectMl),
+        required,
         ..Default::default()
     };
     match likes_core::paths::models_dir() {
@@ -26,18 +30,19 @@ pub fn inventory(gpu: bool) -> ComponentStatus {
 }
 
 /// Everything for sorting is there; reading text and the graphics card are apart.
+/// Never without AI features: there is nothing to sort by.
 fn base_ready(state: &ComponentStatus) -> bool {
-    !state.missing().any(|c| !matches!(c, Component::DirectMl | Component::Ocr))
+    !state.required.is_empty() && !state.missing().any(|c| !matches!(c, Component::DirectMl | Component::Ocr))
 }
 
 pub fn refresh(app: &App) {
-    let mut state = inventory(app.settings().classifier.gpu);
+    let mut state = inventory(&app.settings());
     app.update_status(|s| {
         if let Some(old) = &s.components {
             if old.download.is_some() {
                 return;
             }
-            if old.installed == state.installed && old.gpu_required == state.gpu_required {
+            if old.installed == state.installed && old.required == state.required {
                 state.error = old.error.clone().or(state.error);
             }
         }
@@ -46,7 +51,7 @@ pub fn refresh(app: &App) {
             s.classifier_message = None;
         } else if !base_ready(&state) {
             s.classifier_ready = false;
-            s.classifier_message = Some(t!(components.needed_for_analysis).into());
+            s.classifier_message = (!state.required.is_empty()).then(|| t!(components.needed_for_analysis).into());
         }
         s.components = Some(state);
     });
@@ -57,8 +62,8 @@ pub fn status(app: &App) -> DaemonStatus {
     if let Some(state) = &s.components
         && state.download.is_none()
     {
-        let fresh = inventory(app.settings().classifier.gpu);
-        if state.installed != fresh.installed || state.gpu_required != fresh.gpu_required {
+        let fresh = inventory(&app.settings());
+        if state.installed != fresh.installed || state.required != fresh.required {
             refresh(app);
             s = app.status();
         }
@@ -91,7 +96,7 @@ pub fn start(app: &Arc<App>, requested: Option<Component>) -> Response {
     if !cfg!(windows) && requested == Some(Component::DirectMl) {
         return Response::error(t!(components.windows_only));
     }
-    let mut state = inventory(app.settings().classifier.gpu);
+    let mut state = inventory(&app.settings());
     let queue: Vec<_> = match requested {
         Some(c) if state.installed.contains(&c) => Vec::new(),
         Some(c) => vec![c],
@@ -101,10 +106,15 @@ pub fn start(app: &Arc<App>, requested: Option<Component>) -> Response {
         refresh(app);
         return Response::Ok;
     };
+    let everything = requested.is_none();
     // Reserve the entire queue before spawning, even for simultaneous clients.
     let mut claimed = false;
     app.update_status(|s| {
         if s.components.as_ref().is_some_and(|c| c.download.is_some()) {
+            // the choice changed during a download: what is missing follows it
+            if everything {
+                app.install_more.store(true, Ordering::SeqCst);
+            }
             return;
         }
         state.download = Some(pending(first));
@@ -115,12 +125,12 @@ pub fn start(app: &Arc<App>, requested: Option<Component>) -> Response {
         let app = app.clone();
         let task = tokio::spawn({
             let app = app.clone();
-            async move { install(&app, queue).await }
+            async move { install(&app, queue, everything).await }
         });
         // A panic must not leave the download reserved until restart.
         tokio::spawn(async move {
             if task.await.is_err() {
-                let mut state = inventory(app.settings().classifier.gpu);
+                let mut state = inventory(&app.settings());
                 state.error = Some(t!(components.interrupted).into());
                 app.update_status(|s| s.components = Some(state));
             }
@@ -133,11 +143,15 @@ pub fn start(app: &Arc<App>, requested: Option<Component>) -> Response {
 
 // Files are published by an atomic rename and the loader checks that a whole
 // set is present, so the transfer runs without blocking sync or sorting.
-async fn install(app: &Arc<App>, queue: Vec<Component>) {
-    let was_ready = base_ready(&inventory(app.settings().classifier.gpu));
+async fn install(app: &Arc<App>, queue: Vec<Component>, everything: bool) {
+    let was_ready = base_ready(&inventory(&app.settings()));
     let mut error = None;
     for &component in &queue {
-        let mut state = inventory(app.settings().classifier.gpu);
+        let mut state = inventory(&app.settings());
+        // no longer needed: fewer features were chosen meanwhile
+        if everything && !state.required.contains(&component) {
+            continue;
+        }
         state.download = Some(pending(component));
         app.update_status(|s| s.components = Some(state));
         let result = match likes_core::paths::models_dir() {
@@ -159,7 +173,8 @@ async fn install(app: &Arc<App>, queue: Vec<Component>) {
             break;
         }
     }
-    let mut state = inventory(app.settings().classifier.gpu);
+    let failed = error.is_some();
+    let mut state = inventory(&app.settings());
     state.error = error.or(state.error);
     let ready = base_ready(&state);
     let activate_gpu = state.gpu_required && queue.contains(&Component::DirectMl) && state.installed.contains(&Component::DirectMl);
@@ -182,4 +197,7 @@ async fn install(app: &Arc<App>, queue: Vec<Component>) {
         library::spawn(app, library::Pass::Missing);
     }
     reading::spawn(app);
+    if app.install_more.swap(false, Ordering::SeqCst) && !failed {
+        start(app, None);
+    }
 }

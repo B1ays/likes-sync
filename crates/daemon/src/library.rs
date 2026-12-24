@@ -10,8 +10,8 @@ use std::sync::atomic::Ordering;
 use anyhow::{Context, Result};
 use likes_classifier::PostText;
 use likes_core::config::Settings;
-use likes_core::db::AnalysisTarget;
-use likes_core::model::FolderKind;
+use likes_core::db::{AnalysisTarget, Targets};
+use likes_core::model::{AiLevel, FolderKind};
 use likes_ipc::LogLevel;
 
 use crate::app::App;
@@ -33,7 +33,7 @@ pub enum Pass {
 }
 
 pub fn folder_dir(settings: &Settings, folder: FolderKind) -> PathBuf {
-    if settings.classifier.enabled {
+    if settings.classifier.enabled && settings.ai() != AiLevel::None {
         settings.storage_root.join(settings.classifier.folders.get(folder))
     } else {
         settings.storage_root.clone()
@@ -57,7 +57,17 @@ pub fn spawn(app: &Arc<App>, pass: Pass) {
 
 async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
     let settings = app.settings();
-    let targets = app.db.lock().unwrap().analysis_targets(pass == Pass::Missing)?;
+    let ai = settings.ai();
+    // without AI features stored files stay as they are; names are looked up by the tagger
+    if ai == AiLevel::None || (pass == Pass::Text && ai != AiLevel::Full) {
+        return Ok(());
+    }
+    let which = match (pass, ai) {
+        (Pass::Missing, AiLevel::Full) => Targets::Untagged,
+        (Pass::Missing, _) => Targets::New,
+        _ => Targets::All,
+    };
+    let targets = app.db.lock().unwrap().analysis_targets(which)?;
     if targets.is_empty() {
         return Ok(());
     }
@@ -86,6 +96,9 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
     for t in targets {
         // the settings may change during a long pass
         let settings = app.settings();
+        if settings.ai() == AiLevel::None {
+            break;
+        }
         match one(app, &settings, pass, &t).await {
             Ok(Some(old_dir)) => {
                 moved += 1;
@@ -155,11 +168,22 @@ pub async fn find_copies(app: Arc<App>) {
     }
 }
 
+/// Remembers the tags, or that only the folder is known.
+pub(crate) fn store_analysis(db: &likes_core::db::Db, id: i64, a: &likes_classifier::Analysis) -> Result<()> {
+    match &a.rating {
+        Some(rating) => db.set_analysis(id, &a.tags, Some(rating)),
+        None => db.set_sorted(id),
+    }
+}
+
 /// Returns the folder the file was moved out of.
 async fn one(app: &Arc<App>, settings: &Settings, pass: Pass, t: &AnalysisTarget) -> Result<Option<PathBuf>> {
     let path = PathBuf::from(&t.path);
     let bytes = tokio::fs::read(&path).await.with_context(|| format!("read {}", path.display()))?;
     let mut folder = t.category.as_deref().and_then(FolderKind::parse);
+    let mut tagged = t.tagged;
+    // the basic features know less than what was found before: it stays
+    let pass = if pass == Pass::All && t.tagged && settings.ai() == AiLevel::Basic { Pass::Place } else { pass };
     match pass {
         Pass::Missing | Pass::All => {
             app.touch_classifier();
@@ -181,7 +205,8 @@ async fn one(app: &Arc<App>, settings: &Settings, pass: Pass, t: &AnalysisTarget
                     return Err(e);
                 }
             };
-            app.db.lock().unwrap().set_analysis(t.id, &a.tags, Some(&a.rating))?;
+            store_analysis(&app.db.lock().unwrap(), t.id, &a)?;
+            tagged = a.tagged();
             folder = Some(a.folder);
         }
         Pass::Text => {
@@ -197,7 +222,7 @@ async fn one(app: &Arc<App>, settings: &Settings, pass: Pass, t: &AnalysisTarget
     let folder = folder.unwrap_or(FolderKind::Other);
 
     // tags into the file: keep the file's modification time
-    if settings.classifier.write_tags {
+    if settings.classifier.write_tags && tagged {
         let kw = keywords(app.db.lock().unwrap().media_tags(t.id)?);
         if let Some(out) = likes_core::xmp::embed(&bytes, &kw)
             && out != bytes

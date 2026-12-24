@@ -34,6 +34,8 @@ pub struct App {
     pub classifier_used: Mutex<std::time::Instant>,
     /// A re-analysis / re-sort pass is running.
     pub resort_running: std::sync::atomic::AtomicBool,
+    /// More components are needed than the download in progress brings.
+    pub(crate) install_more: std::sync::atomic::AtomicBool,
     pub(crate) reading: crate::reading::State,
     pub account_errors: Mutex<HashMap<Platform, String>>,
     pub(crate) callback: crate::callback::Receiver,
@@ -46,21 +48,32 @@ pub struct App {
 
 impl App {
     pub fn new(mode: Mode, quit: Box<dyn Fn() + Send + Sync>, restart: Box<dyn Fn() + Send + Sync>) -> Result<Arc<Self>> {
-        let settings = Settings::load().unwrap_or_else(|e| {
+        let mut settings = Settings::load().unwrap_or_else(|e| {
             tracing::error!("settings unreadable, using defaults: {e:#}");
             Settings::default()
         });
         likes_core::i18n::apply(settings.language);
         let mut db = Db::open(&likes_core::paths::db_file()?)?;
         db.set_tag_threshold(settings.classifier.tag_threshold);
+        let secrets = SecretStore::default_location()?;
+        if settings.onboarding && !likes_core::paths::config_file()?.exists() {
+            // no settings were ever saved: a new installation, or one used as it was
+            let signed_in = Platform::ALL.iter().any(|&p| secrets.get(p, settings.platform(p).mode).ok().flatten().is_some());
+            if signed_in || db.stats("").is_ok_and(|s| s.total_files > 0) {
+                settings.onboarding = false;
+            } else if let Err(e) = settings.save() {
+                // remembered from the start: signing in must not end the first-run steps
+                tracing::warn!("settings not saved: {e:#}");
+            }
+        }
         let last_sync = db.last_finished_run().ok().flatten();
         let (events, _) = broadcast::channel(256);
-        let components = crate::components::inventory(settings.classifier.gpu);
+        let components = crate::components::inventory(&settings);
         Ok(Arc::new(Self {
             mode,
             settings: Mutex::new(settings),
             db: Mutex::new(db),
-            secrets: SecretStore::default_location()?,
+            secrets,
             events,
             status: Mutex::new(DaemonStatus {
                 version: env!("CARGO_PKG_VERSION").to_string(),
@@ -86,6 +99,7 @@ impl App {
             classifier: Arc::new(Mutex::new(None)),
             classifier_used: Mutex::new(std::time::Instant::now()),
             resort_running: Default::default(),
+            install_more: Default::default(),
             reading: Default::default(),
             account_errors: Mutex::new(HashMap::new()),
             callback: Default::default(),

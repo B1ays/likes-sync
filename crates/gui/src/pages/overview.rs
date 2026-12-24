@@ -4,7 +4,7 @@ use chrono::{Duration, Local, Utc};
 use gpui_kit::component::IconName;
 use gpui_kit::*;
 use gpui_kit::prelude::FluentBuilder as _;
-use likes_core::model::{Component, MediaStatus, SyncPhase};
+use likes_core::model::{AiLevel, Component, MediaStatus, SyncPhase};
 use likes_core::protocol::{LogLevel, Request};
 
 use crate::fmt;
@@ -90,13 +90,14 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
         None => t!(overview.by_button).into(),
     };
     let cls = &s.settings.classifier;
-    let (ok, sort_text) = if !cls.enabled {
+    let ai = s.settings.ai();
+    let (ok, sort_text) = if !cls.enabled || ai == AiLevel::None {
         (false, t!(overview.sorting_off).to_string())
     } else if let Some(msg) = st.as_ref().filter(|s| !s.classifier_ready).and_then(|s| s.classifier_message.as_deref().map(retell)) {
         (false, msg)
     } else {
         let device = st.as_ref().and_then(|s| s.classifier_device.clone()).filter(|_| cls.gpu);
-        let mut t = t!(overview.sorting_on).to_string();
+        let mut t = if ai == AiLevel::Basic { t!(overview.sorting_basic) } else { t!(overview.sorting_on) }.to_string();
         if let Some(sorting) = st.as_ref().filter(|s| s.sorting_total > 0) {
             t = t!(overview.analysing, done = fmt::num(sorting.sorting_done), total = fmt::num(sorting.sorting_total));
         } else if let Some(d) = device.filter(|d| d != "CPU") {
@@ -106,7 +107,7 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
         (true, t)
     };
     let missing = |c| st.as_ref().and_then(|s| s.components.as_ref()).is_some_and(|x| !x.installed.contains(&c));
-    let (text_ok, text_state) = if !cls.read_text {
+    let (text_ok, text_state) = if !cls.read_text || ai != AiLevel::Full {
         (false, t!(overview.reading_off).to_string())
     } else if missing(Component::Ocr) || missing(Component::Runtime) {
         (false, t!(overview.reading_needs).to_string())

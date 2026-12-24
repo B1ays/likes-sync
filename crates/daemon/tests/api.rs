@@ -309,6 +309,24 @@ async fn api_flow() {
     }).await.unwrap();
     assert!(desktop.status().components.unwrap().error.is_some());
 
+    // The AI features decide what is needed: nothing during the first-run steps,
+    // then what was chosen, which starts to download at once.
+    let set = |v: Value| phone.send("PATCH", "/api/v1/settings", &me, Some(v));
+    let required = async || phone.send("GET", "/api/v1/status", &me, None).await.2["components"]["required"].clone();
+    assert_eq!(set(json!({ "onboarding": true })).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(required().await, json!([]));
+    assert_eq!(set(json!({ "onboarding": false, "classifier": { "ai": "basic" } })).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(required().await, json!(["clip", "runtime"]));
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while desktop.status().components.unwrap().error.is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
+    assert_eq!(set(json!({ "classifier": { "ai": "none" } })).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(required().await, json!([]));
+    assert!(!desktop.status().classifier_ready);
+    assert_eq!(set(json!({ "classifier": { "ai": "everything" } })).await.0, StatusCode::BAD_REQUEST);
+
     // A manual offline installation is detected by the next status request.
     std::fs::remove_file(&models).unwrap();
     std::fs::create_dir(&models).unwrap();

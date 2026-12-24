@@ -10,7 +10,7 @@ use likes_core::t;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use likes_core::model::{Component, ComponentDownload};
+use likes_core::model::{AiLevel, Component, ComponentDownload};
 use anyhow::{Context, Result, bail};
 use futures::StreamExt;
 use sha2::{Digest, Sha256};
@@ -250,8 +250,11 @@ impl AssetPaths {
         }
     }
 
-    pub fn all_present(&self) -> bool {
-        [&self.vision, &self.text, &self.tokenizer, &self.tagger, &self.tagger_tags, &self.onnxruntime].iter().all(|p| present(p))
+    /// Everything the sorting needs; the tagger only for the full set of features.
+    pub fn all_present(&self, level: AiLevel) -> bool {
+        let tagger = [&self.tagger, &self.tagger_tags];
+        [&self.vision, &self.text, &self.tokenizer, &self.onnxruntime].iter().all(|p| present(p))
+            && (level != AiLevel::Full || tagger.iter().all(|p| present(p)))
     }
 }
 
@@ -429,7 +432,7 @@ mod tests {
         fs::write(&paths.onnxruntime, []).unwrap();
         assert!(!installed(&dir, Component::Runtime));
         fs::write(&paths.onnxruntime, [1]).unwrap();
-        assert!(paths.all_present());
+        assert!(paths.all_present(AiLevel::Full));
         let gpu = GpuRuntime::in_dir(&dir);
         fs::create_dir(gpu.directml.parent().unwrap()).unwrap();
         fs::write(&gpu.directml, [1]).unwrap();

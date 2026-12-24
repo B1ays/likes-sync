@@ -820,6 +820,10 @@ components:
         installed:
           type: array
           items: { $ref: "#/components/schemas/Component" }
+        required:
+          type: array
+          items: { $ref: "#/components/schemas/Component" }
+          description: What the current settings need (classifier.ai and gpu)
         gpu_required: { type: boolean }
         error: { type: [string, "null"] }
         download:
@@ -1089,6 +1093,14 @@ components:
     ClassifierSettings:
       type: object
       properties:
+        ai:
+          type: string
+          enum: [none, basic, full]
+          default: full
+          description: >
+            none: pictures are only downloaded; basic: CLIP sorts them into folders; full: also
+            characters, fandoms, tags and the text on pictures. Changing it downloads the missing
+            components and analyses the stored pictures that lack the result.
         enabled: { type: boolean, default: true, description: Sort files into folders by type }
         folders: { $ref: "#/components/schemas/FolderNames" }
         tag_threshold: { type: number, minimum: 0.2, maximum: 0.95, default: 0.5 }
@@ -1112,6 +1124,12 @@ components:
       type: object
       description: Missing fields take their defaults; out-of-range values are clamped.
       properties:
+        onboarding:
+          type: boolean
+          default: false
+          description: >
+            True on a new installation until the first steps are finished. Until then nothing is
+            downloaded by itself and the schedule does not run.
         sync_interval_minutes: { type: integer, minimum: 0, default: 60, description: 0 turns the schedule off }
         storage_root: { type: string }
         max_parallel_downloads: { type: integer, minimum: 1, maximum: 16, default: 4 }

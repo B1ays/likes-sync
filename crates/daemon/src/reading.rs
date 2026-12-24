@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use likes_classifier::{AssetPaths, OcrPaths, TextReader, assets};
-use likes_core::model::Component;
+use likes_core::model::{AiLevel, Component};
 use likes_core::t;
 use likes_ipc::LogLevel;
 
@@ -50,7 +50,10 @@ const GIVE_UP: u32 = 3;
 
 async fn run(app: &Arc<App>) -> Result<()> {
     let dir = likes_core::paths::models_dir()?;
-    let wanted = |app: &App| app.settings().classifier.read_text;
+    let wanted = |app: &App| {
+        let s = app.settings();
+        s.classifier.read_text && s.ai() == AiLevel::Full
+    };
     let installed = [Component::Ocr, Component::Runtime].into_iter().all(|c| assets::installed(&dir, c));
     if !installed || !wanted(app) {
         return Ok(());

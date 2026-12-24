@@ -3,7 +3,7 @@ use likes_core::i18n::retell;
 use likes_core::t;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::model::{Component, ComponentStatus, DaemonStatus};
+use likes_core::model::{AiLevel, Component, ComponentStatus, DaemonStatus};
 use likes_core::protocol::{Request, Response};
 
 use crate::fmt;
@@ -32,7 +32,7 @@ fn description(c: Component) -> &'static str {
 }
 
 // Approximate transfer for a complete group. Partial installations download less.
-fn size_mb(c: Component) -> u32 {
+pub(crate) fn size_mb(c: Component) -> u32 {
     match c {
         Component::Clip => 156,
         Component::Tagger => 379,
@@ -47,7 +47,8 @@ impl Shell {
         let old = self.status.as_ref().and_then(|s| s.components.as_ref());
         if let Some(state) = &status.components {
             let needs_files = state.missing().next().is_some();
-            if old.is_none() || state.gpu_required && old.is_some_and(|o| !o.gpu_required) {
+            // asks at the start only: a change of the settings downloads by itself
+            if old.is_none() {
                 self.component_dialog = needs_files;
             } else if !needs_files && state.download.is_none() && state.error.is_none() {
                 self.component_dialog = false;
@@ -112,7 +113,8 @@ pub fn progress(p: &Palette, state: &ComponentStatus) -> Option<Div> {
     Some(block)
 }
 
-pub fn settings(p: &Palette, shell: WeakEntity<Shell>, windows: bool, cx: &App) -> Div {
+/// The components the chosen AI features use; the graphics card's one is optional.
+pub fn settings(p: &Palette, shell: WeakEntity<Shell>, level: AiLevel, windows: bool, cx: &App) -> Div {
     let mut card = ui::card(p)
         .px(px(18.))
         .py(px(16.))
@@ -124,10 +126,8 @@ pub fn settings(p: &Palette, shell: WeakEntity<Shell>, windows: bool, cx: &App) 
         return card.child(ui::sub(p, t!(components.no_data)));
     };
     let busy = state.download.is_some();
-    for c in Component::ALL {
-        if c == Component::DirectMl && !windows {
-            continue;
-        }
+    let shown = level.components(windows);
+    for c in Component::ALL.into_iter().filter(|c| shown.contains(c)) {
         let installed = state.installed.contains(&c);
         let active = state.download.as_ref().is_some_and(|d| d.component == c);
         let (label, color) = if installed {

@@ -335,9 +335,12 @@ async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settin
     if let Err(e) = &fingerprint {
         tracing::warn!("fingerprint of media {}: {e:#}", m.id);
     }
-    let folder = analysis.as_ref().map(|a| a.folder).unwrap_or(FolderKind::Other);
+    // without AI features the file has no folder at all
+    let known = analysis.as_ref().map(|a| a.folder);
+    let folder = known.unwrap_or(FolderKind::Other);
+    let category = (known.is_some() || app.settings().ai() != AiLevel::None).then(|| folder.key());
     let data: Vec<u8> = match &analysis {
-        Some(a) if settings.classifier.write_tags => {
+        Some(a) if settings.classifier.write_tags && a.tagged() => {
             let kw = likes_classifier::keywords(&a.tags, settings.classifier.tag_threshold);
             likes_core::xmp::embed(&bytes, &kw).unwrap_or_else(|| bytes.to_vec())
         }
@@ -376,10 +379,10 @@ async fn process_media(app: &Arc<App>, http: &reqwest::Client, settings: &Settin
                 db.mark_duplicate(m.id, &hash, original)?;
                 id = original;
             }
-            None => db.mark_done(m.id, &hash, &path_str, data.len() as u64, Some(folder.key()), None)?,
+            None => db.mark_done(m.id, &hash, &path_str, data.len() as u64, category, None)?,
         }
         if let Some(a) = &analysis {
-            db.set_analysis(id, &a.tags, Some(&a.rating))?;
+            library::store_analysis(&db, id, a)?;
         }
         db.set_fingerprint(id, fingerprint.as_ref().ok())?;
         db.media_by_id(id)?
@@ -477,12 +480,17 @@ pub async fn unload_idle_classifier(app: Arc<App>, idle: std::time::Duration) {
 
 /// Loads installed models on first use. Only the component manager starts downloads.
 pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
+    if settings.ai() == AiLevel::None {
+        return;
+    }
     app.touch_classifier();
     if app.classifier.lock().unwrap().is_some() {
         return;
     }
     let _preparing = PREPARING.lock().await;
-    if app.classifier.lock().unwrap().is_some() {
+    // the choice may have changed during the wait
+    let settings = &app.settings();
+    if settings.ai() == AiLevel::None || app.classifier.lock().unwrap().is_some() {
         return;
     }
     let Some((paths, accel)) = prepare(app, settings) else { return };
@@ -492,7 +500,8 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
         }
     });
     let custom = settings.classifier.characters.clone();
-    let loaded = tokio::task::spawn_blocking(move || likes_classifier::Analyzer::load(&paths, &custom, &accel)).await;
+    let level = settings.ai();
+    let loaded = tokio::task::spawn_blocking(move || likes_classifier::Analyzer::load(&paths, &custom, &accel, level)).await;
     // the journal says it once; later loads (after an idle unload) only go to the log file
     static ANNOUNCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     match loaded {
@@ -537,7 +546,7 @@ fn prepare(app: &Arc<App>, settings: &Settings) -> Option<(likes_classifier::Ass
         }
     };
     let paths = likes_classifier::AssetPaths::in_dir(&dir);
-    if !paths.all_present() {
+    if !paths.all_present(settings.ai()) {
         crate::components::refresh(app);
         return None;
     }
@@ -564,13 +573,17 @@ pub(crate) fn accel(settings: &Settings, models: &std::path::Path) -> likes_clas
 
 /// Drops the loaded models and loads them again with the current settings.
 pub async fn reload_classifier(app: &Arc<App>) {
-    let clf = app.classifier.clone();
-    // waits for an analysis in progress
-    let _ = tokio::task::spawn_blocking(move || clf.lock().unwrap().take()).await;
-    app.update_status(|s| {
-        s.classifier_ready = false;
-        s.classifier_device = None;
-    });
+    {
+        // a load in progress would put back the models of the previous settings
+        let _preparing = PREPARING.lock().await;
+        let clf = app.classifier.clone();
+        // waits for an analysis in progress
+        let _ = tokio::task::spawn_blocking(move || clf.lock().unwrap().take()).await;
+        app.update_status(|s| {
+            s.classifier_ready = false;
+            s.classifier_device = None;
+        });
+    }
     let settings = app.settings();
     ensure_classifier_ready(app, &settings).await;
 }

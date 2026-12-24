@@ -150,6 +150,40 @@ pub fn login_with_link(s: &mut Shell, window: &mut Window, cx: &mut Context<Shel
     cx.notify();
 }
 
+/// Opens the service's sign-in window on this computer.
+pub(super) fn sign_in(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Context<Shell>) {
+    if matches!(s.settings.sign_in(pl), SignIn::OAuth(o) if o.with_secret) {
+        let client_id = s.service_inputs.input(pl).read(cx).value().trim().to_string();
+        let input = s.service_inputs.tumblr_secret.clone();
+        let client_secret = input.read(cx).value().trim().to_string();
+        if !client_id.is_empty() && !client_secret.is_empty() {
+            input.update(cx, |i, cx| i.set_value("", window, cx));
+        }
+        s.send(Request::StartTumblrLogin { client_id, client_secret }, cx);
+    } else {
+        s.send(Request::StartLogin { platform: pl, link: None }, cx);
+    }
+}
+
+/// What has to be filled in to sign in, for the first-run steps; None when a click
+/// opens the service's own window.
+pub(super) fn first_run_form(s: &Shell, pl: Platform, p: &Palette, cx: &mut Context<Shell>) -> Option<Div> {
+    let way = s.settings.sign_in(pl);
+    let block = div().flex().flex_col().min_w_0().gap(px(12.));
+    let note = || div().text_size(px(12.)).line_height(relative(1.5)).text_color(p.muted).child(connection_note(pl, way, false, s.caps.local, s.caps.server));
+    Some(match way {
+        SignIn::AppPassword => bluesky_form(s, p, true, cx),
+        SignIn::Site(_) if s.caps.local => return None,
+        SignIn::Site(site) => block.child(note()).child(cookie_form(s, pl, site, p, cx)),
+        SignIn::OAuth(app) if app.on_server && s.caps.server => block.child(note()).child(tumblr_form(s, p, cx)),
+        SignIn::OAuth(app) if s.caps.local => block
+            .child(note())
+            .children(oauth_app_fields(s, pl, app, p, cx))
+            .child(div().flex().child(ui::button("first-login", p, Kind::Primary, None, t!(common.sign_in), Shell::on(cx, move |s, window, cx| sign_in(s, pl, window, cx))))),
+        SignIn::OAuth(_) => block.child(note()),
+    })
+}
+
 fn section(p: &Palette, title: &str) -> Div {
     ui::card(p).px(px(18.)).py(px(16.)).flex().flex_col().gap(px(14.)).child(ui::h2(title.to_string()))
 }
@@ -175,19 +209,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
     let brand = brand(pl);
     let ways = pl.service().sign_in;
     let way = s.settings.sign_in(pl);
-    let login = move |cx: &mut Context<Shell>| Shell::on(cx, move |s, window, cx| {
-        if matches!(way, SignIn::OAuth(o) if o.with_secret) {
-            let client_id = s.service_inputs.input(pl).read(cx).value().trim().to_string();
-            let input = s.service_inputs.tumblr_secret.clone();
-            let client_secret = input.read(cx).value().trim().to_string();
-            if !client_id.is_empty() && !client_secret.is_empty() {
-                input.update(cx, |i, cx| i.set_value("", window, cx));
-            }
-            s.send(Request::StartTumblrLogin { client_id, client_secret }, cx);
-        } else {
-            s.send(Request::StartLogin { platform: pl, link: None }, cx);
-        }
-    });
+    let login = move |cx: &mut Context<Shell>| Shell::on(cx, move |s, window, cx| sign_in(s, pl, window, cx));
     // the sign-in window opens on the computer that runs the program: only from its own window
     let window_login = s.caps.local;
     // an app password is typed into the form below, here and in a browser alike
@@ -271,7 +293,7 @@ pub fn render(s: &mut Shell, pl: Platform, p: &Palette, _window: &mut Window, cx
         ))
         .child(div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(connection_note(pl, way, connected, window_login, s.caps.server)));
     match way {
-        SignIn::AppPassword if !connected => conn_card = conn_card.child(bluesky_form(s, p, cx)),
+        SignIn::AppPassword if !connected => conn_card = conn_card.child(bluesky_form(s, p, false, cx)),
         SignIn::AppPassword => {}
         SignIn::Site(site) => {
             conn_card = conn_card.child(cookie_form(s, pl, site, p, cx));
@@ -492,7 +514,8 @@ fn bluesky_sign_in(s: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) 
     });
 }
 
-fn bluesky_form(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
+/// `short`: among other services, with the fields side by side.
+fn bluesky_form(s: &Shell, p: &Palette, short: bool, cx: &mut Context<Shell>) -> Div {
     let form = &s.service_inputs;
     let block = div().flex().flex_col().min_w_0().gap(px(12.));
     if form.bluesky_busy {
@@ -501,14 +524,19 @@ fn bluesky_form(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     let (note, color) = match &form.bluesky_error {
         Some(e) => (e.clone(), p.danger),
         None => (
-            t!(service.bluesky_steps).into(),
+            if short { t!(onboarding.bluesky_note) } else { t!(service.bluesky_steps) }.into(),
             p.muted,
         ),
     };
     let field = |label: &str, input: Input| div().flex().flex_col().gap(px(6.)).child(ui::lbl(p, label.to_string())).child(input);
+    let name = field(t!(service.handle), Input::new(&form.bluesky_name));
+    let password = field(t!(service.way_app_password), Input::new(&form.bluesky_password).mask_toggle());
+    let block = if short && !s.compact {
+        block.child(div().flex().gap(px(12.)).child(name.flex_1().min_w_0()).child(password.flex_1().min_w_0()))
+    } else {
+        block.child(name).child(password)
+    };
     block
-        .child(field(t!(service.handle), Input::new(&form.bluesky_name)))
-        .child(field(t!(service.way_app_password), Input::new(&form.bluesky_password).mask_toggle()))
         .child(div().text_size(px(12.)).line_height(relative(1.5)).text_color(color).child(note))
         .child(
             div()
@@ -589,14 +617,14 @@ fn tumblr_form(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     }
     let block = if let Some(url) = form.tumblr_link.clone() {
         block
-            .child(ui::button("tumblr-open", p, Kind::Normal, Some(IconName::ExternalLink), t!(service.open_tumblr),
-                Shell::on(cx, move |s, _, _| s.backend.open_url(&url))))
+            .child(div().flex().child(ui::button("tumblr-open", p, Kind::Normal, Some(IconName::ExternalLink), t!(service.open_tumblr),
+                Shell::on(cx, move |s, _, _| s.backend.open_url(&url)))))
             .child(ui::sub(p, t!(service.tumblr_steps)))
             .child(ui::lbl(p, t!(service.return_url)))
             .child(Input::new(&form.tumblr_callback))
             .child(ui::lbl(p, "Secret Key"))
             .child(Input::new(&form.tumblr_secret))
-            .child(ui::button("tumblr-finish", p, Kind::Primary, None, t!(service.connect_tumblr), Shell::on(cx, tumblr_finish)))
+            .child(div().flex().child(ui::button("tumblr-finish", p, Kind::Primary, None, t!(service.connect_tumblr), Shell::on(cx, tumblr_finish))))
             .child(ui::link("tumblr-reset", p, t!(service.start_again), Shell::on(cx, |s, window, cx| {
                 let form = &mut s.service_inputs;
                 form.tumblr_link = None;
@@ -609,7 +637,7 @@ fn tumblr_form(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         block
             .child(ui::lbl(p, "OAuth Consumer Key"))
             .child(Input::new(&form.input(Platform::Tumblr)))
-            .child(ui::button("tumblr-start", p, Kind::Primary, None, t!(service.get_link), Shell::on(cx, tumblr_start)))
+            .child(div().flex().child(ui::button("tumblr-start", p, Kind::Primary, None, t!(service.get_link), Shell::on(cx, tumblr_start))))
     };
     block.when_some(form.tumblr_error.clone(), |d, msg| d.child(div().text_size(px(13.)).text_color(p.danger).child(msg)))
 }

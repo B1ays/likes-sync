@@ -277,11 +277,18 @@ fn tags_and_search() {
     assert_eq!((top[0].name.as_str(), top[0].files), ("White Rabbit", 2));
     let s = db.stats("").unwrap();
     assert_eq!((s.characters, s.fandoms), (1, 1));
-    assert!(db.analysis_targets(true).unwrap().is_empty());
-    assert_eq!(db.analysis_targets(false).unwrap().len(), 3);
+    assert!(db.analysis_targets(Targets::Untagged).unwrap().is_empty());
+    assert_eq!(db.analysis_targets(Targets::All).unwrap().len(), 3);
     // re-analysis replaces the old tags
     db.set_analysis(ids[0], &[glass], None).unwrap();
     assert_eq!(db.media_tags(ids[0]).unwrap().len(), 1);
+    // sorted without tags: done for the basic features, not for the full set
+    db.set_sorted(ids[1]).unwrap();
+    assert!(db.analysis_targets(Targets::New).unwrap().is_empty());
+    let left = db.analysis_targets(Targets::Untagged).unwrap();
+    assert_eq!(left.iter().map(|t| (t.id, t.tagged)).collect::<Vec<_>>(), [(ids[1], false)]);
+    db.set_analysis(ids[1], &[], Some("general")).unwrap();
+    assert!(db.analysis_targets(Targets::Untagged).unwrap().is_empty());
 }
 
 #[test]

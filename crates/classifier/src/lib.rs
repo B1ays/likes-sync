@@ -18,7 +18,7 @@ pub use ocr::TextReader;
 
 use anyhow::{Result, anyhow};
 use likes_core::config::CustomCharacter;
-use likes_core::model::{FolderKind, NewTag, TagKind, TagSource};
+use likes_core::model::{AiLevel, FolderKind, NewTag, TagKind, TagSource};
 use ort::environment::Environment;
 use ort::session::Session;
 
@@ -171,8 +171,9 @@ pub struct PostText<'a> {
 pub struct Analysis {
     /// Characters, fandoms and content tags with raw scores (filtered on display).
     pub tags: Vec<NewTag>,
-    /// "general", "sensitive", "questionable" or "explicit".
-    pub rating: String,
+    /// "general", "sensitive", "questionable" or "explicit"; None when only the
+    /// folder was determined (no tagger).
+    pub rating: Option<String>,
     pub folder: FolderKind,
 }
 
@@ -203,7 +204,12 @@ const MAX_KEYWORD_TAGS: usize = 40;
 impl Analysis {
     /// The tagger considers the image 18+.
     pub fn explicit(&self) -> bool {
-        matches!(self.rating.as_str(), "questionable" | "explicit")
+        matches!(self.rating.as_deref(), Some("questionable" | "explicit"))
+    }
+
+    /// The tags were looked for, not only the folder.
+    pub fn tagged(&self) -> bool {
+        self.rating.is_some()
     }
 }
 
@@ -214,7 +220,8 @@ pub struct Analyzer {
     pub gpu_error: Option<String>,
     clip: Clip,
     looks: Vec<(Look, Vec<f32>)>,
-    tagger: Tagger,
+    /// None with the basic features: CLIP alone picks the folder.
+    tagger: Option<Tagger>,
     names: NameIndex,
     custom: Vec<CustomCharacter>,
 }
@@ -222,7 +229,7 @@ pub struct Analyzer {
 impl Analyzer {
     /// With `Accel::Gpu` the DirectML runtime is used; if the card can't run the
     /// models they run on the processor and `gpu_error` says why.
-    pub fn load(paths: &AssetPaths, custom: &[CustomCharacter], accel: &Accel) -> Result<Self> {
+    pub fn load(paths: &AssetPaths, custom: &[CustomCharacter], accel: &Accel, level: AiLevel) -> Result<Self> {
         let (env, want_gpu) = match accel {
             Accel::Gpu(rt) => (runtime(&rt.onnxruntime, Some(&rt.directml))?, true),
             // the DirectML runtime runs on the processor as well: keep whichever is loaded
@@ -232,23 +239,24 @@ impl Analyzer {
             },
         };
         let mut gpu_error = None;
-        let mut on_gpu = false;
+        // without the tagger nothing speaks against the card until CLIP is loaded
+        let mut on_gpu = want_gpu;
         // The quantized CLIP crashes DirectML 1.24 while the session is created (a
         // crash in the extended graph fusions, not an error), so the card gets the
         // fp16 CLIP; without those files CLIP stays on the processor.
-        let tagger = if want_gpu {
-            match Tagger::load(&env, &paths.tagger, &paths.tagger_tags, true) {
-                Ok(t) => {
-                    on_gpu = true;
-                    t
-                }
+        let tagger = if level != AiLevel::Full {
+            None
+        } else if want_gpu {
+            Some(match Tagger::load(&env, &paths.tagger, &paths.tagger_tags, true) {
+                Ok(t) => t,
                 Err(e) => {
+                    on_gpu = false;
                     gpu_error = Some(format!("{e:#}"));
                     Tagger::load(&env, &paths.tagger, &paths.tagger_tags, false)?
                 }
-            }
+            })
         } else {
-            Tagger::load(&env, &paths.tagger, &paths.tagger_tags, false)?
+            Some(Tagger::load(&env, &paths.tagger, &paths.tagger_tags, false)?)
         };
         let gpu_clip = match accel {
             Accel::Gpu(rt) if on_gpu && rt.clip_present() => Some(rt),
@@ -264,6 +272,9 @@ impl Analyzer {
             },
             None => Clip::load(&env, paths, None, false)?,
         };
+        if tagger.is_none() {
+            on_gpu = gpu_clip.is_some() && gpu_error.is_none();
+        }
         let gpu = on_gpu.then(|| gpu::adapter_name().unwrap_or_else(|| "GPU".into()));
         let mut looks = Vec::new();
         for (look, prompts) in LOOKS {
@@ -275,15 +286,14 @@ impl Analyzer {
             normalize(&mut mean);
             looks.push((*look, mean));
         }
-        let names = Self::index(&tagger, custom);
+        let names = Self::index(tagger.as_ref(), custom);
         Ok(Self { gpu, gpu_error, clip, looks, tagger, names, custom: custom.to_vec() })
     }
 
-    fn index(tagger: &Tagger, custom: &[CustomCharacter]) -> NameIndex {
-        let keys: Vec<String> =
-            tagger.tags.iter().filter(|t| t.category == CATEGORY_CHARACTER).map(|t| t.name.clone()).collect();
-        let general: HashSet<String> =
-            tagger.tags.iter().filter(|t| t.category == CATEGORY_GENERAL).map(|t| names::squash_key(&t.name)).collect();
+    fn index(tagger: Option<&Tagger>, custom: &[CustomCharacter]) -> NameIndex {
+        let tags = || tagger.iter().flat_map(|t| &t.tags);
+        let keys: Vec<String> = tags().filter(|t| t.category == CATEGORY_CHARACTER).map(|t| t.name.clone()).collect();
+        let general: HashSet<String> = tags().filter(|t| t.category == CATEGORY_GENERAL).map(|t| names::squash_key(&t.name)).collect();
         NameIndex::new(&keys, &general, custom)
     }
 
@@ -293,18 +303,27 @@ impl Analyzer {
 
     pub fn set_custom_characters(&mut self, custom: &[CustomCharacter]) {
         if custom != self.custom.as_slice() {
-            self.names = Self::index(&self.tagger, custom);
+            self.names = Self::index(self.tagger.as_ref(), custom);
             self.custom = custom.to_vec();
         }
     }
 
+    /// Finds tags, not only the folder.
+    pub fn finds_tags(&self) -> bool {
+        self.tagger.is_some()
+    }
+
     pub fn analyze(&mut self, bytes: &[u8], post: &PostText) -> Result<Analysis> {
         let img = image::load_from_memory(bytes)?;
-        let scores = self.tagger.scores(&img)?;
+        let Some(tagger) = &mut self.tagger else {
+            let look = self.look(&img)?;
+            return Ok(Analysis { tags: Vec::new(), rating: None, folder: image_folder(&[], Some(look)) });
+        };
+        let scores = tagger.scores(&img)?;
         let mut tags: Vec<NewTag> = Vec::new();
         let mut rating = ("general", 0f32);
         let mut fandoms: HashSet<String> = HashSet::new();
-        for (def, &score) in self.tagger.tags.iter().zip(&scores) {
+        for (def, &score) in self.tagger.iter().flat_map(|t| &t.tags).zip(&scores) {
             match def.category {
                 CATEGORY_RATING if score > rating.1 => rating = (rating_name(&def.name), score),
                 CATEGORY_CHARACTER if score >= STORE_CHARACTER => {
@@ -353,7 +372,7 @@ impl Analyzer {
             }
         }
 
-        Ok(Analysis { tags, rating: rating.0.to_string(), folder })
+        Ok(Analysis { tags, rating: Some(rating.0.to_string()), folder })
     }
 
     fn fandom_tag(&self, key: &str, source: TagSource) -> NewTag {
