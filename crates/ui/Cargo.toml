@@ -1,8 +1,13 @@
 [package]
 name = "likes-ui"
+description = "Downloads the pictures from posts you liked and sorts them into folders with tags"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
 license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 # the one program: window, background service, server (see src/main.rs)
 [[bin]]

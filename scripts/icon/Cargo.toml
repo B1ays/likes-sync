@@ -1,7 +1,9 @@
 [package]
 name = "likes-icon"
+description = "Draws the icon files of Likes Sync from the SVG"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 
 [dependencies]

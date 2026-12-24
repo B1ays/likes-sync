@@ -1,8 +1,13 @@
 [package]
 name = "likes-web"
+description = "The web interface of Likes Sync, compiled to WebAssembly"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
 license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 # The library in a browser: the shared view compiled to WebAssembly.
 # Built by scripts/build-web.ps1; does nothing on other targets.

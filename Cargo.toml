@@ -5,7 +5,12 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.100"
+authors = ["B1ays"]
 license = "MIT"
+repository = "https://github.com/B1ays/likes-sync"
+# parts of one program, not libraries for crates.io
+publish = false
 
 [workspace.dependencies]
 likes-core = { path = "crates/core" }
