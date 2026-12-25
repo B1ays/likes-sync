@@ -36,6 +36,12 @@ pub(super) fn routes() -> Router<Ctx> {
         .route("/events", get(events::events))
         .route("/sync", post(sync::sync_now))
         .route(
+            "/sync/google-photos/sample",
+            post(|State(c): State<Ctx>| async move {
+                call(&c, IpcRequest::SyncGooglePhotosSample).await
+            }),
+        )
+        .route(
             "/sync/cancel",
             post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::CancelSync).await }),
         )

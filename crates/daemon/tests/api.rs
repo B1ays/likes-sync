@@ -268,6 +268,14 @@ async fn api_flow() {
     assert_eq!(c.send("POST", "/api/v1/sync", &same, None).await.0, StatusCode::NO_CONTENT);
     assert_eq!(c.send("POST", "/api/v1/sync", &same, None).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(c.send("POST", "/api/v1/sync/cancel", &same, None).await.0, StatusCode::NO_CONTENT);
+    // The sample uses the same authenticated, cancellable queue in the browser.
+    let sample = "/api/v1/sync/google-photos/sample";
+    assert_eq!(c.send("POST", sample, &[], None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(c.send("POST", sample, &evil, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.send("POST", sample, &same, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(c.send("POST", sample, &same, None).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(c.send("POST", "/api/v1/sync/cancel", &same, None).await.0, StatusCode::NO_CONTENT);
+
     // cookie sign-in: checked before anything is stored
     let (s, _, e) = c
         .send("PUT", "/api/v1/accounts/x/cookies", &me, Some(json!({ "cookie_header": "ct0=abc" })))

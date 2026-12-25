@@ -299,13 +299,18 @@ pub(super) enum Way {
     AppPassword,
 }
 
-/// The ways that work from here: a browser cannot open the program's windows.
+/// Google Photos can open a sign-in window on the desktop host from its web UI.
+fn google_window_login(local: bool, server: bool) -> bool {
+    local || !server
+}
+
+/// The ways that work from here; a headless server cannot open a window.
 pub(super) fn ways(pl: Platform, local: bool, server: bool) -> Vec<Way> {
     let mut out = Vec::new();
     for way in pl.service().sign_in {
         match way {
             SignIn::Site(site) => {
-                if local {
+                if local || pl == Platform::GooglePhotos && google_window_login(local, server) {
                     out.push(Way::Window);
                     out.extend(site.mail_link.map(|_| Way::Link));
                 }
@@ -352,7 +357,12 @@ pub(super) fn first_run_ways(s: &Shell, pl: Platform, p: &Palette, cx: &mut Cont
     block.children(ways.into_iter().map(|way| {
         let (name, note): (&'static str, String) = match way {
             Way::Window => {
-                (t!(onboarding.way_window), t!(onboarding.way_window_note, service = title))
+                let note = if pl == Platform::GooglePhotos && !s.caps.local {
+                    t!(service.google_site_host_note).into()
+                } else {
+                    t!(onboarding.way_window_note, service = title)
+                };
+                (t!(onboarding.way_window), note)
             }
             Way::Link => (t!(onboarding.way_link), t!(onboarding.way_link_note, service = title)),
             Way::Cookies => {
@@ -511,9 +521,10 @@ pub fn render(
     // the sign-in window opens on the computer that runs the program: only from its own window
     let window_login = s.caps.local;
     // an app password is typed into the form below, here and in a browser alike
-    let google_site_tabs = pl == Platform::GooglePhotos && window_login;
+    let google_site_tabs =
+        pl == Platform::GooglePhotos && google_window_login(window_login, s.caps.server);
     let google_cookie_tab =
-        pl == Platform::GooglePhotos && (!window_login || s.service_inputs.google_cookie_tab);
+        pl == Platform::GooglePhotos && (!google_site_tabs || s.service_inputs.google_cookie_tab);
     // Google Photos puts its login controls inside the connection card.
     let login_button = window_login && !matches!(way, SignIn::AppPassword) && !google_site_tabs;
 
@@ -555,7 +566,7 @@ pub fn render(
         }
         actions.push(super::overview::cancel_button(s, p, cx));
     }
-    if connected && window_login && pl == Platform::GooglePhotos && !s.is_busy() {
+    if connected && pl == Platform::GooglePhotos && !s.is_busy() {
         actions.push(
             ui::button(
                 "google-sample",
@@ -666,6 +677,8 @@ pub fn render(
             if pl == Platform::GooglePhotos {
                 if google_cookie_tab {
                     t!(service.google_cookie_tab_note).into()
+                } else if !s.caps.local {
+                    t!(service.google_site_host_note).into()
                 } else {
                     t!(service.google_site_tab_note).into()
                 }
@@ -1314,6 +1327,9 @@ mod tests {
             (Platform::X, false, true, vec![Cookies]),
             (Platform::Tumblr, false, true, vec![Api]),
             (Platform::Bluesky, false, true, vec![AppPassword]),
+            (Platform::GooglePhotos, true, false, vec![Window, Cookies]),
+            (Platform::GooglePhotos, false, false, vec![Window, Cookies]),
+            (Platform::GooglePhotos, false, true, vec![Cookies]),
         ];
         for (pl, local, server, want) in cases {
             assert_eq!(ways(pl, local, server), want, "{} {local} {server}", pl.title());

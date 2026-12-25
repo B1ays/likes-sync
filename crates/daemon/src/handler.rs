@@ -36,7 +36,7 @@ impl Handler for IpcHandler {
                 Response::Ok
             }
             Request::SyncGooglePhotosSample => {
-                if app.is_server() || !app.idle() {
+                if !app.idle() {
                     return Response::error(t!(error.google_sample_busy));
                 }
                 if app.request_google_sample() {
