@@ -177,7 +177,8 @@ impl Shell {
 
         let cancel = self.is_busy().then(|| {
             let cancelling = self.status.as_ref().is_some_and(|s| s.sync_cancelling);
-            let title = if cancelling { t!(overview.cancelling) } else { t!(overview.cancel_sync) };
+            let title =
+                if cancelling { t!(overview.cancelling) } else { t!(sidebar.cancel_sync_short) };
             (
                 div()
                     .id("sidebar-cancel-sync")

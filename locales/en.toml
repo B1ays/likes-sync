@@ -593,6 +593,7 @@ language_ru = "Русский"
 language_en = "English"
 
 [sidebar]
+cancel_sync_short = "Cancel"
 expand = "Expand the sidebar"
 in_background = "Running"
 by_hand = "Sync by hand"
