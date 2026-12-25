@@ -29,6 +29,16 @@ fn window_icon() -> Option<Icon> {
     Icon::from_rgba(include_bytes!("../../gui/assets/app/icon-32.rgba").to_vec(), 32, 32).ok()
 }
 
+// A signed-in Photos page and its media service use independent host sessions.
+// Closing on the first cookie alone can leave every photo download unauthorized.
+fn google_photos_ready(jar: &BTreeMap<String, String>) -> bool {
+    let prefix = likes_core::links::GOOGLE_PHOTOS_MEDIA_COOKIE_PREFIX;
+    let present = |name: &str| jar.get(name).is_some_and(|v| !v.is_empty());
+    let page = ["OSID", "__Secure-OSID"].iter().any(|name| present(name));
+    let media = ["OSID", "__Secure-OSID"].iter().any(|name| present(&format!("{prefix}{name}")));
+    page && media
+}
+
 /// `args`: the platform, then optionally `--link-stdin`.
 pub fn run(args: &[String]) -> anyhow::Result<()> {
     let arg = args.first().cloned().unwrap_or_default();
@@ -75,6 +85,7 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
     };
 
     let started = Instant::now();
+    let mut both_ready_since: Option<Instant> = None;
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(1000));
         match event {
@@ -92,7 +103,7 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
                 }
                 if platform == Platform::GooglePhotos {
                     if let Ok(cookies) =
-                        webview.cookies_for_url("https://photos.fife.usercontent.google.com/")
+                        webview.cookies_for_url("https://photos.fife.usercontent.google.com/pw/")
                     {
                         let prefix = likes_core::links::GOOGLE_PHOTOS_MEDIA_COOKIE_PREFIX;
                         for c in cookies {
@@ -100,11 +111,25 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
                         }
                     }
                 }
-                let photo_ready = platform != Platform::GooglePhotos
-                    || ["OSID", "__Secure-OSID"]
-                        .iter()
-                        .any(|name| jar.get(*name).is_some_and(|v| !v.is_empty()));
-                if photo_ready && site.signed_in(&jar) {
+                if platform == Platform::GooglePhotos {
+                    let on_photos = webview
+                        .url()
+                        .is_ok_and(|url| url.starts_with("https://photos.google.com/"));
+                    if !on_photos || !google_photos_ready(&jar) {
+                        both_ready_since = None;
+                        if on_photos && site.signed_in(&jar) {
+                            window.set_title(
+                                "Likes Sync — Google Photos | Откройте любое фото / Open any photo",
+                            );
+                        }
+                        return;
+                    }
+                    let since = both_ready_since.get_or_insert_with(Instant::now);
+                    if since.elapsed() < Duration::from_secs(2) {
+                        return;
+                    }
+                }
+                if site.signed_in(&jar) {
                     let line = serde_json::json!({ "platform": platform, "cookies": jar });
                     let mut out = std::io::stdout();
                     let _ = writeln!(out, "{line}");
@@ -115,4 +140,21 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn google_login_waits_for_both_independent_host_sessions() {
+        let mut jar = BTreeMap::new();
+        jar.insert("OSID".into(), "page-session".into());
+        jar.insert("photos-media:SID".into(), "shared-cookie".into());
+        assert!(!google_photos_ready(&jar));
+        jar.insert("photos-media:__Secure-OSID".into(), "media-session".into());
+        assert!(google_photos_ready(&jar));
+        jar.remove("OSID");
+        assert!(!google_photos_ready(&jar));
+    }
 }
