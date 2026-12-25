@@ -7,6 +7,7 @@ use likes_core::model::{AiLevel, Component, MediaStatus, SyncPhase};
 use likes_core::protocol::{LogLevel, Request};
 use likes_core::t;
 
+use crate::eta::{self, Work};
 use crate::fmt;
 use crate::palette::Palette;
 use crate::shell::{Page, Shell};
@@ -90,7 +91,18 @@ fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     let (tag, line, frac) = match &st {
         None => (t!(overview.no_connection), t!(overview.connecting).to_string(), None),
         Some(st) => match st.phase {
-            SyncPhase::Idle => (t!(overview.idle), t!(overview.all_done).to_string(), None),
+            SyncPhase::Idle => match eta::counted(st) {
+                Some(c) => (
+                    if c.work == Work::Analysis {
+                        t!(overview.analysis)
+                    } else {
+                        t!(overview.recognition)
+                    },
+                    t!(overview.files_done, done = fmt::num(c.done), total = fmt::num(c.total)),
+                    Some(c.done as f32 / c.total as f32),
+                ),
+                None => (t!(overview.idle), t!(overview.all_done).to_string(), None),
+            },
             SyncPhase::Fetching => (
                 t!(overview.fetching),
                 match st.current_source {
@@ -124,6 +136,9 @@ fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
             ),
         },
     };
+    // what the main bar counts is not repeated under it
+    let shown = st.as_ref().and_then(eta::counted).map(|c| c.work);
+    let left = s.eta.left(web_time::Instant::now()).map(fmt::left);
     let last = st
         .as_ref()
         .and_then(|s| s.last_sync)
@@ -149,7 +164,8 @@ fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         let mut t =
             if ai == AiLevel::Basic { t!(overview.sorting_basic) } else { t!(overview.sorting_on) }
                 .to_string();
-        if let Some(sorting) = st.as_ref().filter(|s| s.sorting_total > 0) {
+        let under = st.as_ref().filter(|s| s.sorting_total > 0 && shown != Some(Work::Analysis));
+        if let Some(sorting) = under {
             t = t!(
                 overview.analysing,
                 done = fmt::num(sorting.sorting_done),
@@ -182,7 +198,9 @@ fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         (false, t!(overview.reading_off).to_string())
     } else if missing(Component::Ocr) || missing(Component::Runtime) {
         (false, t!(overview.reading_needs).to_string())
-    } else if let Some(s) = st.as_ref().filter(|s| s.reading_total > 0) {
+    } else if let Some(s) =
+        st.as_ref().filter(|s| s.reading_total > 0 && shown != Some(Work::Reading))
+    {
         (
             true,
             t!(
@@ -194,6 +212,18 @@ fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     } else {
         (true, t!(overview.reading_on).to_string())
     };
+
+    let (cancel_above, cancel_below) =
+        if shown == Some(Work::Analysis) { (cancel, None) } else { (None, cancel) };
+    // a phone has no room for the time beside the count
+    let (left_above, left_below) = if s.compact { (None, left) } else { (left, None) };
+    let share = frac.map(|f| {
+        let percent = format!("{}%", (f * 100.).round() as u32);
+        match left_above {
+            Some(left) => format!("{left} · {percent}"),
+            None => percent,
+        }
+    });
 
     ui::card(p)
         .px(px(20.))
@@ -227,9 +257,14 @@ fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                                 .child(line),
                         ),
                 )
-                .when_some(frac, |d, f| {
-                    d.child(ui::sub(p, format!("{}%", (f * 100.).round() as u32)))
-                }),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .children(share.map(|text| ui::sub(p, text)))
+                        .children(cancel_above),
+                ),
         )
         .child(ui::progress(
             p,
@@ -239,6 +274,7 @@ fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 0.0
             }),
         ))
+        .children(left_below.map(|text| ui::sub(p, text)))
         .child(
             div()
                 .flex()
@@ -251,7 +287,7 @@ fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .child(fact(
                     p,
                     t!(overview.auto_sorting),
-                    checked(p, ok, sort_text).children(cancel),
+                    checked(p, ok, sort_text).children(cancel_below),
                 ))
                 .child(fact(p, t!(overview.picture_text), checked(p, text_ok, text_state))),
         )

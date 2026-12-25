@@ -55,6 +55,8 @@ pub struct Shell {
     pub page: Page,
     pub connected: bool,
     pub status: Option<DaemonStatus>,
+    /// How fast the work on the overview's main bar goes.
+    pub(crate) eta: crate::eta::Eta,
     pub component_dialog: bool,
     pub accounts: Vec<AccountStatus>,
     pub stats: Option<StorageStats>,
@@ -145,6 +147,7 @@ impl Shell {
             page: Page::Overview,
             connected: false,
             status: None,
+            eta: Default::default(),
             component_dialog: false,
             accounts: Vec::new(),
             stats: None,

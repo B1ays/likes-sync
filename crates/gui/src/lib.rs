@@ -2,6 +2,7 @@
 
 pub mod backend;
 mod components;
+mod eta;
 pub mod fmt;
 pub mod frame;
 pub mod images;

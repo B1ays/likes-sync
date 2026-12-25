@@ -59,6 +59,7 @@ impl Shell {
         {
             page.update(cx, |_, cx| cx.notify());
         }
+        self.eta.observe(&status, web_time::Instant::now());
         self.status = Some(status);
     }
 

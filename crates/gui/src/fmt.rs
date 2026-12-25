@@ -69,6 +69,20 @@ pub fn ago(t: DateTime<Utc>) -> String {
     }
 }
 
+/// "меньше минуты" / "около 4 мин" / "около 1 ч 20 мин"
+pub fn left(d: std::time::Duration) -> String {
+    let mins = (d.as_secs() + 30) / 60;
+    if d.as_secs() < 60 {
+        t!(format.left_under_minute).into()
+    } else if mins < 60 {
+        t!(format.left_minutes, mins = mins)
+    } else if mins.is_multiple_of(60) {
+        t!(format.left_hours, hours = mins / 60)
+    } else {
+        t!(format.left_hours_minutes, hours = mins / 60, mins = mins % 60)
+    }
+}
+
 pub fn interval(mins: u32) -> String {
     match mins {
         0 => t!(format.by_hand).into(),
@@ -94,5 +108,10 @@ mod tests {
         assert_eq!(bytes(500), "500\u{00A0}Б");
         assert_eq!(interval(60), "Каждый час");
         assert_eq!(interval(360), "Каждые 6 ч");
+        let secs = std::time::Duration::from_secs;
+        assert_eq!(left(secs(40)), "Осталось меньше минуты");
+        assert_eq!(left(secs(250)), "Осталось около 4 мин");
+        assert_eq!(left(secs(4800)), "Осталось около 1 ч 20 мин");
+        assert_eq!(left(secs(7200)), "Осталось около 2 ч");
     }
 }
