@@ -4,7 +4,6 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, FocusTrapElement as _, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::i18n::{self, Lang};
 use likes_core::model::Platform;
 use likes_core::protocol::{
     Package, PluginCheck, PluginInfo, PluginList, PluginState, Request, Response,
@@ -18,8 +17,6 @@ use crate::fmt;
 use crate::palette::Palette;
 use crate::shell::{Page, Shell};
 use crate::ui::{self, Extra, Kind};
-
-const GUIDE: &str = "https://github.com/B1ays/likes-sync/blob/master/docs/";
 
 pub enum PluginDialog {
     /// The file is good: what it will be able to do.
@@ -174,11 +171,6 @@ pub(super) fn choose_button(
     ui::button(id, p, kind, plus, label, Shell::on(cx, |s, _, cx| choose(s, cx)))
 }
 
-fn guide() -> String {
-    let file = if i18n::current() == Lang::Ru { "PLUGINS.ru.md" } else { "PLUGINS.md" };
-    format!("{GUIDE}{file}")
-}
-
 pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let list = s.plugins.list.plugins.clone();
     let install = |cx: &mut Context<Shell>| {
@@ -203,15 +195,6 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
                     .line_height(relative(1.5)),
             )
             .child(install(cx).mt(px(8.)))
-            .child(
-                ui::link(
-                    "plugin-guide",
-                    p,
-                    t!(plugins.guide),
-                    Shell::on(cx, |s, _, _| s.backend.open_url(&guide())),
-                )
-                .mt(px(4.)),
-            )
     } else if s.compact {
         div()
             .flex()
