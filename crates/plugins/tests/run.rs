@@ -59,84 +59,83 @@ impl Net for Fake {
     async fn send(&self, r: Allowed) -> Result<Response, HttpError> {
         self.asked.lock().unwrap().push(format!("{} {}", r.method, r.url));
         let (status, body) = (self.answer)(&r);
-        Ok(Response { status, headers: Vec::new(), body: body.to_string().into_bytes() })
+        let body = match body {
+            Value::String(page) => page,
+            json => json.to_string(),
+        };
+        Ok(Response { status, headers: Vec::new(), body: body.into_bytes() })
     }
 }
 
-fn bluesky(r: &Allowed) -> (u16, Value) {
-    let signed_in = r.headers.get("authorization").is_some_and(|v| v == "Bearer new");
-    let post = |n: u32| {
-        json!({ "post": {
-            "uri": format!("at://did:plc:abc/app.bsky.feed.post/{n}"),
-            "author": { "did": "did:plc:abc", "handle": "artist.bsky.social" },
-            "record": { "text": "hello", "createdAt": "2026-12-18T18:27:26.546Z" },
-            "labels": [{ "val": "porn" }],
-            "embed": { "$type": "app.bsky.embed.images#view", "images": [
-                { "fullsize": "https://cdn.bsky.app/img/feed_fullsize/plain/did:plc:abc/bafk1" }
-            ] }
-        } })
+fn example(r: &Allowed) -> (u16, Value) {
+    let token = r.headers.get("authorization").map(|v| v.to_str().unwrap());
+    let post = |id: &str| {
+        json!({
+            "id": id, "author": "artist", "text": "hello", "created_at": 1766600000, "adult": true,
+            "pictures": ["https://a.cdn.example.com/small/1.jpg"]
+        })
     };
-    let session = json!({
-        "accessJwt": "new", "refreshJwt": "r2", "did": "did:plc:abc", "handle": "me.bsky.social",
-        "didDoc": { "service": [
-            { "id": "#atproto_pds", "serviceEndpoint": "https://morel.us-east.host.bsky.network" }
-        ] }
-    });
-    match r.url.path().rsplit('.').next().unwrap() {
-        "createSession" => {
+    let session = |token: &str| {
+        json!({
+            "name": "me", "account": "42", "token": token, "renew": "r", "expires_at": 1766700000
+        })
+    };
+    match (r.url.path(), token) {
+        ("/session", None) => {
             let sent: Value = serde_json::from_slice(r.body.as_deref().unwrap()).unwrap();
-            assert_eq!(sent["identifier"], "me.bsky.social");
-            (200, session)
-        }
-        "refreshSession" => (200, session),
-        "getSession" if signed_in => (200, json!({ "handle": "me.bsky.social" })),
-        "getActorLikes" if signed_in => {
-            let next = r.url.query_pairs().any(|(k, v)| k == "cursor" && v == "a b&c");
-            if next {
-                (200, json!({ "feed": [post(2)] }))
-            } else {
-                (200, json!({ "feed": [post(1)], "cursor": "a b&c" }))
+            match sent["password"].as_str().unwrap() {
+                "abcd-efgh-ijkl-mnop" if sent["name"] == "me" => (200, session("first")),
+                _ => (401, Value::Null),
             }
         }
-        _ => (400, json!({ "error": "ExpiredToken", "message": "old" })),
+        ("/session/renew", Some("Bearer r")) => (200, session("new")),
+        ("/me", Some("Bearer new")) => (200, json!({ "name": "me" })),
+        ("/users/42/likes", Some("Bearer new")) => {
+            let next = r.url.query_pairs().any(|(k, v)| k == "cursor" && v == "a b&c");
+            if next {
+                (200, json!({ "posts": [post("2")] }))
+            } else {
+                (200, json!({ "posts": [post("1"), { "id": "gone" }], "next": "a b&c" }))
+            }
+        }
+        _ => (401, Value::Null),
     }
 }
 
 #[tokio::test]
 async fn the_example_reads_likes() {
-    let Some(wasm) = build("../../plugins/bluesky", "bluesky_plugin") else { return };
-    let toml = include_str!("../../../plugins/bluesky/plugin.toml");
-    let logo = include_str!("../../../plugins/bluesky/logo.svg").to_owned();
+    let Some(wasm) = build("../../plugins/example", "example_plugin") else { return };
+    let toml = include_str!("../../../plugins/example/plugin.toml");
+    let logo = include_str!("../../../plugins/example/logo.svg").to_owned();
     let manifest = manifest(toml);
     let described = Described { manifest: (*manifest).clone(), logo };
     likes_core::service::add(vec![described.service().unwrap()]);
 
-    let net = Fake::new(bluesky);
+    let net = Fake::new(example);
     let service = Service::new(manifest, &wasm, net.clone());
     let refused = service.sign_in_with_app_password("me", "main password").await;
     assert!(refused.is_err() && net.asked.lock().unwrap().is_empty(), "it never left the form");
-    let cred = service
-        .sign_in_with_app_password("@Me.bsky.social", " abcd-efgh-ijkl-mnop ")
-        .await
-        .unwrap();
-    assert_eq!(cred.username.as_deref(), Some("me.bsky.social"));
-    assert_eq!(cred.data["server"], "https://morel.us-east.host.bsky.network");
+    let wrong = service.sign_in_with_app_password("me", "aaaa-aaaa-aaaa-aaaa").await;
+    assert!(wrong.is_err() && net.asked.lock().unwrap().len() == 1);
+    let cred = service.sign_in_with_app_password(" me ", " abcd-efgh-ijkl-mnop ").await.unwrap();
+    assert_eq!(cred.username.as_deref(), Some("me"));
+    assert_eq!((cred.data["account"].as_str(), cred.expires_at), ("42", Some(1766700000)));
     let cred = service.refresh("", &cred).await.unwrap();
 
     let reader = service.build(AuthMode::OAuth, cred.clone()).unwrap().unwrap();
-    assert_eq!(reader.whoami().await.unwrap(), "me.bsky.social");
-    let likes = Source::parse("bluesky_plugin_likes").unwrap();
+    assert_eq!(reader.whoami().await.unwrap(), "me");
+    let likes = Source::parse("example_likes").unwrap();
     let first = reader.fetch_page(likes, None).await.unwrap();
-    let post = &first.posts[0];
-    assert_eq!((post.platform.as_str(), post.id.as_str()), ("bluesky_plugin", "1-abc"));
+    let [post] = &first.posts[..] else { panic!("{:?}", first.posts) };
+    assert_eq!((post.platform.as_str(), post.id.as_str()), ("example", "1"));
     assert!(post.nsfw && post.created_at.is_some() && post.media.len() == 1);
     assert_eq!(first.next.as_deref(), Some("a b&c"));
     let second = reader.fetch_page(likes, first.next).await.unwrap();
-    assert_eq!((second.posts[0].id.as_str(), second.next), ("2-abc", None));
+    assert_eq!((second.posts[0].id.as_str(), second.next), ("2", None));
 
-    let files = service.file_requests(&post.media[0].url).await;
+    let files = service.file_requests(None, &post.media[0].url).await.unwrap();
     assert_eq!(files.len(), 2);
-    assert!(files[0].optional && files[0].url.contains("getBlob"));
+    assert!(files[0].optional && files[0].url.ends_with("/original/1.jpg"));
 
     let dead = Credential { access_token: Some("old".into()), ..cred };
     let reader = service.build(AuthMode::OAuth, dead).unwrap().unwrap();
@@ -156,6 +155,7 @@ async fn a_hostile_plugin_gets_nowhere() {
         cookies: BTreeMap::from(cookies),
         ..Default::default()
     };
+    let login = Some((AuthMode::Cookie, cred.clone()));
     let reader = service.build(AuthMode::Cookie, cred).unwrap().unwrap();
     assert_eq!(reader.whoami().await.unwrap(), "None None [(\"session\", \"s\")] []");
 
@@ -196,7 +196,12 @@ async fn a_hostile_plugin_gets_nowhere() {
     assert!(page.posts[0].created_at.is_none() && page.posts[1].media.is_empty());
     assert_eq!(page.next, None, "the same place again would never end");
 
-    let files = service.file_requests("https://good.example/a.jpg").await;
+    let files = service.file_requests(None, "https://good.example/a.jpg").await.unwrap();
     let files: Vec<&str> = files.iter().map(|f| f.url.as_str()).collect();
     assert_eq!(files, ["https://good.example/a.jpg"]);
+    // signed in, it adds headers: its own pass, one that is not its business does not
+    let own = service.file_requests(login.clone(), "https://good.example/own").await.unwrap();
+    assert_eq!(own[0].headers["cookie"], "session=s");
+    let files = service.file_requests(login, "https://good.example/a.jpg").await;
+    assert_eq!(files.unwrap_err().to_string(), "the header host is set by the program");
 }

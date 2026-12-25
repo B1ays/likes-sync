@@ -99,8 +99,9 @@ mod tests {
     use super::*;
     use crate::i18n::Lang;
 
-    const TOML: &str = include_str!("../../../plugins/bluesky/plugin.toml");
-    const LOGO: &str = include_str!("../assets/brands/bluesky.svg");
+    const TOML: &str = include_str!("../../../plugins/example/plugin.toml");
+    const ID: &str = "id = \"example\"";
+    const LOGO: &str = include_str!("../../../plugins/example/logo.svg");
 
     fn service(toml: &str) -> Result<Service> {
         let manifest: Manifest = toml::from_str(toml)?;
@@ -110,9 +111,9 @@ mod tests {
     #[test]
     fn the_example_is_a_service() {
         let s = service(TOML).unwrap();
-        assert_eq!((s.key, s.title), ("bluesky_plugin", "Bluesky (plugin)"));
+        assert_eq!((s.key, s.title), ("example", "Example"));
         let feeds: Vec<&str> = s.feeds.iter().map(|f| f.source.as_str()).collect();
-        assert_eq!(feeds, ["bluesky_plugin_likes", "bluesky_plugin_bookmarks"]);
+        assert_eq!(feeds, ["example_likes", "example_bookmarks"]);
         assert_eq!(s.feeds_line.in_lang(Lang::En), "Likes, Bookmarks");
         assert_eq!(s.feeds[0].title.in_lang(Lang::Ru), "Лайки");
         let service::SignIn::AppPassword(a) = &s.sign_in[0] else { panic!("another way") };
@@ -122,14 +123,14 @@ mod tests {
     #[test]
     fn hosts() {
         let m: Manifest = toml::from_str(TOML).unwrap();
-        for good in ["bsky.social", "a.host.bsky.network", "a.b.host.bsky.network"] {
+        for good in ["api.example.com", "a.cdn.example.com", "a.b.cdn.example.com"] {
             assert!(m.allows(good), "{good}");
         }
         for bad in [
-            "host.bsky.network",
-            "evilhost.bsky.network",
-            "x.bsky.social",
-            "bsky.social.",
+            "cdn.example.com",
+            "evilcdn.example.com",
+            "x.api.example.com",
+            "api.example.com.",
             "example.com",
             "127.0.0.1",
             "",
@@ -140,8 +141,8 @@ mod tests {
 
     #[test]
     fn what_is_refused() {
-        let id = "id = \"bluesky_plugin\"";
-        let hosts = "\"bsky.social\", ";
+        let id = ID;
+        let hosts = "\"api.example.com\", ";
         for (from, to) in [
             (id, "id = \"x\""),
             (id, "id = \"library\""),
@@ -155,11 +156,11 @@ mod tests {
             (hosts, "\"192.168.0.1\", "),
             (hosts, "\"nas.local\", "),
             (hosts, "\"*.com\", "),
-            (hosts, "\"https://bsky.social\", "),
+            (hosts, "\"https://api.example.com\", "),
             ("key = \"bookmarks\"", "key = \"likes\""),
             ("en = \"Likes\", ", ""),
             ("create_url = \"https://", "create_url = \"javascript:"),
-            ("#1185FE", "blue"),
+            ("#0F766E", "blue"),
             ("[sign_in.app_password]", "[sign_in.oauth]"),
         ] {
             assert!(TOML.contains(from), "{from}");
@@ -189,15 +190,12 @@ mod tests {
         };
         add("a", TOML);
         add("b", TOML);
-        add("c", &TOML.replace("bluesky_plugin", "theme"));
+        add("c", &TOML.replace(ID, "id = \"theme\""));
         add("d", "nonsense");
-        add("e", &TOML.replace("bluesky_plugin", "another"));
+        add("e", &TOML.replace(ID, "id = \"another\""));
         let (loaded, services) = read_all(&dir);
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(
-            services.iter().map(|s| s.key).collect::<Vec<_>>(),
-            ["bluesky_plugin", "another"]
-        );
+        assert_eq!(services.iter().map(|s| s.key).collect::<Vec<_>>(), ["example", "another"]);
         let refused: Vec<&str> = loaded.refused.iter().map(|r| &r[..1]).collect();
         assert_eq!(refused, ["b", "c", "d"], "{:?}", loaded.refused);
         assert!(read_all(&dir).1.is_empty(), "no folder: no plugins");

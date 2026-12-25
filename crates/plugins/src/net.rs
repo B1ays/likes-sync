@@ -61,6 +61,22 @@ fn reserved(name: &HeaderName) -> bool {
         )
 }
 
+/// The headers of a plugin, without those it may not set.
+pub(crate) fn headers(all: &[(String, String)]) -> Result<HeaderMap, String> {
+    let mut headers = HeaderMap::new();
+    for (name, value) in all {
+        let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| "bad header name")?;
+        if reserved(&name) {
+            return Err(format!("the header {name} is set by the program"));
+        }
+        let mut value = HeaderValue::from_str(value).map_err(|_| "bad header value")?;
+        // it may be a cookie: out of every debug print
+        value.set_sensitive(true);
+        headers.append(name, value);
+    }
+    Ok(headers)
+}
+
 pub(crate) fn check(manifest: &Manifest, r: Request) -> Result<Allowed, HttpError> {
     let bad = |what: &str| HttpError::Failed(format!("bad {what}"));
     let url = Url::parse(&r.url).map_err(|_| bad("address"))?;
@@ -76,14 +92,7 @@ pub(crate) fn check(manifest: &Manifest, r: Request) -> Result<Allowed, HttpErro
     if r.body.as_ref().is_some_and(|b| b.len() > MAX_BODY) {
         return Err(HttpError::TooLarge);
     }
-    let mut headers = HeaderMap::new();
-    for (name, value) in &r.headers {
-        let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| bad("header name"))?;
-        if reserved(&name) {
-            return Err(HttpError::Failed(format!("the header {name} is set by the program")));
-        }
-        headers.append(name, HeaderValue::from_str(value).map_err(|_| bad("header value"))?);
-    }
+    let headers = headers(&r.headers).map_err(HttpError::Failed)?;
     Ok(Allowed { method, url, headers, body: r.body })
 }
 

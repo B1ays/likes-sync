@@ -18,6 +18,7 @@ pub(super) static SERVICE: Service = Service {
             login_url: "https://www.reddit.com/login/",
             cookie_url: "https://www.reddit.com/",
             cookies: &["reddit_session"],
+            optional_cookies: &[],
             account_cookie: None,
             mail_link: Some(MailLink {
                 check: reddit_magic_link,

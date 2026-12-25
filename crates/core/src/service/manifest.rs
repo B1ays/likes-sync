@@ -1,6 +1,6 @@
 //! `plugin.toml`: what the service of a plugin is, as [`Service`] says it of a built-in
 //! one. Read without running the plugin; the browser client gets it as JSON.
-//! plugins/bluesky/plugin.toml explains every field.
+//! plugins/example/plugin.toml explains every field.
 
 use std::collections::BTreeMap;
 
@@ -103,6 +103,8 @@ pub struct SiteSpec {
     pub login_url: String,
     pub cookie_url: String,
     pub cookies: Vec<String>,
+    #[serde(default)]
+    pub optional_cookies: Vec<String>,
     pub account_cookie: Option<AccountCookieSpec>,
 }
 
@@ -300,9 +302,17 @@ impl Manifest {
             if s.cookies.is_empty() {
                 return Err("sign_in.site.cookies: empty".into());
             }
-            for c in s.cookies.iter().chain(s.account_cookie.as_ref().map(|c| &c.name)) {
-                let ok = |b| matches!(b, b'!'..=b'~') && !b"=;,\"\\".contains(&b);
-                if c.is_empty() || c.len() > 100 || !c.bytes().all(ok) {
+            let named = s.cookies.iter().chain(&s.optional_cookies);
+            for c in named.chain(s.account_cookie.as_ref().map(|c| &c.name)) {
+                let ok = |b| matches!(b, b'!'..=b'~') && !b"=;,\"\\/".contains(&b);
+                let name = match c.split_once('/') {
+                    Some((host, _)) if !self.allows(host) => {
+                        return Err(format!("sign_in.site: {host:?} is not among the hosts"));
+                    }
+                    Some((_, name)) => name,
+                    None => c,
+                };
+                if name.is_empty() || name.len() > 100 || !name.bytes().all(ok) {
                     return Err(format!("sign_in.site: {c:?} is not the name of a cookie"));
                 }
             }
@@ -314,12 +324,15 @@ impl Manifest {
                     hint: c.hint.msg("account_cookie.hint")?,
                 }),
             };
-            let cookies: Vec<&'static str> = s.cookies.iter().map(|c| keep(c)).collect();
+            let all = |names: &[String]| -> &'static [&'static str] {
+                names.iter().map(|c| keep(c)).collect::<Vec<_>>().leak()
+            };
             ways.push(SignIn::Site(SiteLogin {
                 note: s.note.msg("sign_in.site.note")?,
                 login_url: self.own_url("login_url", &s.login_url)?,
                 cookie_url: self.own_url("cookie_url", &s.cookie_url)?,
-                cookies: cookies.leak(),
+                cookies: all(&s.cookies),
+                optional_cookies: all(&s.optional_cookies),
                 account_cookie,
                 mail_link: None,
             }));

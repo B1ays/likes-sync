@@ -36,7 +36,7 @@ jobs:
           rustup default "$RUST_VERSION"
       - run: cargo fmt --all --check
       - run: cargo fmt --manifest-path scripts/icon/Cargo.toml --check
-      - run: cargo fmt --manifest-path plugins/bluesky/Cargo.toml --check
+      - run: cargo fmt --manifest-path plugins/example/Cargo.toml --check
       - run: cargo fmt --manifest-path crates/plugins/tests/hostile/Cargo.toml --check
 
   windows:

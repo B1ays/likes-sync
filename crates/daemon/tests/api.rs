@@ -60,7 +60,7 @@ async fn api_flow() {
         std::env::set_var(likes_core::secrets::ENV_KEY_FILE, dir.join("key"));
     }
     // a plugin and one with a mistake; their code is not opened here
-    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/bluesky");
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/example");
     for folder in ["good", "bad"] {
         let to = dir.join("data/plugins").join(folder);
         std::fs::create_dir_all(&to).unwrap();
@@ -215,10 +215,10 @@ async fn api_flow() {
     assert_eq!(plugins.as_array().unwrap().len(), 1);
     let described: likes_core::service::manifest::Described =
         serde_json::from_value(plugins[0].clone()).unwrap();
-    assert_eq!(described.manifest.id, "bluesky_plugin");
-    assert!(accounts.iter().any(|a| a["platform"] == "bluesky_plugin" && a["mode"] == "o_auth"));
+    assert_eq!(described.manifest.id, "example");
+    assert!(accounts.iter().any(|a| a["platform"] == "example" && a["mode"] == "o_auth"));
     let (_, _, settings) = c.send("GET", "/api/v1/settings", &me, None).await;
-    assert_eq!(settings["sources"]["bluesky_plugin_likes"], true);
+    assert_eq!(settings["sources"]["example_likes"], true);
     assert_eq!(tumblr["mode"], "o_auth");
     assert_eq!(tumblr["connected"], false);
     assert_eq!(

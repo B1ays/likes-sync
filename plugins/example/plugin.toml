@@ -1,21 +1,20 @@
-# Bluesky as a plugin: an example, and what the program's tests run.
-# A plugin is a folder with this file, plugin.wasm and logo.svg.
+# An example to start from, and what the program's tests run. The service is made up.
+# A plugin is a .zip with this file, plugin.wasm and logo.svg.
 
 # Version of the contract in plugins/wit/plugin.wit.
 api = "0.1"
 # In the database, file names and settings: never change it. a-z, 0-9 and _.
 # The names of the built-in services are taken.
-id = "bluesky_plugin"
+id = "example"
 version = "0.1.0"
-title = "Bluesky (plugin)"
-site = "bsky.app"
+title = "Example"
+site = "example.com"
 # Before an account name.
 name_prefix = "@"
 
 # Everywhere the plugin and the downloads of its files may go: https only. The user
-# sees this list. "*." stands for any subdomain. Accounts on servers of their own are
-# not here, so this example does not serve them.
-hosts = ["bsky.social", "*.host.bsky.network", "cdn.bsky.app"]
+# sees this list. "*." stands for any subdomain.
+hosts = ["api.example.com", "*.cdn.example.com"]
 
 # Texts are one string, or one per language; "en" is required then.
 [text]
@@ -23,8 +22,8 @@ nsfw = { en = "Posts labelled as adult content", ru = "Посты с метко�
 
 [look]
 # logo.svg is white on transparent. Share of the badge it takes.
-color = "#1185FE"
-scale = 0.58
+color = "#0F766E"
+scale = 0.6
 
 # Stored as "<id>_<key>".
 [[feeds]]
@@ -42,7 +41,9 @@ title = { en = "Bookmarks", ru = "Закладки" }
 # note = "..."
 # login_url = "https://example.com/login"
 # cookie_url = "https://example.com/"
+# # The window waits for all of these. "host/NAME" is a cookie of another of the hosts.
 # cookies = ["session"]
+# optional_cookies = ["language"]
 # # When visitors get the cookie too: what a signed-in one looks like.
 # account_cookie = { name = "session", pattern = "^[0-9]+_.+$", hint = "..." }
 #
@@ -57,11 +58,11 @@ title = { en = "Bookmarks", ru = "Закладки" }
 # extra = { duration = "permanent" }
 
 [sign_in.app_password]
-note = { en = "Sign in with your handle and an app password. The main account password is not needed, and you can revoke access at any time.", ru = "Вход по имени пользователя и паролю приложения. Основной пароль от аккаунта не нужен, а доступ можно отозвать в любой момент." }
-steps = { en = "Create a password in Bluesky: Settings → Privacy and security → App passwords. Likes Sync does not keep it.", ru = "Создайте пароль в Bluesky: Настройки → Конфиденциальность и безопасность → Пароли приложений. Likes Sync его не сохраняет." }
-create_url = "https://bsky.app/settings/app-passwords"
-create_label = { en = "Create a password in Bluesky", ru = "Создать пароль в Bluesky" }
-name_placeholder = "name.bsky.social"
+note = { en = "Sign in with your name and an app password. You can revoke access at any time.", ru = "Вход по имени и паролю приложения. Доступ можно отозвать в любой момент." }
+steps = { en = "Create a password on the site: Settings → App passwords. Likes Sync does not keep it.", ru = "Создайте пароль на сайте: Настройки → Пароли приложений. Likes Sync его не сохраняет." }
+create_url = "https://example.com/settings/app-passwords"
+create_label = { en = "Create a password", ru = "Создать пароль" }
+name_placeholder = "name"
 password_placeholder = "xxxx-xxxx-xxxx-xxxx"
 # Anything else is refused in the form, so that the main password never leaves it.
 pattern = "^[a-z0-9]{4}(-[a-z0-9]{4}){3}$"

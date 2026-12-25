@@ -37,8 +37,12 @@ pub trait Connector: Send + Sync {
     }
 
     /// Where to get the file behind a stored link, best first.
-    async fn file_requests(&self, url: &str) -> Vec<FileRequest> {
-        vec![FileRequest::plain(url)]
+    async fn file_requests(
+        &self,
+        _login: Option<(AuthMode, Credential)>,
+        url: &str,
+    ) -> anyhow::Result<Vec<FileRequest>> {
+        Ok(vec![FileRequest::plain(url)])
     }
 
     /// What its files are got with, when not every address will do.

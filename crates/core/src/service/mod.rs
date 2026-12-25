@@ -15,7 +15,7 @@ pub use bluesky::is_bluesky_app_password;
 pub use pixiv::pixiv_user_id;
 pub use reddit::reddit_magic_link;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use regex_lite::Regex;
@@ -124,7 +124,10 @@ pub struct SiteLogin {
     /// The address whose cookies make up the session.
     pub cookie_url: &'static str,
     /// The window waits for these cookies, the paste form and the API ask for them.
+    /// "host/NAME" is a cookie of another host of the service.
     pub cookies: &'static [&'static str],
+    /// Taken along when they are there, named the same way.
+    pub optional_cookies: &'static [&'static str],
     /// Set when the site gives the session cookie to visitors too.
     pub account_cookie: Option<AccountCookie>,
     /// Set when the service emails one-time sign-in links.
@@ -217,6 +220,12 @@ impl SignIn {
 }
 
 impl SiteLogin {
+    /// The other hosts whose cookies belong to the session.
+    pub fn other_hosts(&self) -> BTreeSet<&'static str> {
+        let all = self.cookies.iter().chain(self.optional_cookies);
+        all.filter_map(|c| Some(c.split_once('/')?.0)).collect()
+    }
+
     /// The cookies belong to a signed-in account.
     pub fn signed_in(&self, jar: &BTreeMap<String, String>) -> bool {
         self.cookies.iter().all(|k| jar.get(*k).is_some_and(|v| !v.is_empty()))

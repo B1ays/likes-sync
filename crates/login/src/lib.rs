@@ -92,6 +92,13 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
                         jar.insert(c.name().to_string(), c.value().to_string());
                     }
                 }
+                for host in site.other_hosts() {
+                    for c in
+                        webview.cookies_for_url(&format!("https://{host}/")).unwrap_or_default()
+                    {
+                        jar.insert(format!("{host}/{}", c.name()), c.value().to_string());
+                    }
+                }
                 if site.signed_in(&jar) {
                     let line = serde_json::json!({ "platform": platform, "cookies": jar });
                     let mut out = std::io::stdout();

@@ -20,6 +20,7 @@ pub(super) static SERVICE: Service = Service {
         login_url: "https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F",
         cookie_url: "https://www.pixiv.net/",
         cookies: &["PHPSESSID"],
+        optional_cookies: &[],
         account_cookie: Some(AccountCookie {
             name: "PHPSESSID",
             is_account: Check::Code(|v| pixiv_user_id(v).is_some()),

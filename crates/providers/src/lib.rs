@@ -18,6 +18,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use likes_core::model::{AuthMode, Platform, Post, Source};
 use likes_core::secrets::Credential;
+use reqwest::header::HeaderMap;
 
 pub use error::{ProviderError, Result};
 
@@ -64,6 +65,7 @@ pub async fn sign_in_with_app_password(
 pub struct FileRequest {
     pub url: String,
     pub referer: Option<Cow<'static, str>>,
+    pub headers: HeaderMap,
     /// Better than the next one but not vital: any failure, or an answer that is
     /// not a picture, moves on too.
     pub optional: bool,
@@ -71,7 +73,7 @@ pub struct FileRequest {
 
 impl FileRequest {
     pub fn plain(url: impl Into<String>) -> Self {
-        Self { url: url.into(), referer: None, optional: false }
+        Self { url: url.into(), referer: None, headers: HeaderMap::new(), optional: false }
     }
 }
 
@@ -80,11 +82,16 @@ pub fn file_client(platform: Platform) -> Option<reqwest::Client> {
     connector::of(platform)?.file_client()
 }
 
-/// Where to get the file behind a stored link, best first.
-pub async fn file_requests(platform: Platform, url: &str) -> Vec<FileRequest> {
+/// Where to get the file behind a stored link, best first. `login`: the current sign-in,
+/// for the services whose files need it.
+pub async fn file_requests(
+    platform: Platform,
+    login: Option<(AuthMode, Credential)>,
+    url: &str,
+) -> anyhow::Result<Vec<FileRequest>> {
     match connector::of(platform) {
-        Some(service) => service.file_requests(url).await,
-        None => vec![FileRequest::plain(url)],
+        Some(service) => service.file_requests(login, url).await,
+        None => Ok(vec![FileRequest::plain(url)]),
     }
 }
 
@@ -144,7 +151,7 @@ mod tests {
     async fn file_requests_per_service() {
         let link = "https://i.redd.it/a.jpg";
         for p in Platform::all() {
-            let r = file_requests(p, link).await;
+            let r = file_requests(p, None, link).await.unwrap();
             assert_eq!(
                 r.last().map(|r| (r.url.as_str(), r.optional)),
                 Some((link, false)),

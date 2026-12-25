@@ -19,6 +19,7 @@ pub(super) static SERVICE: Service = Service {
             cookie_url: "https://x.com/",
             // twid carries the account number that the likes request needs
             cookies: &["auth_token", "ct0", "twid"],
+            optional_cookies: &[],
             account_cookie: None,
             mail_link: None,
         }),

@@ -34,15 +34,16 @@ else. The program does not check who made a plugin.
 
 ## Writing one
 
-Start from [plugins/bluesky](../plugins/bluesky). [plugin.toml](../plugins/bluesky/plugin.toml)
+Start from [plugins/example](../plugins/example). [plugin.toml](../plugins/example/plugin.toml)
 explains every field, and [plugin.wit](../plugins/wit/plugin.wit) is the contract with the
-code. Copy `plugins/wit` too and set its path in `wit_bindgen::generate!`.
+code. The service in the example is made up. Copy `plugins/wit` too and set its path in
+`wit_bindgen::generate!`.
 
 ```bash
 rustup target add wasm32-wasip2
-cd plugins/bluesky
+cd plugins/example
 cargo build --release --target wasm32-wasip2
-cp target/wasm32-wasip2/release/bluesky_plugin.wasm plugin.wasm
+cp target/wasm32-wasip2/release/example_plugin.wasm plugin.wasm
 likes-sync plugin check .
 ```
 
@@ -55,6 +56,8 @@ five questions: whose account it is, what is on a page of a feed, where a file i
 app passwords, how to sign in and renew the session.
 
 - Every call starts with empty memory. Keep what you need later in `data` of the session.
+- Files that are not public: `file-requests` gets the session and may add headers, such as
+  cookies. A cookie of a second host is named `"host/NAME"` in `plugin.toml`.
 - `host.log` writes to the program's log. Never log sessions.
 - Not possible yet: servers that differ from user to user (Mastodon), sign-in links from
   email, videos.

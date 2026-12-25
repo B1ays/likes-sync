@@ -371,7 +371,9 @@ async fn process_media(
     // nothing is on the disk yet, so a cancelled download is simply dropped
     let bytes = async {
         pacer.wait().await;
-        let requests = likes_providers::file_requests(m.platform, &m.url).await;
+        let mode = settings.platform(m.platform).mode;
+        let login = app.secrets.get(m.platform, mode)?.map(|cred| (mode, cred));
+        let requests = likes_providers::file_requests(m.platform, login, &m.url).await?;
         let own = likes_providers::file_client(m.platform);
         download(own.as_ref().unwrap_or(http), requests, OPTIONAL_WAIT).await
     };
@@ -500,7 +502,7 @@ async fn download(
     let mut failed = None;
     for r in requests {
         let get = async {
-            let mut req = http.get(&r.url);
+            let mut req = http.get(&r.url).headers(r.headers.clone());
             if let Some(referer) = r.referer.as_deref() {
                 req = req.header(reqwest::header::REFERER, referer);
             }
@@ -754,6 +756,7 @@ mod download_tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let req = |path: &str, optional| FileRequest {
+            headers: Default::default(),
             url: format!("{base}{path}"),
             referer: None,
             optional,

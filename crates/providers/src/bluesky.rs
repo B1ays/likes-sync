@@ -378,8 +378,12 @@ impl crate::connector::Connector for Connect {
         refresh(cred).await
     }
 
-    async fn file_requests(&self, url: &str) -> Vec<FileRequest> {
-        file_requests(url)
+    async fn file_requests(
+        &self,
+        _login: Option<(likes_core::model::AuthMode, Credential)>,
+        url: &str,
+    ) -> anyhow::Result<Vec<FileRequest>> {
+        Ok(file_requests(url))
     }
 }
 

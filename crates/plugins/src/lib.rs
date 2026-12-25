@@ -65,7 +65,13 @@ pub async fn check(folder: &Path) -> Result<Manifest> {
     let (plugin, _) = likes_core::plugins::read(folder)?;
     let manifest = Arc::new(plugin.described.manifest);
     let service = Service::new(manifest.clone(), &plugin.wasm, Arc::new(net::Web::new(&manifest)?));
-    service.addresses("https://example.com/picture.jpg").await?;
+    // refusing the address is an answer too
+    let answer = service.addresses(None, "https://example.com/picture.jpg").await;
+    if let Err(e) = answer
+        && !e.is::<ProviderError>()
+    {
+        return Err(e);
+    }
     Ok(Arc::unwrap_or_clone(manifest))
 }
 
@@ -111,10 +117,15 @@ impl Service {
         &self.runtime.manifest
     }
 
-    async fn addresses(&self, url: &str) -> Result<Vec<types::FileRequest>> {
+    async fn addresses(
+        &self,
+        session: Option<&Session>,
+        url: &str,
+    ) -> Result<Vec<types::FileRequest>> {
         let (mut store, plugin) = self.runtime.instance().await?;
         let service = plugin.likes_sync_plugin_service();
-        limited(service.call_file_requests(&mut store, url)).await
+        let found = limited(service.call_file_requests(&mut store, session, url)).await?;
+        Ok(found.map_err(refusal)?)
     }
 }
 
@@ -170,26 +181,32 @@ impl Connector for Service {
         Ok(new)
     }
 
-    /// Without the code's advice there is still the link itself.
-    async fn file_requests(&self, url: &str) -> Vec<FileRequest> {
-        let advice = self.addresses(url).await.unwrap_or_else(|e| {
-            tracing::warn!("plugin {}: {e:#}", self.manifest().id);
-            Vec::new()
-        });
+    async fn file_requests(
+        &self,
+        login: Option<(AuthMode, Credential)>,
+        url: &str,
+    ) -> Result<Vec<FileRequest>> {
+        let login = login.map(|(mode, cred)| session(self.manifest(), mode, cred));
+        let advice = self.addresses(login.as_ref(), url).await?;
+        let none = advice.is_empty();
         let mut requests: Vec<FileRequest> = advice
             .into_iter()
             .take(20)
-            .map(|r| FileRequest {
-                url: r.url,
-                referer: r.referer.map(Into::into),
-                optional: r.optional,
+            .filter(|r| is_allowed(self.manifest(), &r.url))
+            .map(|r| {
+                Ok(FileRequest {
+                    headers: net::headers(&r.headers).map_err(|e| anyhow!(e))?,
+                    url: r.url,
+                    referer: r.referer.map(Into::into),
+                    optional: r.optional,
+                })
             })
-            .collect();
-        if requests.is_empty() {
+            .collect::<Result<_>>()?;
+        if none {
             requests.push(FileRequest::plain(url));
+            requests.retain(|r| is_allowed(self.manifest(), &r.url));
         }
-        requests.retain(|r| is_allowed(self.manifest(), &r.url));
-        requests
+        Ok(requests)
     }
 
     /// Never the program's usual one: it would follow a redirect anywhere.
@@ -207,7 +224,7 @@ fn is_allowed(manifest: &Manifest, url: &str) -> bool {
 fn session(manifest: &Manifest, mode: AuthMode, cred: Credential) -> Session {
     let named = |name: &str| {
         manifest.sign_in.site.as_ref().is_some_and(|s| {
-            s.cookies.iter().any(|c| c == name)
+            s.cookies.iter().chain(&s.optional_cookies).any(|c| c == name)
                 || s.account_cookie.as_ref().is_some_and(|c| c.name == name)
         })
     };

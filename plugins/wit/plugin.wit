@@ -17,7 +17,7 @@ interface types {
     refresh-token: option<string>,
     /// Unix seconds.
     expires-at: option<s64>,
-    /// Cookies of the site, for the ones named in `plugin.toml`.
+    /// Cookies of the site, for the ones named in `plugin.toml` and as they are named there.
     cookies: list<tuple<string, string>>,
     /// Whatever else the plugin needs next time, such as the account's number.
     data: list<tuple<string, string>>,
@@ -65,6 +65,9 @@ interface types {
   record file-request {
     url: string,
     referer: option<string>,
+    /// Such as cookies, when the file is not public. A redirect to another host drops
+    /// the sensitive ones.
+    headers: list<tuple<string, string>>,
     /// Better than the next one but not vital: any failure moves on too.
     optional: bool,
   }
@@ -118,9 +121,10 @@ interface service {
   /// Only for `[sign_in.app_password]`, when `expires-at` is near.
   refresh: func(session: session) -> result<session, error>;
 
-  /// Where to get the file behind a stored `url`, best first. No session here.
+  /// Where to get the file behind a stored `url`, best first. The session is for the
+  /// services whose files need it; none: the user has signed out since.
   /// An empty list: the `url` itself.
-  file-requests: func(url: string) -> list<file-request>;
+  file-requests: func(session: option<session>, url: string) -> result<list<file-request>, error>;
 }
 
 world plugin {

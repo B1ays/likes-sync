@@ -1,5 +1,5 @@
 [package]
-name = "bluesky-plugin"
+name = "example-plugin"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
@@ -11,8 +11,6 @@ crate-type = ["cdylib"]
 [dependencies]
 wit-bindgen = "0.64"
 serde_json = "1"
-base64 = "0.23"
-chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 
 [profile.release]
 opt-level = "s"

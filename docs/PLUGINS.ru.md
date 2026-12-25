@@ -35,16 +35,16 @@
 
 ## Как написать свой
 
-Начните с [plugins/bluesky](../plugins/bluesky). В
-[plugin.toml](../plugins/bluesky/plugin.toml) объяснены все поля, а
-[plugin.wit](../plugins/wit/plugin.wit) описывает договор с кодом. Скопируйте и папку
-`plugins/wit`, а путь к ней укажите в `wit_bindgen::generate!`.
+Начните с [plugins/example](../plugins/example). В
+[plugin.toml](../plugins/example/plugin.toml) объяснены все поля, а
+[plugin.wit](../plugins/wit/plugin.wit) описывает договор с кодом. Сервис в примере выдуманный.
+Скопируйте и папку `plugins/wit`, а путь к ней укажите в `wit_bindgen::generate!`.
 
 ```bash
 rustup target add wasm32-wasip2
-cd plugins/bluesky
+cd plugins/example
 cargo build --release --target wasm32-wasip2
-cp target/wasm32-wasip2/release/bluesky_plugin.wasm plugin.wasm
+cp target/wasm32-wasip2/release/example_plugin.wasm plugin.wasm
 likes-sync plugin check .
 ```
 
@@ -57,6 +57,8 @@ likes-sync plugin check .
 паролей приложений ещё как войти и как продлить сессию.
 
 - Каждый вызов начинается с пустой памяти. Что понадобится позже, храните в `data` сессии.
+- Файлы не для всех: `file-requests` получает сессию и может добавить заголовки, например
+  cookies. Cookie второго сайта называется в `plugin.toml` как `"сайт/ИМЯ"`.
 - `host.log` пишет в журнал программы. Никогда не пишите туда данные входа.
 - Пока невозможны: серверы, свои у каждого пользователя (Mastodon), ссылки для входа из
   почты, видео.
