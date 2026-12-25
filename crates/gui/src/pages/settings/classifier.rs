@@ -207,9 +207,10 @@ impl SettingsPage {
     ) -> Div {
         let cls = &self.draft.classifier;
         let basic = cls.ai == AiLevel::Basic;
-        let busy = self.shell.upgrade().is_some_and(|shell| {
-            shell.read(cx).status.as_ref().is_some_and(|st| st.sorting_total > 0)
-        });
+        let status = self.shell.upgrade().and_then(|shell| shell.read(cx).status.clone());
+        let busy = status.as_ref().is_some_and(|st| st.sorting_active || st.sorting_total > 0);
+        let can_cancel = status.as_ref().is_some_and(|st| st.sorting_cancellable);
+        let cancelling = status.as_ref().is_some_and(|st| st.sorting_cancelling);
         ui::card(p)
             .px(px(18.))
             .py(px(16.))
@@ -276,21 +277,38 @@ impl SettingsPage {
                     ui::button(
                         "reclassify-all",
                         p,
-                        Kind::Normal,
-                        Some(IconName::RefreshCw),
-                        t!(sorting.resort_all),
+                        if can_cancel { Kind::Danger } else { Kind::Normal },
+                        if can_cancel { None } else { Some(IconName::RefreshCw) },
+                        if cancelling {
+                            t!(sorting.cancelling_sort)
+                        } else if can_cancel {
+                            t!(sorting.cancel_sort)
+                        } else {
+                            t!(sorting.resort_all)
+                        },
                         {
                             let shell = self.shell.clone();
-                            let blocked = self.dirty() || busy;
+                            let blocked = cancelling || (!can_cancel && (self.dirty() || busy));
                             Box::new(move |_, _, cx| {
                                 if !blocked {
-                                    let _ =
-                                        shell.update(cx, |s, cx| s.send(Request::Reclassify, cx));
+                                    let _ = shell.update(cx, |s, cx| {
+                                        if can_cancel {
+                                            if s.status.as_ref().is_some_and(|st| {
+                                                st.sorting_cancellable && !st.sorting_cancelling
+                                            }) {
+                                                s.send(Request::CancelSort, cx);
+                                            }
+                                        } else {
+                                            s.send(Request::Reclassify, cx);
+                                        }
+                                    });
                                 }
                             })
                         },
                     )
-                    .when(self.dirty() || busy, |b| b.opacity(0.5)),
+                    .when(cancelling || (!can_cancel && (self.dirty() || busy)), |b| {
+                        b.opacity(0.5)
+                    }),
                 ),
             )
     }

@@ -92,6 +92,10 @@ pub(super) fn routes() -> Router<Ctx> {
         .route("/media/{id}/file", get(files::original_file))
         .route("/components/download", post(sync::download_components))
         .route(
+            "/library/reclassify/cancel",
+            post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::CancelSort).await }),
+        )
+        .route(
             "/library/reclassify",
             post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Reclassify).await }),
         )

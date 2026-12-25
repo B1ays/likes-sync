@@ -28,6 +28,9 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
             .into_any_element(),
         );
     }
+    if s.status.as_ref().is_some_and(|st| st.sorting_cancellable) {
+        actions.push(super::storage::cancel_sort_button(s, p, cx));
+    }
     if busy {
         actions.push(cancel_button(s, p, cx));
     } else {
@@ -179,12 +182,16 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
         let mut t =
             if ai == AiLevel::Basic { t!(overview.sorting_basic) } else { t!(overview.sorting_on) }
                 .to_string();
-        if let Some(sorting) = st.as_ref().filter(|s| s.sorting_total > 0) {
+        if st.as_ref().is_some_and(|s| s.sorting_cancelling) {
+            t = t!(sorting.cancelling_sort).into();
+        } else if let Some(sorting) = st.as_ref().filter(|s| s.sorting_total > 0) {
             t = t!(
                 overview.analysing,
                 done = fmt::num(sorting.sorting_done),
                 total = fmt::num(sorting.sorting_total)
             );
+        } else if st.as_ref().is_some_and(|s| s.sorting_active) {
+            t = t!(sorting.preparing_sort).into();
         } else if let Some(d) = device.filter(|d| d != "CPU") {
             t.push_str(if s.compact { "\n" } else { " · " });
             t.push_str(&d);

@@ -62,6 +62,8 @@ pub enum Request {
     RetryFailed,
     /// Re-analyze every stored file and sort it again.
     Reclassify,
+    /// Stop the active analysis pass between complete files.
+    CancelSort,
     /// None installs all missing components for the current configuration.
     DownloadComponents {
         component: Option<Component>,

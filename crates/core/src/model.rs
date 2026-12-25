@@ -246,6 +246,12 @@ pub struct DaemonStatus {
     pub sorting_done: u64,
     #[serde(default)]
     pub sorting_total: u64,
+    #[serde(default)]
+    pub sorting_active: bool,
+    #[serde(default)]
+    pub sorting_cancellable: bool,
+    #[serde(default)]
+    pub sorting_cancelling: bool,
     /// Outcome of the last requested full re-sort, retained until the next request.
     #[serde(default)]
     pub sorting_result: Option<String>,

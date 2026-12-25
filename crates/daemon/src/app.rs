@@ -62,6 +62,7 @@ pub struct App {
     pub classifier_used: Mutex<std::time::Instant>,
     /// A re-analysis / re-sort pass is running.
     pub resort_running: std::sync::atomic::AtomicBool,
+    pub(crate) sorting_control: Mutex<crate::library::SortControl>,
     /// More components are needed than the download in progress brings.
     pub(crate) install_more: std::sync::atomic::AtomicBool,
     pub(crate) reading: crate::reading::State,
@@ -130,6 +131,9 @@ impl App {
                 classifier_device: None,
                 sorting_done: 0,
                 sorting_total: 0,
+                sorting_active: false,
+                sorting_cancellable: false,
+                sorting_cancelling: false,
                 sorting_result: None,
                 reading_done: 0,
                 reading_total: 0,
@@ -141,6 +145,7 @@ impl App {
             classifier: Arc::new(Mutex::new(None)),
             classifier_used: Mutex::new(std::time::Instant::now()),
             resort_running: Default::default(),
+            sorting_control: Default::default(),
             install_more: Default::default(),
             reading: Default::default(),
             account_errors: Mutex::new(HashMap::new()),

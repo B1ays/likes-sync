@@ -112,7 +112,14 @@ impl Handler for IpcHandler {
                 }
             }
             Request::Reclassify => {
-                library::spawn(app, library::Pass::All);
+                if library::spawn(app, library::Pass::All) {
+                    Response::Ok
+                } else {
+                    Response::error(t!(error.sorting_busy))
+                }
+            }
+            Request::CancelSort => {
+                library::cancel(app);
                 Response::Ok
             }
             Request::Search { query } => match app.db.lock().unwrap().search(&query) {

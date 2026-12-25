@@ -276,6 +276,27 @@ async fn api_flow() {
     assert_eq!(c.send("POST", sample, &same, None).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(c.send("POST", "/api/v1/sync/cancel", &same, None).await.0, StatusCode::NO_CONTENT);
 
+    // The browser can cancel analysis independently of synchronization.
+    let sort_cancel = "/api/v1/library/reclassify/cancel";
+    assert_eq!(c.send("POST", sort_cancel, &[], None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(c.send("POST", sort_cancel, &evil, None).await.0, StatusCode::FORBIDDEN);
+    assert!(likes_daemon::library::spawn(&app, likes_daemon::library::Pass::All));
+    assert!(!likes_daemon::library::spawn(&app, likes_daemon::library::Pass::All));
+    assert!(app.status().sorting_cancellable);
+    assert!(likes_daemon::library::cancel(&app));
+    assert!(app.status().sorting_cancelling);
+    assert_eq!(c.send("POST", sort_cancel, &same, None).await.0, StatusCode::NO_CONTENT);
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while app.status().sorting_active {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(app.status().sorting_result.unwrap().contains("0"));
+    assert!(!app.status().sorting_cancelling);
+    assert!(app.status().sync_cancelled);
+
     // cookie sign-in: checked before anything is stored
     let (s, _, e) = c
         .send("PUT", "/api/v1/accounts/x/cookies", &me, Some(json!({ "cookie_header": "ct0=abc" })))

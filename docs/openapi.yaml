@@ -297,6 +297,17 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/v1/sync/google-photos/sample:
+    post:
+      tags: [sync]
+      summary: Test Google Photos downloads
+      description: Scan the first library page and try at most five pending images.
+      responses:
+        "204": { description: Started }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/v1/sync/cancel:
     post:
       tags: [sync]
@@ -344,6 +355,16 @@ paths:
       responses:
         "204": { description: Started }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/library/reclassify/cancel:
+    post:
+      tags: [sync]
+      summary: Cancel the active sorting pass
+      description: Finishes the current file before stopping analysis; already sorted files are preserved. Does not cancel sync or settings-driven moves.
+      responses:
+        "204": { description: Cancellation requested or no cancellable pass }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -877,6 +898,9 @@ components:
           description: What the models run on, the name of the video card or "CPU"
         sorting_done: { type: integer, description: Progress of a pass over stored files }
         sorting_total: { type: integer }
+        sorting_active: { type: boolean }
+        sorting_cancellable: { type: boolean }
+        sorting_cancelling: { type: boolean }
         sorting_result: { type: [string, "null"] }
         reading_done: { type: integer, description: Progress of reading the text of pictures }
         reading_total: { type: integer, description: 0 when nothing is being read }
