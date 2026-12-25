@@ -662,8 +662,8 @@ async fn download_pending_inner(
                             )
                         });
                         if consume && !sample && !deferred_error {
-                            let _ =
-                                app.db.lock().unwrap().mark_attempt_failed(id, &format!("{e:#}"));
+                            let error = format!("{e:#}");
+                            let _ = media_db(&app, move |db| db.mark_attempt_failed(id, &error).map(|_| ())).await;
                         }
                         if opened {
                             if !auth && !rate && let Some(provider) = google_photos.as_ref() {
@@ -681,7 +681,8 @@ async fn download_pending_inner(
                         // A local failure after a successful download should
                         // not trip Google's network circuit.
                         if !sample {
-                            let _ = app.db.lock().unwrap().mark_attempt_failed(id, &format!("{e:#}"));
+                            let error = format!("{e:#}");
+                            let _ = media_db(&app, move |db| db.mark_attempt_failed(id, &error).map(|_| ())).await;
                         }
                         tracing::warn!("media {id}: {e:#}");
                     }
@@ -749,6 +750,17 @@ impl Pacer {
     }
 }
 
+/// SQLite work (including waiting for its mutex) must not block polling other
+/// futures in the single download stream. Writes still use the same serialized
+/// connection and are awaited before reporting progress or finishing a run.
+async fn media_db<T: Send + 'static>(
+    app: &Arc<App>,
+    f: impl FnOnce(&likes_core::db::Db) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || f(&app.db.lock().unwrap())).await?
+}
+
 async fn process_media(
     app: &Arc<App>,
     http: &reqwest::Client,
@@ -761,7 +773,8 @@ async fn process_media(
 ) -> Result<bool> {
     anyhow::ensure!(!cancel.cancelled(), "cancelled");
     if unsupported_video(&m) {
-        app.db.lock().unwrap().mark_skipped(m.id, "video is not supported yet")?;
+        let id = m.id;
+        media_db(app, move |db| db.mark_skipped(id, "video is not supported yet")).await?;
         return Ok(false);
     }
     tokio::select! { biased; _ = cancel.wait() => anyhow::bail!("cancelled"), _ = pacer.wait() => {} };
@@ -782,7 +795,8 @@ async fn process_media(
                 Some(ProviderError::UnsupportedMedia)
             ) =>
         {
-            app.db.lock().unwrap().mark_skipped(m.id, "unsupported image format")?;
+            let id = m.id;
+            media_db(app, move |db| db.mark_skipped(id, "unsupported image format")).await?;
             return Ok(false);
         }
         other => other?,
@@ -794,15 +808,21 @@ async fn process_media(
     }
     // From here, finish the classification and atomic save; never drop a file writer.
     let hash = blake3::hash(&bytes).to_hex().to_string();
-    {
-        let db = app.db.lock().unwrap();
+    let id = m.id;
+    let check_hash = hash.clone();
+    if media_db(app, move |db| {
         // a stored file that is gone from the disk is stored again below
-        if let Some((original, path)) = db.find_by_hash(&hash)?
+        if let Some((original, path)) = db.find_by_hash(&check_hash)?
             && std::path::Path::new(&path).is_file()
         {
-            db.mark_duplicate(m.id, &hash, original)?;
-            return Ok(false);
+            db.mark_duplicate(id, &check_hash, original)?;
+            return Ok(true);
         }
+        Ok(false)
+    })
+    .await?
+    {
+        return Ok(false);
     }
     let ext = sniff_ext(&bytes).context("not an image")?;
 
@@ -835,7 +855,8 @@ async fn process_media(
         && settings.classifier.nsfw_from_image
         && !settings.platform(m.platform).download_nsfw
     {
-        app.db.lock().unwrap().mark_skipped(m.id, likes_core::db::NSFW_IMAGE_SKIP)?;
+        let id = m.id;
+        media_db(app, move |db| db.mark_skipped(id, likes_core::db::NSFW_IMAGE_SKIP)).await?;
         return Ok(false);
     }
     let fingerprint = {
@@ -872,35 +893,36 @@ async fn process_media(
     tokio::fs::rename(&tmp, &path).await?;
 
     let path_str = path.to_string_lossy().to_string();
-    let record = {
-        let db = app.db.lock().unwrap();
+    let size = data.len() as u64;
+    let (saved, record) = media_db(app, move |db| {
         let mut id = m.id;
         match db.find_by_hash(&hash)? {
             // the same file came from another post while this one was being analyzed
             Some((original, stored)) if std::path::Path::new(&stored).is_file() => {
                 let _ = std::fs::remove_file(&path);
                 db.mark_duplicate(m.id, &hash, original)?;
-                return Ok(false);
+                return Ok((false, None));
             }
             // its file was gone: this one takes its place
             Some((original, _)) => {
                 db.update_file(original, &path_str, folder.key())?;
-                db.update_size(original, data.len() as u64)?;
+                db.update_size(original, size)?;
                 db.mark_duplicate(m.id, &hash, original)?;
                 id = original;
             }
-            None => db.mark_done(m.id, &hash, &path_str, data.len() as u64, category, None)?,
+            None => db.mark_done(m.id, &hash, &path_str, size, category, None)?,
         }
         if let Some(a) = &analysis {
-            library::store_analysis(&db, id, a)?;
+            library::store_analysis(db, id, a)?;
         }
         db.set_fingerprint(id, fingerprint.as_ref().ok())?;
-        db.media_by_id(id)?
-    };
+        Ok((true, db.media_by_id(id)?))
+    })
+    .await?;
     if let Some(r) = record {
         app.emit(Event::MediaSaved(r));
     }
-    Ok(true)
+    Ok(saved)
 }
 
 /// How long an optional address may take to start answering.

@@ -49,6 +49,7 @@ pub struct App {
     pub mode: Mode,
     pub settings: Mutex<Settings>,
     pub db: Mutex<Db>,
+    pub(crate) db_reader: Mutex<Db>,
     pub secrets: SecretStore,
     pub events: broadcast::Sender<Event>,
     pub status: Mutex<DaemonStatus>,
@@ -88,7 +89,9 @@ impl App {
             Settings::default()
         });
         likes_core::i18n::apply(settings.language);
-        let mut db = Db::open(&likes_core::paths::db_file()?)?;
+        let db_path = likes_core::paths::db_file()?;
+        let mut db = Db::open(&db_path)?;
+        let db_reader = Db::open_read_only(&db_path)?;
         db.set_tag_threshold(settings.classifier.tag_threshold);
         let secrets = SecretStore::default_location()?;
         if settings.onboarding && !likes_core::paths::config_file()?.exists() {
@@ -110,6 +113,7 @@ impl App {
             mode,
             settings: Mutex::new(settings),
             db: Mutex::new(db),
+            db_reader: Mutex::new(db_reader),
             secrets,
             events,
             status: Mutex::new(DaemonStatus {

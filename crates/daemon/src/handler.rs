@@ -17,9 +17,14 @@ async fn read_db(
     f: impl FnOnce(&likes_core::db::Db) -> Response + Send + 'static,
 ) -> Response {
     let app = app.clone();
-    tokio::task::spawn_blocking(move || f(&app.db.lock().unwrap()))
-        .await
-        .unwrap_or_else(|e| Response::error(format!("database query task: {e}")))
+    tokio::task::spawn_blocking(move || {
+        let tag_min = app.settings().classifier.tag_threshold;
+        let mut db = app.db_reader.lock().unwrap();
+        db.set_tag_threshold(tag_min);
+        db.read_snapshot(f).unwrap_or_else(Response::error)
+    })
+    .await
+    .unwrap_or_else(|e| Response::error(format!("database query task: {e}")))
 }
 
 #[async_trait::async_trait]

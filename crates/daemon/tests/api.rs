@@ -87,6 +87,7 @@ async fn api_flow() {
             result
         });
         assert!(matches!(stats, IpcResponse::Stats(_)));
+        assert!(started.elapsed() < Duration::from_millis(350), "Stats waited for writer mutex");
         assert!(matches!(ping, IpcResponse::Pong { .. }));
         holder.join().unwrap();
     }

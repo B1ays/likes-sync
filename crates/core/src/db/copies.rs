@@ -30,7 +30,7 @@ impl Db {
         if let Some(hash) = hash {
             let mut near: Vec<(u32, i64)> = Vec::new();
             {
-                let mut st = tx.prepare("SELECT id, pdq FROM media WHERE status = 'done' AND length(pdq) = 32 AND id <> ?1")?;
+                let mut st = tx.prepare("SELECT id, pdq FROM media INDEXED BY media_done_pdq WHERE status = 'done' AND length(pdq) = 32 AND id <> ?1")?;
                 let mut rows = st.query([id])?;
                 while let Some(r) = rows.next()? {
                     let Ok(other) = r.get_ref(1)?.as_blob()?.try_into() else { continue };

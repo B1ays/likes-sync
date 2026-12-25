@@ -45,6 +45,49 @@ impl Provider for Fixture {
     }
 }
 
+/// Hold the real writer mutex from the first transfer. A blocking database
+/// call inside the download stream would prevent the ninth request from ever
+/// starting before the watchdog releases the mutex.
+struct ContendedWriter {
+    app: Arc<App>,
+    calls: Arc<AtomicUsize>,
+    progressed: Arc<std::sync::atomic::AtomicBool>,
+    fixture: Fixture,
+}
+#[async_trait]
+impl Provider for ContendedWriter {
+    fn platform(&self) -> Platform {
+        Platform::GooglePhotos
+    }
+    async fn whoami(&self) -> Result<String> {
+        Ok("fixture".into())
+    }
+    async fn fetch_page(&self, _: Source, _: Option<String>) -> Result<Page> {
+        unreachable!()
+    }
+    fn scanned_media(&self, _: &str) -> bool {
+        true
+    }
+    async fn download_original(&self, key: &str) -> Result<Vec<u8>> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (app, calls, progressed) =
+                (self.app.clone(), self.calls.clone(), self.progressed.clone());
+            std::thread::spawn(move || {
+                let _guard = app.db.lock().unwrap();
+                tx.send(()).unwrap();
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                while calls.load(Ordering::SeqCst) < 9 && std::time::Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                progressed.store(calls.load(Ordering::SeqCst) >= 9, Ordering::SeqCst);
+            });
+            rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        }
+        self.fixture.download_original(key).await
+    }
+}
+
 #[derive(Default)]
 struct ExpiredSession(AtomicUsize);
 #[async_trait]
@@ -356,4 +399,45 @@ async fn bounded_sample_saves_real_files_and_can_cancel_resume() {
     assert!(app.db.lock().unwrap().last_finished_run().unwrap().is_some());
     assert!(app.db.lock().unwrap().recent_runs(1).unwrap()[0].message.is_none());
     scheduler.abort();
+    let _ = scheduler.await;
+
+    // Run a larger local fixture with a locked writer. The network driver must
+    // continue polling and refill the eight transfer permits before the DB
+    // unlocks, then commit every file normally.
+    for ch in 'A'..='J' {
+        let id = format!("fixture{ch}");
+        let url = format!("https://example.test/{id}");
+        let post = Post {
+            platform: Platform::GooglePhotos,
+            id,
+            author: "fixture".into(),
+            title: String::new(),
+            permalink: url.clone(),
+            created_at: None,
+            community: None,
+            nsfw: false,
+            media: vec![MediaRef { url, kind: MediaKind::Image }],
+        };
+        app.db.lock().unwrap().upsert_post(&post, Source::GooglePhotosLibrary, 0, false).unwrap();
+    }
+    let mut settings = settings.clone();
+    settings.max_parallel_downloads = 16;
+    let provider = Arc::new(ContendedWriter {
+        app: app.clone(),
+        calls: Arc::new(AtomicUsize::new(0)),
+        progressed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        fixture: Fixture::default(),
+    });
+    let outcome = sync::download_pending(
+        &app,
+        &settings,
+        Some(provider.clone()),
+        false,
+        &SyncCancel::default(),
+    )
+    .await
+    .unwrap();
+    assert!(provider.progressed.load(Ordering::SeqCst), "writer stalled the download stream");
+    assert_eq!(outcome.1, 0);
+    assert_eq!(app.db.lock().unwrap().pending_media(100).unwrap().len(), 0);
 }
