@@ -4,7 +4,7 @@ use anyhow::Result;
 use chrono::Utc;
 use rusqlite::{OptionalExtension, params};
 
-use super::{Db, ts};
+use super::{Db, Scan, ts};
 use crate::model::*;
 
 pub const NSFW_SKIP: &str = "nsfw";
@@ -28,6 +28,35 @@ pub struct PendingMedia {
 }
 
 impl Db {
+    /// Records a page of a feed. `top`: place in the library of its first post.
+    /// Returns the number of new posts and whether the scan has reached the posts
+    /// that were known before it.
+    pub fn record_page(
+        &mut self,
+        posts: &[Post],
+        source: Source,
+        scan: &Scan,
+        top: i64,
+    ) -> Result<(u64, bool)> {
+        let (mut new, mut all_known) = (0, true);
+        for (post, i) in posts.iter().zip(0..) {
+            if self.upsert_post(post, source, top - i, scan.initial || scan.resumed)? {
+                new += 1;
+            }
+            all_known &= self.known_before(post, source, scan)?;
+        }
+        Ok((new, all_known && !posts.is_empty() && !scan.initial))
+    }
+
+    fn known_before(&self, post: &Post, source: Source, scan: &Scan) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM post_sources
+             WHERE platform = ?1 AND post_id = ?2 AND source = ?3 AND seen_at < ?4)",
+            params![post.platform.as_str(), post.id, source.as_str(), scan.since],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Records the post and its media. Returns true when the post is new for this source.
     /// `feed_order`: place in the library, larger is newer. `reorder` also moves files
     /// this source already has: a first sync that was cut short starts over from the top.

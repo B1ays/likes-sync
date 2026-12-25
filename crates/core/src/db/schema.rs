@@ -129,6 +129,10 @@ pub(super) const SCHEMA: &[&str] = &[
     r"
     ALTER TABLE media ADD COLUMN untagged INTEGER NOT NULL DEFAULT 0;
     ",
+    // v8: when the scan of a feed that has not reached its end yet began.
+    r"
+    ALTER TABLE source_state ADD COLUMN scan_since TEXT;
+    ",
 ];
 
 /// Brings a database of any earlier version up to date.

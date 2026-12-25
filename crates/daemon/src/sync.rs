@@ -161,8 +161,8 @@ async fn fetch_source(
     provider: &dyn Provider,
     source: Source,
 ) -> Result<u64> {
-    let initial = !app.db.lock().unwrap().initial_done(source)?;
-    let limit = if initial && settings.initial_limit > 0 {
+    let scan = app.db.lock().unwrap().begin_scan(source)?;
+    let limit = if scan.initial && settings.initial_limit > 0 {
         settings.initial_limit as u64
     } else {
         u64::MAX
@@ -188,22 +188,18 @@ async fn fetch_source(
             }
             other => other?,
         };
-        let mut new_on_page = 0u64;
-        {
-            let mut db = app.db.lock().unwrap();
-            for (post, i) in page.posts.iter().zip(seen as i64..) {
-                // 18+ media is stored too; download_pending skips or requeues it per setting.
-                if db.upsert_post(post, source, started - i, initial)? {
-                    new_on_page += 1;
-                }
-            }
-        }
+        // 18+ media is stored too; download_pending skips or requeues it per setting.
+        // Feeds are newest-first: a page of posts known before means we caught up.
+        let (new_on_page, caught_up) = app.db.lock().unwrap().record_page(
+            &page.posts,
+            source,
+            &scan,
+            started - seen as i64,
+        )?;
         new_posts += new_on_page;
         seen += page.posts.len() as u64;
         app.update_status(|s| s.progress_done = seen);
 
-        // Feeds are newest-first: a page without anything new means we caught up.
-        let caught_up = !initial && !page.posts.is_empty() && new_on_page == 0;
         if caught_up || page.next.is_none() || page.posts.is_empty() || seen >= limit {
             break;
         }

@@ -407,3 +407,44 @@ fn pictures_are_found_by_their_text() {
     assert_eq!(db.media_by_id(b).unwrap().unwrap().text.as_deref(), Some("SO HUNGRY\nlet's eat"));
     assert_eq!(db.media_by_id(c).unwrap().unwrap().text, None);
 }
+
+#[test]
+fn a_scan_that_broke_off_is_made_up_for() {
+    const SOURCE: Source = Source::RedditSaved;
+    let page = |ids: &[&str]| ids.iter().map(|id| post(id, &[id])).collect::<Vec<_>>();
+    let order = |db: &Db| -> Vec<String> {
+        for m in db.pending_media(100).unwrap() {
+            let path = format!("C:/x/{}.jpg", m.post_id);
+            db.mark_done(m.id, &m.post_id, &path, 1, Some("art"), None).unwrap();
+        }
+        let q = MediaQuery::default();
+        db.search(&q).unwrap().items.into_iter().map(|m| m.post_id).collect()
+    };
+    let mut db = Db::open_in_memory().unwrap();
+    // the first sync reads everything, known or not
+    let scan = db.begin_scan(SOURCE).unwrap();
+    assert!(scan.initial && !scan.resumed);
+    assert_eq!(db.record_page(&page(&["2", "1"]), SOURCE, &scan, 1000).unwrap(), (2, false));
+    db.set_source_synced(SOURCE).unwrap();
+
+    // five new likes, but the scan breaks off after the first page, twice
+    for (top, new) in [(2000, 2), (3000, 0)] {
+        let scan = db.begin_scan(SOURCE).unwrap();
+        assert!(!scan.initial);
+        assert_eq!(scan.resumed, top == 3000);
+        assert_eq!(db.record_page(&page(&["7", "6"]), SOURCE, &scan, top).unwrap(), (new, false));
+    }
+    // the next one passes the posts of those and stops at the ones known before
+    let scan = db.begin_scan(SOURCE).unwrap();
+    assert_eq!(db.record_page(&page(&["7", "6"]), SOURCE, &scan, 4000).unwrap(), (0, false));
+    assert_eq!(db.record_page(&page(&["5", "4"]), SOURCE, &scan, 3998).unwrap(), (2, false));
+    assert_eq!(db.record_page(&page(&["3", "2"]), SOURCE, &scan, 3996).unwrap(), (1, false));
+    assert_eq!(db.record_page(&page(&["1"]), SOURCE, &scan, 3994).unwrap(), (0, true));
+    db.set_source_synced(SOURCE).unwrap();
+    assert_eq!(order(&db), ["7", "6", "5", "4", "3", "2", "1"]);
+
+    // an ordinary sync again: stops at the first page of known posts
+    let scan = db.begin_scan(SOURCE).unwrap();
+    assert!(!scan.resumed);
+    assert_eq!(db.record_page(&page(&["7", "6"]), SOURCE, &scan, 5000).unwrap(), (0, true));
+}

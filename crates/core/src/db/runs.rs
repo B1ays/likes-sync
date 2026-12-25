@@ -7,6 +7,18 @@ use rusqlite::{OptionalExtension, params};
 use super::{Db, parse_ts, ts};
 use crate::model::*;
 
+/// A walk through a feed from its newest post down to the known ones.
+#[derive(Debug, Clone)]
+pub struct Scan {
+    /// Posts recorded before this moment were there before the scan. A scan that broke
+    /// off keeps the moment it began, so the next one does not stop at its posts.
+    pub(super) since: String,
+    /// The feed has never been read to the end.
+    pub initial: bool,
+    /// The previous scan broke off: this one goes over its posts again.
+    pub resumed: bool,
+}
+
 impl Db {
     pub fn start_run(&self, trigger: &str) -> Result<i64> {
         self.conn.execute(
@@ -72,10 +84,24 @@ impl Db {
             .unwrap_or(false))
     }
 
+    /// Marks the feed as being read, until `set_source_synced`.
+    pub fn begin_scan(&self, source: Source) -> Result<Scan> {
+        let now = ts(Utc::now());
+        let since: String = self.conn.query_row(
+            "INSERT INTO source_state (source, scan_since) VALUES (?1, ?2)
+             ON CONFLICT(source) DO UPDATE SET scan_since = COALESCE(scan_since, excluded.scan_since)
+             RETURNING scan_since",
+            params![source.as_str(), now],
+            |r| r.get(0),
+        )?;
+        Ok(Scan { resumed: since != now, since, initial: !self.initial_done(source)? })
+    }
+
     pub fn set_source_synced(&self, source: Source) -> Result<()> {
         self.conn.execute(
             "INSERT INTO source_state (source, initial_done, last_sync) VALUES (?1, 1, ?2)
-             ON CONFLICT(source) DO UPDATE SET initial_done = 1, last_sync = excluded.last_sync",
+             ON CONFLICT(source) DO UPDATE SET initial_done = 1, last_sync = excluded.last_sync,
+                 scan_since = NULL",
             params![source.as_str(), ts(Utc::now())],
         )?;
         Ok(())
