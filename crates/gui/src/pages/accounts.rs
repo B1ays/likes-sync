@@ -59,9 +59,8 @@ pub fn last_download_text(s: &Shell, pl: Platform) -> String {
 }
 
 pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    let cards: Vec<AnyElement> = Platform::ALL
-        .iter()
-        .map(|&pl| {
+    let cards: Vec<AnyElement> = Platform::all()
+        .map(|pl| {
             let files = s
                 .stats
                 .as_ref()
@@ -93,7 +92,7 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
                                     div()
                                         .text_size(px(16.))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .child(pl.title()),
+                                        .child(pl.title().to_string()),
                                 )
                                 .child(status_line(s, pl, p)),
                         )

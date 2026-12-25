@@ -1,16 +1,17 @@
 //! Fetching liked/saved posts from social networks.
 
 pub mod bluesky;
+mod connector;
 mod error;
 mod http;
 pub mod oauth;
 pub mod pixiv;
 pub mod reddit;
 mod tumblr;
+mod x;
 pub mod x_api;
 pub mod x_graphql;
 
-use likes_core::t;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -42,19 +43,10 @@ pub fn build(
     mode: AuthMode,
     cred: Credential,
 ) -> anyhow::Result<Arc<dyn Provider>> {
-    Ok(match (platform, mode) {
-        (Platform::Reddit, AuthMode::Cookie) => Arc::new(reddit::RedditClient::cookie(cred)?),
-        (Platform::Reddit, AuthMode::OAuth) => Arc::new(reddit::RedditClient::oauth(cred)?),
-        (Platform::X, AuthMode::Cookie) => Arc::new(x_graphql::XGraphql::new(cred)?),
-        (Platform::X, AuthMode::OAuth) => Arc::new(x_api::XApi::new(cred)?),
-        (Platform::Tumblr, AuthMode::OAuth) => Arc::new(tumblr::Tumblr::new(cred)?),
-        (Platform::Bluesky, AuthMode::OAuth) => Arc::new(bluesky::Bluesky::new(cred)?),
-        (Platform::Pixiv, AuthMode::Cookie) => Arc::new(pixiv::Pixiv::new(cred)?),
-        (Platform::Tumblr | Platform::Bluesky, AuthMode::Cookie)
-        | (Platform::Pixiv, AuthMode::OAuth) => {
-            anyhow::bail!("{} has no such sign-in", platform.title())
-        }
-    })
+    match connector::known(platform)?.build(mode, cred)? {
+        Some(provider) => Ok(provider),
+        None => anyhow::bail!("{} has no such sign-in", platform.title()),
+    }
 }
 
 /// Exchanges a password made for this program for a session. The password is not kept.
@@ -63,12 +55,7 @@ pub async fn sign_in_with_app_password(
     name: &str,
     password: &str,
 ) -> anyhow::Result<Credential> {
-    match platform {
-        Platform::Bluesky => bluesky::sign_in(name, password).await,
-        Platform::Reddit | Platform::X | Platform::Tumblr | Platform::Pixiv => {
-            anyhow::bail!(t!(error.no_app_password, platform = platform.title()))
-        }
-    }
+    connector::known(platform)?.sign_in_with_app_password(name, password).await
 }
 
 /// One address to try for a file. When the server doesn't have it (404), the next one is tried.
@@ -89,10 +76,9 @@ impl FileRequest {
 
 /// Where to get the file behind a stored link, best first; never empty.
 pub fn file_requests(platform: Platform, url: &str) -> Vec<FileRequest> {
-    match platform {
-        Platform::Bluesky => bluesky::file_requests(url),
-        Platform::Pixiv => pixiv::file_requests(url),
-        Platform::Reddit | Platform::X | Platform::Tumblr => vec![FileRequest::plain(url)],
+    match connector::of(platform) {
+        Some(service) => service.file_requests(url),
+        None => vec![FileRequest::plain(url)],
     }
 }
 
@@ -106,7 +92,7 @@ mod tests {
     /// What the paste form asks for must be enough to build the provider.
     #[test]
     fn required_cookies_are_enough() {
-        for (p, site) in Platform::ALL.into_iter().filter_map(|p| Some((p, p.site_login()?))) {
+        for (p, site) in Platform::all().filter_map(|p| Some((p, p.site_login()?))) {
             let value = |name: &str| if name == "twid" { "u%3D12345" } else { "12345_value" };
             let cookies =
                 site.cookies.iter().map(|n| (n.to_string(), value(n).to_string())).collect();
@@ -119,7 +105,7 @@ mod tests {
     #[test]
     fn every_way_to_sign_in_is_served() {
         use likes_core::service::SignIn;
-        for p in Platform::ALL {
+        for p in Platform::all() {
             let ways = p.service().sign_in;
             for mode in [AuthMode::Cookie, AuthMode::OAuth] {
                 let refused = build(p, mode, Credential::default())
@@ -142,9 +128,16 @@ mod tests {
     }
 
     #[test]
+    fn every_service_has_a_connector() {
+        for p in Platform::all() {
+            assert!(connector::of(p).is_some(), "{}", p.title());
+        }
+    }
+
+    #[test]
     fn file_requests_per_service() {
         let link = "https://i.redd.it/a.jpg";
-        for p in Platform::ALL {
+        for p in Platform::all() {
             let r = file_requests(p, link);
             assert_eq!(
                 r.last().map(|r| (r.url.as_str(), r.optional)),

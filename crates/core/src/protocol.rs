@@ -28,8 +28,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         link: Option<String>,
     },
-    /// Desktop IPC only. Never include the secret in Settings.
-    StartTumblrLogin {
+    /// The keys of an app that has a secret. Desktop IPC only. Never include the secret
+    /// in Settings.
+    StartOAuthLogin {
+        platform: Platform,
         client_id: String,
         client_secret: String,
     },

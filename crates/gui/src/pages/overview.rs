@@ -108,7 +108,7 @@ fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 match st.current_source {
                     Some(src) => t!(
                         overview.posts_seen,
-                        platform = src.platform().title(),
+                        platform = src.platform().map_or("", |p| p.service().title),
                         feed = src.title(),
                         n = fmt::num(st.progress_done)
                     ),
@@ -447,7 +447,7 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 )
             };
             let place = match &m.community {
-                Some(c) => format!("r/{c}"),
+                Some(c) => format!("{}{c}", m.platform.service().community_prefix),
                 None => m.platform.title().to_string(),
             };
             let mut meta = format!("{place} · {}", m.source.title());

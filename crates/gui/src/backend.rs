@@ -4,6 +4,7 @@
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::*;
 use likes_core::model::MediaRecord;
+use likes_core::model::Platform;
 use likes_core::protocol::{Event, Request, Response};
 use likes_core::t;
 
@@ -63,13 +64,19 @@ pub trait Backend {
         Task::ready(Err(t!(error.unavailable).into()))
     }
     /// Manual OAuth is tied to the signed-in browser, never sent over desktop IPC.
-    fn tumblr_start(&self, _client_id: String, _cx: &mut App) -> Task<Result<String, String>> {
+    fn oauth_start(
+        &self,
+        _platform: Platform,
+        _client_id: String,
+        _cx: &mut App,
+    ) -> Task<Result<String, String>> {
         Task::ready(Err(t!(error.unavailable).into()))
     }
-    fn tumblr_finish(
+    fn oauth_finish(
         &self,
+        _platform: Platform,
         _callback: String,
-        _secret: String,
+        _secret: Option<String>,
         _cx: &mut App,
     ) -> Task<Result<(), String>> {
         Task::ready(Err(t!(error.unavailable).into()))

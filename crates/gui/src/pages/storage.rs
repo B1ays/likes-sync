@@ -393,11 +393,11 @@ fn sources(rows: &[likes_core::model::CountBytes], p: &Palette, compact: bool) -
         .flex_col()
         .child(ui::h2(t!(storage.by_sources)).mb(px(6.)))
         .when(!compact, |d| d.child(table_head(p, t!(storage.source), false)))
-        .children(Source::ALL.iter().map(|src| {
+        .children(Source::all().map(|src| {
             let r = rows.iter().find(|r| r.key == src.as_str());
             table_row(
                 p,
-                format!("{} · {}", src.platform().title(), src.title()),
+                format!("{} · {}", src.platform().map_or("", |p| p.service().title), src.title()),
                 None,
                 r.map(|r| r.files).unwrap_or(0),
                 r.map(|r| r.bytes).unwrap_or(0),

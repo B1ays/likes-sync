@@ -12,6 +12,7 @@ use gpui_kit::*;
 use likes_core::i18n::Msg;
 use likes_core::model::{AiLevel, Platform, TagKind};
 use likes_core::protocol::{LogLevel, Request};
+use likes_core::service::SignIn;
 use likes_core::{msg, t};
 
 use super::accounts::{Conn, connection, status_line};
@@ -44,6 +45,16 @@ pub(crate) struct Onboarding {
     gpu: bool,
 }
 
+#[cfg(test)]
+impl Onboarding {
+    /// The services step with this service unfolded and this way open.
+    pub(super) fn show_service(&mut self, pl: Platform, way: Way) {
+        *self =
+            Self { step: Step::Services, open: Some(pl), shown: Some(pl), ..Default::default() };
+        self.way = Some(way);
+    }
+}
+
 impl Default for Onboarding {
     fn default() -> Self {
         Self {
@@ -58,14 +69,13 @@ impl Default for Onboarding {
     }
 }
 
-/// Bluesky and Pixiv before Tumblr, which needs an app of one's own.
-const SERVICES: [(Platform, Msg); 5] = [
-    (Platform::Reddit, msg!(onboarding.reddit)),
-    (Platform::X, msg!(onboarding.x)),
-    (Platform::Bluesky, msg!(onboarding.x)),
-    (Platform::Pixiv, msg!(onboarding.pixiv)),
-    (Platform::Tumblr, msg!(onboarding.tumblr)),
-];
+/// The services as the first-run steps list them: those that need an app of one's
+/// own come last.
+fn service_list() -> Vec<(Platform, Msg)> {
+    let mut list: Vec<Platform> = Platform::all().collect();
+    list.sort_by_key(|pl| pl.service().sign_in.iter().all(|w| matches!(w, SignIn::OAuth(_))));
+    list.into_iter().map(|pl| (pl, pl.service().feeds_line)).collect()
+}
 
 const LEVELS: [(AiLevel, Msg, Msg); 3] = [
     (AiLevel::None, msg!(ai.none), msg!(onboarding.ai_none)),
@@ -315,7 +325,7 @@ impl ServiceRow {
                             .text_size(px(14.))
                             .line_height(px(20.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.pl.title()),
+                            .child(self.pl.title().to_string()),
                     )
                     .child(
                         div()
@@ -374,8 +384,10 @@ fn service_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoEle
             )),
         }
     };
-    let rows: Vec<(Platform, Stateful<Div>)> = SERVICES
-        .into_iter()
+    let services = service_list();
+    let rows: Vec<(Platform, Stateful<Div>)> = services
+        .iter()
+        .copied()
         .enumerate()
         .map(|(i, (pl, feeds))| {
             let hover = p.bg;
@@ -404,8 +416,8 @@ fn service_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoEle
         .collect();
     let open = s.onboarding.open.is_some();
     let block = s.onboarding.shown.and_then(|pl| {
-        let at = SERVICES.iter().position(|x| x.0 == pl)?;
-        let feeds = SERVICES[at].1;
+        let at = services.iter().position(|x| x.0 == pl)?;
+        let feeds = services[at].1;
         let body = match connection(s, pl) {
             Conn::Connected(_) => signed_in(pl, feeds, &p, cx),
             _ => first_run_ways(s, pl, &p, cx),
@@ -448,7 +460,7 @@ fn service_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoEle
 }
 
 fn rows_height() -> f32 {
-    ROW * SERVICES.len() as f32
+    ROW * Platform::all().count() as f32
 }
 
 /// The block of a service that is connected.
@@ -770,18 +782,18 @@ fn cards(p: &Palette, phone: bool) -> Div {
         sample(
             p,
             t!(folders.art),
-            Platform::Reddit,
+            Platform::REDDIT,
             230.,
             0,
             &[(Character, "Alice"), (General, "rain")],
         ),
-        sample(p, t!(folders.photos), Platform::Tumblr, 210., 4, &[(General, "night")]),
+        sample(p, t!(folders.photos), Platform::TUMBLR, 210., 4, &[(General, "night")]),
     ];
     let right = [
         sample(
             p,
             t!(folders.comics),
-            Platform::Pixiv,
+            Platform::PIXIV,
             200.,
             2,
             &[(Character, "Mad Hatter"), (General, "sky")],
@@ -789,7 +801,7 @@ fn cards(p: &Palette, phone: bool) -> Div {
         sample(
             p,
             t!(folders.memes),
-            Platform::Reddit,
+            Platform::REDDIT,
             190.,
             3,
             &[(General, "meme"), (General, "english text")],
@@ -797,7 +809,7 @@ fn cards(p: &Palette, phone: bool) -> Div {
         sample(
             p,
             t!(folders.art),
-            Platform::Bluesky,
+            Platform::BLUESKY,
             230.,
             1,
             &[(Character, "Snow Queen"), (General, "hat")],

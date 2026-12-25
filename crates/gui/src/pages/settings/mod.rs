@@ -490,13 +490,13 @@ mod tests {
         draft.classifier.tag_threshold = 0.6;
         // meanwhile the service page turned on 18+ and the theme changed
         let mut server = Settings::default();
-        server.platform_mut(Platform::Reddit).download_nsfw = true;
+        server.platform_mut(Platform::REDDIT).download_nsfw = true;
         server.theme = ThemeChoice::Dark;
         server.language = LanguageChoice::En;
         let merged = with_page_fields(&server, &draft);
         assert_eq!(merged.sync_interval_minutes, 360);
         assert_eq!(merged.classifier.tag_threshold, 0.6);
-        assert!(merged.platform(Platform::Reddit).download_nsfw);
+        assert!(merged.platform(Platform::REDDIT).download_nsfw);
         assert_eq!(merged.theme, ThemeChoice::Dark);
         assert_eq!(merged.language, LanguageChoice::En);
     }

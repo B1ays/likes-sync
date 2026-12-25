@@ -36,7 +36,7 @@ impl Tumblr {
 #[async_trait]
 impl Provider for Tumblr {
     fn platform(&self) -> Platform {
-        Platform::Tumblr
+        Platform::TUMBLR
     }
 
     async fn whoami(&self) -> Result<String> {
@@ -48,7 +48,7 @@ impl Provider for Tumblr {
     }
 
     async fn fetch_page(&self, source: Source, cursor: Option<String>) -> Result<Page> {
-        if source != Source::TumblrLikes {
+        if source != Source::TUMBLR_LIKES {
             return Err(ProviderError::Other(anyhow::anyhow!("unsupported Tumblr feed")));
         }
         // Start in timestamp mode so Tumblr returns a "before" link even on page one.
@@ -146,7 +146,7 @@ fn parse_post(p: &Value) -> Result<Post> {
         );
     }
     Ok(Post {
-        platform: Platform::Tumblr,
+        platform: Platform::TUMBLR,
         permalink: p["post_url"]
             .as_str()
             .map(str::to_owned)
@@ -162,6 +162,38 @@ fn parse_post(p: &Value) -> Result<Post> {
             || p["is_adult"] == true
             || p["community_labels"].as_array().is_some_and(|v| !v.is_empty()),
     })
+}
+
+pub(crate) struct Connect;
+
+static OAUTH: crate::connector::OAuthFlow = crate::connector::OAuthFlow {
+    token_url: "https://api.tumblr.com/v2/oauth2/token",
+    client: crate::connector::ClientAuth::IdAndSecret,
+    scope: "basic offline_access",
+    extra: &[],
+    pkce: false,
+    refusal_signs_out: true,
+};
+
+impl crate::connector::Connector for Connect {
+    fn platform(&self) -> Platform {
+        Platform::TUMBLR
+    }
+
+    fn build(
+        &self,
+        mode: likes_core::model::AuthMode,
+        cred: Credential,
+    ) -> anyhow::Result<Option<std::sync::Arc<dyn Provider>>> {
+        Ok(match mode {
+            likes_core::model::AuthMode::OAuth => Some(std::sync::Arc::new(Tumblr::new(cred)?)),
+            likes_core::model::AuthMode::Cookie => None,
+        })
+    }
+
+    fn oauth(&self) -> Option<&'static crate::connector::OAuthFlow> {
+        Some(&OAUTH)
+    }
 }
 
 #[cfg(test)]

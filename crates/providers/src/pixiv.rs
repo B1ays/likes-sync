@@ -8,9 +8,9 @@ use likes_core::t;
 use std::sync::LazyLock;
 
 use async_trait::async_trait;
-use likes_core::links::pixiv_user_id;
 use likes_core::model::*;
 use likes_core::secrets::Credential;
+use likes_core::service::pixiv_user_id;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, COOKIE, REFERER};
 use serde_json::Value;
 
@@ -88,7 +88,7 @@ impl Pixiv {
 #[async_trait]
 impl Provider for Pixiv {
     fn platform(&self) -> Platform {
-        Platform::Pixiv
+        Platform::PIXIV
     }
 
     async fn whoami(&self) -> Result<String> {
@@ -104,8 +104,8 @@ impl Provider for Pixiv {
 
     async fn fetch_page(&self, source: Source, cursor: Option<String>) -> Result<Page> {
         let rest = match source {
-            Source::PixivBookmarks => "show",
-            Source::PixivPrivateBookmarks => "hide",
+            Source::PIXIV_BOOKMARKS => "show",
+            Source::PIXIV_PRIVATE_BOOKMARKS => "hide",
             _ => return Err(ProviderError::Other(anyhow::anyhow!("unsupported Pixiv feed"))),
         };
         let offset = cursor.and_then(|c| c.parse().ok()).unwrap_or(0);
@@ -153,7 +153,7 @@ fn parse_work(w: &Value) -> Option<Post> {
         _ => vec![],
     };
     Some(Post {
-        platform: Platform::Pixiv,
+        platform: Platform::PIXIV,
         permalink: format!("{SITE}/artworks/{id}"),
         id,
         author: w["userName"].as_str().unwrap_or_default().to_owned(),
@@ -197,6 +197,29 @@ pub(crate) fn file_requests(url: &str) -> Vec<FileRequest> {
         .into_iter()
         .map(|u| FileRequest { referer: Some(FILE_REFERER), ..FileRequest::plain(u) })
         .collect()
+}
+
+pub(crate) struct Connect;
+
+impl crate::connector::Connector for Connect {
+    fn platform(&self) -> Platform {
+        Platform::PIXIV
+    }
+
+    fn build(
+        &self,
+        mode: likes_core::model::AuthMode,
+        cred: Credential,
+    ) -> anyhow::Result<Option<std::sync::Arc<dyn Provider>>> {
+        Ok(match mode {
+            likes_core::model::AuthMode::Cookie => Some(std::sync::Arc::new(Pixiv::new(cred)?)),
+            likes_core::model::AuthMode::OAuth => None,
+        })
+    }
+
+    fn file_requests(&self, url: &str) -> Vec<FileRequest> {
+        file_requests(url)
+    }
 }
 
 #[cfg(test)]

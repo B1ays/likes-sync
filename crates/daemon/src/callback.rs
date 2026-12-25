@@ -93,10 +93,7 @@ fn return_origin(p: Platform) -> Option<&'static str> {
 
 fn origin(headers: &HeaderMap) -> Option<&'static str> {
     let host = headers.get(header::HOST)?.to_str().ok()?;
-    Platform::ALL
-        .into_iter()
-        .filter_map(return_origin)
-        .find(|url| url.strip_prefix("http://") == Some(host))
+    Platform::all().filter_map(return_origin).find(|url| url.strip_prefix("http://") == Some(host))
 }
 
 fn matches_attempt(attempt: &Attempt, state: &str, origin: &str) -> bool {
@@ -115,6 +112,10 @@ async fn page(
     let state = query.state.as_deref().unwrap_or_default();
     let mut slot = pending.lock().unwrap();
     let local = slot.as_ref().is_some_and(|a| matches_attempt(a, state, origin));
+    // the service whose server sign-ins come back to this address
+    let on_server = Platform::all().find(|&p| {
+        p.oauth_login().is_some_and(|o| o.on_server) && return_origin(p) == Some(origin)
+    });
     let mode = if query.error.is_some() || query.code.as_deref().is_none_or(str::is_empty) {
         if local {
             let _ = slot.take().unwrap().reply.send(None);
@@ -122,11 +123,7 @@ async fn page(
         "error"
     } else if local {
         "desktop"
-    } else if state.starts_with("server-")
-        && Platform::ALL.into_iter().any(|p| {
-            p.oauth_login().is_some_and(|o| o.on_server) && return_origin(p) == Some(origin)
-        })
-    {
+    } else if state.starts_with("server-") && on_server.is_some() {
         "server"
     } else {
         "expired"
@@ -135,6 +132,8 @@ async fn page(
     let html = i18n::with(crate::web::language_of(&headers), || {
         i18n::fill_page(&include_str!("callback.html").replace("{{mode}}", mode))
     });
+    // a service's title is the program's own text: it needs no escaping
+    let html = html.replace("{service}", on_server.map_or("", |p| p.service().title));
     ([
         ("cache-control","no-store"),
         ("referrer-policy","no-referrer"),
@@ -185,7 +184,7 @@ mod tests {
     async fn only_explicit_local_decision_consumes_desktop_attempt() {
         for confirm in [true, false] {
             let (reply, mut rx) = oneshot::channel();
-            let pending = Attempt { platform: Platform::Tumblr, state: "local".into(), reply };
+            let pending = Attempt { platform: Platform::TUMBLR, state: "local".into(), reply };
             let app = router(Arc::new(Mutex::new(Some(pending))));
             for (state, mode) in
                 [("local", "desktop"), ("server-abc", "server"), ("other", "expired")]

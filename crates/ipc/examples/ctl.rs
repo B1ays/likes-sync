@@ -64,7 +64,7 @@ fn main() -> anyhow::Result<()> {
         "reclassify" => Request::Reclassify,
         "cancel-sorting" => Request::CancelSorting,
         "retry" => Request::RetryFailed,
-        "login-reddit" => Request::StartLogin { platform: Platform::Reddit, link: None },
+        "login-reddit" => Request::StartLogin { platform: Platform::REDDIT, link: None },
         "login-x" => Request::StartLogin { platform: Platform::X, link: None },
         "shutdown" => Request::Shutdown,
         "tags" => Request::TopTags {

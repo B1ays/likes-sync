@@ -40,7 +40,7 @@ pub(crate) async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>, c
         },
     );
 
-    'feeds: for platform in Platform::ALL {
+    'feeds: for platform in Platform::all() {
         if cancel.is_cancelled() {
             break;
         }
@@ -48,7 +48,7 @@ pub(crate) async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>, c
             continue;
         }
         let sources: Vec<Source> =
-            platform.sources().iter().copied().filter(|s| settings.sources.enabled(*s)).collect();
+            platform.sources().filter(|s| settings.sources.enabled(*s)).collect();
         if sources.is_empty() {
             continue;
         }
@@ -206,7 +206,7 @@ async fn fetch_source(
                     LogLevel::Warn,
                     t!(
                         log.rate_limited,
-                        platform = source.platform().title(),
+                        platform = provider.platform().title(),
                         feed = source.title(),
                         secs = wait.as_secs()
                     ),
@@ -277,14 +277,17 @@ async fn download_pending(
     }
     let pending = {
         let db = app.db.lock().unwrap();
-        for p in Platform::ALL {
+        for p in Platform::all() {
             db.set_nsfw_allowed(
                 p,
                 settings.platform(p).download_nsfw,
                 settings.classifier.nsfw_from_image,
             )?;
         }
-        db.pending_media(100_000)?
+        let mut pending = db.pending_media(100_000)?;
+        // files of a service the program no longer has stay in the queue
+        pending.retain(|m| m.platform.is_known());
+        pending
     };
     if pending.is_empty() {
         return Ok((0, 0));
@@ -784,13 +787,13 @@ mod cancel_tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
-    const SOURCE: Source = Source::RedditSaved;
+    const SOURCE: Source = Source::REDDIT_SAVED;
     const SOON: Duration = Duration::from_secs(5);
 
     fn posts(ids: std::ops::RangeInclusive<u32>, base: &str) -> Vec<Post> {
         ids.rev()
             .map(|id| Post {
-                platform: Platform::Reddit,
+                platform: Platform::REDDIT,
                 id: id.to_string(),
                 author: "alice".into(),
                 title: String::new(),
@@ -815,7 +818,7 @@ mod cancel_tests {
     #[async_trait::async_trait]
     impl Provider for Feed {
         fn platform(&self) -> Platform {
-            Platform::Reddit
+            Platform::REDDIT
         }
         async fn whoami(&self) -> likes_providers::Result<String> {
             Ok("alice".into())

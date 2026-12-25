@@ -108,8 +108,7 @@ pub(super) fn platform_rows<H: Host>(
     cx: &mut Context<H>,
 ) -> Vec<Stateful<Div>> {
     // A service with no files filters nothing; a ticked one stays so it can be unticked.
-    Platform::ALL
-        .into_iter()
+    Platform::all()
         .filter(|&platform| {
             s.lib().platforms.contains(&platform) || s.platform_files(platform) != Some(0)
         })

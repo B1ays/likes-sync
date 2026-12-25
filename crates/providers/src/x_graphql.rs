@@ -199,8 +199,8 @@ impl XGraphql {
 
     async fn page(&self, session: &Session, source: Source, cursor: Option<&str>) -> Result<Page> {
         let query = match source {
-            Source::XLikes => &session.likes,
-            Source::XBookmarks => &session.bookmarks,
+            Source::X_LIKES => &session.likes,
+            Source::X_BOOKMARKS => &session.bookmarks,
             _ => return Err(ProviderError::Parse(format!("{source:?} is not an X feed"))),
         };
         if !query.failed.load(Ordering::Relaxed) {
@@ -230,7 +230,7 @@ impl XGraphql {
         // X names the variables it misses one at a time; add them (as false) and retry.
         for _ in 0..10 {
             let mut variables = json!({ "count": 100 });
-            if source == Source::XLikes {
+            if source == Source::X_LIKES {
                 variables["userId"] = json!(self.user_id);
             }
             if let Some(c) = cursor {
@@ -272,7 +272,7 @@ impl XGraphql {
         cursor: Option<&str>,
     ) -> Result<Value> {
         let (qid, op, mut variables) = match source {
-            Source::XLikes => (
+            Source::X_LIKES => (
                 LEGACY_LIKES,
                 "Likes",
                 json!({
@@ -284,7 +284,7 @@ impl XGraphql {
                     "withVoice": true,
                 }),
             ),
-            Source::XBookmarks => (
+            Source::X_BOOKMARKS => (
                 LEGACY_BOOKMARKS,
                 "Bookmarks",
                 json!({ "count": 100, "includePromotedContent": false }),

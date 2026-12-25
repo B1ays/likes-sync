@@ -40,10 +40,12 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
     let start_url = if args.get(1).map(String::as_str) == Some("--link-stdin") {
         let mut line = String::new();
         std::io::stdin().read_line(&mut line)?;
-        let check = site
+        let mail = site
             .mail_link
+            .as_ref()
             .ok_or_else(|| anyhow::anyhow!("{} has no sign-in links", platform.title()))?;
-        check(&line).ok_or_else(|| anyhow::anyhow!("not a {} sign-in link", platform.title()))?
+        (mail.check)(&line)
+            .ok_or_else(|| anyhow::anyhow!("not a {} sign-in link", platform.title()))?
     } else {
         site.login_url.to_string()
     };

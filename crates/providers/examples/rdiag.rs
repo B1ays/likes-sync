@@ -10,7 +10,7 @@ use serde_json::Value;
 async fn main() -> anyhow::Result<()> {
     let permalink = std::env::args().nth(1).ok_or_else(|| anyhow::anyhow!("permalink required"))?;
     let cred = SecretStore::default_location()?
-        .get(Platform::Reddit, AuthMode::Cookie)?
+        .get(Platform::REDDIT, AuthMode::Cookie)?
         .ok_or_else(|| anyhow::anyhow!("no stored Reddit cookie session"))?;
     let cookie: String =
         cred.cookies.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ");

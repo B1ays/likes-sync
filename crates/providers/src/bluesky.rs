@@ -11,9 +11,9 @@ use anyhow::{Context, bail};
 use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use likes_core::links::{NOT_APP_PASSWORD, is_bluesky_app_password};
 use likes_core::model::{MediaKind, MediaRef, Platform, Post, Source};
 use likes_core::secrets::Credential;
+use likes_core::service::is_bluesky_app_password;
 use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
 
@@ -84,7 +84,7 @@ impl Bluesky {
 #[async_trait]
 impl Provider for Bluesky {
     fn platform(&self) -> Platform {
-        Platform::Bluesky
+        Platform::BLUESKY
     }
 
     async fn whoami(&self) -> Result<String> {
@@ -97,14 +97,14 @@ impl Provider for Bluesky {
 
     async fn fetch_page(&self, source: Source, mut cursor: Option<String>) -> Result<Page> {
         let (method, list) = match source {
-            Source::BlueskyLikes => ("app.bsky.feed.getActorLikes", "feed"),
-            Source::BlueskyBookmarks => ("app.bsky.bookmark.getBookmarks", "bookmarks"),
+            Source::BLUESKY_LIKES => ("app.bsky.feed.getActorLikes", "feed"),
+            Source::BLUESKY_BOOKMARKS => ("app.bsky.bookmark.getBookmarks", "bookmarks"),
             _ => return Err(ProviderError::Other(anyhow::anyhow!("unsupported Bluesky feed"))),
         };
         // An empty page ends a sync, but here it may only mean that every post on it is gone.
         for _ in 0..MAX_EMPTY_PAGES {
             let mut query = vec![("limit", "100")];
-            if source == Source::BlueskyLikes {
+            if source == Source::BLUESKY_LIKES {
                 query.push(("actor", &self.did));
             }
             if let Some(c) = &cursor {
@@ -140,7 +140,7 @@ fn parse_post(p: &Value) -> Option<Post> {
     let record = p.get("record")?;
     let handle = p["author"]["handle"].as_str().filter(|h| *h != "handle.invalid").unwrap_or(did);
     Some(Post {
-        platform: Platform::Bluesky,
+        platform: Platform::BLUESKY,
         // record keys are unique only within one account
         id: format!("{rkey}-{}", did.trim_start_matches("did:plc:")),
         author: handle.to_owned(),
@@ -233,7 +233,7 @@ pub async fn sign_in(who: &str, password: &str) -> anyhow::Result<Credential> {
         bail!(t!(error.enter_handle));
     }
     if !is_bluesky_app_password(password) {
-        bail!(NOT_APP_PASSWORD.get());
+        bail!(likes_core::t!(error.not_app_password));
     }
     let http = client()?;
     let host = if who.contains('@') || who.ends_with(".bsky.social") {
@@ -344,6 +344,43 @@ fn public_origin(raw: &str) -> Option<String> {
             .any(|s| host.ends_with(s));
     (url.scheme() == "https" && !local && url.username().is_empty())
         .then(|| url.origin().ascii_serialization())
+}
+
+pub(crate) struct Connect;
+
+#[async_trait::async_trait]
+impl crate::connector::Connector for Connect {
+    fn platform(&self) -> Platform {
+        Platform::BLUESKY
+    }
+
+    fn build(
+        &self,
+        mode: likes_core::model::AuthMode,
+        cred: Credential,
+    ) -> anyhow::Result<Option<std::sync::Arc<dyn Provider>>> {
+        Ok(match mode {
+            likes_core::model::AuthMode::OAuth => Some(std::sync::Arc::new(Bluesky::new(cred)?)),
+            likes_core::model::AuthMode::Cookie => None,
+        })
+    }
+
+    async fn sign_in_with_app_password(
+        &self,
+        name: &str,
+        password: &str,
+    ) -> anyhow::Result<Credential> {
+        sign_in(name, password).await
+    }
+
+    /// The session refreshes itself; there is no app to register.
+    async fn refresh(&self, _client_id: &str, cred: &Credential) -> anyhow::Result<Credential> {
+        refresh(cred).await
+    }
+
+    fn file_requests(&self, url: &str) -> Vec<FileRequest> {
+        file_requests(url)
+    }
 }
 
 #[cfg(test)]

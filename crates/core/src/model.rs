@@ -1,80 +1,93 @@
-use crate::t;
+use crate::id::Id;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Platform {
-    Reddit,
-    X,
-    Tumblr,
-    Bluesky,
-    Pixiv,
-}
+/// A service posts come from. What the program knows about it is in
+/// [`crate::service`]; files of a service it no longer knows keep their name.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Platform(Id);
 
 /// A feed of "liked" posts on a platform.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Source {
-    RedditUpvoted,
-    RedditSaved,
-    XLikes,
-    XBookmarks,
-    TumblrLikes,
-    BlueskyLikes,
-    BlueskyBookmarks,
-    PixivBookmarks,
-    PixivPrivateBookmarks,
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Source(Id);
+
+/// The built-in services and feeds, by name: for the code of one service and for tests.
+/// Everything else goes through [`Platform::all`] and [`Source::all`].
+impl Platform {
+    pub const REDDIT: Platform = Platform(Id::literal("reddit"));
+    pub const X: Platform = Platform(Id::literal("x"));
+    pub const TUMBLR: Platform = Platform(Id::literal("tumblr"));
+    pub const BLUESKY: Platform = Platform(Id::literal("bluesky"));
+    pub const PIXIV: Platform = Platform(Id::literal("pixiv"));
 }
 
 impl Source {
-    pub const ALL: [Source; 9] = [
-        Source::RedditUpvoted,
-        Source::RedditSaved,
-        Source::XLikes,
-        Source::XBookmarks,
-        Source::TumblrLikes,
-        Source::BlueskyLikes,
-        Source::BlueskyBookmarks,
-        Source::PixivBookmarks,
-        Source::PixivPrivateBookmarks,
-    ];
+    pub const REDDIT_UPVOTED: Source = Source(Id::literal("reddit_upvoted"));
+    pub const REDDIT_SAVED: Source = Source(Id::literal("reddit_saved"));
+    pub const X_LIKES: Source = Source(Id::literal("x_likes"));
+    pub const X_BOOKMARKS: Source = Source(Id::literal("x_bookmarks"));
+    pub const TUMBLR_LIKES: Source = Source(Id::literal("tumblr_likes"));
+    pub const BLUESKY_LIKES: Source = Source(Id::literal("bluesky_likes"));
+    pub const BLUESKY_BOOKMARKS: Source = Source(Id::literal("bluesky_bookmarks"));
+    pub const PIXIV_BOOKMARKS: Source = Source(Id::literal("pixiv_bookmarks"));
+    pub const PIXIV_PRIVATE_BOOKMARKS: Source = Source(Id::literal("pixiv_private_bookmarks"));
+}
 
-    /// Service, name in the database, settings and API (never change it), title.
-    fn info(self) -> (Platform, &'static str, &'static str) {
-        match self {
-            Source::RedditUpvoted => (Platform::Reddit, "reddit_upvoted", t!(feeds.reddit_upvoted)),
-            Source::RedditSaved => (Platform::Reddit, "reddit_saved", t!(feeds.reddit_saved)),
-            Source::XLikes => (Platform::X, "x_likes", t!(feeds.likes)),
-            Source::XBookmarks => (Platform::X, "x_bookmarks", t!(feeds.bookmarks)),
-            Source::TumblrLikes => (Platform::Tumblr, "tumblr_likes", t!(feeds.likes)),
-            Source::BlueskyLikes => (Platform::Bluesky, "bluesky_likes", t!(feeds.likes)),
-            Source::BlueskyBookmarks => {
-                (Platform::Bluesky, "bluesky_bookmarks", t!(feeds.bookmarks))
-            }
-            Source::PixivBookmarks => {
-                (Platform::Pixiv, "pixiv_bookmarks", t!(feeds.pixiv_bookmarks))
-            }
-            Source::PixivPrivateBookmarks => {
-                (Platform::Pixiv, "pixiv_private_bookmarks", t!(feeds.pixiv_private_bookmarks))
-            }
-        }
+impl Platform {
+    /// For the names written in the program: a bad one does not compile.
+    pub const fn literal(s: &str) -> Self {
+        Platform(Id::literal(s))
     }
 
-    pub fn platform(self) -> Platform {
-        self.info().0
+    /// A name read from the database or a file: kept as it is, known or not.
+    pub fn stored(s: &str) -> Option<Self> {
+        Id::new(s).map(Platform)
     }
 
-    pub fn as_str(self) -> &'static str {
-        self.info().1
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl Source {
+    /// For the names written in the program: a bad one does not compile.
+    pub const fn literal(s: &str) -> Self {
+        Source(Id::literal(s))
     }
 
-    pub fn parse(s: &str) -> Option<Self> {
-        Source::ALL.into_iter().find(|x| x.as_str() == s)
+    /// A name read from the database or a file: kept as it is, known or not.
+    pub fn stored(s: &str) -> Option<Self> {
+        Id::new(s).map(Source)
     }
 
-    pub fn title(self) -> &'static str {
-        self.info().2
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl std::fmt::Debug for Platform {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl std::fmt::Debug for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+#[cfg(feature = "native")]
+impl rusqlite::types::FromSql for Platform {
+    fn column_result(v: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        Platform::stored(v.as_str()?).ok_or(rusqlite::types::FromSqlError::InvalidType)
+    }
+}
+
+#[cfg(feature = "native")]
+impl rusqlite::types::FromSql for Source {
+    fn column_result(v: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        Source::stored(v.as_str()?).ok_or(rusqlite::types::FromSqlError::InvalidType)
     }
 }
 

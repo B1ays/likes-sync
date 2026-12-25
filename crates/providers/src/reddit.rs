@@ -91,7 +91,7 @@ impl RedditClient {
 #[async_trait]
 impl Provider for RedditClient {
     fn platform(&self) -> Platform {
-        Platform::Reddit
+        Platform::REDDIT
     }
 
     async fn whoami(&self) -> Result<String> {
@@ -100,8 +100,8 @@ impl Provider for RedditClient {
 
     async fn fetch_page(&self, source: Source, cursor: Option<String>) -> Result<Page> {
         let feed = match source {
-            Source::RedditUpvoted => "upvoted",
-            Source::RedditSaved => "saved",
+            Source::REDDIT_UPVOTED => "upvoted",
+            Source::REDDIT_SAVED => "saved",
             _ => return Err(ProviderError::Parse(format!("{source:?} is not a Reddit feed"))),
         };
         let name = self.name().await?.clone();
@@ -109,7 +109,7 @@ impl Provider for RedditClient {
         let path = format!("/user/{name}/{feed}{suffix}");
         let after = cursor.unwrap_or_default();
         let mut query = vec![("limit", "100"), ("raw_json", "1")];
-        if matches!(source, Source::RedditSaved) {
+        if matches!(source, Source::REDDIT_SAVED) {
             query.push(("type", "links"));
         }
         if !after.is_empty() {
@@ -153,7 +153,7 @@ fn parse_post(d: &Value) -> Post {
         .and_then(|l| l.first())
         .unwrap_or(d);
     Post {
-        platform: Platform::Reddit,
+        platform: Platform::REDDIT,
         id: s(d, "id"),
         author: s(d, "author"),
         title: s(d, "title"),
@@ -246,6 +246,40 @@ pub fn extract_media(d: &Value) -> Vec<MediaRef> {
         return vec![MediaRef { url: src.to_string(), kind: MediaKind::Image }];
     }
     Vec::new()
+}
+
+pub(crate) struct Connect;
+
+static OAUTH: crate::connector::OAuthFlow = crate::connector::OAuthFlow {
+    token_url: "https://www.reddit.com/api/v1/access_token",
+    client: crate::connector::ClientAuth::Basic,
+    scope: "identity history read",
+    // for a refresh token
+    extra: &[("duration", "permanent")],
+    pkce: false,
+    refusal_signs_out: false,
+};
+
+impl crate::connector::Connector for Connect {
+    fn platform(&self) -> Platform {
+        Platform::REDDIT
+    }
+
+    fn build(
+        &self,
+        mode: likes_core::model::AuthMode,
+        cred: Credential,
+    ) -> anyhow::Result<Option<std::sync::Arc<dyn Provider>>> {
+        use likes_core::model::AuthMode;
+        Ok(Some(match mode {
+            AuthMode::Cookie => std::sync::Arc::new(RedditClient::cookie(cred)?),
+            AuthMode::OAuth => std::sync::Arc::new(RedditClient::oauth(cred)?),
+        }))
+    }
+
+    fn oauth(&self) -> Option<&'static crate::connector::OAuthFlow> {
+        Some(&OAUTH)
+    }
 }
 
 #[cfg(test)]

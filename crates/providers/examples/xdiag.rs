@@ -46,7 +46,7 @@ async fn main() -> anyhow::Result<()> {
         Ok(n) => println!("whoami: ok ({} chars)", n.len()),
         Err(e) => println!("whoami: {e}"),
     }
-    match x.fetch_page(Source::XLikes, None).await {
+    match x.fetch_page(Source::X_LIKES, None).await {
         Ok(p) => println!("likes page: {} posts, next={}", p.posts.len(), p.next.is_some()),
         Err(e) => println!("likes: {e}"),
     }

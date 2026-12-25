@@ -68,8 +68,8 @@ impl Provider for XApi {
     async fn fetch_page(&self, source: Source, cursor: Option<String>) -> Result<Page> {
         let (id, _) = self.me().await?.clone();
         let path = match source {
-            Source::XLikes => format!("/users/{id}/liked_tweets"),
-            Source::XBookmarks => format!("/users/{id}/bookmarks"),
+            Source::X_LIKES => format!("/users/{id}/liked_tweets"),
+            Source::X_BOOKMARKS => format!("/users/{id}/bookmarks"),
             _ => return Err(ProviderError::Parse(format!("{source:?} is not an X feed"))),
         };
         let mut q = vec![

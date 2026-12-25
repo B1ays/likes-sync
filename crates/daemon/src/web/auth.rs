@@ -323,7 +323,7 @@ pub(super) async fn logout(
     Extension(access): Extension<Access>,
 ) -> Response {
     if let Access::Session(id) = access {
-        accounts::forget_tumblr(&id);
+        accounts::forget_oauth(&id);
         if let Err(e) = ctx.app.secrets.remove_web_session(&id) {
             tracing::error!("web: cannot end the session: {e:#}");
             return error(StatusCode::INTERNAL_SERVER_ERROR, t!(error.sign_out_failed));

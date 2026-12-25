@@ -197,7 +197,7 @@ async fn api_flow() {
     let (s, _, accounts) = c.send("GET", "/api/v1/accounts", &me, None).await;
     assert_eq!(s, StatusCode::OK);
     let accounts = accounts.as_array().unwrap();
-    assert_eq!(accounts.len(), likes_core::model::Platform::ALL.len());
+    assert_eq!(accounts.len(), likes_core::model::Platform::all().count());
     let tumblr = accounts.iter().find(|a| a["platform"] == "tumblr").unwrap();
     assert_eq!(tumblr["mode"], "o_auth");
     assert_eq!(tumblr["connected"], false);

@@ -335,7 +335,7 @@ pub(crate) fn copies<H: Host>(
             };
             let facts = format!("{} · {}", c.source.title(), dimensions(c));
             let place = place_of(c.platform, c.community.as_deref(), &c.author);
-            let link = link_of(c.permalink.as_deref());
+            let link = link_of(c.platform, c.permalink.as_deref());
             let who = (id, c.platform);
             let row = post_row(p, who, place, facts, link, compact, Some(state), cx);
             div()
@@ -448,7 +448,7 @@ fn post_row<H: Host>(
 pub(crate) fn place_of(platform: Platform, community: Option<&str>, author: &str) -> String {
     let service = platform.title();
     match community {
-        Some(c) => format!("{service} · r/{c}"),
+        Some(c) => format!("{service} · {}{c}", platform.service().community_prefix),
         None if author.is_empty() => service.to_string(),
         None => format!("{service} · {}", platform.account_name(author)),
     }
@@ -462,11 +462,16 @@ fn dimensions(c: &MediaCopy) -> String {
 
 /// Link to the post a file came from.
 pub fn post_url(m: &MediaRecord) -> Option<String> {
-    link_of(m.permalink.as_deref())
+    link_of(m.platform, m.permalink.as_deref())
 }
 
-fn link_of(permalink: Option<&str>) -> Option<String> {
+/// A stored link to a post, made whole where the service keeps it without a host.
+fn link_of(platform: Platform, permalink: Option<&str>) -> Option<String> {
     permalink.map(|l| {
-        if l.starts_with('/') { format!("https://www.reddit.com{l}") } else { l.to_string() }
+        if l.starts_with('/') {
+            format!("{}{l}", platform.service().link_base)
+        } else {
+            l.to_string()
+        }
     })
 }

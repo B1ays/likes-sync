@@ -13,6 +13,17 @@ pub struct IpcHandler(pub Arc<App>);
 impl Handler for IpcHandler {
     async fn handle(&self, req: Request) -> Response {
         let app = &self.0;
+        // the API takes any well-formed name: only the services the program has go on
+        if let Request::SyncPlatform { platform }
+        | Request::StartLogin { platform, .. }
+        | Request::StartOAuthLogin { platform, .. }
+        | Request::Logout { platform }
+        | Request::SignInWithCookies { platform, .. }
+        | Request::SignInWithAppPassword { platform, .. } = &req
+            && !platform.is_known()
+        {
+            return Response::error(t!(error.unknown_service, service = platform.as_str()));
+        }
         match req {
             Request::Ping => Response::Pong { version: env!("CARGO_PKG_VERSION").into() },
             Request::Status => Response::Status(crate::components::status(app)),
@@ -36,15 +47,12 @@ impl Handler for IpcHandler {
                     Err(e) => Response::error(e),
                 }
             }
-            Request::StartTumblrLogin { client_id, client_secret } => match accounts::start_login(
-                app,
-                likes_core::model::Platform::Tumblr,
-                None,
-                Some((client_id, client_secret)),
-            ) {
-                Ok(()) => Response::Ok,
-                Err(e) => Response::error(e),
-            },
+            Request::StartOAuthLogin { platform, client_id, client_secret } => {
+                match accounts::start_login(app, platform, None, Some((client_id, client_secret))) {
+                    Ok(()) => Response::Ok,
+                    Err(e) => Response::error(e),
+                }
+            }
             Request::Logout { platform } => match accounts::logout(app, platform) {
                 Ok(()) => Response::Ok,
                 Err(e) => Response::error(e),
@@ -178,7 +186,7 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
     }
     if nc.nsfw_from_image != oc.nsfw_from_image {
         let db = app.db.lock().unwrap();
-        for p in likes_core::model::Platform::ALL {
+        for p in likes_core::model::Platform::all() {
             let _ = db.set_nsfw_allowed(p, new.platform(p).download_nsfw, nc.nsfw_from_image);
         }
     }
@@ -233,10 +241,7 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
     if new.web != old.web && !app.is_server() {
         crate::web::apply(app);
     }
-    if likes_core::model::Platform::ALL
-        .iter()
-        .any(|&p| new.platform(p).mode != old.platform(p).mode)
-    {
+    if likes_core::model::Platform::all().any(|p| new.platform(p).mode != old.platform(p).mode) {
         app.emit(Event::AccountsChanged);
     }
     app.emit(Event::SettingsChanged);

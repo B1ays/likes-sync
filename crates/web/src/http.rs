@@ -233,7 +233,7 @@ pub async fn call(req: Request) -> Result<Response, String> {
             send("DELETE", &format!("/api/v1/tokens/{id}"), None).await?;
             Response::Ok
         }
-        Request::StartTumblrLogin { .. }
+        Request::StartOAuthLogin { .. }
         | Request::SetWebPassword { .. }
         | Request::Subscribe
         | Request::Shutdown => {
@@ -242,23 +242,32 @@ pub async fn call(req: Request) -> Result<Response, String> {
     })
 }
 
-pub async fn tumblr_start(client_id: String) -> Result<String, String> {
+pub async fn oauth_start(platform: Platform, client_id: String) -> Result<String, String> {
     #[derive(Deserialize)]
     struct Link {
         url: String,
     }
     let body = json!({ "client_id": client_id });
-    let link: Link =
-        parse(&send("POST", "/api/v1/accounts/tumblr/oauth/start", Some(body.to_string())).await?)?;
-    if !link.url.starts_with("https://www.tumblr.com/oauth2/authorize?") {
-        return Err(t!(error.bad_tumblr_link).into());
+    let path = account(platform, "/oauth/start");
+    let link: Link = parse(&send("POST", &path, Some(body.to_string())).await?)?;
+    // the page to open is the service's own, whatever the server says
+    let own = platform
+        .oauth_login()
+        .is_some_and(|o| link.url.starts_with(&format!("{}?", o.authorize_url)));
+    if !own {
+        return Err(t!(error.bad_oauth_link, service = platform.title()));
     }
     Ok(link.url)
 }
 
-pub async fn tumblr_finish(callback: String, secret: String) -> Result<(), String> {
+pub async fn oauth_finish(
+    platform: Platform,
+    callback: String,
+    secret: Option<String>,
+) -> Result<(), String> {
     let body = json!({ "callback_url": callback, "client_secret": secret });
-    send("POST", "/api/v1/accounts/tumblr/oauth/finish", Some(body.to_string())).await.map(|_| ())
+    let path = account(platform, "/oauth/finish");
+    send("POST", &path, Some(body.to_string())).await.map(|_| ())
 }
 
 /// Sets a new password; every session ends, this one too.

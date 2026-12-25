@@ -1,4 +1,4 @@
-//! Signing in to the services: links, pasted cookies, app passwords, Tumblr's OAuth.
+//! Signing in to the services: links, pasted cookies, app passwords, OAuth on a server.
 
 use likes_core::t;
 use std::collections::{BTreeMap, HashMap};
@@ -86,95 +86,115 @@ pub(super) async fn put_app_password(
     .await
 }
 
-/// Tumblr sign-ins under way: until when, and what the callback must match.
-type PendingTumblr = (Instant, likes_providers::oauth::PendingLogin);
+/// OAuth sign-ins under way on a server: until when, and what the callback must match.
+type Attempt = (Instant, likes_providers::oauth::PendingLogin);
 
 /// By session. The sessions themselves are in secrets.bin, to outlive a restart.
-static TUMBLR: LazyLock<Mutex<HashMap<String, PendingTumblr>>> = LazyLock::new(Default::default);
+static OAUTH: LazyLock<Mutex<HashMap<String, Attempt>>> = LazyLock::new(Default::default);
 
-/// Drops the Tumblr sign-in a session has under way (it signed out).
-pub(in crate::web) fn forget_tumblr(session: &str) {
-    TUMBLR.lock().unwrap().remove(session);
+/// Drops the sign-in a session has under way (it signed out).
+pub(in crate::web) fn forget_oauth(session: &str) {
+    OAUTH.lock().unwrap().remove(session);
 }
 
 #[derive(Deserialize)]
-pub(super) struct TumblrStart {
+pub(super) struct OAuthStart {
     client_id: String,
 }
 
 #[derive(Deserialize)]
-pub(super) struct TumblrFinish {
+pub(super) struct OAuthFinish {
     callback_url: String,
-    client_secret: String,
+    /// For an app that has one.
+    client_secret: Option<String>,
 }
 
-fn tumblr_session(ctx: &Ctx, access: Access) -> Result<String, Response> {
+/// The session that may sign in by pasting the return address, for a service that allows it.
+fn oauth_session(ctx: &Ctx, access: Access, platform: Platform) -> Result<String, Response> {
+    if !platform.oauth_login().is_some_and(|o| o.on_server) {
+        return Err(StatusCode::NOT_FOUND.into_response());
+    }
     match access {
         Access::Session(id) if ctx.app.is_server() => Ok(id),
         _ => Err(error(StatusCode::FORBIDDEN, t!(error.password_session_needed))),
     }
 }
 
-pub(super) async fn tumblr_start(
+pub(super) async fn oauth_start(
     State(ctx): State<Ctx>,
+    Path(platform): Path<Platform>,
     Extension(access): Extension<Access>,
-    Json(body): Json<TumblrStart>,
+    Json(body): Json<OAuthStart>,
 ) -> Result<Response, Response> {
-    let id = tumblr_session(&ctx, access)?;
+    let id = oauth_session(&ctx, access, platform)?;
     let key = body.client_id.trim();
     if key.is_empty() || key.len() > 512 {
         return Err(error(StatusCode::BAD_REQUEST, t!(error.enter_consumer_key)));
     }
-    let login = likes_providers::oauth::begin_tumblr_server(key)
-        .map_err(|_| error(StatusCode::BAD_REQUEST, t!(error.tumblr_link_failed)))?;
+    let title = platform.title();
+    let login = likes_providers::oauth::begin_server(platform, key).map_err(|_| {
+        error(StatusCode::BAD_REQUEST, &t!(error.oauth_link_failed, service = title))
+    })?;
     let result = Json(json!({ "url": login.url })).into_response();
     let now = Instant::now();
-    let mut pending = TUMBLR.lock().unwrap();
+    let mut pending = OAUTH.lock().unwrap();
     pending.retain(|_, (until, _)| *until > now);
     pending.insert(id, (now + Duration::from_secs(600), login));
     Ok(result)
 }
 
 /// Consumes a valid callback before any network I/O, even if the exchange fails.
-fn take_tumblr(
-    pending: &mut HashMap<String, PendingTumblr>,
+fn take_attempt(
+    pending: &mut HashMap<String, Attempt>,
     id: &str,
+    platform: Platform,
     raw: &str,
-) -> Result<(likes_providers::oauth::PendingLogin, String), &'static str> {
-    let expired = t!(error.attempt_expired);
-    let (until, login) = pending.get(id).ok_or(expired)?;
+) -> Result<(likes_providers::oauth::PendingLogin, String), String> {
+    let expired = || t!(error.attempt_expired).to_string();
+    let (until, login) = pending.get(id).ok_or_else(expired)?;
     if *until <= Instant::now() {
         pending.remove(id);
-        return Err(expired);
+        return Err(expired());
     }
-    let code = likes_providers::oauth::tumblr_callback(login, raw)?;
-    let (_, login) = pending.remove(id).ok_or(expired)?;
+    if login.platform != platform {
+        return Err(t!(error.other_attempt, service = platform.title()));
+    }
+    let code = likes_providers::oauth::pasted_callback(login, raw)?;
+    let (_, login) = pending.remove(id).ok_or_else(expired)?;
     Ok((login, code))
 }
 
-pub(super) async fn tumblr_finish(
+pub(super) async fn oauth_finish(
     State(ctx): State<Ctx>,
+    Path(platform): Path<Platform>,
     Extension(access): Extension<Access>,
-    Json(body): Json<TumblrFinish>,
+    Json(body): Json<OAuthFinish>,
 ) -> Result<StatusCode, Response> {
-    let id = tumblr_session(&ctx, access)?;
-    let secret = body.client_secret.trim();
-    if secret.is_empty() || secret.len() > 512 {
-        return Err(error(StatusCode::BAD_REQUEST, t!(error.enter_secret_key)));
-    }
-    let (login, code) = take_tumblr(&mut TUMBLR.lock().unwrap(), &id, &body.callback_url)
-        .map_err(|msg| error(StatusCode::BAD_REQUEST, msg))?;
-    let cred = likes_providers::oauth::exchange_code(&login, &code, Some(secret.to_owned()))
-        .await
-        .map_err(|_| error(StatusCode::BAD_REQUEST, t!(error.tumblr_token_failed)))?;
+    let id = oauth_session(&ctx, access, platform)?;
+    let secret = if platform.oauth_login().is_some_and(|o| o.with_secret) {
+        let secret = body.client_secret.as_deref().unwrap_or_default().trim();
+        if secret.is_empty() || secret.len() > 512 {
+            return Err(error(StatusCode::BAD_REQUEST, t!(error.enter_secret_key)));
+        }
+        Some(secret.to_owned())
+    } else {
+        None
+    };
+    let (login, code) = take_attempt(&mut OAUTH.lock().unwrap(), &id, platform, &body.callback_url)
+        .map_err(|msg| error(StatusCode::BAD_REQUEST, &msg))?;
+    let title = platform.title();
+    let cred =
+        likes_providers::oauth::exchange_code(&login, &code, secret).await.map_err(|_| {
+            error(StatusCode::BAD_REQUEST, &t!(error.oauth_token_failed, service = title))
+        })?;
     if !session_valid(&ctx.app, &id) {
         return Err(error(StatusCode::UNAUTHORIZED, t!(error.sign_in_again)));
     }
-    crate::accounts::finish(&ctx.app, Platform::Tumblr, likes_core::model::AuthMode::OAuth, cred)
+    crate::accounts::finish(&ctx.app, platform, likes_core::model::AuthMode::OAuth, cred)
         .await
-        .map_err(|_| error(StatusCode::BAD_GATEWAY, t!(error.tumblr_failed)))?;
-    ctx.app.set_account_error(Platform::Tumblr, None);
-    ctx.app.log(likes_ipc::LogLevel::Info, t!(log.tumblr_signed_in).to_string());
+        .map_err(|_| error(StatusCode::BAD_GATEWAY, &t!(error.oauth_failed, service = title)))?;
+    ctx.app.set_account_error(platform, None);
+    ctx.app.log(likes_ipc::LogLevel::Info, t!(log.oauth_signed_in, service = title));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -183,23 +203,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn manual_tumblr_login_is_scoped_expiring_and_single_use() {
+    fn manual_login_is_scoped_expiring_and_single_use() {
         let now = Instant::now();
         let mut pending = HashMap::new();
-        let login = likes_providers::oauth::begin_tumblr_server("cid").unwrap();
+        let login = likes_providers::oauth::begin_server(Platform::TUMBLR, "cid").unwrap();
         let url = format!(
             "{}?code=ok&state={}",
-            Platform::Tumblr.oauth_login().unwrap().redirect_uri,
+            Platform::TUMBLR.oauth_login().unwrap().redirect_uri,
             login.state
         );
-        assert!(take_tumblr(&mut pending, "a", &url).is_err());
+        assert!(take_attempt(&mut pending, "a", Platform::TUMBLR, &url).is_err());
         pending.insert("a".to_string(), (now, login.clone()));
-        assert!(take_tumblr(&mut pending, "a", &url).is_err());
+        assert!(take_attempt(&mut pending, "a", Platform::TUMBLR, &url).is_err());
         pending.insert("a".to_string(), (now + Duration::from_secs(60), login));
-        assert!(take_tumblr(&mut pending, "b", &url).is_err());
-        assert!(take_tumblr(&mut pending, "a", &format!("{url}wrong")).is_err());
-        assert_eq!(take_tumblr(&mut pending, "a", &url).unwrap().1, "ok");
-        assert!(take_tumblr(&mut pending, "a", &url).is_err());
+        assert!(take_attempt(&mut pending, "b", Platform::TUMBLR, &url).is_err());
+        assert!(take_attempt(&mut pending, "a", Platform::TUMBLR, &format!("{url}wrong")).is_err());
+        assert_eq!(take_attempt(&mut pending, "a", Platform::TUMBLR, &url).unwrap().1, "ok");
+        assert!(take_attempt(&mut pending, "a", Platform::TUMBLR, &url).is_err());
     }
 
     #[test]

@@ -71,7 +71,7 @@ New-Item -ItemType Directory -Force $lic | Out-Null
 Copy-Item LICENSE (Join-Path $lic "Likes-Sync.txt")
 Copy-Item crates\web\fonts\Inter-LICENSE.txt (Join-Path $lic "Inter-OFL.txt")
 Copy-Item crates\web\fonts\DejaVu-LICENSE.txt (Join-Path $lic "DejaVu.txt")
-Copy-Item crates\gui\assets\brands\NOTICE.txt (Join-Path $lic "Service-logos.txt")
+Copy-Item crates\core\assets\brands\NOTICE.txt (Join-Path $lic "Service-logos.txt")
 $meta = & cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
 $assets = $meta.packages | Where-Object { $_.name -eq "gpui-kit-assets" } | Select-Object -First 1
 if ($assets) {

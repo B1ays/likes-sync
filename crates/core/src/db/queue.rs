@@ -134,8 +134,8 @@ impl Db {
         let rows = st.query_map(params![MAX_ATTEMPTS, limit as i64], |r| {
             Ok(PendingMedia {
                 id: r.get(0)?,
-                platform: Platform::parse(&r.get::<_, String>(1)?).unwrap_or(Platform::Reddit),
-                source: Source::parse(&r.get::<_, String>(2)?).unwrap_or(Source::RedditUpvoted),
+                platform: r.get(1)?,
+                source: r.get(2)?,
                 post_id: r.get(3)?,
                 idx: r.get(4)?,
                 url: r.get(5)?,

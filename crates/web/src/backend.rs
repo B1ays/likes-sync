@@ -3,7 +3,7 @@
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::component::IconName;
 use gpui_kit::*;
-use likes_core::model::MediaRecord;
+use likes_core::model::{MediaRecord, Platform};
 use likes_core::protocol::Request;
 use likes_core::t;
 use likes_gui::backend::{Backend, Caps, Msg, Reply};
@@ -101,17 +101,23 @@ impl Backend for WebBackend {
         })
     }
 
-    fn tumblr_start(&self, client_id: String, cx: &mut App) -> Task<Result<String, String>> {
-        cx.spawn(async move |_| http::tumblr_start(client_id).await)
+    fn oauth_start(
+        &self,
+        platform: Platform,
+        client_id: String,
+        cx: &mut App,
+    ) -> Task<Result<String, String>> {
+        cx.spawn(async move |_| http::oauth_start(platform, client_id).await)
     }
 
-    fn tumblr_finish(
+    fn oauth_finish(
         &self,
+        platform: Platform,
         callback: String,
-        secret: String,
+        secret: Option<String>,
         cx: &mut App,
     ) -> Task<Result<(), String>> {
-        cx.spawn(async move |_| http::tumblr_finish(callback, secret).await)
+        cx.spawn(async move |_| http::oauth_finish(platform, callback, secret).await)
     }
 
     fn sidebar_collapsed(&self) -> bool {

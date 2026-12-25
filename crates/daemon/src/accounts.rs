@@ -20,18 +20,20 @@ pub fn start_login(
     app: &Arc<App>,
     platform: Platform,
     link: Option<String>,
-    tumblr: Option<(String, String)>,
+    keys: Option<(String, String)>,
 ) -> Result<()> {
     let (title, key) = (platform.title(), platform.as_str());
-    let way = app.settings().sign_in(platform);
+    let Some(way) = app.settings().sign_in(platform) else {
+        bail!(t!(error.unknown_service, service = platform.as_str()));
+    };
     match way {
-        SignIn::AppPassword => bail!(t!(error.use_app_password, title = title, key = key)),
+        SignIn::AppPassword(_) => bail!(t!(error.use_app_password, title = title, key = key)),
         SignIn::OAuth(o) if o.on_server && app.is_server() => {
             bail!(t!(error.use_oauth_link, title = title, key = key))
         }
         SignIn::OAuth(o)
             if o.with_secret
-                && tumblr.as_ref().is_none_or(|(id, secret)| {
+                && keys.as_ref().is_none_or(|(id, secret)| {
                     id.trim().is_empty() || secret.trim().is_empty()
                 }) =>
         {
@@ -45,13 +47,13 @@ pub fn start_login(
     let link = match link {
         None => None,
         Some(l) => {
-            let Some(check) = platform.site_login().and_then(|s| s.mail_link) else {
+            let Some(mail) = platform.site_login().and_then(|s| s.mail_link.as_ref()) else {
                 bail!(t!(error.no_mail_link, title = title));
             };
             if !matches!(way, SignIn::Site(_)) {
                 bail!(t!(error.mail_link_needs_site));
             }
-            Some(check(&l).with_context(|| t!(error.not_mail_link, title = title))?)
+            Some((mail.check)(&l).with_context(|| t!(error.not_mail_link, title = title))?)
         }
     };
     {
@@ -66,7 +68,7 @@ pub fn start_login(
         let mode = way.mode();
         let result = match way {
             SignIn::Site(_) => cookie_login(platform, link).await,
-            SignIn::OAuth(_) | SignIn::AppPassword => oauth_login(&app, platform, tumblr).await,
+            SignIn::OAuth(_) | SignIn::AppPassword(_) => oauth_login(&app, platform, keys).await,
         };
         *app.login_running.lock().unwrap() = None;
         match result {
@@ -135,12 +137,12 @@ pub async fn sign_in_with_cookies(
 ) -> Result<String> {
     let Some(site) = platform.site_login() else {
         let instead = match app.settings().sign_in(platform) {
-            SignIn::AppPassword => t!(error.with_app_password),
-            SignIn::OAuth(_) | SignIn::Site(_) => t!(error.with_api),
+            Some(SignIn::AppPassword(_)) => t!(error.with_app_password),
+            _ => t!(error.with_api),
         };
         bail!(t!(error.cookies_refused, platform = platform.title(), instead = instead));
     };
-    if !matches!(app.settings().sign_in(platform), SignIn::Site(_)) {
+    if !matches!(app.settings().sign_in(platform), Some(SignIn::Site(_))) {
         bail!(t!(error.cookies_need_site, platform = platform.title()));
     }
     let mut clean = BTreeMap::new();
@@ -251,9 +253,9 @@ async fn cookie_login(platform: Platform, link: Option<String>) -> Result<Option
 async fn oauth_login(
     app: &App,
     platform: Platform,
-    tumblr: Option<(String, String)>,
+    keys: Option<(String, String)>,
 ) -> Result<Option<Credential>> {
-    let (client_id, secret) = match tumblr {
+    let (client_id, secret) = match keys {
         Some((id, secret)) => (id, Some(secret)),
         None => (app.settings().platform(platform).client_id.clone(), None),
     };

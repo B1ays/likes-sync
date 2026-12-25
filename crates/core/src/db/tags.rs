@@ -105,7 +105,7 @@ impl Db {
             |r| {
                 Ok(AnalysisTarget {
                     id: r.get(0)?,
-                    platform: Platform::parse(&r.get::<_, String>(1)?).unwrap_or(Platform::Reddit),
+                    platform: r.get(1)?,
                     path: r.get(2)?,
                     category: r.get(3)?,
                     title: r.get(4)?,

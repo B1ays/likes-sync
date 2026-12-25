@@ -7,7 +7,7 @@ use crate::model::*;
 
 fn post(id: &str, urls: &[&str]) -> Post {
     Post {
-        platform: Platform::Reddit,
+        platform: Platform::REDDIT,
         id: id.into(),
         author: "alice".into(),
         title: "t".into(),
@@ -25,11 +25,11 @@ fn post(id: &str, urls: &[&str]) -> Post {
 #[test]
 fn post_dedup_and_pipeline() {
     let mut db = Db::open_in_memory().unwrap();
-    assert!(db.upsert_post(&post("a", &["u1", "u2"]), Source::RedditUpvoted, 0, false).unwrap());
-    assert!(!db.upsert_post(&post("a", &["u1", "u2"]), Source::RedditUpvoted, 0, false).unwrap());
+    assert!(db.upsert_post(&post("a", &["u1", "u2"]), Source::REDDIT_UPVOTED, 0, false).unwrap());
+    assert!(!db.upsert_post(&post("a", &["u1", "u2"]), Source::REDDIT_UPVOTED, 0, false).unwrap());
     // same post seen in another feed is new for that feed, but media is not duplicated
-    assert!(db.upsert_post(&post("a", &["u1", "u2"]), Source::RedditSaved, 0, false).unwrap());
-    assert!(db.has_post_source(Platform::Reddit, "a", Source::RedditSaved).unwrap());
+    assert!(db.upsert_post(&post("a", &["u1", "u2"]), Source::REDDIT_SAVED, 0, false).unwrap());
+    assert!(db.has_post_source(Platform::REDDIT, "a", Source::REDDIT_SAVED).unwrap());
     let pending = db.pending_media(10).unwrap();
     assert_eq!(pending.len(), 2);
 
@@ -43,7 +43,7 @@ fn post_dedup_and_pipeline() {
     assert_eq!(s.duplicates, 1);
     assert_eq!(s.by_category[0].key, "photo");
     assert_eq!(db.recent_media(10).unwrap().len(), 1);
-    let reddit = s.by_platform.iter().find(|p| p.platform == Platform::Reddit).unwrap();
+    let reddit = s.by_platform.iter().find(|p| p.platform == Platform::REDDIT).unwrap();
     assert_eq!((reddit.files, reddit.bytes), (1, 100));
     assert!(reddit.last_download.is_some());
     let x = s.by_platform.iter().find(|p| p.platform == Platform::X).unwrap();
@@ -61,7 +61,7 @@ fn stored(
 ) -> i64 {
     let mut p = post(name, &[name]);
     p.platform = platform;
-    let source = if platform == Platform::X { Source::XLikes } else { Source::RedditUpvoted };
+    let source = if platform == Platform::X { Source::X_LIKES } else { Source::REDDIT_UPVOTED };
     db.upsert_post(&p, source, order, false).unwrap();
     let id = db.pending_media(10).unwrap().iter().find(|m| m.post_id == name).unwrap().id;
     db.mark_done(id, name, &format!("C:/x/{name}.jpg"), 100, Some("art"), None).unwrap();
@@ -84,8 +84,8 @@ fn copies_are_one_card() {
     close[0] ^= 0b11_1111; // 6 bits
     let mut far = h;
     far[1] ^= 0b111_1111; // 7 bits
-    let a = stored(&mut db, Platform::Reddit, "a", 10, 500, h);
-    let other = stored(&mut db, Platform::Reddit, "other", 20, 900, far);
+    let a = stored(&mut db, Platform::REDDIT, "a", 10, 500, h);
+    let other = stored(&mut db, Platform::REDDIT, "other", 20, 900, far);
     let b = stored(&mut db, Platform::X, "b", 30, 1000, close);
 
     // the larger copy is shown, at the place of the newest one
@@ -93,7 +93,7 @@ fn copies_are_one_card() {
     assert_eq!(found(&db, MediaQuery { oldest_first: true, ..Default::default() }), [other, b]);
     // both services find it
     assert_eq!(
-        found(&db, MediaQuery { platforms: vec![Platform::Reddit], ..Default::default() }),
+        found(&db, MediaQuery { platforms: vec![Platform::REDDIT], ..Default::default() }),
         [b, other]
     );
     assert_eq!(found(&db, MediaQuery { platforms: vec![Platform::X], ..Default::default() }), [b]);
@@ -139,10 +139,10 @@ fn copies_are_one_card() {
 #[test]
 fn exact_copies_are_listed() {
     let mut db = Db::open_in_memory().unwrap();
-    let a = stored(&mut db, Platform::Reddit, "a", 10, 500, [7; 32]);
+    let a = stored(&mut db, Platform::REDDIT, "a", 10, 500, [7; 32]);
     let mut p = post("twin", &["twin"]);
     p.platform = Platform::X;
-    db.upsert_post(&p, Source::XLikes, 20, false).unwrap();
+    db.upsert_post(&p, Source::X_LIKES, 20, false).unwrap();
     let twin = db.pending_media(10).unwrap()[0].id;
     db.mark_duplicate(twin, "a", a).unwrap();
 
@@ -166,19 +166,19 @@ fn nsfw_parked_and_requeued() {
     let mut db = Db::open_in_memory().unwrap();
     let mut p = post("n", &["u9"]);
     p.nsfw = true;
-    db.upsert_post(&p, Source::RedditSaved, 0, false).unwrap();
-    db.upsert_post(&post("s", &["u10"]), Source::RedditSaved, 0, false).unwrap();
-    assert_eq!(db.set_nsfw_allowed(Platform::Reddit, false, true).unwrap(), 1);
+    db.upsert_post(&p, Source::REDDIT_SAVED, 0, false).unwrap();
+    db.upsert_post(&post("s", &["u10"]), Source::REDDIT_SAVED, 0, false).unwrap();
+    assert_eq!(db.set_nsfw_allowed(Platform::REDDIT, false, true).unwrap(), 1);
     assert_eq!(db.pending_count().unwrap(), 1);
-    assert_eq!(db.set_nsfw_allowed(Platform::Reddit, true, true).unwrap(), 1);
+    assert_eq!(db.set_nsfw_allowed(Platform::REDDIT, true, true).unwrap(), 1);
     assert_eq!(db.pending_count().unwrap(), 2);
 
     // skipped because the image looked 18+: back when the image check is turned off
     let id = db.pending_media(10).unwrap().into_iter().find(|m| m.post_id == "s").unwrap().id;
     db.mark_skipped(id, NSFW_IMAGE_SKIP).unwrap();
-    assert_eq!(db.set_nsfw_allowed(Platform::Reddit, false, true).unwrap(), 1); // parks "n" only
+    assert_eq!(db.set_nsfw_allowed(Platform::REDDIT, false, true).unwrap(), 1); // parks "n" only
     assert_eq!(db.pending_count().unwrap(), 0);
-    db.set_nsfw_allowed(Platform::Reddit, false, false).unwrap();
+    db.set_nsfw_allowed(Platform::REDDIT, false, false).unwrap();
     assert_eq!(db.pending_count().unwrap(), 1);
 }
 
@@ -205,16 +205,16 @@ fn library_follows_the_feed() {
         }
     };
     // a first sync gets the newest like and breaks off
-    db.upsert_post(&post("3", &["3a", "3b"]), Source::RedditSaved, 1000, true).unwrap();
+    db.upsert_post(&post("3", &["3a", "3b"]), Source::REDDIT_SAVED, 1000, true).unwrap();
     finish(&db);
     // the next one starts over; the older like is found later but stays below
-    db.upsert_post(&post("3", &["3a", "3b"]), Source::RedditSaved, 2000, true).unwrap();
-    db.upsert_post(&post("2", &["2"]), Source::RedditSaved, 1999, true).unwrap();
+    db.upsert_post(&post("3", &["3a", "3b"]), Source::REDDIT_SAVED, 2000, true).unwrap();
+    db.upsert_post(&post("2", &["2"]), Source::REDDIT_SAVED, 1999, true).unwrap();
     finish(&db);
     assert_eq!(order(&db), ["3a", "3b", "2"]);
     // a later sync goes on top; known posts stay where they are
-    db.upsert_post(&post("4", &["4"]), Source::RedditSaved, 3000, false).unwrap();
-    db.upsert_post(&post("2", &["2"]), Source::RedditSaved, 2999, false).unwrap();
+    db.upsert_post(&post("4", &["4"]), Source::REDDIT_SAVED, 3000, false).unwrap();
+    db.upsert_post(&post("2", &["2"]), Source::REDDIT_SAVED, 2999, false).unwrap();
     finish(&db);
     assert_eq!(order(&db), ["4", "3a", "3b", "2"]);
 }
@@ -249,12 +249,12 @@ fn migration_orders_existing_files_by_feed() {
 fn filter_by_platform_preserves_date_order() {
     let mut db = Db::open_in_memory().unwrap();
     for (order, (name, source)) in
-        [("a", Source::RedditSaved), ("b", Source::RedditUpvoted), ("c", Source::XLikes)]
+        [("a", Source::REDDIT_SAVED), ("b", Source::REDDIT_UPVOTED), ("c", Source::X_LIKES)]
             .into_iter()
             .enumerate()
     {
         let mut p = post(name, &[name]);
-        p.platform = source.platform();
+        p.platform = source.platform().unwrap();
         db.upsert_post(&p, source, order as i64, false).unwrap();
         let id = db.pending_media(1).unwrap()[0].id;
         db.mark_done(id, name, &format!("C:/x/{name}.jpg"), 10, Some("art"), None).unwrap();
@@ -262,7 +262,7 @@ fn filter_by_platform_preserves_date_order() {
             db.update_file(id, "C:/x/m/b.jpg", "memes").unwrap();
         }
     }
-    let mut q = MediaQuery { platforms: vec![Platform::Reddit], ..Default::default() };
+    let mut q = MediaQuery { platforms: vec![Platform::REDDIT], ..Default::default() };
     let reddit = db.search(&q).unwrap();
     assert_eq!(reddit.total, 2);
     assert_eq!(reddit.items.iter().map(|m| m.post_id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
@@ -272,7 +272,7 @@ fn filter_by_platform_preserves_date_order() {
     let x = db.search(&q).unwrap();
     assert_eq!(x.total, 1);
     assert_eq!(x.items[0].post_id, "c");
-    q.platforms.push(Platform::Reddit);
+    q.platforms.push(Platform::REDDIT);
     q.limit = 1;
     q.offset = 2;
     let both = db.search(&q).unwrap();
@@ -284,14 +284,14 @@ fn filter_by_platform_preserves_date_order() {
     q.folder = None;
     q.platforms.clear();
     assert_eq!(db.search(&q).unwrap().total, 3);
-    q.platform = Some(Platform::Reddit);
+    q.platform = Some(Platform::REDDIT);
     assert_eq!(db.search(&q).unwrap().total, 2);
 }
 
 #[test]
 fn tags_and_search() {
     let mut db = Db::open_in_memory().unwrap();
-    db.upsert_post(&post("p", &["a", "b", "c"]), Source::RedditUpvoted, 0, false).unwrap();
+    db.upsert_post(&post("p", &["a", "b", "c"]), Source::REDDIT_UPVOTED, 0, false).unwrap();
     let ids: Vec<i64> = db.pending_media(10).unwrap().iter().map(|m| m.id).collect();
     for (i, id) in ids.iter().enumerate() {
         db.mark_done(*id, &format!("h{i}"), &format!("C:/x/{i}.jpg"), 10, Some("art"), None)
@@ -360,7 +360,7 @@ fn tags_and_search() {
 #[test]
 fn retries_then_fails() {
     let mut db = Db::open_in_memory().unwrap();
-    db.upsert_post(&post("b", &["u"]), Source::RedditSaved, 0, false).unwrap();
+    db.upsert_post(&post("b", &["u"]), Source::REDDIT_SAVED, 0, false).unwrap();
     let id = db.pending_media(1).unwrap()[0].id;
     for _ in 0..MAX_ATTEMPTS {
         db.mark_attempt_failed(id, "boom").unwrap();
@@ -378,17 +378,17 @@ fn runs_and_state() {
     db.finish_run(id, 3, 5, 0, None).unwrap();
     assert_eq!(db.recent_runs(5).unwrap()[0].new_files, 5);
     assert!(db.last_finished_run().unwrap().is_some());
-    assert!(!db.initial_done(Source::XLikes).unwrap());
-    db.set_source_synced(Source::XLikes).unwrap();
-    assert!(db.initial_done(Source::XLikes).unwrap());
+    assert!(!db.initial_done(Source::X_LIKES).unwrap());
+    db.set_source_synced(Source::X_LIKES).unwrap();
+    assert!(db.initial_done(Source::X_LIKES).unwrap());
 }
 
 #[test]
 fn pictures_are_found_by_their_text() {
     let mut db = Db::open_in_memory().unwrap();
-    let a = stored(&mut db, Platform::Reddit, "a", 3, 1000, [0; 32]);
+    let a = stored(&mut db, Platform::REDDIT, "a", 3, 1000, [0; 32]);
     let b = stored(&mut db, Platform::X, "b", 2, 900, [0; 32]);
-    let c = stored(&mut db, Platform::Reddit, "c", 1, 900, [0xff; 32]);
+    let c = stored(&mut db, Platform::REDDIT, "c", 1, 900, [0xff; 32]);
     assert_eq!(db.without_text().unwrap(), [a, b, c]);
     db.set_text(b, "SO HUNGRY\nlet's eat").unwrap();
     db.set_text(c, "").unwrap();
@@ -410,7 +410,7 @@ fn pictures_are_found_by_their_text() {
 
 #[test]
 fn a_scan_that_broke_off_is_made_up_for() {
-    const SOURCE: Source = Source::RedditSaved;
+    const SOURCE: Source = Source::REDDIT_SAVED;
     let page = |ids: &[&str]| ids.iter().map(|id| post(id, &[id])).collect::<Vec<_>>();
     let order = |db: &Db| -> Vec<String> {
         for m in db.pending_media(100).unwrap() {
@@ -427,8 +427,8 @@ fn a_scan_that_broke_off_is_made_up_for() {
     assert_eq!(db.record_page(&page(&["2", "1"]), SOURCE, &scan, 1000).unwrap(), (2, false));
     db.set_source_synced(SOURCE).unwrap();
     // a like of another feed in between
-    let other = db.begin_scan(Source::RedditUpvoted).unwrap();
-    db.record_page(&page(&["other"]), Source::RedditUpvoted, &other, 1500).unwrap();
+    let other = db.begin_scan(Source::REDDIT_UPVOTED).unwrap();
+    db.record_page(&page(&["other"]), Source::REDDIT_UPVOTED, &other, 1500).unwrap();
 
     // five new likes, but the scan breaks off after the first page, twice
     for (top, new) in [(2000, 2), (3000, 0)] {

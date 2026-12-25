@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 #[cfg(feature = "native")]
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::de::{MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::BTreeMap;
 
 use crate::i18n::{self, Lang, Msg};
 use crate::model::{AiLevel, AuthMode, FolderKind, Platform, Source};
@@ -25,11 +27,9 @@ pub struct Settings {
     /// Max posts fetched per source on the very first sync (0 = everything).
     pub initial_limit: u32,
     pub sources: SourceToggles,
-    pub reddit: PlatformSettings,
-    pub x: PlatformSettings,
-    pub tumblr: PlatformSettings,
-    pub bluesky: PlatformSettings,
-    pub pixiv: PlatformSettings,
+    /// A table per service, named by it.
+    #[serde(flatten)]
+    pub services: ServiceSettings,
     pub classifier: ClassifierSettings,
     pub theme: ThemeChoice,
     pub language: LanguageChoice,
@@ -98,11 +98,7 @@ impl Default for Settings {
             download_delay_ms: 0,
             initial_limit: 500,
             sources: SourceToggles::default(),
-            reddit: PlatformSettings::default(),
-            x: PlatformSettings::default(),
-            tumblr: PlatformSettings { mode: AuthMode::OAuth, ..Default::default() },
-            bluesky: PlatformSettings { mode: AuthMode::OAuth, ..Default::default() },
-            pixiv: PlatformSettings::default(),
+            services: ServiceSettings::default(),
             classifier: ClassifierSettings::default(),
             theme: ThemeChoice::System,
             language: LanguageChoice::System,
@@ -114,63 +110,36 @@ impl Default for Settings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SourceToggles {
-    pub reddit_upvoted: bool,
-    pub reddit_saved: bool,
-    pub x_likes: bool,
-    pub x_bookmarks: bool,
-    pub tumblr_likes: bool,
-    pub bluesky_likes: bool,
-    pub bluesky_bookmarks: bool,
-    pub pixiv_bookmarks: bool,
-    pub pixiv_private_bookmarks: bool,
-}
+/// Which feeds are read. Every feed of a service is on until it is switched off.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct SourceToggles(BTreeMap<Source, bool>);
 
 impl Default for SourceToggles {
     fn default() -> Self {
-        Self {
-            reddit_upvoted: true,
-            reddit_saved: true,
-            x_likes: true,
-            x_bookmarks: true,
-            tumblr_likes: true,
-            bluesky_likes: true,
-            bluesky_bookmarks: true,
-            pixiv_bookmarks: true,
-            pixiv_private_bookmarks: true,
+        Self(Source::all().map(|s| (s, true)).collect())
+    }
+}
+
+impl<'de> Deserialize<'de> for SourceToggles {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut toggles = Self::default();
+        for (name, on) in BTreeMap::<String, bool>::deserialize(d)? {
+            if let Some(source) = Source::stored(&name) {
+                toggles.0.insert(source, on);
+            }
         }
+        Ok(toggles)
     }
 }
 
 impl SourceToggles {
     pub fn enabled(&self, s: Source) -> bool {
-        match s {
-            Source::RedditUpvoted => self.reddit_upvoted,
-            Source::RedditSaved => self.reddit_saved,
-            Source::XLikes => self.x_likes,
-            Source::XBookmarks => self.x_bookmarks,
-            Source::TumblrLikes => self.tumblr_likes,
-            Source::BlueskyLikes => self.bluesky_likes,
-            Source::BlueskyBookmarks => self.bluesky_bookmarks,
-            Source::PixivBookmarks => self.pixiv_bookmarks,
-            Source::PixivPrivateBookmarks => self.pixiv_private_bookmarks,
-        }
+        self.0.get(&s).copied().unwrap_or(true)
     }
 
     pub fn set(&mut self, s: Source, v: bool) {
-        match s {
-            Source::RedditUpvoted => self.reddit_upvoted = v,
-            Source::RedditSaved => self.reddit_saved = v,
-            Source::XLikes => self.x_likes = v,
-            Source::XBookmarks => self.x_bookmarks = v,
-            Source::TumblrLikes => self.tumblr_likes = v,
-            Source::BlueskyLikes => self.bluesky_likes = v,
-            Source::BlueskyBookmarks => self.bluesky_bookmarks = v,
-            Source::PixivBookmarks => self.pixiv_bookmarks = v,
-            Source::PixivPrivateBookmarks => self.pixiv_private_bookmarks = v,
-        }
+        self.0.insert(s, v);
     }
 }
 
@@ -182,6 +151,82 @@ pub struct PlatformSettings {
     pub client_id: String,
     /// Download posts marked 18+ / sensitive.
     pub download_nsfw: bool,
+}
+
+impl PlatformSettings {
+    /// What a service starts with: its usual way to sign in.
+    fn new(p: Platform) -> Self {
+        let mode = p.service().sign_in.first().map(SignIn::mode).unwrap_or_default();
+        Self { mode, ..Default::default() }
+    }
+}
+
+/// The settings of each service. Those of a service the program no longer has are kept.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct ServiceSettings(BTreeMap<Platform, PlatformSettings>);
+
+impl Default for ServiceSettings {
+    fn default() -> Self {
+        Self(Platform::all().map(|p| (p, PlatformSettings::new(p))).collect())
+    }
+}
+
+impl<'de> Deserialize<'de> for ServiceSettings {
+    /// Takes what is left of the settings after the fields of [`Settings`]: the tables
+    /// of services, and whatever an older or newer version wrote, which is ignored.
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Table {
+            mode: Option<AuthMode>,
+            client_id: Option<String>,
+            download_nsfw: Option<bool>,
+        }
+        impl Table {
+            fn over(self, mut base: PlatformSettings) -> PlatformSettings {
+                base.mode = self.mode.unwrap_or(base.mode);
+                base.client_id = self.client_id.unwrap_or(base.client_id);
+                base.download_nsfw = self.download_nsfw.unwrap_or(base.download_nsfw);
+                base
+            }
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Other {
+            Table(Table),
+            Something(serde::de::IgnoredAny),
+        }
+        struct Services;
+        impl<'de> Visitor<'de> for Services {
+            type Value = ServiceSettings;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("the settings of the services")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = ServiceSettings::default();
+                while let Some(name) = map.next_key::<String>()? {
+                    match Platform::stored(&name) {
+                        Some(p) if p.is_known() => {
+                            let table: Table = map.next_value()?;
+                            out.0.insert(p, table.over(PlatformSettings::new(p)));
+                        }
+                        other => {
+                            // only a table that looks like a service's is worth keeping
+                            if let (Other::Table(t), Some(p)) = (map.next_value()?, other)
+                                && t.mode.is_some()
+                            {
+                                out.0.insert(p, t.over(PlatformSettings::default()));
+                            }
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        d.deserialize_map(Services)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -289,10 +334,11 @@ pub struct CustomCharacter {
 }
 
 impl Settings {
-    /// The way to sign in that is chosen for the service.
-    pub fn sign_in(&self, p: Platform) -> &'static SignIn {
+    /// The way to sign in that is chosen for the service; None for a service the
+    /// program no longer has.
+    pub fn sign_in(&self, p: Platform) -> Option<&'static SignIn> {
         let ways = p.service().sign_in;
-        ways.iter().find(|w| w.mode() == self.platform(p).mode).unwrap_or(&ways[0])
+        ways.iter().find(|w| w.mode() == self.platform(p).mode).or_else(|| ways.first())
     }
 
     /// The AI features in effect: none until the first-run steps are done.
@@ -301,23 +347,16 @@ impl Settings {
     }
 
     pub fn platform(&self, p: Platform) -> &PlatformSettings {
-        match p {
-            Platform::Reddit => &self.reddit,
-            Platform::X => &self.x,
-            Platform::Tumblr => &self.tumblr,
-            Platform::Bluesky => &self.bluesky,
-            Platform::Pixiv => &self.pixiv,
-        }
+        static NONE: PlatformSettings = PlatformSettings {
+            mode: AuthMode::Cookie,
+            client_id: String::new(),
+            download_nsfw: false,
+        };
+        self.services.0.get(&p).unwrap_or(&NONE)
     }
 
     pub fn platform_mut(&mut self, p: Platform) -> &mut PlatformSettings {
-        match p {
-            Platform::Reddit => &mut self.reddit,
-            Platform::X => &mut self.x,
-            Platform::Tumblr => &mut self.tumblr,
-            Platform::Bluesky => &mut self.bluesky,
-            Platform::Pixiv => &mut self.pixiv,
-        }
+        self.services.0.entry(p).or_insert_with(|| PlatformSettings::new(p))
     }
 
     #[cfg(feature = "native")]
@@ -357,9 +396,11 @@ impl Settings {
 
     /// Sanitize values coming from the UI.
     pub fn normalized(mut self) -> Self {
-        for p in Platform::ALL {
+        for p in Platform::all() {
             // a mode the service doesn't have becomes its usual one
-            self.platform_mut(p).mode = self.sign_in(p).mode();
+            if let Some(way) = self.sign_in(p) {
+                self.platform_mut(p).mode = way.mode();
+            }
         }
         self.max_parallel_downloads = self.max_parallel_downloads.clamp(1, 16);
         self.download_delay_ms = self.download_delay_ms.min(60_000);
@@ -417,37 +458,69 @@ pub fn sanitize_component(s: &str) -> String {
 mod tests {
     use super::*;
 
+    /// The file keeps the shape it had: a table per service, a switch per feed.
+    #[cfg(feature = "native")]
+    #[test]
+    fn the_file_keeps_its_shape() {
+        let text = "sync_interval_minutes = 15\nold_option = true\n[sources]\nx_likes = false\n\
+                    [reddit]\nmode = \"o_auth\"\nclient_id = \"abc\"\n[tumblr]\ndownload_nsfw = true\n\
+                    [gone]\nmode = \"cookie\"\nclient_id = \"kept\"\n[old_section]\nvalue = 1\n";
+        let settings: Settings = toml::from_str(text).unwrap();
+        assert_eq!(settings.platform(Platform::REDDIT).mode, AuthMode::OAuth);
+        assert_eq!(settings.platform(Platform::REDDIT).client_id, "abc");
+        // a table without a mode keeps the service's usual one
+        assert_eq!(settings.platform(Platform::TUMBLR).mode, AuthMode::OAuth);
+        assert!(settings.platform(Platform::TUMBLR).download_nsfw);
+        assert!(!settings.sources.enabled(Source::X_LIKES));
+        let saved = toml::to_string_pretty(&settings).unwrap();
+        for line in
+            ["[reddit]", "[x]", "[pixiv]", "[gone]", "x_likes = false", "x_bookmarks = true"]
+        {
+            assert!(saved.contains(line), "{line}\n{saved}");
+        }
+        assert!(!saved.contains("old_"), "{saved}");
+        assert_eq!(toml::from_str::<Settings>(&saved).unwrap(), settings);
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["reddit"]["client_id"], "abc");
+        assert_eq!(json["sources"]["x_likes"], false);
+        assert_eq!(serde_json::from_value::<Settings>(json).unwrap(), settings);
+    }
+
     #[test]
     fn existing_settings_gain_new_services_without_changing_other_feeds() {
         let mut settings: Settings = toml::from_str("[sources]\nx_likes = false").unwrap();
-        assert_eq!(settings.platform(Platform::Tumblr).mode, AuthMode::OAuth);
-        assert!(settings.sources.enabled(Source::TumblrLikes));
-        assert_eq!(settings.platform(Platform::Bluesky).mode, AuthMode::OAuth);
+        assert_eq!(settings.platform(Platform::TUMBLR).mode, AuthMode::OAuth);
+        assert!(settings.sources.enabled(Source::TUMBLR_LIKES));
+        assert_eq!(settings.platform(Platform::BLUESKY).mode, AuthMode::OAuth);
         assert!(
-            settings.sources.enabled(Source::BlueskyLikes)
-                && settings.sources.enabled(Source::BlueskyBookmarks)
+            settings.sources.enabled(Source::BLUESKY_LIKES)
+                && settings.sources.enabled(Source::BLUESKY_BOOKMARKS)
         );
-        assert_eq!(settings.platform(Platform::Pixiv).mode, AuthMode::Cookie);
+        assert_eq!(settings.platform(Platform::PIXIV).mode, AuthMode::Cookie);
         assert!(
-            settings.sources.enabled(Source::PixivBookmarks)
-                && settings.sources.enabled(Source::PixivPrivateBookmarks)
+            settings.sources.enabled(Source::PIXIV_BOOKMARKS)
+                && settings.sources.enabled(Source::PIXIV_PRIVATE_BOOKMARKS)
         );
-        assert!(!settings.sources.enabled(Source::XLikes));
+        assert!(!settings.sources.enabled(Source::X_LIKES));
         for (p, odd) in [
-            (Platform::Tumblr, AuthMode::Cookie),
-            (Platform::Bluesky, AuthMode::Cookie),
-            (Platform::Pixiv, AuthMode::OAuth),
+            (Platform::TUMBLR, AuthMode::Cookie),
+            (Platform::BLUESKY, AuthMode::Cookie),
+            (Platform::PIXIV, AuthMode::OAuth),
             (Platform::X, AuthMode::OAuth),
         ] {
             settings.platform_mut(p).mode = odd;
         }
         let modes = settings.clone().normalized();
-        assert_eq!(modes.tumblr.mode, AuthMode::OAuth);
-        assert_eq!(modes.bluesky.mode, AuthMode::OAuth);
-        assert_eq!(modes.pixiv.mode, AuthMode::Cookie);
-        assert_eq!(modes.x.mode, AuthMode::OAuth, "both ways exist: the choice stays");
-        settings.sources.set(Source::TumblrLikes, false);
-        assert!(!settings.sources.enabled(Source::TumblrLikes));
+        assert_eq!(modes.platform(Platform::TUMBLR).mode, AuthMode::OAuth);
+        assert_eq!(modes.platform(Platform::BLUESKY).mode, AuthMode::OAuth);
+        assert_eq!(modes.platform(Platform::PIXIV).mode, AuthMode::Cookie);
+        assert_eq!(
+            modes.platform(Platform::X).mode,
+            AuthMode::OAuth,
+            "both ways exist: the choice stays"
+        );
+        settings.sources.set(Source::TUMBLR_LIKES, false);
+        assert!(!settings.sources.enabled(Source::TUMBLR_LIKES));
     }
 
     #[test]
@@ -455,8 +528,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("likes-sync-test-{}", std::process::id()));
         let path = dir.join("settings.toml");
         let mut s = Settings { sync_interval_minutes: 15, ..Default::default() };
-        s.x.mode = AuthMode::OAuth;
-        s.reddit.download_nsfw = true;
+        s.platform_mut(Platform::X).mode = AuthMode::OAuth;
+        s.platform_mut(Platform::REDDIT).download_nsfw = true;
         s.theme = ThemeChoice::Dark;
         s.language = LanguageChoice::En;
         s.save_to(&path).unwrap();
@@ -485,7 +558,7 @@ mod tests {
     fn missing_fields_use_defaults() {
         let s: Settings = toml::from_str("sync_interval_minutes = 5").unwrap();
         assert_eq!(s.sync_interval_minutes, 5);
-        assert!(s.sources.x_likes);
+        assert!(s.sources.enabled(Source::X_LIKES));
     }
 
     #[test]

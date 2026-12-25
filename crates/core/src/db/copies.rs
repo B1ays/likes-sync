@@ -140,8 +140,8 @@ impl Db {
         let rows = st.query_map([id], |r| {
             Ok(MediaCopy {
                 id: r.get(0)?,
-                platform: Platform::parse(&r.get::<_, String>(1)?).unwrap_or(Platform::Reddit),
-                source: Source::parse(&r.get::<_, String>(2)?).unwrap_or(Source::RedditUpvoted),
+                platform: r.get(1)?,
+                source: r.get(2)?,
                 author: r.get(3)?,
                 community: r.get(4)?,
                 permalink: r.get(5)?,

@@ -29,7 +29,7 @@ fn route(page: Page) -> &'static str {
         Page::Overview => "overview",
         Page::Library => "library",
         Page::Accounts => "accounts",
-        Page::Service(platform) => platform.as_str(),
+        Page::Service(platform) => platform.service().key,
         Page::Storage => "storage",
         Page::Settings => "settings",
     }

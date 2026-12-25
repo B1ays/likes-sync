@@ -13,8 +13,8 @@ const MEDIA_SELECT: &str = "SELECT m.id, m.platform, m.source, m.post_id, p.auth
 fn media_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaRecord> {
     Ok(MediaRecord {
         id: r.get(0)?,
-        platform: Platform::parse(&r.get::<_, String>(1)?).unwrap_or(Platform::Reddit),
-        source: Source::parse(&r.get::<_, String>(2)?).unwrap_or(Source::RedditUpvoted),
+        platform: r.get(1)?,
+        source: r.get(2)?,
         post_id: r.get(3)?,
         author: r.get(4)?,
         title: r.get(5)?,
@@ -176,8 +176,7 @@ impl Db {
             storage_root: storage_root.to_string(),
             characters: self.distinct_tags(TagKind::Character)?,
             fandoms: self.distinct_tags(TagKind::Fandom)?,
-            by_platform: Platform::ALL
-                .iter()
+            by_platform: Platform::all()
                 .map(|p| {
                     self.conn.query_row(
                         "SELECT COUNT(*), COALESCE(SUM(size), 0), MAX(downloaded_at),
@@ -186,7 +185,7 @@ impl Db {
                         [p.as_str()],
                         |r| {
                             Ok(PlatformSummary {
-                                platform: *p,
+                                platform: p,
                                 files: r.get::<_, i64>(0)? as u64,
                                 bytes: r.get::<_, i64>(1)? as u64,
                                 last_download: parse_ts(r.get(2)?),

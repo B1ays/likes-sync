@@ -49,8 +49,8 @@ pub(super) fn routes() -> Router<Ctx> {
                 call(&c, IpcRequest::Logout { platform }).await
             }),
         )
-        .route("/accounts/tumblr/oauth/start", post(accounts::tumblr_start))
-        .route("/accounts/tumblr/oauth/finish", post(accounts::tumblr_finish))
+        .route("/accounts/{platform}/oauth/start", post(accounts::oauth_start))
+        .route("/accounts/{platform}/oauth/finish", post(accounts::oauth_finish))
         .route("/accounts/{platform}/login", post(accounts::start_login))
         .route("/accounts/{platform}/cookies", put(accounts::put_cookies))
         .route("/accounts/{platform}/app-password", put(accounts::put_app_password))

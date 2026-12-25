@@ -70,9 +70,8 @@ impl App {
         let secrets = SecretStore::default_location()?;
         if settings.onboarding && !likes_core::paths::config_file()?.exists() {
             // no settings were ever saved: a new installation, or one used as it was
-            let signed_in = Platform::ALL
-                .iter()
-                .any(|&p| secrets.get(p, settings.platform(p).mode).ok().flatten().is_some());
+            let signed_in = Platform::all()
+                .any(|p| secrets.get(p, settings.platform(p).mode).ok().flatten().is_some());
             if signed_in || db.stats("").is_ok_and(|s| s.total_files > 0) {
                 settings.onboarding = false;
             } else if let Err(e) = settings.save() {
@@ -213,9 +212,8 @@ impl App {
     pub fn accounts(&self) -> Vec<AccountStatus> {
         let settings = self.settings();
         let errors = self.account_errors.lock().unwrap().clone();
-        Platform::ALL
-            .iter()
-            .map(|&p| {
+        Platform::all()
+            .map(|p| {
                 let mode = settings.platform(p).mode;
                 let cred = self.secrets.get(p, mode).ok().flatten();
                 AccountStatus {

@@ -1,17 +1,19 @@
 //! OAuth 2.0 authorization-code flows with a loopback redirect.
 //!
 //! The user registers their own app and sets its redirect URI to [`likes_core::service::OAuthLogin::redirect_uri`].
-//! * Reddit: "installed app" (no secret), `duration=permanent` for a refresh token.
-//! * X: public client with PKCE (S256).
+//! What differs between services is in each one's `OAuthFlow`.
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use likes_core::model::Platform;
 use likes_core::secrets::Credential;
+use likes_core::service::OAuthLogin;
 use likes_core::t;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+
+use crate::connector::{self, ClientAuth, OAuthFlow};
 
 pub const REDIRECT_PORT: u16 = 65010;
 
@@ -33,55 +35,41 @@ pub fn begin(platform: Platform, client_id: &str) -> Result<PendingLogin> {
     build_login(platform, client_id, random_token(16))
 }
 
-pub fn begin_tumblr_server(client_id: &str) -> Result<PendingLogin> {
-    build_login(Platform::Tumblr, client_id, format!("server-{}", random_token(16)))
+/// For a server without a screen: the user pastes the address the browser ended up at.
+pub fn begin_server(platform: Platform, client_id: &str) -> Result<PendingLogin> {
+    build_login(platform, client_id, format!("server-{}", random_token(16)))
+}
+
+fn flow(platform: Platform) -> Result<(&'static OAuthLogin, &'static OAuthFlow)> {
+    platform
+        .oauth_login()
+        .zip(connector::of(platform).and_then(|c| c.oauth()))
+        .with_context(|| format!("{} has no OAuth sign-in", platform.title()))
 }
 
 fn build_login(platform: Platform, client_id: &str, state: String) -> Result<PendingLogin> {
-    let app = platform
-        .oauth_login()
-        .with_context(|| format!("{} has no OAuth sign-in", platform.title()))?;
+    let (app, flow) = flow(platform)?;
     if client_id.trim().is_empty() {
         bail!(t!(error.enter_client_id, service = platform.title()));
     }
     let verifier = random_token(48);
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    let mut url = match platform {
-        Platform::Reddit => url::Url::parse_with_params(
-            "https://www.reddit.com/api/v1/authorize",
-            &[
-                ("client_id", client_id),
-                ("response_type", "code"),
-                ("state", &state),
-                ("redirect_uri", app.redirect_uri),
-                ("duration", "permanent"),
-                ("scope", "identity history read"),
-            ],
-        )?,
-        Platform::Tumblr => url::Url::parse_with_params(
-            "https://www.tumblr.com/oauth2/authorize",
-            &[
-                ("client_id", client_id),
-                ("response_type", "code"),
-                ("redirect_uri", app.redirect_uri),
-                ("scope", "basic offline_access"),
-                ("state", &state),
-            ],
-        )?,
-        Platform::Bluesky | Platform::Pixiv => bail!("{} has no OAuth sign-in", platform.title()),
-        Platform::X => url::Url::parse_with_params(
-            "https://x.com/i/oauth2/authorize",
-            &[
-                ("response_type", "code"),
-                ("client_id", client_id),
-                ("redirect_uri", app.redirect_uri),
-                ("scope", "tweet.read users.read like.read bookmark.read offline.access"),
-                ("state", &state),
-                ("code_challenge", &challenge),
-                ("code_challenge_method", "S256"),
-            ],
-        )?,
-    };
+    let mut url = url::Url::parse_with_params(
+        app.authorize_url,
+        &[
+            ("client_id", client_id),
+            ("response_type", "code"),
+            ("state", &state),
+            ("redirect_uri", app.redirect_uri),
+            ("scope", flow.scope),
+        ],
+    )?;
+    url.query_pairs_mut().extend_pairs(flow.extra);
+    if flow.pkce {
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        url.query_pairs_mut()
+            .append_pair("code_challenge", &challenge)
+            .append_pair("code_challenge_method", "S256");
+    }
     url.set_fragment(None);
     Ok(PendingLogin {
         platform,
@@ -93,16 +81,16 @@ fn build_login(platform: Platform, client_id: &str, state: String) -> Result<Pen
 }
 
 /// A server user pastes the browser's final location. Never fetch it or echo its contents.
-pub fn tumblr_callback(login: &PendingLogin, raw: &str) -> Result<String, &'static str> {
-    let invalid = t!(error.copy_whole_address);
+pub fn pasted_callback(login: &PendingLogin, raw: &str) -> Result<String, String> {
+    let invalid = || t!(error.copy_whole_address).to_string();
     let raw = raw.trim();
     if raw.len() > 8192
         || raw.split_once('?').map(|(base, _)| base)
-            != Platform::Tumblr.oauth_login().map(|o| o.redirect_uri)
+            != login.platform.oauth_login().map(|o| o.redirect_uri)
     {
-        return Err(invalid);
+        return Err(invalid());
     }
-    let url = url::Url::parse(raw).map_err(|_| invalid)?;
+    let url = url::Url::parse(raw).map_err(|_| invalid())?;
     let mut code = None;
     let mut state = None;
     let mut denied = false;
@@ -110,18 +98,19 @@ pub fn tumblr_callback(login: &PendingLogin, raw: &str) -> Result<String, &'stat
         match key.as_ref() {
             "code" if code.is_none() => code = Some(value.into_owned()),
             "state" if state.is_none() => state = Some(value.into_owned()),
-            "code" | "state" => return Err(invalid),
+            "code" | "state" => return Err(invalid()),
             "error" => denied = true,
             _ => {}
         }
     }
+    let service = login.platform.title();
     if denied {
-        return Err(t!(error.tumblr_denied));
+        return Err(t!(error.oauth_denied, service = service));
     }
-    if login.platform != Platform::Tumblr || state.as_deref() != Some(&login.state) {
-        return Err(t!(error.other_attempt));
+    if state.as_deref() != Some(&login.state) {
+        return Err(t!(error.other_attempt, service = service));
     }
-    code.filter(|v| !v.trim().is_empty()).ok_or(invalid)
+    code.filter(|v| !v.trim().is_empty()).ok_or_else(invalid)
 }
 
 #[derive(Deserialize)]
@@ -137,31 +126,25 @@ async fn token_request(
     secret: Option<&str>,
     form: &[(&str, &str)],
 ) -> Result<TokenResponse> {
-    let http = crate::http::client()?;
-    let req = match platform {
-        Platform::Reddit => http
-            .post("https://www.reddit.com/api/v1/access_token")
-            .basic_auth(client_id, Some(""))
-            .form(form),
-        Platform::Tumblr => {
-            let mut f = form.to_vec();
-            f.push(("client_id", client_id));
-            f.push(("client_secret", secret.context("Tumblr Secret Key required")?));
-            http.post("https://api.tumblr.com/v2/oauth2/token").form(&f)
+    let (_, flow) = flow(platform)?;
+    let title = platform.title();
+    let mut form = form.to_vec();
+    let mut req = crate::http::client()?.post(flow.token_url);
+    match flow.client {
+        ClientAuth::Basic => req = req.basic_auth(client_id, Some("")),
+        ClientAuth::Id => form.push(("client_id", client_id)),
+        ClientAuth::IdAndSecret => {
+            form.push(("client_id", client_id));
+            let secret = secret.with_context(|| format!("{title} Secret Key required"))?;
+            form.push(("client_secret", secret));
         }
-        Platform::Bluesky | Platform::Pixiv => bail!("{} has no OAuth sign-in", platform.title()),
-        Platform::X => {
-            let mut f = form.to_vec();
-            f.push(("client_id", client_id));
-            http.post("https://api.x.com/2/oauth2/token").form(&f)
-        }
-    };
-    let resp = req.send().await?;
+    }
+    let resp = req.form(&form).send().await?;
     let status = resp.status();
     let text = resp.text().await?;
     if !status.is_success() {
-        if platform == Platform::Tumblr && matches!(status.as_u16(), 400 | 401 | 403) {
-            return Err(crate::ProviderError::Auth(format!("Tumblr OAuth: {status}")).into());
+        if flow.refusal_signs_out && matches!(status.as_u16(), 400 | 401 | 403) {
+            return Err(crate::ProviderError::Auth(format!("{title} OAuth: {status}")).into());
         }
         bail!("token endpoint returned {status}");
     }
@@ -182,13 +165,13 @@ pub async fn exchange_code(
     code: &str,
     secret: Option<String>,
 ) -> Result<Credential> {
-    let app = login.platform.oauth_login().context("no OAuth sign-in")?;
+    let (app, flow) = flow(login.platform)?;
     let mut form = vec![
         ("grant_type", "authorization_code"),
         ("code", code),
         ("redirect_uri", app.redirect_uri),
     ];
-    if login.platform == Platform::X {
+    if flow.pkce {
         form.push(("code_verifier", &login.verifier));
     }
     let mut cred = credential(
@@ -205,10 +188,17 @@ pub fn needs_refresh(c: &Credential) -> bool {
     c.expires_at.is_some_and(|t| t - chrono::Utc::now().timestamp() < 300)
 }
 
+/// A new access token in place of one that is running out.
 pub async fn refresh(platform: Platform, client_id: &str, c: &Credential) -> Result<Credential> {
-    if platform == Platform::Bluesky {
-        return crate::bluesky::refresh(c).await;
-    }
+    connector::known(platform)?.refresh(client_id, c).await
+}
+
+/// The usual way: the refresh token is exchanged at the token endpoint.
+pub(crate) async fn refresh_token(
+    platform: Platform,
+    client_id: &str,
+    c: &Credential,
+) -> Result<Credential> {
     let rt = c.refresh_token.clone().context("no refresh token; log in again")?;
     let t = token_request(
         platform,
@@ -230,11 +220,11 @@ mod tests {
 
     #[test]
     fn builds_authorize_urls() {
-        let t = begin(Platform::Tumblr, "cid").unwrap();
+        let t = begin(Platform::TUMBLR, "cid").unwrap();
         assert!(t.url.starts_with("https://www.tumblr.com/oauth2/authorize?"));
         assert!(t.url.contains("scope=basic+offline_access"));
         assert!(t.url.contains(&t.state));
-        let r = begin(Platform::Reddit, "cid").unwrap();
+        let r = begin(Platform::REDDIT, "cid").unwrap();
         assert!(r.url.starts_with("https://www.reddit.com/api/v1/authorize?client_id=cid"));
         assert!(r.url.contains("duration=permanent"));
         let x = begin(Platform::X, "xid").unwrap();
@@ -255,10 +245,10 @@ mod tests {
 
     #[test]
     fn manual_tumblr_callback() {
-        let login = begin(Platform::Tumblr, "cid").unwrap();
-        let base = Platform::Tumblr.oauth_login().unwrap().redirect_uri;
+        let login = begin(Platform::TUMBLR, "cid").unwrap();
+        let base = Platform::TUMBLR.oauth_login().unwrap().redirect_uri;
         let raw = format!("{base}?state={}&code=a%2Bb%3D#_=_", login.state);
-        assert_eq!(tumblr_callback(&login, &raw).unwrap(), "a+b=");
+        assert_eq!(pasted_callback(&login, &raw).unwrap(), "a+b=");
         for bad in [
             raw.replace("localhost", "localhost.example.org"),
             raw.replace("/callback?", "/other?"),
@@ -268,7 +258,7 @@ mod tests {
             raw.replace("code=", "error="),
             format!("{base}?state={}&code=", login.state),
         ] {
-            assert!(tumblr_callback(&login, &bad).is_err());
+            assert!(pasted_callback(&login, &bad).is_err());
         }
     }
 }

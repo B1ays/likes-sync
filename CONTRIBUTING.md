@@ -76,13 +76,17 @@ To skip the commit that reformatted the whole code in `git blame`:
 
 ## Adding a service
 
-1. Describe it in `crates/core/src/service.rs`: name, feeds and ways to sign in. Add it to
-   `Platform` and `Source` in `model.rs`.
-2. Write the provider in `crates/providers/src`, with tests on saved replies of the
-   service. Clean those replies of real names and links.
-3. Add its color and logo in `crates/gui/src/pages/brand.rs`.
+A service is two modules of the same name. Nothing else names it: the pages, the sign-in
+forms, the settings and the API are built from these two.
 
-The compiler points at the places that are still missing.
+1. What it is: `crates/core/src/service/<name>.rs`. Name, feeds, ways to sign in, links,
+   logo (in `crates/core/assets/brands`) and texts. Name its feeds with `Source::literal` and add it
+   to `ALL` in `service/mod.rs`.
+2. What it does: `crates/providers/src/<name>.rs`. The provider that reads the feeds and
+   its `Connector`, with tests on saved replies of the service. Clean those replies of real
+   names and links. Add the connector to the list in `connector.rs`.
+
+The tests point at what is still missing.
 
 ## Pull requests
 
