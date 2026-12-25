@@ -489,15 +489,36 @@ fn switch_row(
     on: impl Fn(&bool, &mut Window, &mut App) + 'static,
 ) -> Div {
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .items_center()
         .gap(px(12.))
-        .child(Switch::new(id).checked(checked).on_click(on))
+        .child(div().flex_none().child(Switch::new(id).checked(checked).on_click(on)))
         .child(
             div()
                 .flex_1()
-                .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(title))
-                .child(div().text_size(px(12.)).text_color(p.muted).child(note)),
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .w_full()
+                        .whitespace_normal()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .whitespace_normal()
+                        .text_size(px(12.))
+                        .line_height(relative(1.4))
+                        .text_color(p.muted)
+                        .child(note),
+                ),
         )
 }
 
