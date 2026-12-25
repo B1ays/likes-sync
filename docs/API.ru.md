@@ -28,7 +28,7 @@
   `likes-sync server token create`. Токен показывается **один раз**, программа хранит только его хэш.
 - Токен «только для чтения» может читать всё и искать (`POST /api/v1/search`), но
   не может ничего менять.
-- Токены не могут менять пароль и управлять токенами — для этого нужна сессия.
+- Токены не могут менять пароль, управлять токенами и плагинами — для этого нужна сессия.
 - Новый пароль завершает все сессии. Токены продолжают работать, пока их не отзовут.
 - После 5 неверных паролей с одного адреса вход для него закрывается на минуту:
   ответ 429 с заголовком `Retry-After` (сколько секунд ждать).
@@ -82,11 +82,25 @@
 |---|---|
 | `GET /healthz` (без входа) | `ok` |
 | `GET /api/v1/info` | `{"version", "mode": "server"\|"desktop", "os": "windows"\|"linux"\|…, "folders"}` |
-| `GET /api/v1/plugins` | установленные [плагины](PLUGINS.ru.md): `[{"manifest": plugin.toml в виде JSON, "logo": SVG}]` |
+| `GET /api/v1/plugins` | [плагины](PLUGINS.ru.md): `{"plugins": [{"name", "id", "title", "version", "hosts", "state": {"is": "on", "off", "other_version" или "broken", "reason"}, "described"}], "removed": [{"id", "title", "hidden"}]}` |
 | `GET /api/v1/status` | `DaemonStatus`: фаза синхронизации, прогресс, последняя и следующая синхронизация, классификатор, веб |
 | `GET /api/v1/events` | поток Server-Sent Events, см. ниже |
 | `GET /api/v1/stats` | статистика хранилища |
 | `GET /api/v1/runs?limit=20` | последние синхронизации |
+
+### Плагины
+
+Для всех этих запросов нужна сессия. `{name}` — это `name` из `GET /api/v1/plugins`.
+
+| Метод и адрес | Тело | Ответ |
+|---|---|---|
+| `POST /api/v1/plugins/check` | файл `.zip` до 32 МБ | `{"good": {"described": {"manifest", "logo"}, "installed": [версия, домены] или null}}` или `{"bad": "что не так"}`; ничего не устанавливается |
+| `POST /api/v1/plugins` | файл `.zip` | 204, плагин установлен или заменил плагин с тем же id |
+| `PATCH /api/v1/plugins/{name}` | `{"enabled": false}` | 204, отключён или включён |
+| `DELETE /api/v1/plugins/{name}` | — | 204, удалён вместе со входом и настройками сервиса; файлы остаются |
+| `POST /api/v1/plugins/removed/{platform}/hide` | — | 204, не показывать сервис, оставшийся без плагина |
+
+Идущая синхронизация на время изменения останавливается, потом запускается снова.
 
 ### Синхронизация и библиотека
 
@@ -197,6 +211,7 @@ curl -X PATCH https://likes.example.com/api/v1/settings \
 | `media_saved` | `MediaRecord` |
 | `sync_finished` | `SyncRun` |
 | `accounts_changed` | `null` |
+| `plugins_changed` | `null` |
 | `settings_changed` | `null` |
 | `log` | `{"level": "info"\|"warn"\|"error", "message"}` |
 | `quitting` | `null`: программу закрыли (значок в трее или `Shutdown`), поток сейчас закроется |

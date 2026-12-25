@@ -2,7 +2,7 @@
 
 [Русская версия](PLUGINS.ru.md)
 
-A plugin adds a service to Likes Sync. It is a folder with three files:
+A plugin adds a service to Likes Sync. It is a `.zip` with three files:
 
 | File | What it is |
 |---|---|
@@ -14,11 +14,17 @@ The contract is version 0.1. Until 1.0 it may change, and then plugins have to b
 
 ## Installing
 
-Put the folder into `plugins` in the [data folder](../README.md#where-data-lives) and
-restart the program (in the tray menu: quit, then start it again). The service appears next
-to the others. If it does not, the log says why (`plugin left out`).
+Open Accounts → Plugins → "Install from a file…" and choose the `.zip`. The program shows
+which domains the plugin will connect to, and only then installs it. The service appears next
+to the others at once. A new version is installed the same way: the sign-in and the settings
+stay. All of this works in a browser too, but not with an API token.
 
-Removing the folder removes the service. Its files stay in the library.
+- **Switched off**: the service is not updated; its sign-in and settings wait.
+- **Removed**: the sign-in and the settings of the service are erased; the downloaded files
+  stay in the library.
+
+Plugins are kept in `plugins` in the [data folder](../README.md#where-data-lives), a folder
+each. You can also put a folder there by hand and restart the program.
 
 ## What a plugin can do
 
@@ -48,7 +54,9 @@ likes-sync plugin check .
 ```
 
 `plugin check` reads the description, compiles the code and calls it once, without
-installing anything. Any language that builds WebAssembly components will do.
+installing anything. Any language that builds WebAssembly components will do. Then pack
+`plugin.toml`, `plugin.wasm` (up to 32 MB) and `logo.svg` at the top of a `.zip` or in one
+folder in it; the whole file is up to 32 MB, and nothing else in it is read.
 
 What the program does itself: the sign-in window, cookies and OAuth (all from
 `plugin.toml`), keeping secrets, the schedule, downloads and all pages. The code answers

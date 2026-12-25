@@ -12,8 +12,15 @@ use web_sys::{EventSource, MessageEvent};
 use crate::http;
 
 /// Every event is named after its kind (see sse_event in the daemon).
-const KINDS: [&str; 6] =
-    ["status", "media_saved", "sync_finished", "accounts_changed", "settings_changed", "log"];
+const KINDS: [&str; 7] = [
+    "status",
+    "media_saved",
+    "sync_finished",
+    "accounts_changed",
+    "plugins_changed",
+    "settings_changed",
+    "log",
+];
 
 struct Open {
     source: EventSource,

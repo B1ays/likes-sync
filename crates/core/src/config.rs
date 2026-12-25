@@ -359,6 +359,12 @@ impl Settings {
         self.services.0.entry(p).or_insert_with(|| PlatformSettings::new(p))
     }
 
+    /// Drops everything about a service and its feeds.
+    pub fn forget(&mut self, p: Platform, feeds: &[Source]) {
+        self.services.0.remove(&p);
+        self.sources.0.retain(|s, _| !feeds.contains(s));
+    }
+
     #[cfg(feature = "native")]
     pub fn load_from(path: &Path) -> Result<Self> {
         if !path.exists() {
@@ -397,6 +403,8 @@ impl Settings {
     /// Sanitize values coming from the UI.
     pub fn normalized(mut self) -> Self {
         for p in Platform::all() {
+            // a service that has just appeared starts with its usual settings
+            self.platform_mut(p);
             // a mode the service doesn't have becomes its usual one
             if let Some(way) = self.sign_in(p) {
                 self.platform_mut(p).mode = way.mode();

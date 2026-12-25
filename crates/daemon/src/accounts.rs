@@ -265,6 +265,13 @@ async fn oauth_login(
 }
 
 pub fn logout(app: &App, platform: Platform) -> Result<()> {
+    forget(app, platform)?;
+    app.log(LogLevel::Info, t!(log.signed_out, platform = platform.title()));
+    Ok(())
+}
+
+/// Erases the sign-in and what the sign-in window kept.
+pub(crate) fn forget(app: &App, platform: Platform) -> Result<()> {
     for mode in [AuthMode::Cookie, AuthMode::OAuth] {
         app.secrets.remove(platform, mode)?;
     }
@@ -272,6 +279,5 @@ pub fn logout(app: &App, platform: Platform) -> Result<()> {
     let profile = likes_core::paths::data_dir()?.join("webview").join(platform.as_str());
     let _ = std::fs::remove_dir_all(profile);
     app.set_account_error(platform, None);
-    app.log(LogLevel::Info, t!(log.signed_out, platform = platform.title()));
     Ok(())
 }

@@ -3,6 +3,7 @@
 //! plugins/example/plugin.toml explains every field.
 
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
@@ -18,11 +19,11 @@ const NAME: usize = 23;
 /// Characters in a text.
 const TEXT: usize = 400;
 /// An `id` that would be mistaken for a page of the program.
-const PAGES: [&str; 5] = ["overview", "library", "accounts", "storage", "settings"];
+const PAGES: [&str; 6] = ["overview", "library", "accounts", "plugins", "storage", "settings"];
 
 /// Unknown fields are refused: a newer one may ask for something this program would not
 /// show to the user.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub api: String,
@@ -44,21 +45,21 @@ pub struct Manifest {
 }
 
 /// A manifest with its logo: all that is needed to show the service.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Described {
     pub manifest: Manifest,
     pub logo: String,
 }
 
 /// One string for every language, or one per language.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Text {
     One(String),
     Each(BTreeMap<String, String>),
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Texts {
     /// What counts as 18+ here.
@@ -67,7 +68,7 @@ pub struct Texts {
     pub skipped: Option<Text>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LookSpec {
     pub color: String,
@@ -81,14 +82,14 @@ impl Default for LookSpec {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FeedSpec {
     pub key: String,
     pub title: Text,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignInSpec {
     pub site: Option<SiteSpec>,
@@ -96,7 +97,7 @@ pub struct SignInSpec {
     pub app_password: Option<AppPasswordSpec>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SiteSpec {
     pub note: Text,
@@ -108,7 +109,7 @@ pub struct SiteSpec {
     pub account_cookie: Option<AccountCookieSpec>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccountCookieSpec {
     pub name: String,
@@ -116,7 +117,7 @@ pub struct AccountCookieSpec {
     pub hint: Text,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OAuthSpec {
     pub note: Text,
@@ -141,7 +142,7 @@ pub enum Client {
     IdAndSecret,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppPasswordSpec {
     pub note: Text,
@@ -266,7 +267,7 @@ impl Manifest {
             _ => Err(format!("{what} {s:?}: needs 1 to {NAME} of a-z, 0-9 and _")),
         };
         name("id", &self.id)?;
-        if PAGES.contains(&self.id.as_str()) || Platform::parse(&self.id).is_some() {
+        if PAGES.contains(&self.id.as_str()) || is_built_in(&self.id) {
             return Err(format!("id {:?} is taken", self.id));
         }
         needed("version", &self.version, 40)?;
@@ -288,7 +289,10 @@ impl Manifest {
         for (i, f) in self.feeds.iter().enumerate() {
             name("key of a feed", &f.key)?;
             if self.feeds[..i].iter().any(|other| other.key == f.key)
-                || Source::parse(&self.feed_name(&f.key)).is_some()
+                || BUILT_IN
+                    .iter()
+                    .flat_map(|s| s.feeds)
+                    .any(|b| b.source.as_str() == self.feed_name(&f.key))
             {
                 return Err(format!("feed {:?} is taken", f.key));
             }
@@ -404,10 +408,36 @@ impl Manifest {
     }
 }
 
+/// Texts and services stay in memory for good: the same one is made only once.
+static KEPT: Mutex<Vec<(Described, &'static Service)>> = Mutex::new(Vec::new());
+static TITLES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+pub(crate) fn kept_title(title: &str) -> &'static str {
+    let mut titles = TITLES.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(known) = titles.iter().copied().find(|t| *t == title) {
+        return known;
+    }
+    let new = keep(title);
+    titles.push(new);
+    new
+}
+
 impl Described {
-    /// Checks everything and makes the service. Its texts stay in memory: call it once
-    /// per plugin.
-    pub fn service(&self) -> Checked<Service> {
+    /// Checks everything and gives the service.
+    pub fn service(&self) -> Checked<&'static Service> {
+        let known = |all: &[(Described, &'static Service)]| {
+            all.iter().find(|(d, _)| d == self).map(|(_, service)| *service)
+        };
+        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(service) = known(&kept) {
+            return Ok(service);
+        }
+        let new: &'static Service = Box::leak(Box::new(self.make()?));
+        kept.push((self.clone(), new));
+        Ok(new)
+    }
+
+    fn make(&self) -> Checked<Service> {
         let m = &self.manifest;
         m.check_names()?;
         let mut feeds = Vec::new();

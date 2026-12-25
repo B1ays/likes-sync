@@ -48,6 +48,9 @@ pub struct App {
     pub account_errors: Mutex<HashMap<Platform, String>>,
     pub(crate) callback: crate::callback::Receiver,
     pub login_running: Mutex<Option<Platform>>,
+    /// Held by a sync from its start to its end.
+    pub(crate) syncing: tokio::sync::Mutex<()>,
+    pub(crate) changing_plugins: tokio::sync::Mutex<()>,
     /// Signals the main thread to quit (tray / IPC shutdown).
     pub quit: Box<dyn Fn() + Send + Sync>,
     /// Starts the process again (to load another onnxruntime).
@@ -125,6 +128,8 @@ impl App {
             account_errors: Mutex::new(HashMap::new()),
             callback: Default::default(),
             login_running: Mutex::new(None),
+            syncing: Default::default(),
+            changing_plugins: Default::default(),
             quit,
             restart,
         }))

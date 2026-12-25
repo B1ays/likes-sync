@@ -109,7 +109,7 @@ async fn the_example_reads_likes() {
     let logo = include_str!("../../../plugins/example/logo.svg").to_owned();
     let manifest = manifest(toml);
     let described = Described { manifest: (*manifest).clone(), logo };
-    likes_core::service::add(vec![described.service().unwrap()]);
+    likes_core::service::set_added(vec![described.service().unwrap()], vec![], vec![]);
 
     let net = Fake::new(example);
     let service = Service::new(manifest, &wasm, net.clone());

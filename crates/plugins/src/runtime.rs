@@ -1,7 +1,7 @@
 //! Runs the code of a plugin. Every call gets a fresh instance with a limit on memory,
 //! on the instructions it executes and on time.
 
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ use crate::host::{self, HttpError, Request, Response};
 use crate::net::{self, Net};
 use crate::{Plugin, PluginPre, types};
 
-const MAX_CODE: u64 = 32 << 20;
+pub(crate) const MAX_CODE: u64 = 32 << 20;
 const MAX_MEMORY: usize = 128 << 20;
 /// Instructions of one call: a few seconds of work.
 const FUEL: u64 = 5_000_000_000;
@@ -72,23 +72,22 @@ impl host::Host for State {
 /// kept on the disk: wasmtime would run whatever is in such a file.
 pub(crate) struct Runtime {
     pub manifest: Arc<Manifest>,
-    wasm: PathBuf,
+    /// Read at the start, or why not: a new version may take the place of the file.
+    wasm: Result<Vec<u8>, String>,
     net: Arc<dyn Net>,
     code: OnceCell<PluginPre<State>>,
 }
 
 impl Runtime {
-    pub fn new(manifest: Arc<Manifest>, wasm: PathBuf, net: Arc<dyn Net>) -> Self {
+    pub fn new(manifest: Arc<Manifest>, wasm: &Path, net: Arc<dyn Net>) -> Self {
+        let wasm = read(wasm).map_err(|e| format!("{e:#}"));
         Self { manifest, wasm, net, code: OnceCell::new() }
     }
 
     async fn compile(&self) -> Result<PluginPre<State>> {
-        let path = self.wasm.clone();
+        let wasm = self.wasm.clone().map_err(|e| anyhow!("plugin.wasm: {e}"))?;
         tokio::task::spawn_blocking(move || {
-            if std::fs::metadata(&path)?.len() > MAX_CODE {
-                bail!("larger than {} MB", MAX_CODE >> 20);
-            }
-            let component = Component::new(&ENGINE, std::fs::read(&path)?).map_err(plain)?;
+            let component = Component::new(&ENGINE, wasm).map_err(plain)?;
             let mut linker = Linker::<State>::new(&ENGINE);
             wasmtime_wasi::p2::add_to_linker_async(&mut linker).map_err(plain)?;
             Plugin::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s).map_err(plain)?;
@@ -122,6 +121,13 @@ impl Runtime {
         let plugin = limited(code.instantiate_async(&mut store)).await?;
         Ok((store, plugin))
     }
+}
+
+fn read(wasm: &Path) -> Result<Vec<u8>> {
+    if std::fs::metadata(wasm)?.len() > MAX_CODE {
+        bail!("larger than {} MB", MAX_CODE >> 20);
+    }
+    Ok(std::fs::read(wasm)?)
 }
 
 /// Waits for a call; what went wrong inside it in one line.

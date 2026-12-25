@@ -206,21 +206,146 @@ paths:
   /api/v1/plugins:
     get:
       tags: [state]
-      summary: Installed plugins, as their descriptions
+      summary: The plugins, and the services left of removed ones
       responses:
         "200":
           description: Plugins
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  type: object
-                  required: [manifest, logo]
-                  properties:
-                    manifest: { type: object, description: plugin.toml as JSON }
-                    logo: { type: string, description: The logo as SVG }
+                type: object
+                required: [plugins, removed]
+                properties:
+                  plugins:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, id, title, version, hosts, state, described]
+                      properties:
+                        name: { type: string, description: Its folder }
+                        id: { type: [string, "null"], description: The name of its service }
+                        title: { type: string }
+                        version: { type: string }
+                        hosts: { type: array, items: { type: string } }
+                        state:
+                          type: object
+                          required: [is]
+                          properties:
+                            is: { type: string, enum: ["on", "off", other_version, broken] }
+                            reason: { type: string, description: What is wrong with a broken one }
+                        described:
+                          oneOf: [{ $ref: "#/components/schemas/PluginDescription" }, { type: "null" }]
+                  removed:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, title, hidden]
+                      properties:
+                        id: { type: string }
+                        title: { type: string }
+                        hidden: { type: boolean }
         "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [state]
+      summary: Install a plugin, or update the one with the same id (session only)
+      requestBody:
+        required: true
+        content:
+          application/zip:
+            schema: { type: string, format: binary, description: "plugin.toml, plugin.wasm and logo.svg; up to 32 MB" }
+      responses:
+        "204": { description: Installed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413": { description: The file is too large }
+
+  /api/v1/plugins/check:
+    post:
+      tags: [state]
+      summary: Look at a plugin's file without installing it (session only)
+      requestBody:
+        required: true
+        content:
+          application/zip:
+            schema: { type: string, format: binary, description: "plugin.toml, plugin.wasm and logo.svg; up to 32 MB" }
+      responses:
+        "200":
+          description: What is in the file
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [good]
+                    properties:
+                      good:
+                        type: object
+                        required: [described, installed]
+                        properties:
+                          described: { $ref: "#/components/schemas/PluginDescription" }
+                          installed:
+                            type: [array, "null"]
+                            description: The version and the hosts of the plugin it would replace
+                  - type: object
+                    required: [bad]
+                    properties:
+                      bad: { type: string, description: What is wrong, for the author of the plugin }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413": { description: The file is too large }
+
+  /api/v1/plugins/{name}:
+    patch:
+      tags: [state]
+      summary: Switch a plugin on or off (session only)
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "204": { description: Done }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    delete:
+      tags: [state]
+      summary: Remove a plugin with the sign-in and settings of its service; files stay (session only)
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Removed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/plugins/removed/{platform}/hide:
+    post:
+      tags: [state]
+      summary: Do not list a service that is left without its plugin (session only)
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Hidden }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /api/v1/status:
     get:
@@ -248,6 +373,7 @@ paths:
         | media_saved | MediaRecord |
         | sync_finished | SyncRun |
         | accounts_changed | null |
+        | plugins_changed | null |
         | settings_changed | null |
         | log | LogEvent |
         | quitting | null (the program is closing; the stream ends next) |
@@ -731,7 +857,8 @@ components:
       scheme: bearer
       description: |
         An API token (`lsk_…`). Read-only tokens can read and search but change
-        nothing. Tokens cannot change the password or manage tokens.
+        nothing. Tokens cannot change the password, manage
+        tokens or change plugins.
 
   parameters:
     MediaId:
@@ -783,9 +910,17 @@ components:
       properties:
         error: { type: string, description: Message in Russian, fit to show to people }
 
+    PluginDescription:
+      type: object
+      required: [manifest, logo]
+      properties:
+        manifest: { type: object, description: plugin.toml as JSON }
+        logo: { type: string, description: The logo as SVG }
+
     Platform:
       type: string
-      enum: [reddit, x, tumblr, bluesky, pixiv]
+      description: A built-in service or the id of a plugin
+      examples: [reddit, x, tumblr, bluesky, pixiv]
     Source:
       type: string
       enum: [reddit_upvoted, reddit_saved, x_likes, x_bookmarks, tumblr_likes, bluesky_likes, bluesky_bookmarks, pixiv_bookmarks, pixiv_private_bookmarks]

@@ -3,7 +3,7 @@
 use crate::ui::TabStop as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::model::{Platform, TagRef};
+use likes_core::model::TagRef;
 use likes_core::t;
 
 use super::search::{search, toggle};
@@ -108,7 +108,8 @@ pub(super) fn platform_rows<H: Host>(
     cx: &mut Context<H>,
 ) -> Vec<Stateful<Div>> {
     // A service with no files filters nothing; a ticked one stays so it can be unticked.
-    Platform::all()
+    s.platforms()
+        .into_iter()
         .filter(|&platform| {
             s.lib().platforms.contains(&platform) || s.platform_files(platform) != Some(0)
         })

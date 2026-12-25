@@ -25,6 +25,11 @@ impl Host for Shell {
         &self.settings.classifier.folders
     }
 
+    fn platforms(&self) -> Vec<Platform> {
+        let files = self.stats.iter().flat_map(|st| &st.by_platform).map(|row| row.platform);
+        Platform::all().chain(files.filter(|p| !p.is_known())).collect()
+    }
+
     fn platform_files(&self, platform: Platform) -> Option<u64> {
         self.stats
             .as_ref()?

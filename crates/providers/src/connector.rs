@@ -1,7 +1,8 @@
 //! What a service's module tells the program how to do. What the service *is* (its
 //! feeds, cookies, ways to sign in) is in `likes_core::service`.
 
-use std::sync::{Arc, OnceLock};
+use std::ops::Deref;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use async_trait::async_trait;
 use likes_core::model::{AuthMode, Platform};
@@ -83,21 +84,42 @@ static BUILT_IN: &[&dyn Connector] = &[
     &crate::pixiv::Connect,
 ];
 
-/// Those of plugins. Set once, at the start.
-static ADDED: OnceLock<Vec<Box<dyn Connector>>> = OnceLock::new();
+/// Those of plugins.
+static ADDED: RwLock<Vec<Arc<dyn Connector>>> = RwLock::new(Vec::new());
 
-/// Adds the connectors of plugins. Only the first call counts.
-pub fn add(connectors: Vec<Box<dyn Connector>>) {
-    let _ = ADDED.set(connectors);
+/// Puts these connectors in place of those of plugins there were.
+pub fn set_added(connectors: Vec<Arc<dyn Connector>>) {
+    *ADDED.write().unwrap_or_else(PoisonError::into_inner) = connectors;
 }
 
-pub(crate) fn of(platform: Platform) -> Option<&'static dyn Connector> {
-    let added = ADDED.get().into_iter().flatten().map(Box::as_ref);
-    BUILT_IN.iter().copied().chain(added).find(|c| c.platform() == platform)
+/// A connector in use; that of a plugin lives on until the work with it is done, also
+/// when the plugin has just been replaced.
+pub(crate) enum InUse {
+    BuiltIn(&'static dyn Connector),
+    Added(Arc<dyn Connector>),
+}
+
+impl Deref for InUse {
+    type Target = dyn Connector;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            InUse::BuiltIn(c) => *c,
+            InUse::Added(c) => c.as_ref(),
+        }
+    }
+}
+
+pub(crate) fn of(platform: Platform) -> Option<InUse> {
+    if let Some(c) = BUILT_IN.iter().find(|c| c.platform() == platform) {
+        return Some(InUse::BuiltIn(*c));
+    }
+    let added = ADDED.read().unwrap_or_else(PoisonError::into_inner);
+    added.iter().find(|c| c.platform() == platform).cloned().map(InUse::Added)
 }
 
 /// As [`of`], where a service the program doesn't have is an error.
-pub(crate) fn known(platform: Platform) -> anyhow::Result<&'static dyn Connector> {
+pub(crate) fn known(platform: Platform) -> anyhow::Result<InUse> {
     of(platform)
         .ok_or_else(|| anyhow::anyhow!(t!(error.unknown_service, service = platform.as_str())))
 }

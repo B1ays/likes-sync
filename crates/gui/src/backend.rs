@@ -37,6 +37,9 @@ pub struct Caps {
 /// The daemon's answer; `Err` holds a message for the user.
 pub type Reply = Task<Result<Response, String>>;
 
+/// The name of a file the user has chosen, and what is in it.
+pub type PickedFile = (String, Vec<u8>);
+
 pub trait Backend {
     fn caps(&self) -> Caps;
     fn call(&self, req: Request, cx: &mut App) -> Reply;
@@ -79,6 +82,11 @@ pub trait Backend {
         _secret: Option<String>,
         _cx: &mut App,
     ) -> Task<Result<(), String>> {
+        Task::ready(Err(t!(error.unavailable).into()))
+    }
+    /// Asks for a plugin's .zip: its name and what is in it, or None when nothing was
+    /// chosen. One that is too large is an error.
+    fn pick_plugin(&self, _cx: &mut App) -> Task<Result<Option<PickedFile>, String>> {
         Task::ready(Err(t!(error.unavailable).into()))
     }
     /// Whether the sidebar shows only icons. Kept by the window or the browser itself,

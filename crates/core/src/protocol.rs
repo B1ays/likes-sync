@@ -3,6 +3,10 @@
 
 use crate::config::Settings;
 use crate::model::*;
+use crate::service::manifest::{Described, kept_title};
+use crate::service::set_added;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -102,8 +106,136 @@ pub enum Request {
     RevokeApiToken {
         id: String,
     },
+    /// The plugins, and the services left of removed ones.
+    Plugins,
+    /// Looks at a plugin's file without installing it. Answers with a [`PluginCheck`].
+    CheckPlugin {
+        package: Package,
+    },
+    /// Installs a plugin, or puts it in place of the one with the same id.
+    InstallPlugin {
+        package: Package,
+    },
+    /// `name`: the one in [`PluginInfo`].
+    SetPluginEnabled {
+        name: String,
+        enabled: bool,
+    },
+    /// Removes a plugin with the sign-in and the settings of its service. Files stay.
+    RemovePlugin {
+        name: String,
+    },
+    /// Do not list a service that is left without its plugin.
+    HideRemovedPlugin {
+        platform: Platform,
+    },
     Subscribe,
     Shutdown,
+}
+
+/// A plugin's .zip; base64 in JSON.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Package(pub Vec<u8>);
+
+impl Package {
+    /// Most bytes in the file.
+    pub const MAX: usize = 32 << 20;
+}
+
+impl std::fmt::Debug for Package {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Package({} bytes)", self.0.len())
+    }
+}
+
+impl Serialize for Package {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&STANDARD.encode(&self.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for Package {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = std::borrow::Cow::<str>::deserialize(d)?;
+        STANDARD.decode(text.as_bytes()).map(Self).map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PluginList {
+    pub plugins: Vec<PluginInfo>,
+    pub removed: Vec<RemovedPlugin>,
+}
+
+/// An installed plugin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PluginInfo {
+    /// Its folder; usually the same as `id`.
+    pub name: String,
+    /// None when the id is not usable or another plugin has it.
+    pub id: Option<Platform>,
+    pub title: String,
+    pub version: String,
+    pub hosts: Vec<String>,
+    pub state: PluginState,
+    /// Everything to show its service with; None when the plugin cannot work.
+    pub described: Option<Described>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", content = "reason", rename_all = "snake_case")]
+pub enum PluginState {
+    On,
+    Off,
+    /// Made for another version of the contract.
+    OtherVersion,
+    /// For the author of the plugin.
+    Broken(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemovedPlugin {
+    pub id: Platform,
+    pub title: String,
+    /// The user does not want to see it among the accounts.
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+/// What a plugin's file has in it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginCheck {
+    Good {
+        described: Box<Described>,
+        /// The version and the hosts of the plugin it would replace.
+        installed: Option<(String, Vec<String>)>,
+    },
+    /// What is wrong, for the author of the plugin.
+    Bad(String),
+}
+
+impl PluginList {
+    /// Makes these the services of the program, besides the built-in ones.
+    pub fn apply(&self) {
+        let services = |state: PluginState| {
+            self.plugins
+                .iter()
+                .filter(|p| p.state == state)
+                .filter_map(|p| p.described.as_ref()?.service().ok())
+                .collect()
+        };
+        let broken = self.plugins.iter().filter_map(|p| Some((p.id?, p.title.as_str())));
+        let gone = self
+            .removed
+            .iter()
+            .map(|r| (r.id, r.title.as_str()))
+            .chain(broken)
+            .map(|(id, title)| (id, kept_title(title)))
+            .collect();
+        set_added(services(PluginState::On), services(PluginState::Off), gone);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -124,6 +256,8 @@ pub enum Response {
     Settings(Settings),
     Search(SearchResult),
     Tags(Vec<TagCount>),
+    Plugins(PluginList),
+    PluginCheck(PluginCheck),
     ApiTokens(Vec<ApiTokenInfo>),
     /// The token itself is in this answer only.
     ApiTokenCreated {
@@ -146,6 +280,8 @@ pub enum Event {
     MediaSaved(MediaRecord),
     SyncFinished(SyncRun),
     AccountsChanged,
+    /// A plugin was installed, removed, switched on or off.
+    PluginsChanged,
     SettingsChanged,
     Log {
         level: LogLevel,

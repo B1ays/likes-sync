@@ -2,6 +2,7 @@
 
 pub(super) mod accounts;
 mod library;
+mod plugins;
 mod settings;
 mod sync;
 
@@ -23,13 +24,13 @@ use crate::handler::IpcHandler;
 
 pub(super) fn routes() -> Router<Ctx> {
     Router::new()
+        .merge(plugins::routes())
         .route("/auth/session", get(auth::session_info))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/password", post(auth::change_password))
         .route("/tokens", get(auth::tokens).post(auth::add_token))
         .route("/tokens/{id}", delete(auth::remove_token))
         .route("/info", get(info))
-        .route("/plugins", get(plugins))
         .route(
             "/status",
             get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Status).await }),
@@ -128,6 +129,8 @@ fn reply(r: IpcResponse) -> Response {
         })
         .into_response(),
         IpcResponse::Tags(t) => Json(t).into_response(),
+        IpcResponse::Plugins(p) => Json(p).into_response(),
+        IpcResponse::PluginCheck(p) => Json(p).into_response(),
         IpcResponse::ApiTokens(t) => Json(t).into_response(),
         IpcResponse::ApiTokenCreated { token, info } => {
             (StatusCode::CREATED, Json(json!({ "token": token, "info": info }))).into_response()
@@ -159,12 +162,6 @@ async fn info(State(ctx): State<Ctx>) -> Json<Info> {
         os: std::env::consts::OS,
         folders: ctx.app.settings().classifier.folders,
     })
-}
-
-/// The descriptions of the plugins: the browser client makes their services from them.
-async fn plugins() -> Response {
-    let plugins = &likes_core::plugins::load().plugins;
-    Json(plugins.iter().map(|p| &p.described).collect::<Vec<_>>()).into_response()
 }
 
 /// An optional JSON body: empty is the default.

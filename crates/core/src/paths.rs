@@ -70,6 +70,16 @@ pub fn plugins_dir() -> Result<PathBuf> {
     Ok(data_dir()?.join("plugins"))
 }
 
+/// Which plugins are off, and what is left of the removed ones.
+pub fn plugins_state_file() -> Result<PathBuf> {
+    Ok(data_dir()?.join("plugins.toml"))
+}
+
+/// Where a plugin is unpacked and checked, next to the folder it moves to.
+pub fn plugins_spare_dir() -> Result<PathBuf> {
+    Ok(data_dir()?.join("plugins.tmp"))
+}
+
 /// Pictures\LikesSync; ~/Pictures/LikesSync when the system names no pictures folder
 /// (Linux without xdg-user-dirs).
 pub fn default_storage_root() -> PathBuf {

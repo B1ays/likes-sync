@@ -20,6 +20,7 @@ tokio.workspace = true
 tracing.workspace = true
 url.workspace = true
 wasmtime = { version = "52", default-features = false, features = ["runtime", "cranelift", "component-model", "async", "std", "parallel-compilation"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 wasmtime-wasi = { version = "52", default-features = false, features = ["p2"] }
 
 [dev-dependencies]

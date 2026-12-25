@@ -29,7 +29,7 @@ There are two ways:
   its hash.
 - A read-only token can read everything and search (`POST /api/v1/search`), but cannot
   change anything.
-- Tokens cannot change the password or manage tokens: that needs a session.
+- Tokens cannot change the password, manage tokens or change plugins: that needs a session.
 - A new password ends every session. Tokens keep working until they are revoked.
 - After 5 wrong passwords from one address, signing in from it is blocked for a minute: the
   answer is 429 with the header `Retry-After` (how many seconds to wait). Behind a proxy
@@ -83,11 +83,25 @@ since the program started.
 |---|---|
 | `GET /healthz` (no sign-in) | `ok` |
 | `GET /api/v1/info` | `{"version", "mode": "server"\|"desktop", "os": "windows"\|"linux"\|…, "folders"}` |
-| `GET /api/v1/plugins` | installed [plugins](PLUGINS.md): `[{"manifest": plugin.toml as JSON, "logo": SVG}]` |
+| `GET /api/v1/plugins` | the [plugins](PLUGINS.md): `{"plugins": [{"name", "id", "title", "version", "hosts", "state": {"is": "on", "off", "other_version" or "broken", "reason"}, "described"}], "removed": [{"id", "title", "hidden"}]}` |
 | `GET /api/v1/status` | `DaemonStatus`: sync phase, progress, last and next sync, classifier, web |
 | `GET /api/v1/events` | a stream of Server-Sent Events, see below |
 | `GET /api/v1/stats` | storage statistics |
 | `GET /api/v1/runs?limit=20` | the latest syncs |
+
+### Plugins
+
+All of these need a session. `{name}` is the `name` from `GET /api/v1/plugins`.
+
+| Method and address | Body | Answer |
+|---|---|---|
+| `POST /api/v1/plugins/check` | the `.zip`, up to 32 MB | `{"good": {"described": {"manifest", "logo"}, "installed": [version, hosts] or null}}` or `{"bad": "what is wrong"}`; nothing is installed |
+| `POST /api/v1/plugins` | the `.zip` | 204, installed or put in place of the plugin with the same id |
+| `PATCH /api/v1/plugins/{name}` | `{"enabled": false}` | 204, switched off or on |
+| `DELETE /api/v1/plugins/{name}` | — | 204, removed with the sign-in and the settings of its service; the files stay |
+| `POST /api/v1/plugins/removed/{platform}/hide` | — | 204, do not list a service that is left without its plugin |
+
+A sync in progress is stopped for a change and started again after it.
 
 ### Sync and library
 
@@ -215,6 +229,7 @@ the others come as they happen:
 | `media_saved` | `MediaRecord` |
 | `sync_finished` | `SyncRun` |
 | `accounts_changed` | `null` |
+| `plugins_changed` | `null` |
 | `settings_changed` | `null` |
 | `log` | `{"level": "info"\|"warn"\|"error", "message"}` |
 | `quitting` | `null`: the program was closed (from the tray icon or by `Shutdown`), the stream is about to end |

@@ -24,21 +24,25 @@ extern "C" {
     fn show_tabs(spec: &str);
 }
 
-fn route(page: Page) -> &'static str {
+fn route(page: &Page) -> &str {
     match page {
         Page::Overview => "overview",
         Page::Library => "library",
         Page::Accounts => "accounts",
-        Page::Service(platform) => platform.service().key,
+        Page::Service(platform) => platform.as_str(),
+        Page::Plugins => "plugins",
         Page::Storage => "storage",
         Page::Settings => "settings",
     }
 }
 
 fn publish(s: &Shell, y: f32, max: f32) {
-    let page = route(s.page);
+    let page = route(&s.page);
     if s.component_dialog {
         return frame(page, "components", "", y, max);
+    }
+    if s.plugins.dialog.is_some() {
+        return frame(page, "plugin", "", y, max);
     }
     if s.page == Page::Library {
         if let Some(v) = &s.lib.viewer {
@@ -121,12 +125,19 @@ fn restore(s: &mut Shell, page: &str, layer: &str, value: &str) {
             .as_ref()
             .and_then(|st| st.components.as_ref())
             .is_some_and(|c| c.missing().next().is_some());
+    if layer != "plugin" {
+        s.plugins.close();
+    }
     s.page = match page {
         "library" => Page::Library,
         "accounts" => Page::Accounts,
+        "plugins" => Page::Plugins,
         "storage" => Page::Storage,
         "settings" => Page::Settings,
-        _ => Platform::parse(page).map(Page::Service).unwrap_or(Page::Overview),
+        // also a service whose plugin is off or gone, as long as its name is known
+        _ => Platform::stored(page)
+            .filter(|p| p.is_known() || p.title() != p.as_str())
+            .map_or(Page::Overview, Page::Service),
     };
     s.lib.sheet = None;
     if s.page == Page::Library {

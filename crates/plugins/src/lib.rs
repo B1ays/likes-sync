@@ -4,18 +4,20 @@
 //! contract with the code is plugins/wit/plugin.wit.
 
 mod net;
+mod package;
 mod runtime;
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
 use likes_core::model::{AuthMode, MediaKind, MediaRef, Platform, Post, Source};
+use likes_core::protocol::{PluginCheck, PluginState};
 use likes_core::secrets::Credential;
-use likes_core::service::manifest::{Client, Manifest};
+use likes_core::service::manifest::{Client, Described, Manifest};
 use likes_providers::connector::{self, ClientAuth, Connector, OAuthFlow};
 use likes_providers::{FileRequest, Page, Provider, ProviderError};
 
@@ -25,6 +27,7 @@ use runtime::{Runtime, limited};
 
 pub use host::{HttpError, Response};
 pub use net::{Allowed, Net};
+pub use package::Unpacked;
 
 wasmtime::component::bindgen!({
     path: "../../plugins/wit",
@@ -38,32 +41,55 @@ const MAX_POSTS: usize = 1000;
 /// Most bytes a plugin may keep with the sign-in.
 const MAX_SESSION: usize = 64 << 10;
 
-/// Makes the services of the loaded plugins work. Their code is opened when it is first
-/// needed.
+/// The plugins that are on.
+static RUNNING: Mutex<Vec<Arc<Service>>> = Mutex::new(Vec::new());
+
+/// Reads the plugins and makes their services work.
 pub fn start() {
-    let loaded = likes_core::plugins::load();
-    for reason in &loaded.refused {
-        tracing::warn!("plugin left out: {reason}");
+    reload(None);
+    for p in likes_core::plugins::list().plugins {
+        match p.state {
+            PluginState::On => tracing::info!("plugin {} {}", p.name, p.version),
+            PluginState::Off => tracing::info!("plugin {} {}: off", p.name, p.version),
+            PluginState::OtherVersion => tracing::warn!(
+                "plugin left out: {}: made for another version of the program",
+                p.name
+            ),
+            PluginState::Broken(reason) => tracing::warn!("plugin left out: {}: {reason}", p.name),
+        }
     }
-    let mut connectors: Vec<Box<dyn Connector>> = Vec::new();
-    for p in &loaded.plugins {
-        let manifest = Arc::new(p.described.manifest.clone());
+}
+
+/// Reads the plugins again after a change. `changed`: the id of the one with new code;
+/// the others go on with what they have compiled.
+pub fn reload(changed: Option<&str>) {
+    let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut old = std::mem::take(&mut *running);
+    if let Some(id) = changed {
+        old.retain(|s| s.manifest().id != id);
+    }
+    for p in likes_core::plugins::load() {
+        let manifest = p.described.manifest;
+        if let Some(i) = old.iter().position(|s| *s.manifest() == manifest) {
+            running.push(old.swap_remove(i));
+            continue;
+        }
+        let manifest = Arc::new(manifest);
         match net::Web::new(&manifest) {
             Ok(web) => {
-                tracing::info!("plugin {} {}", manifest.id, manifest.version);
-                connectors.push(Box::new(Service::new(manifest, &p.wasm, Arc::new(web))));
+                running.push(Arc::new(Service::new(manifest, &p.wasm, Arc::new(web))));
             }
             Err(e) => tracing::error!("plugin {}: {e}", manifest.id),
         }
     }
-    connector::add(connectors);
+    connector::set_added(running.iter().map(|s| s.clone() as Arc<dyn Connector>).collect());
 }
 
 /// Checks a plugin's folder without adding it: the description, the code and whether
-/// the two sides understand each other. Returns what the user would be told.
-pub async fn check(folder: &Path) -> Result<Manifest> {
+/// the two sides understand each other.
+pub async fn check(folder: &Path) -> Result<Described> {
     let (plugin, _) = likes_core::plugins::read(folder)?;
-    let manifest = Arc::new(plugin.described.manifest);
+    let manifest = Arc::new(plugin.described.manifest.clone());
     let service = Service::new(manifest.clone(), &plugin.wasm, Arc::new(net::Web::new(&manifest)?));
     // refusing the address is an answer too
     let answer = service.addresses(None, "https://example.com/picture.jpg").await;
@@ -72,7 +98,24 @@ pub async fn check(folder: &Path) -> Result<Manifest> {
     {
         return Err(e);
     }
-    Ok(Arc::unwrap_or_clone(manifest))
+    Ok(plugin.described)
+}
+
+/// Looks at a plugin's file for the user to decide on it.
+pub async fn look(package: &[u8]) -> PluginCheck {
+    match Unpacked::checked(package).await {
+        Ok(new) => {
+            let id = new.described.manifest.id.as_str();
+            let list = likes_core::plugins::list();
+            let installed =
+                list.plugins.into_iter().find(|p| p.id.is_some_and(|p| p.as_str() == id));
+            PluginCheck::Good {
+                installed: installed.map(|p| (p.version, p.hosts)),
+                described: Box::new(new.described),
+            }
+        }
+        Err(e) => PluginCheck::Bad(format!("{e:#}")),
+    }
 }
 
 /// One plugin as a service.
@@ -84,7 +127,7 @@ pub struct Service {
 }
 
 impl Service {
-    /// The manifest has been checked. Made once per plugin: the OAuth part stays in memory.
+    /// The manifest has been checked. The OAuth part stays in memory for good.
     pub fn new(manifest: Arc<Manifest>, wasm: &Path, net: Arc<dyn Net>) -> Self {
         let keep = |s: &str| -> &'static str { s.to_owned().leak() };
         let oauth = manifest.sign_in.oauth.as_ref().map(|o| {
@@ -107,7 +150,7 @@ impl Service {
             .ok();
         Self {
             platform: Platform::stored(&manifest.id).expect("a checked id"),
-            runtime: Arc::new(Runtime::new(manifest, wasm.to_owned(), net)),
+            runtime: Arc::new(Runtime::new(manifest, wasm, net)),
             oauth,
             files,
         }

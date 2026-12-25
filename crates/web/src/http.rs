@@ -82,21 +82,42 @@ struct ErrorBody {
     error: String,
 }
 
+/// What a request carries.
+enum Body {
+    None,
+    Json(String),
+    Bytes(Vec<u8>),
+}
+
 /// One request: the status and the body text; Err only when nothing came back.
 pub async fn fetch(
     method: &str,
     path: &str,
     body: Option<String>,
 ) -> Result<(u16, String), String> {
+    exchange(method, path, body.map_or(Body::None, Body::Json)).await
+}
+
+async fn exchange(method: &str, path: &str, body: Body) -> Result<(u16, String), String> {
     let inner = async {
         let init = web_sys::RequestInit::new();
         init.set_method(method);
         init.set_credentials(web_sys::RequestCredentials::SameOrigin);
-        if let Some(b) = body {
+        let kind = match &body {
+            Body::None => None,
+            Body::Json(text) => {
+                init.set_body(&JsValue::from_str(text));
+                Some("application/json")
+            }
+            Body::Bytes(bytes) => {
+                init.set_body(&js_sys::Uint8Array::from(bytes.as_slice()));
+                Some("application/zip")
+            }
+        };
+        if let Some(kind) = kind {
             let headers = web_sys::Headers::new()?;
-            headers.set("content-type", "application/json")?;
+            headers.set("content-type", kind)?;
             init.set_headers(&headers);
-            init.set_body(&JsValue::from_str(&b));
         }
         let req = web_sys::Request::new_with_str_and_init(path, &init)?;
         let res: web_sys::Response =
@@ -109,7 +130,14 @@ pub async fn fetch(
 
 /// A request whose answer must be a success; a lost session goes to sign-in.
 pub async fn send(method: &str, path: &str, body: Option<String>) -> Result<String, String> {
-    let (status, text) = fetch(method, path, body).await?;
+    succeeded(fetch(method, path, body).await?)
+}
+
+async fn send_file(path: &str, bytes: Vec<u8>) -> Result<String, String> {
+    succeeded(exchange("POST", path, Body::Bytes(bytes)).await?)
+}
+
+fn succeeded((status, text): (u16, String)) -> Result<String, String> {
     if status == 401 {
         to_login();
         return Err(t!(error.sign_in_needed_again).into());
@@ -136,6 +164,11 @@ async fn post_ok(path: &str, body: Option<serde_json::Value>) -> Result<Response
 
 fn account(p: Platform, rest: &str) -> String {
     format!("/api/v1/accounts/{}{rest}", p.as_str())
+}
+
+/// `name`: a folder, which may have any characters in it.
+fn plugin(name: &str) -> String {
+    format!("/api/v1/plugins/{}", String::from(js_sys::encode_uri_component(name)))
 }
 
 #[derive(Deserialize)]
@@ -232,6 +265,26 @@ pub async fn call(req: Request) -> Result<Response, String> {
             let id: String = id.chars().filter(char::is_ascii_alphanumeric).collect();
             send("DELETE", &format!("/api/v1/tokens/{id}"), None).await?;
             Response::Ok
+        }
+        Request::Plugins => Response::Plugins(get("/api/v1/plugins").await?),
+        Request::CheckPlugin { package } => {
+            Response::PluginCheck(parse(&send_file("/api/v1/plugins/check", package.0).await?)?)
+        }
+        Request::InstallPlugin { package } => {
+            send_file("/api/v1/plugins", package.0).await?;
+            Response::Ok
+        }
+        Request::SetPluginEnabled { name, enabled } => {
+            let body = json!({ "enabled": enabled }).to_string();
+            send("PATCH", &plugin(&name), Some(body)).await?;
+            Response::Ok
+        }
+        Request::RemovePlugin { name } => {
+            send("DELETE", &plugin(&name), None).await?;
+            Response::Ok
+        }
+        Request::HideRemovedPlugin { platform } => {
+            post_ok(&format!("/api/v1/plugins/removed/{}/hide", platform.as_str()), None).await?
         }
         Request::StartOAuthLogin { .. }
         | Request::SetWebPassword { .. }

@@ -21,6 +21,7 @@ use likes_core::protocol::{Event, LogLevel, Request, Response};
 
 use crate::backend::{Backend, Caps, Msg};
 use crate::frame;
+use crate::pages::plugins::Plugins;
 use crate::pages::settings::SettingsPage;
 use crate::palette::Palette;
 use crate::ui::{self, Handler};
@@ -31,6 +32,7 @@ pub enum Page {
     Library,
     Accounts,
     Service(Platform),
+    Plugins,
     Storage,
     Settings,
 }
@@ -59,6 +61,11 @@ pub struct Shell {
     /// How fast the work on the overview's main bar goes.
     pub(crate) eta: crate::eta::Eta,
     pub component_dialog: bool,
+    pub plugins: Plugins,
+    /// A dialog about a plugin holds the focus while it is open.
+    pub(crate) plugin_focus: FocusHandle,
+    /// There are other services now: render, which has the window, makes their forms.
+    pub(crate) services_changed: bool,
     pub accounts: Vec<AccountStatus>,
     pub stats: Option<StorageStats>,
     pub recent: Vec<MediaRecord>,
@@ -160,6 +167,9 @@ impl Shell {
             status: None,
             eta: Default::default(),
             component_dialog: false,
+            plugins: Default::default(),
+            plugin_focus: cx.focus_handle(),
+            services_changed: false,
             accounts: Vec::new(),
             stats: None,
             recent: Vec::new(),
@@ -257,11 +267,8 @@ impl Shell {
         self.refresh_accounts(cx);
         self.refresh_stats(cx);
         self.refresh_recent(cx);
-        self.request(Request::GetSettings, cx, |s, r, cx| {
-            if let Response::Settings(st) = r {
-                s.set_settings(st, cx);
-            }
-        });
+        self.refresh_plugins(cx);
+        self.refresh_settings(cx);
         if self.journal.is_empty() {
             self.request(Request::RecentRuns { limit: 8 }, cx, |s, r, _| {
                 if let Response::Runs(runs) = r {
@@ -292,6 +299,14 @@ impl Shell {
                 }
             });
         }
+    }
+
+    pub(crate) fn refresh_settings(&mut self, cx: &mut Context<Self>) {
+        self.request(Request::GetSettings, cx, |s, r, cx| {
+            if let Response::Settings(st) = r {
+                s.set_settings(st, cx);
+            }
+        });
     }
 
     pub fn refresh_accounts(&mut self, cx: &mut Context<Self>) {
@@ -367,16 +382,13 @@ impl Shell {
                 self.refresh_accounts(cx);
             }
             Event::AccountsChanged => self.refresh_accounts(cx),
+            Event::PluginsChanged => self.refresh_plugins(cx),
             Event::SettingsChanged => {
                 // also sent when a re-sort finishes
                 self.lib.stale = true;
                 self.refresh_stats(cx);
                 self.refresh_recent(cx);
-                self.request(Request::GetSettings, cx, |s, r, cx| {
-                    if let Response::Settings(st) = r {
-                        s.set_settings(st, cx);
-                    }
-                });
+                self.refresh_settings(cx);
             }
             Event::Log { level, message } => self.push_log(level, message),
             // the program was quit from the tray: the window on this computer closes too;
@@ -581,7 +593,7 @@ impl Shell {
     /// The section highlighted in the navigation.
     pub fn nav_page(&self) -> Page {
         match self.page {
-            Page::Service(_) => Page::Accounts,
+            Page::Service(_) | Page::Plugins => Page::Accounts,
             other => other,
         }
     }
@@ -701,7 +713,7 @@ pub const NAV: [(Page, IconName, i18n::Msg); 5] = [
 
 /// Icons the browser should fetch before they are needed: it does not redraw
 /// an icon that arrives after the frame that first asked for it.
-pub const PRELOAD_ICONS: [IconName; 29] = [
+pub const PRELOAD_ICONS: [IconName; 30] = [
     IconName::LayoutDashboard,
     IconName::Search,
     IconName::User,
@@ -731,6 +743,7 @@ pub const PRELOAD_ICONS: [IconName; 29] = [
     IconName::Info,
     IconName::PanelLeftClose,
     IconName::PanelLeftOpen,
+    IconName::Globe,
 ];
 
 impl Render for Shell {
@@ -740,6 +753,17 @@ impl Render for Shell {
         }
         if std::mem::take(&mut self.relabel) {
             self.renew_texts(window, cx);
+        }
+        if std::mem::take(&mut self.services_changed) {
+            self.service_inputs =
+                crate::pages::service::ServiceInputs::new(&self.settings, window, cx);
+        }
+        // the service of this page may have come or gone with its plugin
+        if let Page::Service(pl) = self.page
+            && !pl.is_known()
+            && self.plugins.of(pl).is_some()
+        {
+            self.page = Page::Plugins;
         }
         if self.shown_page != Some(self.page) {
             if self.page == Page::Settings {
@@ -766,6 +790,10 @@ impl Render for Shell {
             Page::Overview => crate::pages::overview::render(self, &p, cx).into_any_element(),
             Page::Library => crate::pages::library::render(self, &p, window, cx).into_any_element(),
             Page::Accounts => crate::pages::accounts::render(self, &p, cx).into_any_element(),
+            Page::Service(pl) if !pl.is_known() => {
+                crate::pages::plugins::removed(self, pl, &p, cx).into_any_element()
+            }
+            Page::Plugins => crate::pages::plugins::render(self, &p, cx).into_any_element(),
             Page::Service(pl) => {
                 crate::pages::service::render(self, pl, &p, window, cx).into_any_element()
             }
@@ -858,7 +886,10 @@ impl Render for Shell {
             main.into_any_element()
         };
         let corners = frame::radii(window, cx);
-        let dialog = crate::components::dialog(self, &p, cx);
+        let dialog = match crate::components::dialog(self, &p, cx) {
+            Some(d) => Some(d.into_any_element()),
+            None => crate::pages::plugins::dialog(self, &p, window, cx),
+        };
         let root = div()
             .image_cache(self.images.clone())
             .size_full()
@@ -887,7 +918,7 @@ impl Render for Shell {
             let tabs = if cfg!(target_family = "wasm")
                 && bar.horizontal
                 && overlay.is_none()
-                && !self.component_dialog
+                && dialog.is_none()
             {
                 div().h(px(bar.height)).flex_none().into_any_element()
             } else {

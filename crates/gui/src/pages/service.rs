@@ -745,53 +745,8 @@ pub fn render(
         },
     ));
 
-    let summary =
-        s.stats.as_ref().and_then(|st| st.by_platform.iter().find(|x| x.platform == pl).cloned());
-    let stat = |label: &str, value: String| {
-        div()
-            .flex_1()
-            .child(ui::lbl(p, label.to_string()))
-            .child(div().mt(px(2.)).text_size(px(20.)).font_weight(FontWeight::BOLD).child(value))
-    };
-    let stats = section(p, t!(service.stats))
-        .gap(px(10.))
-        .child(
-            div()
-                .flex()
-                .gap(px(12.))
-                .child(stat(
-                    t!(common.files_label),
-                    fmt::num(summary.as_ref().map(|x| x.files).unwrap_or(0)),
-                ))
-                .child(stat(
-                    t!(common.size),
-                    fmt::bytes(summary.as_ref().map(|x| x.bytes).unwrap_or(0)),
-                )),
-        )
-        .child(
-            ui::row_divider(p)
-                .pt(px(10.))
-                .text_size(px(13.))
-                .text_color(p.muted)
-                .child(last_download_text(s, pl)),
-        );
-
     super::frame_for(s.compact, s.framed)
-        .child(
-            div()
-                .id("back")
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .text_size(px(13.))
-                .text_color(p.accent_text)
-                .tab_to(p, p.bg)
-                .cursor_pointer()
-                .hover(|d| d.underline())
-                .child(ui::icon(IconName::ArrowLeft, 14., p.accent_text))
-                .child(t!(nav.accounts))
-                .on_click(Shell::go(cx, Page::Accounts)),
-        )
+        .child(back(p, cx))
         .child(header)
         .when_some(banner, |d, b| d.child(b))
         .child(
@@ -815,8 +770,59 @@ pub fn render(
                         .flex_col()
                         .gap(px(16.))
                         .child(params)
-                        .child(stats),
+                        .child(statistics(s, pl, p)),
                 ),
+        )
+}
+
+/// The link to the page all services are on.
+pub(super) fn back(p: &Palette, cx: &mut Context<Shell>) -> Stateful<Div> {
+    div()
+        .id("back")
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .text_size(px(13.))
+        .text_color(p.accent_text)
+        .tab_to(p, p.bg)
+        .cursor_pointer()
+        .hover(|d| d.underline())
+        .child(ui::icon(IconName::ArrowLeft, 14., p.accent_text))
+        .child(t!(nav.accounts))
+        .on_click(Shell::go(cx, Page::Accounts))
+}
+
+/// How much has been downloaded from the service.
+pub(super) fn statistics(s: &Shell, pl: Platform, p: &Palette) -> Div {
+    let summary =
+        s.stats.as_ref().and_then(|st| st.by_platform.iter().find(|x| x.platform == pl).cloned());
+    let stat = |label: &str, value: String| {
+        div()
+            .flex_1()
+            .child(ui::lbl(p, label.to_string()))
+            .child(div().mt(px(2.)).text_size(px(20.)).font_weight(FontWeight::BOLD).child(value))
+    };
+    section(p, t!(service.stats))
+        .gap(px(10.))
+        .child(
+            div()
+                .flex()
+                .gap(px(12.))
+                .child(stat(
+                    t!(common.files_label),
+                    fmt::num(summary.as_ref().map(|x| x.files).unwrap_or(0)),
+                ))
+                .child(stat(
+                    t!(common.size),
+                    fmt::bytes(summary.as_ref().map(|x| x.bytes).unwrap_or(0)),
+                )),
+        )
+        .child(
+            ui::row_divider(p)
+                .pt(px(10.))
+                .text_size(px(13.))
+                .text_color(p.muted)
+                .child(last_download_text(s, pl)),
         )
 }
 
@@ -1303,7 +1309,7 @@ fn cookie_fields(
 
 #[cfg(test)]
 #[path = "service_tests.rs"]
-mod form_tests;
+pub(crate) mod form_tests;
 
 #[cfg(test)]
 mod tests {

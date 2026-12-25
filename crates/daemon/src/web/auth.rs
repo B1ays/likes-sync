@@ -232,7 +232,7 @@ pub(super) async fn require_auth(State(ctx): State<Ctx>, mut req: Request, next:
     next.run(req).await
 }
 
-fn session_only(access: &Access) -> Option<Response> {
+pub(super) fn session_only(access: &Access) -> Option<Response> {
     (!matches!(access, Access::Session(_)))
         .then(|| error(StatusCode::FORBIDDEN, t!(error.not_by_token)))
 }

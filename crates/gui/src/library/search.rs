@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::*;
-use likes_core::model::{MediaQuery, TagRef};
+use likes_core::model::{MediaQuery, Platform, TagRef};
 
 use super::{Host, KINDS};
 
@@ -16,6 +16,18 @@ pub fn toggle<H: Host>(s: &mut H, t: TagRef, cx: &mut Context<H>) {
     } else {
         lib.filters.push(t);
     }
+    search(s, false, cx);
+}
+
+/// Shows the files of one service and nothing else.
+pub fn show_service<H: Host>(s: &mut H, platform: Platform, cx: &mut Context<H>) {
+    let lib = s.lib_mut();
+    lib.filters.clear();
+    lib.texts.clear();
+    lib.folder = None;
+    lib.viewer = None;
+    lib.sheet = None;
+    lib.platforms = vec![platform];
     search(s, false, cx);
 }
 

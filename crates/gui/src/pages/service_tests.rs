@@ -15,7 +15,7 @@ use crate::backend::{Backend, Caps, Msg, Reply};
 use crate::library::{Action, Thumb};
 use crate::shell::{Page, Shell};
 
-type Asked = Rc<RefCell<Vec<Request>>>;
+pub(crate) type Asked = Rc<RefCell<Vec<Request>>>;
 
 struct Recorder {
     local: bool,
@@ -59,10 +59,13 @@ impl Backend for Recorder {
     }
 }
 
-/// The program's window, a browser of a desktop, a browser of a server.
-const PLACES: [(bool, bool); 3] = [(true, false), (false, false), (false, true)];
+/// Held for writing by a test that changes the services, which all tests share.
+pub(crate) static SERVICES: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
-fn open(
+/// The program's window, a browser of a desktop, a browser of a server.
+pub(crate) const PLACES: [(bool, bool); 3] = [(true, false), (false, false), (false, true)];
+
+pub(crate) fn open(
     cx: &mut TestAppContext,
     (local, server): (bool, bool),
 ) -> (Entity<Shell>, Asked, &mut VisualTestContext) {
@@ -84,7 +87,11 @@ fn open(
     (shell.unwrap(), asked, cx)
 }
 
-fn draw(shell: &Entity<Shell>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Shell)) {
+pub(crate) fn draw(
+    shell: &Entity<Shell>,
+    cx: &mut VisualTestContext,
+    change: impl FnOnce(&mut Shell),
+) {
     cx.update(|_, cx| {
         shell.update(cx, |s, cx| {
             change(s);
@@ -96,6 +103,7 @@ fn draw(shell: &Entity<Shell>, cx: &mut VisualTestContext, change: impl FnOnce(&
 
 #[gpui_kit::test]
 fn every_service_page_draws(cx: &mut TestAppContext) {
+    let _same = SERVICES.read().unwrap();
     for place in PLACES {
         let (shell, _, cx) = open(cx, place);
         for pl in Platform::all() {
@@ -126,6 +134,7 @@ fn every_service_page_draws(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn every_way_of_the_first_steps_draws(cx: &mut TestAppContext) {
+    let _same = SERVICES.read().unwrap();
     for place in PLACES {
         let (shell, _, cx) = open(cx, place);
         for pl in Platform::all() {

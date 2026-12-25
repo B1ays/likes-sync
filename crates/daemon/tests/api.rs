@@ -212,10 +212,13 @@ async fn api_flow() {
     // a plugin is a service like the others
     assert_eq!(c.send("GET", "/api/v1/plugins", &[], None).await.0, StatusCode::UNAUTHORIZED);
     let (_, _, plugins) = c.send("GET", "/api/v1/plugins", &me, None).await;
-    assert_eq!(plugins.as_array().unwrap().len(), 1);
-    let described: likes_core::service::manifest::Described =
-        serde_json::from_value(plugins[0].clone()).unwrap();
-    assert_eq!(described.manifest.id, "example");
+    let list: likes_core::protocol::PluginList = serde_json::from_value(plugins).unwrap();
+    let states: Vec<_> = list.plugins.iter().map(|p| (p.name.as_str(), &p.state)).collect();
+    use likes_core::protocol::PluginState;
+    assert!(
+        matches!(states[..], [("bad", PluginState::Broken(_)), ("good", PluginState::On)]),
+        "{states:?}"
+    );
     assert!(accounts.iter().any(|a| a["platform"] == "example" && a["mode"] == "o_auth"));
     let (_, _, settings) = c.send("GET", "/api/v1/settings", &me, None).await;
     assert_eq!(settings["sources"]["example_likes"], true);
@@ -384,6 +387,68 @@ async fn api_flow() {
         .0,
         StatusCode::NO_CONTENT
     );
+
+    // plugins: only with a sign-in, not with a token of any kind
+    let list = async || c.send("GET", "/api/v1/plugins", &me, None).await.2;
+    let full = [("authorization", full_bearer.as_str())];
+    for who in [&ro, &full] {
+        for (method, path, body) in [
+            ("POST", "/api/v1/plugins", None),
+            ("POST", "/api/v1/plugins/check", None),
+            ("PATCH", "/api/v1/plugins/good", Some(json!({ "enabled": false }))),
+            ("DELETE", "/api/v1/plugins/good", None),
+            ("POST", "/api/v1/plugins/removed/gone_service/hide", None),
+        ] {
+            assert_eq!(c.send(method, path, who, body).await.0, StatusCode::FORBIDDEN, "{path}");
+        }
+    }
+    // a file that is not a plugin is an answer when looked at, an error when installed
+    let (s, _, e) = c.send("POST", "/api/v1/plugins/check", &me, Some(json!("text"))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(e["bad"].as_str().unwrap().starts_with("not a .zip file"), "{e}");
+    let (s, _, _) = c.send("POST", "/api/v1/plugins", &me, Some(json!("text"))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let large = Some(json!("x".repeat(33 << 20)));
+    let (s, _, e) = c.send("POST", "/api/v1/plugins/check", &me, large).await;
+    assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(e["error"].as_str().unwrap().contains("32"), "{e}");
+
+    // off: the service is not among the others, but its settings wait for it
+    let is_there = async || {
+        let accounts = c.send("GET", "/api/v1/accounts", &me, None).await.2;
+        accounts.as_array().unwrap().iter().any(|a| a["platform"] == "example")
+    };
+    let settings = async || c.send("GET", "/api/v1/settings", &me, None).await.2;
+    let feed = Some(json!({ "sources": { "example_likes": false } }));
+    assert_eq!(c.send("PATCH", "/api/v1/settings", &me, feed).await.0, StatusCode::NO_CONTENT);
+    let good = "/api/v1/plugins/good";
+    for enabled in [false, true] {
+        let switch = Some(json!({ "enabled": enabled }));
+        assert_eq!(c.send("PATCH", good, &me, switch).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(is_there().await, enabled);
+        assert_eq!(list().await["plugins"][1]["state"]["is"], if enabled { "on" } else { "off" });
+        assert_eq!(settings().await["sources"]["example_likes"], false);
+    }
+    let bad = "/api/v1/plugins/bad";
+    let on = Some(json!({ "enabled": true }));
+    assert_eq!(c.send("PATCH", bad, &me, on).await.0, StatusCode::BAD_REQUEST);
+
+    // removed: with its settings, and it is remembered by its title
+    assert_eq!(c.send("DELETE", good, &me, None).await.0, StatusCode::NO_CONTENT);
+    assert!(!is_there().await && !dir.join("data/plugins/good").exists());
+    let after = settings().await;
+    assert!(after["sources"].get("example_likes").is_none(), "{after}");
+    assert!(after.get("example").is_none(), "{after}");
+    let removed = list().await["removed"][0].clone();
+    assert_eq!((&removed["id"], &removed["hidden"]), (&json!("example"), &json!(false)));
+    let hide = "/api/v1/plugins/removed/example/hide";
+    assert_eq!(c.send("POST", hide, &me, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(list().await["removed"][0]["hidden"], true);
+    let own = "/api/v1/plugins/removed/reddit/hide";
+    assert_eq!(c.send("POST", own, &me, None).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(c.send("DELETE", good, &me, None).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(c.send("DELETE", bad, &me, None).await.0, StatusCode::NO_CONTENT);
+
     let id = made["info"]["id"].as_str().unwrap();
     assert_eq!(
         c.send("DELETE", &format!("/api/v1/tokens/{id}"), &me, None).await.0,

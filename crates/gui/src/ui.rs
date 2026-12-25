@@ -111,6 +111,25 @@ pub fn icon(name: IconName, size: f32, color: Hsla) -> Icon {
     Icon::new(name).size(px(size)).text_color(color)
 }
 
+/// Icons of the same set that the components do not bring along.
+#[derive(Clone, Copy)]
+pub enum Extra {
+    Puzzle,
+    Shield,
+    Key,
+    Picture,
+}
+
+pub fn extra_icon(name: Extra, size: f32, color: Hsla) -> Icon {
+    let svg: &[u8] = match name {
+        Extra::Puzzle => include_bytes!("../assets/icons/puzzle.svg"),
+        Extra::Shield => include_bytes!("../assets/icons/shield.svg"),
+        Extra::Key => include_bytes!("../assets/icons/key.svg"),
+        Extra::Picture => include_bytes!("../assets/icons/image.svg"),
+    };
+    Icon::default().data(svg).size(px(size)).text_color(color)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Normal,
@@ -118,6 +137,8 @@ pub enum Kind {
     Danger,
     /// Stops what is going on.
     Cancel,
+    /// The last step before something is gone.
+    Delete,
 }
 
 pub fn button(
@@ -128,11 +149,33 @@ pub fn button(
     label: impl Into<SharedString>,
     on_click: Handler,
 ) -> Stateful<Div> {
-    button_face(id, p, kind, ic, label)
-        .tab_to(p, p.surf)
-        .cursor_pointer()
-        .hover(|s| s.opacity(0.88))
-        .on_click(on_click)
+    pressable(button_face(id, p, kind, ic, label), p, on_click)
+}
+
+/// A button with one of the [`Extra`] icons.
+pub fn extra_button(
+    id: impl Into<ElementId>,
+    p: &Palette,
+    ic: Extra,
+    label: impl Into<SharedString>,
+    on_click: Handler,
+) -> Stateful<Div> {
+    let icon = extra_icon(ic, 16., p.text);
+    pressable(button_with(id, p, Kind::Normal, |_| Some(icon), label), p, on_click)
+}
+
+/// A button that cannot be pressed now.
+pub fn button_off(
+    id: impl Into<ElementId>,
+    p: &Palette,
+    kind: Kind,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    button_face(id, p, kind, None, label).opacity(0.55)
+}
+
+fn pressable(face: Stateful<Div>, p: &Palette, on_click: Handler) -> Stateful<Div> {
+    face.tab_to(p, p.surf).cursor_pointer().hover(|s| s.opacity(0.88)).on_click(on_click)
 }
 
 /// Stops work in progress; `stopping`: it was pressed already.
@@ -177,11 +220,22 @@ fn button_face(
     ic: Option<IconName>,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
+    button_with(id, p, kind, |fg| ic.map(|i| icon(i, 16., fg)), label)
+}
+
+fn button_with(
+    id: impl Into<ElementId>,
+    p: &Palette,
+    kind: Kind,
+    ic: impl FnOnce(Hsla) -> Option<Icon>,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
     let (bg, border, fg) = match kind {
         Kind::Normal => (p.surf, p.border, p.text),
         Kind::Primary => (p.accent, p.accent, p.on_accent),
         Kind::Danger => (p.surf, p.border, p.danger),
         Kind::Cancel => (p.danger_bg, p.danger_border, p.danger),
+        Kind::Delete => (p.delete, p.delete, p.on_accent),
     };
     div()
         .id(id.into())
@@ -198,7 +252,7 @@ fn button_face(
         .gap(px(8.))
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
-        .when_some(ic, |d, i| d.child(icon(i, 16., fg)))
+        .children(ic(fg))
         .child(label.into())
 }
 

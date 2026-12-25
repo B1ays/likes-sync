@@ -5,7 +5,7 @@ use likes_core::model::AiLevel;
 use likes_ipc::{Event, Handler, LogLevel, Request, Response};
 
 use crate::app::App;
-use crate::{accounts, autostart, library};
+use crate::{accounts, autostart, library, plugins};
 
 pub struct IpcHandler(pub Arc<App>);
 
@@ -152,12 +152,29 @@ impl Handler for IpcHandler {
                 Ok(()) => Response::Ok,
                 Err(e) => Response::error(format!("{e:#}")),
             },
+            Request::Plugins => Response::Plugins(likes_core::plugins::list()),
+            Request::CheckPlugin { package } => {
+                Response::PluginCheck(plugins::check(package).await)
+            }
+            Request::InstallPlugin { package } => done(plugins::install(app, package).await),
+            Request::SetPluginEnabled { name, enabled } => {
+                done(plugins::set_enabled(app, &name, enabled).await)
+            }
+            Request::RemovePlugin { name } => done(plugins::remove(app, &name).await),
+            Request::HideRemovedPlugin { platform } => done(plugins::hide(app, platform).await),
             Request::Subscribe => Response::error("subscribe is handled by the transport"),
             Request::Shutdown => {
                 app.quit_all();
                 Response::Ok
             }
         }
+    }
+}
+
+fn done(r: anyhow::Result<()>) -> Response {
+    match r {
+        Ok(()) => Response::Ok,
+        Err(e) => Response::error(format!("{e:#}")),
     }
 }
 

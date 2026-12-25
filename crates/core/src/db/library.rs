@@ -176,7 +176,9 @@ impl Db {
             storage_root: storage_root.to_string(),
             characters: self.distinct_tags(TagKind::Character)?,
             fandoms: self.distinct_tags(TagKind::Fandom)?,
-            by_platform: Platform::all()
+            by_platform: self
+                .platforms()?
+                .into_iter()
                 .map(|p| {
                     self.conn.query_row(
                         "SELECT COUNT(*), COALESCE(SUM(size), 0), MAX(downloaded_at),
@@ -196,6 +198,21 @@ impl Db {
                 })
                 .collect::<Result<_, _>>()?,
         })
+    }
+
+    /// The services the program has, then the others that files are left from.
+    fn platforms(&self) -> Result<Vec<Platform>> {
+        let mut all: Vec<Platform> = Platform::all().collect();
+        let mut st = self
+            .conn
+            .prepare("SELECT DISTINCT platform FROM media WHERE status = 'done' ORDER BY 1")?;
+        for p in st.query_map([], |r| r.get::<_, Platform>(0))? {
+            let p = p?;
+            if !all.contains(&p) {
+                all.push(p);
+            }
+        }
+        Ok(all)
     }
 
     fn grouped(&self, sql: &str) -> Result<Vec<CountBytes>> {

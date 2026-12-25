@@ -6,11 +6,11 @@ use gpui_kit::*;
 use likes_core::model::{MediaRecord, Platform};
 use likes_core::protocol::Request;
 use likes_core::t;
-use likes_gui::backend::{Backend, Caps, Msg, Reply};
+use likes_gui::backend::{Backend, Caps, Msg, PickedFile, Reply};
 use likes_gui::library::{Action, Thumb};
 use likes_gui::shell::Shell;
 
-use crate::{clipboard, events, http};
+use crate::{clipboard, events, http, picker};
 
 /// localStorage key, present while the sidebar is collapsed.
 const SIDEBAR: &str = "sidebar-collapsed";
@@ -118,6 +118,16 @@ impl Backend for WebBackend {
         cx: &mut App,
     ) -> Task<Result<(), String>> {
         cx.spawn(async move |_| http::oauth_finish(platform, callback, secret).await)
+    }
+
+    fn pick_plugin(&self, cx: &mut App) -> Task<Result<Option<PickedFile>, String>> {
+        let Some(chosen) = picker::ask(".zip,application/zip") else {
+            return Task::ready(Err(t!(error.unavailable).into()));
+        };
+        cx.spawn(async move |_| match chosen.await {
+            Ok(Some(file)) => picker::read_plugin(file).await.map(Some),
+            _ => Ok(None),
+        })
     }
 
     fn sidebar_collapsed(&self) -> bool {

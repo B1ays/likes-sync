@@ -4,9 +4,9 @@ use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::component::IconName;
 use gpui_kit::*;
 use likes_core::model::MediaRecord;
-use likes_core::protocol::Request;
+use likes_core::protocol::{Package, Request};
 use likes_core::t;
-use likes_gui::backend::{Backend, Caps, Msg, Reply};
+use likes_gui::backend::{Backend, Caps, Msg, PickedFile, Reply};
 use likes_gui::library::{Action, Thumb};
 use likes_gui::shell::Shell;
 
@@ -20,6 +20,16 @@ pub struct Desktop {
 /// Exists while the sidebar is collapsed.
 fn sidebar_flag() -> anyhow::Result<std::path::PathBuf> {
     Ok(likes_core::paths::data_dir()?.join("sidebar-collapsed"))
+}
+
+fn read_plugin(path: &std::path::Path) -> Result<(String, Vec<u8>), String> {
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > Package::MAX as u64 {
+        return Err(t!(error.plugin_too_large, mb = Package::MAX >> 20));
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    Ok((name, bytes))
 }
 
 impl Backend for Desktop {
@@ -95,6 +105,20 @@ impl Backend for Desktop {
         clipboard::next();
         cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
         Ok(())
+    }
+
+    fn pick_plugin(&self, cx: &mut App) -> Task<Result<Option<PickedFile>, String>> {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(t!(plugins.install).into()),
+        });
+        cx.spawn(async move |cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else { return Ok(None) };
+            let Some(path) = paths.into_iter().next() else { return Ok(None) };
+            cx.background_executor().spawn(async move { read_plugin(&path).map(Some) }).await
+        })
     }
 
     fn sidebar_collapsed(&self) -> bool {

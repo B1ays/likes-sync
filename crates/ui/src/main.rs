@@ -37,10 +37,7 @@ fn main() {
             args.push(a);
         }
     }
-    // a plugin being checked may be installed too: its names must not seem taken
-    if args.first().is_none_or(|a| a != "plugin") {
-        likes_core::plugins::load();
-    }
+    likes_core::plugins::load();
     let code = match args.first().map(String::as_str) {
         None => window::main(),
         Some("--background" | "--daemon") => background::main(),

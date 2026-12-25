@@ -20,5 +20,6 @@ web-time = "1"
 gpui-kit = { version = "1", default-features = false, features = ["gpui-pre", "component", "assets"] }
 
 [dev-dependencies]
+toml.workspace = true
 serde_json.workspace = true
 gpui-kit = { version = "1", default-features = false, features = ["gpui-pre", "component", "assets", "test-support"] }

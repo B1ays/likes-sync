@@ -10,6 +10,7 @@ mod cancel;
 mod components;
 pub mod handler;
 pub mod library;
+mod plugins;
 mod reading;
 pub mod sync;
 pub mod web;
@@ -84,7 +85,9 @@ pub async fn scheduler(app: Arc<App>) {
         };
         app.update_status(|s| s.next_sync = None);
         let only = if manual { app.sync_only.lock().unwrap().take() } else { None };
+        let running = app.syncing.lock().await;
         sync::run(&app, if manual { "manual" } else { "schedule" }, only, &cancel).await;
+        drop(running);
         app.sync_requested.store(false, Ordering::SeqCst);
         next = None;
     }

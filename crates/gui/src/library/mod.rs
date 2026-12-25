@@ -43,7 +43,7 @@ pub use compact::overlay;
 pub use detail::post_url;
 pub(crate) use detail::{copies, origin, picture_text, place_of};
 pub(crate) use grid::reveal;
-pub use search::{refresh_facets, search, toggle};
+pub use search::{refresh_facets, search, show_service, toggle};
 
 /// Preview sizes a host is asked for.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -63,6 +63,8 @@ pub trait Host: Sized + 'static {
     fn lib(&self) -> &Library;
     fn lib_mut(&mut self) -> &mut Library;
     fn folders(&self) -> &FolderNames;
+    /// The services to choose from, also those that only files are left from.
+    fn platforms(&self) -> Vec<Platform>;
     fn platform_files(&self, platform: Platform) -> Option<u64>;
     /// Runs the search; `then` gets None when it failed.
     fn search(&mut self, query: MediaQuery, cx: &mut Context<Self>, then: Then<Self, SearchResult>);

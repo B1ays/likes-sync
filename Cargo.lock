@@ -5572,6 +5572,7 @@ name = "likes-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "chacha20poly1305",
  "chrono",
  "directories",
@@ -5626,6 +5627,7 @@ dependencies = [
  "gpui-kit",
  "likes-core",
  "serde_json",
+ "toml 1.2.3+spec-1.1.0",
  "web-time",
 ]
 
@@ -5670,6 +5672,7 @@ dependencies = [
  "url",
  "wasmtime",
  "wasmtime-wasi",
+ "zip",
 ]
 
 [[package]]

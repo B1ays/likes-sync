@@ -14,7 +14,8 @@ pub fn main(args: &[String]) -> i32 {
         .map_err(anyhow::Error::from)
         .and_then(|rt| rt.block_on(likes_plugins::check(Path::new(folder))));
     match checked {
-        Ok(m) => {
+        Ok(d) => {
+            let m = d.manifest;
             let feeds: Vec<String> = m.feeds.iter().map(|f| m.feed_name(&f.key)).collect();
             println!(
                 "{}",

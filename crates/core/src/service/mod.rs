@@ -16,7 +16,7 @@ pub use pixiv::pixiv_user_id;
 pub use reddit::reddit_magic_link;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
+use std::sync::{PoisonError, RwLock, RwLockReadGuard};
 
 use regex_lite::Regex;
 
@@ -61,17 +61,46 @@ pub struct Feed {
 static BUILT_IN: &[&Service] =
     &[&reddit::SERVICE, &x::SERVICE, &tumblr::SERVICE, &bluesky::SERVICE, &pixiv::SERVICE];
 
-/// The services of plugins. Set once, at the start.
-static ADDED: OnceLock<Vec<Service>> = OnceLock::new();
+/// Stands in for a service nothing is known about.
+pub fn unknown() -> &'static Service {
+    &UNKNOWN
+}
 
-/// Adds the services of plugins after the built-in ones. Call it before the settings are
-/// read: they take their defaults from the services. Only the first call counts.
-pub fn add(services: Vec<Service>) {
-    let _ = ADDED.set(services);
+/// What plugins add to the built-in services.
+#[derive(Default)]
+struct Added {
+    on: Vec<&'static Service>,
+    /// Switched off: only their names and looks are used, for the files they brought.
+    off: Vec<&'static Service>,
+    /// Names of services that cannot be shown otherwise: removed, or not working.
+    gone: Vec<(Platform, &'static str)>,
+}
+
+static ADDED: RwLock<Added> =
+    RwLock::new(Added { on: Vec::new(), off: Vec::new(), gone: Vec::new() });
+
+fn added() -> RwLockReadGuard<'static, Added> {
+    ADDED.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Puts these services after the built-in ones, in place of those there were. Call it
+/// before the settings are read: they take their defaults from the services.
+pub fn set_added(
+    on: Vec<&'static Service>,
+    off: Vec<&'static Service>,
+    gone: Vec<(Platform, &'static str)>,
+) {
+    *ADDED.write().unwrap_or_else(PoisonError::into_inner) = Added { on, off, gone };
 }
 
 fn all() -> impl Iterator<Item = &'static Service> {
-    BUILT_IN.iter().copied().chain(ADDED.get().into_iter().flatten())
+    let on = added().on.clone();
+    BUILT_IN.iter().copied().chain(on)
+}
+
+/// The names the program itself uses.
+fn is_built_in(platform: &str) -> bool {
+    BUILT_IN.iter().any(|s| s.key == platform)
 }
 
 /// Stands for a service whose files are kept but which the program no longer has.
@@ -84,14 +113,15 @@ static UNKNOWN: Service = Service {
     link_base: "",
     feeds: &[],
     sign_in: &[],
-    look: Look { logo: NO_LOGO, color: 0x6B7280, scale: 0.5, sign: 12. },
+    look: Look { logo: NO_LOGO, color: 0x6B7280, scale: 0.56, sign: 14. },
     feeds_of: msg!(brand.other_feeds),
     feeds_line: msg!(brand.other_feeds),
     nsfw: msg!(brand.other_feeds),
     skipped: None,
 };
 
-const NO_LOGO: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#fff"/></svg>"##;
+/// A piece of a puzzle (Lucide).
+const NO_LOGO: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/></svg>"##;
 
 /// The badge of a service.
 #[derive(Debug)]
@@ -257,13 +287,25 @@ impl Platform {
         all().any(|s| s.key == self.as_str())
     }
 
-    pub fn service(self) -> &'static Service {
-        all().find(|s| s.key == self.as_str()).unwrap_or(&UNKNOWN)
+    /// The service, also when its plugin is switched off.
+    fn described(&self) -> Option<&'static Service> {
+        let is_it = |s: &&'static Service| s.key == self.as_str();
+        all().find(is_it).or_else(|| added().off.iter().copied().find(is_it))
     }
 
-    /// The service's title; its name when the program no longer has it.
+    pub fn service(self) -> &'static Service {
+        self.described().unwrap_or(&UNKNOWN)
+    }
+
+    /// Whether it is there because of a plugin.
+    pub fn is_plugin(&self) -> bool {
+        !is_built_in(self.as_str())
+    }
+
+    /// The service's title; its name when nothing better is known.
     pub fn title(&self) -> &str {
-        if self.is_known() { self.service().title } else { self.as_str() }
+        let gone = || added().gone.iter().find(|g| g.0 == *self).map(|g| g.1);
+        self.described().map(|s| s.title).or_else(gone).unwrap_or(self.as_str())
     }
 
     pub fn sources(self) -> impl Iterator<Item = Source> {
@@ -322,7 +364,11 @@ impl Source {
 
     /// The feed's title; its name when the program no longer has it.
     pub fn title(&self) -> &str {
-        match self.feed() {
+        let off = || {
+            let off = added().off.clone();
+            off.into_iter().flat_map(|s| s.feeds).find(|f| f.source == *self)
+        };
+        match self.feed().or_else(off) {
             Some(f) => f.title.get(),
             None => self.as_str(),
         }
