@@ -429,3 +429,26 @@ fn screenshot_filter_is_independent_of_tag_confidence() {
     assert_eq!(after.items[0].id, ids[0]);
     assert!(after.items[0].tags.is_empty());
 }
+
+#[test]
+fn every_category_remains_filterable_after_folder_rename() {
+    let mut db = Db::open_in_memory().unwrap();
+    let urls: Vec<_> =
+        FolderKind::ALL.iter().map(|kind| format!("fixture-{}", kind.key())).collect();
+    let refs: Vec<_> = urls.iter().map(String::as_str).collect();
+    db.upsert_post(&post("folder-fixture", &refs), Source::RedditSaved, 0, false).unwrap();
+    let pending = db.pending_media(100).unwrap();
+    assert_eq!(pending.len(), FolderKind::ALL.len());
+    for (kind, item) in FolderKind::ALL.into_iter().zip(pending) {
+        let key = kind.key();
+        let original = format!("C:/fixture/{key}/image.png");
+        let renamed = format!("C:/fixture/Renamed-{key}/image.png");
+        db.mark_done(item.id, &format!("hash-{key}"), &original, 10, Some(key), None).unwrap();
+        db.update_file(item.id, &renamed, key).unwrap();
+        let query = MediaQuery { folder: Some(kind), ..Default::default() };
+        let found = db.search(&query).unwrap();
+        assert_eq!(found.total, 1);
+        assert_eq!(found.items[0].id, item.id);
+        assert_eq!(found.items[0].category.as_deref(), Some(key));
+    }
+}

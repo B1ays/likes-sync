@@ -139,15 +139,23 @@ const FACET_TITLES: [Msg; 4] =
 
 const SORTS: [Msg; 2] = [msg!(library.newest_first), msg!(library.oldest_first)];
 
-/// Folders offered in the filter, as in the mockup.
-const FOLDERS: [Option<FolderKind>; 6] = [
-    None,
-    Some(FolderKind::Art),
-    Some(FolderKind::Comics),
-    Some(FolderKind::Memes),
-    Some(FolderKind::Photos),
-    Some(FolderKind::Screenshots),
-];
+/// The classifier and settings share one category list. Derive the library tabs
+/// from it on every render: renamed folder labels never change persisted keys,
+/// and a future classifier category needs no separate library tab declaration.
+fn folder_tabs(folders: &FolderNames) -> Vec<(Option<FolderKind>, String)> {
+    std::iter::once((None, t!(library.all_folders).to_owned()))
+        .chain(FolderKind::ALL.into_iter().map(|kind| (Some(kind), folders.get(kind).to_owned())))
+        .collect()
+}
+
+/// Avoid constraining an additional or renamed category to the old mockup width.
+/// The segmented control still wraps when the available viewport is narrower.
+fn folder_strip_width(tabs: &[(Option<FolderKind>, String)]) -> f32 {
+    tabs.iter()
+        .map(|(_, label)| 20. + label.chars().count() as f32 * 7.5)
+        .sum::<f32>()
+        .clamp(280., 760.)
+}
 
 pub struct Library {
     pub filters: Vec<TagRef>,
@@ -448,19 +456,16 @@ pub fn render<H: Host>(
             ))
         });
 
-    let folder_items = FOLDERS
-        .iter()
-        .map(|f| {
-            let label: SharedString = match f {
-                None => t!(library.all_folders).into(),
-                Some(k) => s.folders().get(*k).to_string().into(),
-            };
-            let f = *f;
+    let tabs = folder_tabs(s.folders());
+    let strip_width = folder_strip_width(&tabs);
+    let folder_items = tabs
+        .into_iter()
+        .map(|(folder, label)| {
             let h = on(cx, move |s: &mut H, _, cx| {
-                s.lib_mut().folder = f;
+                s.lib_mut().folder = folder;
                 search(s, false, cx);
             });
-            (label, s.lib().folder == f, h)
+            (label.into(), s.lib().folder == folder, h)
         })
         .collect();
 
@@ -479,7 +484,7 @@ pub fn render<H: Host>(
         .items_center()
         .flex_wrap()
         .child(search_box.min_w(px(160.)))
-        .child(div().w(px(440.)).max_w_full().flex_none().child(ui::segmented_wrap(
+        .child(div().w(px(strip_width)).max_w_full().flex_none().child(ui::segmented_wrap(
             p,
             "lib-folder",
             folder_items,
@@ -580,10 +585,30 @@ fn sticky_panel(
 
 #[cfg(test)]
 mod folder_filter_tests {
-    use super::{FOLDERS, FolderKind};
+    use super::{FolderKind, FolderNames, folder_strip_width, folder_tabs};
 
     #[test]
-    fn screenshots_have_a_library_tab() {
-        assert_eq!(FOLDERS.iter().filter(|f| **f == Some(FolderKind::Screenshots)).count(), 1);
+    fn every_classifier_category_has_a_library_tab_including_other() {
+        let folders = FolderNames::in_lang(likes_core::i18n::Lang::En);
+        let tabs = folder_tabs(&folders);
+        assert_eq!(tabs.len(), FolderKind::ALL.len() + 1);
+        assert_eq!(tabs[0].0, None);
+        assert_eq!(tabs.iter().filter_map(|(kind, _)| *kind).collect::<Vec<_>>(), FolderKind::ALL);
+        assert!(tabs.iter().any(|(kind, name)| *kind == Some(FolderKind::Other)
+            && name == folders.get(FolderKind::Other)));
+    }
+
+    #[test]
+    fn every_renamed_folder_is_reflected_without_changing_its_key() {
+        let mut folders = FolderNames::in_lang(likes_core::i18n::Lang::En);
+        let width_before = folder_strip_width(&folder_tabs(&folders));
+        for (i, kind) in FolderKind::ALL.into_iter().enumerate() {
+            *folders.get_mut(kind) = format!("Renamed category {i}");
+        }
+        let renamed = folder_tabs(&folders);
+        for (i, kind) in FolderKind::ALL.into_iter().enumerate() {
+            assert_eq!(renamed[i + 1], (Some(kind), format!("Renamed category {i}")));
+        }
+        assert!(folder_strip_width(&renamed) >= width_before);
     }
 }
