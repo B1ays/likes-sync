@@ -96,35 +96,67 @@ fn colorref(rgb: u32) -> u32 {
 #[cfg(all(windows, feature = "native"))]
 pub mod windows {
     use super::{CaptionStyle, colorref};
-    use ::windows::Win32::Foundation::{HLOCAL, HWND, LocalFree};
+    use ::windows::UI::ViewManagement::AccessibilitySettings;
+    use ::windows::Win32::Foundation::{HWND, RPC_E_CHANGED_MODE};
     use ::windows::Win32::Graphics::Dwm::{
         DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_TEXT_COLOR,
         DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
     };
-    use ::windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
-    use ::windows::Win32::UI::WindowsAndMessaging::{
-        SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    use ::windows::Win32::System::WinRT::{
+        RO_INIT_MULTITHREADED, RO_INIT_SINGLETHREADED, RoInitialize, RoUninitialize,
     };
 
-    /// Defaults to system colors if the accessibility setting cannot be read.
-    pub fn high_contrast() -> bool {
-        let size = std::mem::size_of::<HIGHCONTRASTW>() as u32;
-        let mut state = HIGHCONTRASTW { cbSize: size, ..Default::default() };
-        // SAFETY: SPI_GETHIGHCONTRAST only reads the setting and fills this buffer.
-        let result = unsafe {
-            SystemParametersInfoW(
-                SPI_GETHIGHCONTRAST,
-                size,
-                Some((&mut state as *mut HIGHCONTRASTW).cast()),
-                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-            )
-        };
-        // Microsoft documents that the optional scheme string is system-allocated.
-        if result.is_ok() && !state.lpszDefaultScheme.is_null() {
-            // SAFETY: this is the pointer returned by SPI_GETHIGHCONTRAST, not caller memory.
-            let _ = unsafe { LocalFree(Some(HLOCAL(state.lpszDefaultScheme.0.cast()))) };
+    struct Runtime;
+    impl Drop for Runtime {
+        fn drop(&mut self) {
+            // SAFETY: this guard exists only after a successful initialization
+            // on this same thread and outlives its WinRT object.
+            unsafe { RoUninitialize() };
         }
-        result.is_err() || state.dwFlags.contains(HCF_HIGHCONTRASTON)
+    }
+
+    struct Accessibility {
+        // Fields drop in declaration order: release the COM object before the apartment.
+        settings: AccessibilitySettings,
+        _runtime: Runtime,
+    }
+
+    impl Accessibility {
+        fn new() -> ::windows::core::Result<Self> {
+            // SAFETY: keep one balanced reference for the lifetime of this thread.
+            // Respect an existing MTA rather than changing the UI apartment.
+            unsafe {
+                match RoInitialize(RO_INIT_SINGLETHREADED) {
+                    Ok(()) => {}
+                    Err(e) if e.code() == RPC_E_CHANGED_MODE => {
+                        RoInitialize(RO_INIT_MULTITHREADED)?
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            let runtime = Runtime;
+            let settings = AccessibilitySettings::new()?;
+            Ok(Self { settings, _runtime: runtime })
+        }
+    }
+
+    // Keep both the WinRT instance and its apartment alive across checks.
+    // Reinitializing/uninitializing the apartment per query can invalidate
+    // WinRT's activation-factory cache on a previously uninitialized thread.
+    thread_local! {
+        static ACCESSIBILITY: Option<Accessibility> = Accessibility::new().ok();
+    }
+
+    /// Read the managed, boolean WinRT property instead of SPI_GETHIGHCONTRAST's
+    /// raw scheme string. On some Windows builds the latter's reported pointer
+    /// must not be passed to LocalFree (reproduced as STATUS_HEAP_CORRUPTION).
+    pub(super) fn query_high_contrast() -> Option<bool> {
+        ACCESSIBILITY.try_with(|a| a.as_ref()?.settings.HighContrast().ok()).ok().flatten()
+    }
+
+    /// Preserve the user's native system colors if the setting cannot be read.
+    pub fn high_contrast() -> bool {
+        query_high_contrast().unwrap_or(true)
     }
 
     fn set(hwnd: HWND, attr: DWMWINDOWATTRIBUTE, value: u32) -> bool {
@@ -257,6 +289,16 @@ mod tests {
                 .map(|_| value)
         };
         let mut supported = true;
+        // The real accessibility query, not just DWM, must survive repeated calls.
+        let available = super::windows::query_high_contrast().is_some();
+        eprintln!("Managed accessibility boolean available: {available}");
+        for _ in 0..250 {
+            let hc = super::windows::high_contrast();
+            super::windows::apply(
+                hwnd.0 as isize,
+                ChromePalette::for_choice(ThemeChoice::EmberDark, true).caption(true, hc),
+            );
+        }
         for (choice, focused) in [
             (ThemeChoice::EmberDark, true),
             (ThemeChoice::EmberLight, true),

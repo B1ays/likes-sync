@@ -31,7 +31,7 @@ toml.workspace = true
 anyhow.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Security_Cryptography", "Win32_Globalization", "Win32_Foundation", "Win32_System_Memory", "Win32_System_Threading", "Win32_Graphics_Dwm", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"], optional = true }
+windows = { workspace = true, features = ["Win32_Security_Cryptography", "Win32_Globalization", "Win32_Foundation", "Win32_System_Memory", "Win32_System_Threading", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_System_WinRT", "UI_ViewManagement"], optional = true }
 
 # Linux: secrets.bin is encrypted with a key kept in the desktop's password store (Secret Service)
 [target.'cfg(unix)'.dependencies]
