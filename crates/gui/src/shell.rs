@@ -827,9 +827,11 @@ impl Render for Shell {
                     .when(cfg!(target_family = "wasm"), |d| d.overflow_hidden())
                     .when(!cfg!(target_family = "wasm"), |d| d.overflow_y_scroll())
                     .track_scroll(&self.main_scroll)
-                    .child(page)
-                    // the end of the page can be scrolled out from under the address bar
-                    .when(self.compact, |d| d.child(div().h(covered_bottom(window)))),
+                    // The end of the page can be scrolled out from under the address bar.
+                    // As padding it also shortens the least height of a page: one that
+                    // fits above the bar does not scroll.
+                    .when(self.compact, |d| d.pb(covered_bottom(window)))
+                    .child(page),
                 // Tab brings what it stops on into view
                 std::rc::Rc::new(self.main_scroll.clone()),
                 ScrollbarAxis::Vertical,

@@ -11,7 +11,9 @@ html.overlay { overflow: hidden; }
    viewer cover the tabs, so there the canvas has exactly the visible height. So it
    does on a phone on its side, which is told from a tablet by the canvas height. */
 @supports (height: 100lvh) {
-  html.tabs-tall body { height: calc(100lvh + var(--scroll-range, 0px)); }
+  /* The range already counts what the address bar covers, so it goes on top of the height
+     seen now: with 100lvh the document would scroll on after the page has ended. */
+  html.tabs-tall body { height: calc(100dvh + var(--scroll-range, 0px)); }
   html.tabs-tall:not(.overlay) body > canvas { min-height: 100lvh; }
 }
 #tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1; display: flex; box-sizing: border-box; border-top: 1px solid; }
