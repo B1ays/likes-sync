@@ -775,6 +775,27 @@ pub fn render(
         },
     ));
 
+    let shell = cx.entity().downgrade();
+    let params = params.when(pl == Platform::GooglePhotos && google_site_tabs, |d| {
+        d.child(switch_row(
+            "google-auto-reconnect".into(),
+            s.settings.google_photos_auto_reconnect,
+            t!(service.google_auto_reconnect).into(),
+            t!(service.google_auto_reconnect_note).into(),
+            p,
+            move |v, _, cx| {
+                let v = *v;
+                let _ = shell.update(cx, |s, cx| {
+                    let mut st = s.settings.clone();
+                    st.google_photos_auto_reconnect = v;
+                    s.settings.google_photos_auto_reconnect = v;
+                    s.save_settings(st, cx);
+                    cx.notify();
+                });
+            },
+        ))
+    });
+
     let summary =
         s.stats.as_ref().and_then(|st| st.by_platform.iter().find(|x| x.platform == pl).cloned());
     let stat = |label: &str, value: String| {

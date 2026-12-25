@@ -31,6 +31,8 @@ pub struct Settings {
     pub bluesky: PlatformSettings,
     pub pixiv: PlatformSettings,
     pub google_photos: PlatformSettings,
+    /// Reopen the existing desktop Photos sign-in session after an authentication rejection.
+    pub google_photos_auto_reconnect: bool,
     pub classifier: ClassifierSettings,
     pub theme: ThemeChoice,
     pub language: LanguageChoice,
@@ -123,6 +125,7 @@ impl Default for Settings {
             bluesky: PlatformSettings { mode: AuthMode::OAuth, ..Default::default() },
             pixiv: PlatformSettings::default(),
             google_photos: PlatformSettings { download_nsfw: true, ..Default::default() },
+            google_photos_auto_reconnect: true,
             classifier: ClassifierSettings::default(),
             theme: ThemeChoice::System,
             language: LanguageChoice::System,
@@ -512,6 +515,9 @@ mod tests {
         let s: Settings = toml::from_str("sync_interval_minutes = 5").unwrap();
         assert_eq!(s.sync_interval_minutes, 5);
         assert!(s.sources.x_likes);
+        assert!(s.google_photos_auto_reconnect);
+        let off: Settings = toml::from_str("google_photos_auto_reconnect = false").unwrap();
+        assert!(!off.google_photos_auto_reconnect);
     }
 
     #[test]

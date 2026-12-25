@@ -46,6 +46,28 @@ impl Provider for Fixture {
 }
 
 #[derive(Default)]
+struct ExpiredSession(AtomicUsize);
+#[async_trait]
+impl Provider for ExpiredSession {
+    fn platform(&self) -> Platform {
+        Platform::GooglePhotos
+    }
+    async fn whoami(&self) -> Result<String> {
+        Err(likes_providers::ProviderError::Auth("fixture expired".into()))
+    }
+    async fn fetch_page(&self, _: Source, _: Option<String>) -> Result<Page> {
+        unreachable!()
+    }
+    fn scanned_media(&self, key: &str) -> bool {
+        key.starts_with("fixture")
+    }
+    async fn download_original(&self, _: &str) -> Result<Vec<u8>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(likes_providers::ProviderError::Auth("fixture expired".into()))
+    }
+}
+
+#[derive(Default)]
 struct BlockDownload {
     started: Notify,
     calls: AtomicUsize,
@@ -140,6 +162,24 @@ async fn bounded_sample_saves_real_files_and_can_cancel_resume() {
         };
         app.db.lock().unwrap().upsert_post(&post, Source::GooglePhotosLibrary, i, false).unwrap();
     }
+    // A genuine auth rejection opens the circuit, preserves the queue and allows
+    // a later successful connection to download the same items without consuming retries.
+    let expired = Arc::new(ExpiredSession::default());
+    assert_eq!(
+        sync::download_pending(
+            &app,
+            &settings,
+            Some(expired.clone()),
+            true,
+            &SyncCancel::default()
+        )
+        .await
+        .unwrap(),
+        (0, 1)
+    );
+    assert_eq!(expired.0.load(Ordering::SeqCst), 1);
+    assert_eq!(app.db.lock().unwrap().pending_media(100).unwrap().len(), 10);
+    assert!(app.account_errors.lock().unwrap().contains_key(&Platform::GooglePhotos));
     let fixture = Arc::new(Fixture::default());
     assert_eq!(
         sync::download_pending(

@@ -35,7 +35,6 @@ pub async fn run(
     let settings = app.settings();
     let run_id = app.db.lock().unwrap().start_run(trigger).ok();
     let mut c = Counters::default();
-    let mut google_photos = None;
     app.update_status(|s| reset_download_progress(s, 0));
     app.log(
         LogLevel::Info,
@@ -48,103 +47,40 @@ pub async fn run(
         },
     );
 
-    for platform in Platform::ALL {
-        if cancel.cancelled() {
-            break;
-        }
-        if only.is_some_and(|o| o != platform) {
-            continue;
-        }
-        if platform == Platform::GooglePhotos
-            && let Some(wait) = google_cooldown(app)
-        {
-            app.log(LogLevel::Warn, t!(log.google_cooldown, secs = wait.as_secs().max(1)));
-            continue;
-        }
-        let sources: Vec<Source> =
-            platform.sources().iter().copied().filter(|s| settings.sources.enabled(*s)).collect();
-        if sources.is_empty() {
-            continue;
-        }
-        let provider = match provider_for(app, &settings, platform).await {
-            Ok(Some(p)) => p,
-            Ok(None) => continue, // not connected
-            Err(e) => {
-                c.errors += 1;
-                if is_auth_error(&e) {
-                    app.set_account_error(platform, Some(t!(error.session_expired).into()));
-                }
-                app.log(LogLevel::Error, format!("{}: {e:#}", platform.title()));
-                continue;
+    let google_auth_errors = sync_pass(app, &settings, only, sample, false, cancel, &mut c).await;
+    // Retry at most once inside the same cancellable run, not by enqueueing a new
+    // sync. The bounded five-file diagnostic never silently expands into another pass.
+    if reconnect_allowed(
+        &app.settings(),
+        google_auth_errors,
+        sample,
+        cancel.cancelled(),
+        google_cooldown(app).is_some(),
+    ) {
+        app.update_status(|s| {
+            s.phase = SyncPhase::Fetching;
+            s.current_source = Some(Source::GooglePhotosLibrary);
+            reset_download_progress(s, 0);
+        });
+        if crate::accounts::reconnect_google(app, cancel).await && !cancel.cancelled() {
+            let mut retry = Counters::default();
+            // Re-scan with the new session: the provider's media URLs are session-local.
+            let still_auth = sync_pass(
+                app,
+                &app.settings(),
+                Some(Platform::GooglePhotos),
+                false,
+                true,
+                cancel,
+                &mut retry,
+            )
+            .await;
+            c.new_posts += retry.new_posts;
+            c.new_files += retry.new_files;
+            if still_auth == 0 && retry.errors == 0 && !cancel.cancelled() {
+                c.errors = c.errors.saturating_sub(google_auth_errors);
             }
-        };
-        let mut platform_ok = true;
-        for source in sources {
-            if cancel.cancelled() {
-                platform_ok = false;
-                break;
-            }
-            app.update_status(|s| {
-                s.phase = SyncPhase::Fetching;
-                s.current_source = Some(source);
-                s.progress_done = 0;
-                s.progress_total = 0;
-            });
-            match fetch_source(app, &settings, provider.as_ref(), source, sample, cancel).await {
-                Ok(n) => {
-                    c.new_posts += n;
-                    if cancel.cancelled() {
-                        platform_ok = false;
-                        break;
-                    }
-                    app.log(
-                        LogLevel::Info,
-                        if platform == Platform::GooglePhotos {
-                            t!(log.google_feed_new, n = n)
-                        } else {
-                            t!(
-                                log.feed_new,
-                                platform = platform.title(),
-                                feed = source.title(),
-                                n = n
-                            )
-                        },
-                    );
-                }
-                Err(e) => {
-                    platform_ok = false;
-                    c.errors += 1;
-                    if platform == Platform::GooglePhotos {
-                        set_google_cooldown(app, &e);
-                    }
-                    if is_auth_error(&e) {
-                        app.set_account_error(platform, Some(t!(error.session_expired).into()));
-                    }
-                    app.log(
-                        LogLevel::Error,
-                        format!("{} {}: {e:#}", platform.title(), source.title()),
-                    );
-                }
-            }
-        }
-        if platform_ok {
-            app.set_account_error(platform, None);
-            if platform == Platform::GooglePhotos {
-                google_photos = Some(provider);
-            }
-        }
-    }
-
-    if !cancel.cancelled() {
-        match download_pending(app, &settings, google_photos, sample, cancel).await {
-            Ok((files, errs)) => {
-                c.new_files += files;
-                c.errors += errs;
-            }
-            Err(e) => {
-                c.errors += 1;
-                app.log(LogLevel::Error, t!(log.downloads_failed, e = format_args!("{e:#}")));
-            }
+            c.errors += retry.errors;
         }
     }
 
@@ -191,6 +127,168 @@ pub async fn run(
             crate::reading::spawn(app);
         }
     });
+}
+
+fn reconnect_allowed(
+    settings: &Settings,
+    auth_errors: u64,
+    sample: bool,
+    cancelled: bool,
+    rate_limited: bool,
+) -> bool {
+    settings.google_photos_auto_reconnect
+        && settings.sources.enabled(Source::GooglePhotosLibrary)
+        && auth_errors > 0
+        && !sample
+        && !cancelled
+        && !rate_limited
+}
+
+#[cfg(test)]
+#[test]
+fn reconnect_only_on_real_rejection_during_enabled_full_sync() {
+    let mut settings = Settings::default();
+    assert!(reconnect_allowed(&settings, 1, false, false, false));
+    assert!(!reconnect_allowed(&settings, 0, false, false, false));
+    assert!(!reconnect_allowed(&settings, 1, true, false, false));
+    assert!(!reconnect_allowed(&settings, 1, false, true, false));
+    assert!(!reconnect_allowed(&settings, 1, false, false, true));
+    settings.google_photos_auto_reconnect = false;
+    assert!(!reconnect_allowed(&settings, 1, false, false, false));
+    settings.google_photos_auto_reconnect = true;
+    settings.sources.set(Source::GooglePhotosLibrary, false);
+    assert!(!reconnect_allowed(&settings, 1, false, false, false));
+}
+
+/// One pass over the requested sources plus their pending media. Returns the
+/// number of Google authentication failures (not rate limits or transient errors).
+async fn sync_pass(
+    app: &Arc<App>,
+    settings: &Settings,
+    only: Option<Platform>,
+    sample: bool,
+    retry_google_only: bool,
+    cancel: &SyncCancel,
+    c: &mut Counters,
+) -> u64 {
+    let mut google_photos = None;
+    let mut google_auth_errors = 0u64;
+    for platform in Platform::ALL {
+        if cancel.cancelled() {
+            break;
+        }
+        if only.is_some_and(|o| o != platform) {
+            continue;
+        }
+        if platform == Platform::GooglePhotos
+            && let Some(wait) = google_cooldown(app)
+        {
+            app.log(LogLevel::Warn, t!(log.google_cooldown, secs = wait.as_secs().max(1)));
+            continue;
+        }
+        let sources: Vec<Source> =
+            platform.sources().iter().copied().filter(|s| settings.sources.enabled(*s)).collect();
+        if sources.is_empty() {
+            continue;
+        }
+        let provider = match provider_for(app, &settings, platform).await {
+            Ok(Some(p)) => p,
+            Ok(None) => continue, // not connected
+            Err(e) => {
+                c.errors += 1;
+                if is_auth_error(&e) {
+                    if platform == Platform::GooglePhotos {
+                        google_auth_errors += 1;
+                    }
+                    app.set_account_error(platform, Some(t!(error.session_expired).into()));
+                }
+                app.log(LogLevel::Error, format!("{}: {e:#}", platform.title()));
+                continue;
+            }
+        };
+        let mut platform_ok = true;
+        for source in sources {
+            if cancel.cancelled() {
+                platform_ok = false;
+                break;
+            }
+            app.update_status(|s| {
+                s.phase = SyncPhase::Fetching;
+                s.current_source = Some(source);
+                s.progress_done = 0;
+                s.progress_total = 0;
+            });
+            match fetch_source(app, &settings, provider.as_ref(), source, sample, cancel).await {
+                Ok(n) => {
+                    c.new_posts += n;
+                    if cancel.cancelled() {
+                        platform_ok = false;
+                        break;
+                    }
+                    app.log(
+                        LogLevel::Info,
+                        if platform == Platform::GooglePhotos {
+                            t!(log.google_feed_new, n = n)
+                        } else {
+                            t!(
+                                log.feed_new,
+                                platform = platform.title(),
+                                feed = source.title(),
+                                n = n
+                            )
+                        },
+                    );
+                }
+                Err(e) => {
+                    platform_ok = false;
+                    c.errors += 1;
+                    if platform == Platform::GooglePhotos {
+                        set_google_cooldown(app, &e);
+                    }
+                    if is_auth_error(&e) {
+                        if platform == Platform::GooglePhotos {
+                            google_auth_errors += 1;
+                        }
+                        app.set_account_error(platform, Some(t!(error.session_expired).into()));
+                    }
+                    app.log(
+                        LogLevel::Error,
+                        format!("{} {}: {e:#}", platform.title(), source.title()),
+                    );
+                }
+            }
+        }
+        if platform_ok {
+            app.set_account_error(platform, None);
+            if platform == Platform::GooglePhotos {
+                google_photos = Some(provider);
+            }
+        }
+    }
+
+    if !cancel.cancelled() {
+        match download_pending_inner(
+            app,
+            settings,
+            google_photos,
+            sample,
+            retry_google_only,
+            cancel,
+        )
+        .await
+        {
+            Ok((files, errs, auth)) => {
+                google_auth_errors += auth;
+                c.new_files += files;
+                c.errors += errs;
+            }
+            Err(e) => {
+                c.errors += 1;
+                app.log(LogLevel::Error, t!(log.downloads_failed, e = format_args!("{e:#}")));
+            }
+        }
+    }
+    google_auth_errors
 }
 
 /// Builds a provider from the stored credential, refreshing OAuth tokens when needed.
@@ -400,13 +498,26 @@ pub async fn download_pending(
     sample: bool,
     cancel: &SyncCancel,
 ) -> Result<(u64, u64)> {
+    download_pending_inner(app, settings, google_photos, sample, false, cancel)
+        .await
+        .map(|(saved, failed, _)| (saved, failed))
+}
+
+async fn download_pending_inner(
+    app: &Arc<App>,
+    settings: &Settings,
+    google_photos: Option<Arc<dyn Provider>>,
+    sample: bool,
+    only_google: bool,
+    cancel: &SyncCancel,
+) -> Result<(u64, u64, u64)> {
     if cancel.cancelled() {
-        return Ok((0, 0));
+        return Ok((0, 0, 0));
     }
     let mut pending = {
         let db = app.db.lock().unwrap();
         for p in Platform::ALL {
-            if !sample || p == Platform::GooglePhotos {
+            if !(sample || only_google) || p == Platform::GooglePhotos {
                 db.set_nsfw_allowed(
                     p,
                     settings.platform(p).download_nsfw,
@@ -416,6 +527,9 @@ pub async fn download_pending(
         }
         db.pending_media(100_000)?
     };
+    if only_google {
+        pending.retain(|m| m.platform == Platform::GooglePhotos);
+    }
     if google_photos.is_none() {
         pending.retain(|m| m.platform != Platform::GooglePhotos);
     }
@@ -431,11 +545,11 @@ pub async fn download_pending(
         if sample {
             app.log(LogLevel::Info, t!(log.google_sample_empty));
         }
-        return Ok((0, 0));
+        return Ok((0, 0, 0));
     }
     ensure_classifier_ready(app, settings).await;
     if cancel.cancelled() {
-        return Ok((0, 0));
+        return Ok((0, 0, 0));
     }
     let total = pending.len() as u64;
     app.update_status(|s| {
@@ -451,6 +565,7 @@ pub async fn download_pending(
     let pacer = Arc::new(Pacer::new(Duration::from_millis(settings.download_delay_ms as u64)));
     let gate = Arc::new(std::sync::Mutex::new(GoogleGate::default()));
     let deferred = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let auth_errors = Arc::new(std::sync::atomic::AtomicU64::new(0));
     // Bound the already-started Google requests separately from other providers.
     let google_limit = Arc::new(tokio::sync::Semaphore::new(if sample { 1 } else { 4 }));
 
@@ -461,6 +576,7 @@ pub async fn download_pending(
                 (app.clone(), http.clone(), settings.clone(), pacer.clone());
             let (google_photos, gate, google_limit, deferred) =
                 (google_photos.clone(), gate.clone(), google_limit.clone(), deferred.clone());
+            let auth_errors = auth_errors.clone();
             let cancel = cancel.clone();
             async move {
                 if cancel.cancelled() { return; }
@@ -494,6 +610,7 @@ pub async fn download_pending(
                         set_google_cooldown(&app, e);
                         let (opened, consume) = gate.lock().unwrap().failure(auth || rate);
                         if auth {
+                            auth_errors.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             app.set_account_error(
                                 Platform::GooglePhotos,
                                 Some(t!(error.session_expired).into()),
@@ -556,7 +673,11 @@ pub async fn download_pending(
             deferred = st.progress_deferred
         ),
     );
-    Ok((st.progress_saved, st.progress_failed))
+    Ok((
+        st.progress_saved,
+        st.progress_failed,
+        auth_errors.load(std::sync::atomic::Ordering::Relaxed),
+    ))
 }
 
 /// Returns true when a new file was stored.

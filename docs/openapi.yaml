@@ -1185,6 +1185,8 @@ components:
         tumblr: { $ref: "#/components/schemas/PlatformSettings", description: "OAuth only. Desktop confirmation or manual callback in server mode." }
         bluesky: { $ref: "#/components/schemas/PlatformSettings", description: "App password only; mode is always o_auth." }
         pixiv: { $ref: "#/components/schemas/PlatformSettings", description: "Site sign-in only (PHPSESSID cookie); mode is always cookie." }
+        google_photos: { $ref: "#/components/schemas/PlatformSettings", description: "Site sign-in only." }
+        google_photos_auto_reconnect: { type: boolean, default: true, description: "On desktop, try the saved sign-in window once on session rejection during a full sync." }
         classifier: { $ref: "#/components/schemas/ClassifierSettings" }
         theme: { type: string, enum: [system, dark, light, ember, ember_dark, ember_light], default: system }
         language:

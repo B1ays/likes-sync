@@ -57,6 +57,8 @@ pub struct App {
     pub(crate) sync_control: Mutex<SyncControl>,
     /// A Google rate-limit cooldown is shared across scheduled/manual runs.
     pub google_retry_at: Mutex<Option<tokio::time::Instant>>,
+    /// Independent throttle for automatic interactive reconnect attempts.
+    pub google_reconnect_at: Mutex<Option<tokio::time::Instant>>,
     pub classifier: Arc<Mutex<Option<Analyzer>>>,
     /// Last time the models were needed: they are unloaded after a while without work.
     pub classifier_used: Mutex<std::time::Instant>,
@@ -142,6 +144,7 @@ impl App {
             wake: Notify::new(),
             sync_control: Default::default(),
             google_retry_at: Mutex::new(None),
+            google_reconnect_at: Mutex::new(None),
             classifier: Arc::new(Mutex::new(None)),
             classifier_used: Mutex::new(std::time::Instant::now()),
             resort_running: Default::default(),
