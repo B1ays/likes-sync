@@ -34,12 +34,20 @@ pub fn main() -> i32 {
             window_bounds: Some(bounds),
             display_id,
             window_min_size: Some(size(px(placement::MIN_SIZE.0), px(placement::MIN_SIZE.1))),
-            titlebar: Some(TitlebarOptions { title: Some(TITLE.into()), ..Default::default() }),
+            // the title is still what the taskbar shows; the pages draw the frame
+            titlebar: Some(TitlebarOptions {
+                title: Some(TITLE.into()),
+                appears_transparent: true,
+                ..Default::default()
+            }),
+            window_decorations: Some(WindowDecorations::Client),
             // Linux desktops find the icon by this name (likes-sync.desktop)
             app_id: Some("likes-sync".into()),
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, |window, cx| {
+            #[cfg(windows)]
+            crate::caption::keep_buttons(window);
             let settings = likes_core::config::Settings::load().unwrap_or_default();
             cx.new(|cx| {
                 placement::remember(window, cx);

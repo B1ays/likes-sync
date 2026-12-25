@@ -74,6 +74,8 @@ const PAD: f32 = 16.;
 /// The stage (between the bars) for the current window, and the picture's size at 100%.
 #[derive(Clone, Copy)]
 struct Geo {
+    /// Where the viewer begins in the window: past the shadow drawn on Linux.
+    at: Point<f32>,
     top: f32,
     w: f32,
     h: f32,
@@ -86,6 +88,14 @@ struct Geo {
 }
 
 impl Geo {
+    /// A place in the window, counted from the middle of the stage.
+    fn to_center(self, p: Point<Pixels>) -> Point<f32> {
+        point(
+            f32::from(p.x) - self.at.x - self.w / 2.,
+            f32::from(p.y) - self.at.y - self.top - self.h / 2.,
+        )
+    }
+
     /// Fit the whole picture inside the padded stage, including on high-DPI screens.
     fn fit(&self) -> f32 {
         self.natural.map_or(1., |n| {
@@ -127,14 +137,15 @@ fn geo<H: Host>(
     cx: &App,
 ) -> Geo {
     let (top, bottom) = bars(compact, bare);
-    let vp = window.viewport_size();
+    let area = crate::frame::area(window);
     let pixels = src.and_then(|x| s.image_size(x, cx)).filter(|n| n.width.0 > 0 && n.height.0 > 0);
     let sf = window.scale_factor();
     let natural = pixels.map(|n| size(n.width.0 as f32 / sf, n.height.0 as f32 / sf));
     Geo {
+        at: area.origin.map(f32::from),
         top,
-        w: f32::from(vp.width),
-        h: (f32::from(vp.height) - top - bottom).max(80.),
+        w: f32::from(area.size.width),
+        h: (f32::from(area.size.height) - top - bottom).max(80.),
         natural,
         pixels,
         upscale: compact,
@@ -441,10 +452,7 @@ pub fn render<H: Host>(
                 ScrollDelta::Pixels(d) if f32::from(d.y) != 0. => 1.0025f32.powf(f32::from(d.y)),
                 _ => return,
             };
-            let at = point(
-                f32::from(e.position.x) - g.w / 2.,
-                f32::from(e.position.y) - g.top - g.h / 2.,
-            );
+            let at = g.to_center(e.position);
             zoom_by(s, Some(factor), Some(at), &g);
             cx.stop_propagation();
             cx.notify();
@@ -457,10 +465,7 @@ pub fn render<H: Host>(
                 }
                 if e.click_count == 2 {
                     // Toggle between fit and actual pixels, or double the fitted size if already enlarged.
-                    let at = point(
-                        f32::from(e.position.x) - g.w / 2.,
-                        f32::from(e.position.y) - g.top - g.h / 2.,
-                    );
+                    let at = g.to_center(e.position);
                     let target = g.double_tap_zoom();
                     let f = if s.lib().viewer.as_ref().is_some_and(|v| v.zoom.is_none()) {
                         Some(target / fit)
@@ -553,7 +558,11 @@ pub fn render<H: Host>(
         .map(|x| x.rsplit(['/', '\\']).next().unwrap_or(x).to_string())
         .unwrap_or_default();
     let counter = t!(viewer.position, i = i + 1, total = fmt::num(total));
-    let close_btn = round_button("viewer-close", p, IconName::Close, 34., cx, |s, _, _| close(s));
+    let framed = crate::frame::shown(window);
+    let corners = crate::frame::radii(window, cx);
+    // next to the window's own cross a second one would invite mistakes
+    let back = if framed { IconName::ArrowLeft } else { IconName::Close };
+    let close_btn = round_button("viewer-close", p, back, 34., cx, |s, _, _| close(s)).occlude();
     let title = div()
         .flex_1()
         .min_w_0()
@@ -574,6 +583,9 @@ pub fn render<H: Host>(
         .bg(bar)
         .border_b_1()
         .border_color(p.border)
+        .rounded_tl(corners.top_left)
+        .rounded_tr(corners.top_right)
+        .when(framed, |d| crate::frame::draggable(d).pr(px(16. + crate::frame::BUTTONS)))
         .child(close_btn)
         .child(title);
     let top = if compact {
@@ -603,6 +615,7 @@ pub fn render<H: Host>(
                 }))
         };
         let group = div()
+            .occlude()
             .flex_none()
             .flex()
             .items_center()
@@ -641,6 +654,7 @@ pub fn render<H: Host>(
                     a.label,
                     a.run,
                 )
+                .occlude()
             }),
         )
     };
@@ -681,6 +695,8 @@ pub fn render<H: Host>(
         .bg(bar)
         .border_t_1()
         .border_color(p.border)
+        .rounded_bl(corners.bottom_left)
+        .rounded_br(corners.bottom_right)
         .when(has_chips, |d| d.child(chip_row));
     let bottom = if compact {
         div()
@@ -756,6 +772,10 @@ pub fn render<H: Host>(
             .bottom_0()
             .occlude()
             .bg(backdrop)
+            .rounded_tl(corners.top_left)
+            .rounded_tr(corners.top_right)
+            .rounded_bl(corners.bottom_left)
+            .rounded_br(corners.bottom_right)
             .flex()
             .flex_col()
             .when(!bare, |d| d.child(top))
@@ -1016,10 +1036,18 @@ fn info_sheet<H: Host>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Geo, PAD, Size, size};
+    use super::{Geo, PAD, Size, point, size};
 
     fn stage(w: f32, h: f32, image: Size<f32>) -> Geo {
-        Geo { w, h, top: 0., natural: Some(image), pixels: None, upscale: w < 700. }
+        Geo {
+            at: point(0., 0.),
+            w,
+            h,
+            top: 0.,
+            natural: Some(image),
+            pixels: None,
+            upscale: w < 700.,
+        }
     }
 
     #[test]

@@ -45,7 +45,7 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
     let note = |t: String| div().text_size(px(12.)).text_color(p.muted).child(t);
     let cats = st.by_category.len() as u64;
 
-    super::frame_for(s.compact)
+    super::frame_for(s.compact, s.framed)
         .child(super::header(p, t!(nav.storage), root, actions))
         .child(
             div()

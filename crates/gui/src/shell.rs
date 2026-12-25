@@ -19,6 +19,7 @@ use likes_core::model::{
 use likes_core::protocol::{Event, LogLevel, Request, Response};
 
 use crate::backend::{Backend, Caps, Msg};
+use crate::frame;
 use crate::pages::settings::SettingsPage;
 use crate::palette::Palette;
 use crate::ui::{self, Handler};
@@ -77,6 +78,8 @@ pub struct Shell {
     settings_loaded: bool,
     /// Phone layout this frame (browser only).
     pub compact: bool,
+    /// The window draws its own frame this frame; never in a browser.
+    pub(crate) framed: bool,
     /// The navigation shows only icons; remembered by this window or browser.
     pub(crate) sidebar_collapsed: bool,
     pub(crate) sidebar_hover: Option<crate::sidebar::Spot>,
@@ -160,6 +163,7 @@ impl Shell {
             onboarding: Default::default(),
             settings_loaded: false,
             compact: false,
+            framed: false,
             sidebar_collapsed,
             sidebar_hover: None,
             notice: None,
@@ -729,6 +733,7 @@ impl Render for Shell {
             self.main_scroll.set_offset(point(px(0.), px(0.)));
         }
         self.compact = crate::library::is_compact(self, window);
+        self.framed = frame::shown(window);
         let p = Self::palette(cx);
         let first_run = self.first_run();
         let page: AnyElement = match self.page {
@@ -819,6 +824,22 @@ impl Render for Shell {
                 .size_full(),
             )
         };
+        // the window's buttons keep their strip while the page scrolls under it
+        let main = if self.framed {
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .pt(px(frame::BAR))
+                .flex()
+                .flex_col()
+                .child(main)
+                .into_any_element()
+        } else {
+            main.into_any_element()
+        };
+        let corners = frame::radii(window, cx);
+        let dialog = crate::components::dialog(self, &p, cx);
         let root = div()
             .image_cache(self.images.clone())
             .size_full()
@@ -827,7 +848,12 @@ impl Render for Shell {
             .bg(p.bg)
             .text_color(p.text)
             .text_size(px(14.))
-            .font_family(self.caps.font);
+            .font_family(self.caps.font)
+            .rounded_tl(corners.top_left)
+            .rounded_tr(corners.top_right)
+            .rounded_bl(corners.bottom_left)
+            .rounded_br(corners.bottom_right)
+            .when(self.framed, |d| d.child(frame::strip()));
         let root = if first_run {
             root.children(
                 (self.settings_loaded || !self.caps.local)
@@ -850,11 +876,21 @@ impl Render for Shell {
             };
             root.flex_col().child(self.top_bar(&p, cx)).child(main).child(tabs)
         } else {
-            root.child(self.sidebar(&p, cx)).child(main).children(self.sidebar_tip(&p))
+            root.child(self.sidebar(&p, corners, cx)).child(main).children(self.sidebar_tip(&p))
         };
         root.children(overlay)
-            .children(crate::components::dialog(self, &p, cx))
+            // the window still moves and closes while a dialog is open
+            .children(dialog.map(|d| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .child(d)
+                    .when(self.framed, |d| d.child(frame::strip()))
+            }))
             .children(self.notice(&p, window))
+            .when(self.framed, |d| d.child(frame::buttons(&p, window, cx)))
             .when(!self.caps.local, |d| {
                 d.child(
                     div()

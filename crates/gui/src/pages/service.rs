@@ -693,7 +693,7 @@ pub fn render(
                 .child(last_download_text(s, pl)),
         );
 
-    super::frame_for(s.compact)
+    super::frame_for(s.compact, s.framed)
         .child(
             div()
                 .id("back")

@@ -112,6 +112,9 @@ pub fn paint_theme(t: &mut gpui_kit::component::Theme, font: &str) {
     // a visible scrollbar on long pages such as the library
     t.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Always;
     t.background = p.bg;
+    // the frame drawn on Linux
+    t.window_radius = gpui_kit::px(crate::frame::RADIUS);
+    t.window_border = p.border;
     t.foreground = p.text;
     t.border = p.border;
     t.input = p.border;

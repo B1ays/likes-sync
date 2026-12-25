@@ -18,7 +18,7 @@ const CARD_GAP: f32 = 10.;
 pub(super) fn columns(window: &Window, reserved: f32) -> u16 {
     // page padding, facets, detail panel and the gaps between them, plus the host's own
     let side = reserved + 64. + 210. + 270. + 28.;
-    let w = f32::from(window.viewport_size().width) - side;
+    let w = f32::from(crate::frame::area(window).size.width) - side;
     ((w + 10.) / 210.).floor().clamp(2., 8.) as u16
 }
 

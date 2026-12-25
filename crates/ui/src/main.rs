@@ -8,6 +8,8 @@
 
 mod background;
 mod bridge;
+#[cfg(windows)]
+mod caption;
 mod clipboard;
 mod console;
 mod desktop;

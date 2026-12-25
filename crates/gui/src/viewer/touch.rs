@@ -257,6 +257,7 @@ mod tests {
 
     fn stage() -> Geo {
         Geo {
+            at: point(0., 0.),
             w: 360.,
             h: 532.,
             top: 56.,

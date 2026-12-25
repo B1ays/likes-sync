@@ -538,9 +538,9 @@ pub fn render<H: Host>(
     };
     let tags = &s.lib().facets_scroll;
     // Reserve the page's bottom padding and the two 1px card borders.
-    let max_height =
-        (f32::from(window.viewport_size().height) - STICKY_GAP - crate::page::FRAME_PADDING_Y - 2.)
-            .max(1.);
+    let bar = if crate::frame::shown(window) { crate::frame::BAR } else { 0. };
+    let view_h = f32::from(crate::frame::area(window).size.height) - bar;
+    let max_height = (view_h - STICKY_GAP - crate::page::FRAME_PADDING_Y - 2.).max(1.);
     let facets = ui::card(p)
         .w(px(210.))
         .flex_none()
@@ -565,7 +565,7 @@ pub fn render<H: Host>(
         .child(grid(s, p, columns(window, s.reserved_width()), false, cx))
         .child(sticky_panel(detail(s, p, cx), shift, row_h, s.lib().detail_height.clone()));
 
-    let page = crate::page::frame()
+    let page = crate::page::frame(crate::frame::shown(window))
         .child(crate::page::header(p, t!(nav.library), t!(library.subtitle), Vec::new()))
         .child(toolbar)
         .child(body);

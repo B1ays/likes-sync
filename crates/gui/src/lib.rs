@@ -3,6 +3,7 @@
 pub mod backend;
 mod components;
 pub mod fmt;
+pub mod frame;
 pub mod images;
 pub mod library;
 pub mod page;

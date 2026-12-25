@@ -397,7 +397,7 @@ impl Render for SettingsPage {
         ];
         let subtitle = if dirty { t!(settings.unsaved) } else { t!(settings.subtitle) };
 
-        super::frame_for(compact)
+        super::frame_for(compact, crate::frame::shown(window))
             .child(super::header(&p, t!(nav.settings), subtitle, header_actions))
             .child(
                 super::columns(compact)

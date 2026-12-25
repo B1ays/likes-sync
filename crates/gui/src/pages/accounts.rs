@@ -126,7 +126,7 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
         rows.push(div().flex().gap(px(16.)).children(row));
     }
 
-    super::frame_for(s.compact)
+    super::frame_for(s.compact, s.framed)
         .child(super::header(p, t!(nav.accounts), t!(accounts.subtitle), vec![]))
         .child(div().flex().flex_col().gap(px(16.)).children(rows))
         .when(false, |d| d)

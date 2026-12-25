@@ -82,8 +82,14 @@ impl Shell {
         }
     }
 
-    pub(crate) fn sidebar(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(crate) fn sidebar(
+        &self,
+        p: &Palette,
+        corners: Corners<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let p = *p;
+        let framed = self.framed;
         let current = self.nav_page();
         let (dot, title, note) = self.service_state(&p);
         let collapsed = self.sidebar_collapsed;
@@ -95,6 +101,7 @@ impl Shell {
             || div().absolute().top_0().left_0().size_full().flex().items_center().justify_center();
         let logo = div()
             .id("sidebar-toggle")
+            .occlude()
             .size(px(LOGO))
             .flex_none()
             .cursor_pointer()
@@ -180,6 +187,8 @@ impl Shell {
                 d.w(px(mix(WIDE, NARROW, t)))
                     .overflow_hidden()
                     .bg(p.side)
+                    .rounded_tl(corners.top_left)
+                    .rounded_bl(corners.bottom_left)
                     .border_r_1()
                     .border_color(p.border)
                     .px(px(12.))
@@ -197,6 +206,7 @@ impl Shell {
                             .pl(px(mix(10., 4., t)))
                             .pt(px(2.))
                             .pb(px(18.))
+                            .when(framed, crate::frame::draggable)
                             .child(logo)
                             .child(
                                 label("Likes Sync")

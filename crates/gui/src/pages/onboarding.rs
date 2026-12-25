@@ -148,7 +148,7 @@ pub(crate) fn render(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
             if compact {
                 d.px(px(16.)).pt(px(20.)).pb(px(16.))
             } else {
-                d.px(px(64.)).pt(px(44.)).pb(px(36.))
+                d.px(px(64.)).pt(px(if s.framed { 12. } else { 44. })).pb(px(36.))
             }
         })
         .child(bar)
@@ -161,14 +161,20 @@ pub(crate) fn render(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         .flex_col()
         // a phone has no room beside the texts: the picture goes above the first one
         .when(compact && step == Step::Welcome, |d| {
-            d.child(gradient(s, cx).w_full().h(px(250.)).flex_none().child(cards(p, true)))
+            d.child(
+                gradient(cx, Corners::default())
+                    .w_full()
+                    .h(px(250.))
+                    .flex_none()
+                    .child(cards(p, true)),
+            )
         })
         .child(steps)
 }
 
 /// The picture beside the step.
 pub(crate) fn side(s: &Shell, p: &Palette, window: &Window, cx: &App) -> Option<Div> {
-    if s.compact || f32::from(window.viewport_size().width) < 900. {
+    if s.compact || f32::from(crate::frame::area(window).size.width) < 900. {
         return None;
     }
     let art = match s.onboarding.step {
@@ -177,7 +183,7 @@ pub(crate) fn side(s: &Shell, p: &Palette, window: &Window, cx: &App) -> Option<
         Step::Ai => findings(s, p),
     };
     Some(
-        gradient(s, cx)
+        gradient(cx, crate::frame::radii(window, cx))
             .w(px(460.))
             .h_full()
             .flex_none()
@@ -193,7 +199,7 @@ fn shipped(bytes: &'static [u8]) -> std::sync::Arc<Image> {
 }
 
 /// The muted colors of the icon, as on the sign-in page.
-fn gradient(_: &Shell, cx: &App) -> Div {
+fn gradient(cx: &App, corners: Corners<Pixels>) -> Div {
     use gpui_kit::component::ActiveTheme as _;
     thread_local! {
         static LIGHT: std::sync::Arc<Image> = shipped(include_bytes!("../../assets/app/gradient-light.svg"));
@@ -201,10 +207,16 @@ fn gradient(_: &Shell, cx: &App) -> Div {
     }
     let image =
         if cx.theme().is_dark() { DARK.with(|i| i.clone()) } else { LIGHT.with(|i| i.clone()) };
-    div()
-        .relative()
-        .overflow_hidden()
-        .child(img(image).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Fill))
+    div().relative().overflow_hidden().child(
+        img(image)
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .rounded_tl(corners.top_left)
+            .rounded_bl(corners.bottom_left)
+            .object_fit(ObjectFit::Fill),
+    )
 }
 
 fn title(s: &Shell, text: &str) -> Div {
