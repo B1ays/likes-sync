@@ -297,6 +297,16 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/v1/sync/cancel:
+    post:
+      tags: [sync]
+      summary: Stop the sync
+      description: Downloads in progress are dropped, downloaded files are stored, the rest stays in the queue. The next sync goes on from there.
+      responses:
+        "204": { description: Stopping, or there was nothing to stop }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/v1/media/retry-failed:
     post:
       tags: [sync]
@@ -334,6 +344,16 @@ paths:
       responses:
         "204": { description: Started }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/library/reclassify/cancel:
+    post:
+      tags: [sync]
+      summary: Stop analysing stored files
+      description: Stops after the file in progress. Passes that apply changed settings are not stopped (see sorting_cancellable).
+      responses:
+        "204": { description: Stopping, or there was nothing to stop }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
@@ -842,6 +862,7 @@ components:
       properties:
         version: { type: string }
         phase: { $ref: "#/components/schemas/SyncPhase" }
+        sync_cancelling: { type: boolean, description: The sync was told to stop and is finishing }
         current_source:
           oneOf: [{ $ref: "#/components/schemas/Source" }, { type: "null" }]
         progress_done: { type: integer }
@@ -860,6 +881,8 @@ components:
           description: What the models run on, the name of the video card or "CPU"
         sorting_done: { type: integer, description: Progress of a pass over stored files }
         sorting_total: { type: integer }
+        sorting_cancellable: { type: boolean, description: The pass may be stopped }
+        sorting_cancelling: { type: boolean, description: The pass was told to stop and is finishing a file }
         reading_done: { type: integer, description: Progress of reading the text of pictures }
         reading_total: { type: integer, description: 0 when nothing is being read }
         web: { $ref: "#/components/schemas/WebStatus" }
@@ -1004,7 +1027,7 @@ components:
         new_posts: { type: integer }
         new_files: { type: integer }
         errors: { type: integer }
-        message: { type: [string, "null"] }
+        message: { type: [string, "null"], description: '"cancelled" when the user stopped the sync' }
 
     CountBytes:
       type: object

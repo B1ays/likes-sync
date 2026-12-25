@@ -250,6 +250,14 @@ impl Shell {
                     for run in runs.into_iter().rev() {
                         let Some(at) = run.finished_at else { continue };
                         let (level, text) = match &run.message {
+                            Some(m) if m == likes_core::model::SyncRun::CANCELLED => (
+                                LogLevel::Info,
+                                t!(
+                                    log.sync_cancelled,
+                                    posts = run.new_posts,
+                                    files = run.new_files
+                                ),
+                            ),
                             Some(m) if run.errors > 0 => (LogLevel::Warn, m.clone()),
                             _ => (
                                 LogLevel::Info,

@@ -16,6 +16,9 @@ pub enum Request {
     SyncPlatform {
         platform: Platform,
     },
+    /// Stop the sync in progress; what is left stays in the queue. Nothing to stop is
+    /// not an error, here and in `CancelSorting`.
+    CancelSync,
     Accounts,
     /// Start interactive login: the daemon opens a browser window (cookie mode)
     /// or the system browser (OAuth mode).
@@ -59,6 +62,8 @@ pub enum Request {
     RetryFailed,
     /// Re-analyze every stored file and sort it again.
     Reclassify,
+    /// Stop the analysis of stored files after the file in progress.
+    CancelSorting,
     /// None installs all missing components for the current configuration.
     DownloadComponents {
         component: Option<Component>,

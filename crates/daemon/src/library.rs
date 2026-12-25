@@ -15,6 +15,7 @@ use likes_core::model::{AiLevel, FolderKind};
 use likes_ipc::LogLevel;
 
 use crate::app::App;
+use crate::cancel::Cancel;
 use crate::sync::{ensure_classifier_ready, unique_path};
 
 /// Folders of the CLIP version, removed once empty.
@@ -41,14 +42,28 @@ pub fn folder_dir(settings: &Settings, folder: FolderKind) -> PathBuf {
     }
 }
 
-/// Runs a pass in the background. A pass asked for while another runs waits for it.
+/// Runs a pass in the background. A pass asked for while another runs waits for it;
+/// a second analysis of every file is not queued.
 pub fn spawn(app: &Arc<App>, pass: Pass) {
+    if pass == Pass::All && app.resort_all.swap(true, Ordering::SeqCst) {
+        return;
+    }
     let app = app.clone();
     tokio::spawn(async move {
         while app.resort_running.swap(true, Ordering::SeqCst) {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
-        let r = run(&app, pass).await;
+        // the passes that apply changed settings must reach every file
+        let cancel = if matches!(pass, Pass::Missing | Pass::All) {
+            app.begin_sorting()
+        } else {
+            Cancel::default()
+        };
+        let r = run(&app, pass, &cancel).await;
+        app.end_sorting();
+        if pass == Pass::All {
+            app.resort_all.store(false, Ordering::SeqCst);
+        }
         app.resort_running.store(false, Ordering::SeqCst);
         if let Err(e) = r {
             app.log(LogLevel::Error, t!(log.sorting_failed, e = format_args!("{e:#}")));
@@ -56,7 +71,7 @@ pub fn spawn(app: &Arc<App>, pass: Pass) {
     });
 }
 
-async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
+async fn run(app: &Arc<App>, pass: Pass, cancel: &Cancel) -> Result<()> {
     let settings = app.settings();
     let ai = settings.ai();
     // without AI features stored files stay as they are; names are looked up by the tagger
@@ -96,8 +111,11 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
         s.sorting_total = total;
     });
     let mut left_dirs: BTreeSet<PathBuf> = BTreeSet::new();
-    let (mut moved, mut failed) = (0u64, 0u64);
+    let (mut done, mut moved, mut failed) = (0u64, 0u64, 0u64);
     for t in targets {
+        if cancel.is_cancelled() {
+            break;
+        }
         // the settings may change during a long pass
         let settings = app.settings();
         if settings.ai() == AiLevel::None {
@@ -114,7 +132,8 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
                 tracing::warn!("file {}: {e:#}", t.id);
             }
         }
-        app.update_status(|s| s.sorting_done += 1);
+        done += 1;
+        app.update_status(|s| s.sorting_done = done);
     }
     let settings = app.settings();
     for name in LEGACY_DIRS {
@@ -129,7 +148,11 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
         s.sorting_done = 0;
         s.sorting_total = 0;
     });
-    let mut msg = t!(log.sorted, total = total, moved = moved);
+    let mut msg = if cancel.is_cancelled() && done < total {
+        t!(log.sorting_cancelled, done = done, total = total, moved = moved)
+    } else {
+        t!(log.sorted, total = total, moved = moved)
+    };
     if failed > 0 {
         msg += &t!(log.sorted_failed, failed = failed);
     }

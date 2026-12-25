@@ -6,6 +6,7 @@ pub mod accounts;
 pub mod app;
 pub mod autostart;
 mod callback;
+mod cancel;
 mod components;
 pub mod handler;
 pub mod library;
@@ -76,14 +77,14 @@ pub async fn scheduler(app: Arc<App>) {
                 true
             }
         };
-        if manual && !app.sync_requested.swap(false, Ordering::SeqCst) {
+        let Some(cancel) = app.begin_sync(manual) else {
             // woken by a settings change: recompute the schedule
             next = None;
             continue;
-        }
+        };
         app.update_status(|s| s.next_sync = None);
         let only = if manual { app.sync_only.lock().unwrap().take() } else { None };
-        sync::run(&app, if manual { "manual" } else { "schedule" }, only).await;
+        sync::run(&app, if manual { "manual" } else { "schedule" }, only, &cancel).await;
         app.sync_requested.store(false, Ordering::SeqCst);
         next = None;
     }

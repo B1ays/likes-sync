@@ -211,6 +211,9 @@ pub struct DaemonStatus {
     pub components: Option<ComponentStatus>,
     pub version: String,
     pub phase: SyncPhase,
+    /// The sync was told to stop and is finishing the files it has downloaded.
+    #[serde(default)]
+    pub sync_cancelling: bool,
     pub current_source: Option<Source>,
     pub progress_done: u64,
     pub progress_total: u64,
@@ -226,6 +229,12 @@ pub struct DaemonStatus {
     pub sorting_done: u64,
     #[serde(default)]
     pub sorting_total: u64,
+    /// The pass may be stopped: it analyses files rather than applies changed settings.
+    #[serde(default)]
+    pub sorting_cancellable: bool,
+    /// The pass was told to stop and is finishing a file.
+    #[serde(default)]
+    pub sorting_cancelling: bool,
     /// Progress of reading the text of pictures; the total is 0 when nothing is being read.
     #[serde(default)]
     pub reading_done: u64,
@@ -353,7 +362,12 @@ pub struct SyncRun {
     pub new_posts: u64,
     pub new_files: u64,
     pub errors: u64,
+    /// `SyncRun::CANCELLED` when the user stopped it.
     pub message: Option<String>,
+}
+
+impl SyncRun {
+    pub const CANCELLED: &str = "cancelled";
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

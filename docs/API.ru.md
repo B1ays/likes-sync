@@ -92,9 +92,11 @@
 | Метод и адрес | Тело | Ответ |
 |---|---|---|
 | `POST /api/v1/sync` | пусто или `{"platform": "reddit"\|"x"\|"tumblr"\|"bluesky"\|"pixiv"}` | 204, синхронизация запущена |
+| `POST /api/v1/sync/cancel` | — | 204, остановить синхронизацию; нескачанное остаётся в очереди. Если ничего не запущено, тоже 204 |
 | `POST /api/v1/media/retry-failed` | — | 204, повторить неудачные загрузки |
 | `POST /api/v1/components/download` | `{"component":"clip"}` или `{}` | 204, скачать один компонент (`clip`, `tagger`, `ocr`, `runtime`, `direct_ml`) или все недостающие для текущих настроек. Состояние доступно в `components` ответа `/api/v1/status` и событий `status` |
 | `POST /api/v1/library/reclassify` | — | 204, заново разобрать и разложить все файлы |
+| `POST /api/v1/library/reclassify/cancel` | — | 204, остановить разбор после текущего файла. Перекладка файлов после смены настроек не прерывается |
 | `POST /api/v1/search` | `MediaQuery` | `{"total", "items": [MediaRecord]}` |
 | `GET /api/v1/tags?kind=character&limit=100` | — | `[{"kind", "name", "files"}]`; `kind`: `character`, `fandom`, `general` или нет |
 | `GET /api/v1/media/recent?limit=50` | — | `[MediaRecord]` |

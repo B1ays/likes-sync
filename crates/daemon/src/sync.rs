@@ -15,6 +15,7 @@ use likes_ipc::{Event, LogLevel};
 use likes_providers::{FileRequest, Provider, ProviderError, oauth};
 
 use crate::app::App;
+use crate::cancel::Cancel;
 use crate::library;
 
 #[derive(Default)]
@@ -25,7 +26,8 @@ struct Counters {
 }
 
 /// Runs a full sync. Errors of individual sources/files are logged and counted.
-pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
+/// Once cancelled it finishes the files it has downloaded; the rest stays in the queue.
+pub(crate) async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>, cancel: &Cancel) {
     let settings = app.settings();
     let run_id = app.db.lock().unwrap().start_run(trigger).ok();
     let mut c = Counters::default();
@@ -38,7 +40,10 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
         },
     );
 
-    for platform in Platform::ALL {
+    'feeds: for platform in Platform::ALL {
+        if cancel.is_cancelled() {
+            break;
+        }
         if only.is_some_and(|o| o != platform) {
             continue;
         }
@@ -67,9 +72,12 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
                 s.progress_done = 0;
                 s.progress_total = 0;
             });
-            match fetch_source(app, &settings, provider.as_ref(), source).await {
+            match fetch_source(app, &settings, provider.as_ref(), source, cancel).await {
                 Ok(n) => {
                     c.new_posts += n;
+                    if cancel.is_cancelled() {
+                        break 'feeds;
+                    }
                     app.log(
                         LogLevel::Info,
                         t!(log.feed_new, platform = platform.title(), feed = source.title(), n = n),
@@ -93,7 +101,7 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
         }
     }
 
-    match download_pending(app, &settings).await {
+    match download_pending(app, &settings, cancel).await {
         Ok((files, errs)) => {
             c.new_files += files;
             c.errors += errs;
@@ -104,12 +112,21 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
         }
     }
 
-    library::spawn(app, library::Pass::Missing);
+    let cancelled = app.end_sync();
+    if !cancelled {
+        library::spawn(app, library::Pass::Missing);
+    }
 
     let now = chrono::Utc::now();
     if let Some(id) = run_id {
         let db = app.db.lock().unwrap();
-        let _ = db.finish_run(id, c.new_posts, c.new_files, c.errors, None);
+        let _ = db.finish_run(
+            id,
+            c.new_posts,
+            c.new_files,
+            c.errors,
+            cancelled.then_some(SyncRun::CANCELLED),
+        );
         if let Ok(runs) = db.recent_runs(1)
             && let Some(r) = runs.into_iter().next()
         {
@@ -118,14 +135,21 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
     }
     app.update_status(|s| {
         s.phase = SyncPhase::Idle;
+        s.sync_cancelling = false;
         s.current_source = None;
         s.progress_done = 0;
         s.progress_total = 0;
-        s.last_sync = Some(now);
+        if !cancelled {
+            s.last_sync = Some(now);
+        }
     });
     app.log(
         LogLevel::Info,
-        t!(log.sync_done, posts = c.new_posts, files = c.new_files, errors = c.errors),
+        if cancelled {
+            t!(log.sync_cancelled, posts = c.new_posts, files = c.new_files)
+        } else {
+            t!(log.sync_done, posts = c.new_posts, files = c.new_files, errors = c.errors)
+        },
     );
     crate::reading::spawn(app);
 }
@@ -154,12 +178,14 @@ async fn provider_for(
     Ok(Some(likes_providers::build(platform, ps.mode, cred)?))
 }
 
-/// Pages through a feed until it reaches already known posts. Returns the number of new posts.
+/// Pages through a feed until it reaches already known posts. Returns the number of new
+/// posts; a cancelled scan stays unfinished, and the next one makes up for it.
 async fn fetch_source(
     app: &App,
     settings: &Settings,
     provider: &dyn Provider,
     source: Source,
+    cancel: &Cancel,
 ) -> Result<u64> {
     let scan = app.db.lock().unwrap().begin_scan(source)?;
     let limit = if scan.initial && settings.initial_limit > 0 {
@@ -172,7 +198,9 @@ async fn fetch_source(
     let mut new_posts = 0u64;
     let mut seen = 0u64;
     loop {
-        let page = match provider.fetch_page(source, cursor.clone()).await {
+        let answer = cancel.unless(provider.fetch_page(source, cursor.clone())).await;
+        let Some(answer) = answer else { return Ok(new_posts) };
+        let page = match answer {
             Err(ProviderError::RateLimited(wait)) if wait <= Duration::from_secs(900) => {
                 app.log(
                     LogLevel::Warn,
@@ -183,7 +211,8 @@ async fn fetch_source(
                         secs = wait.as_secs()
                     ),
                 );
-                tokio::time::sleep(wait).await;
+                // cancelled meanwhile: the next turn of the loop returns
+                let _ = cancel.unless(tokio::time::sleep(wait)).await;
                 continue;
             }
             other => other?,
@@ -238,7 +267,14 @@ fn is_auth_error(e: &anyhow::Error) -> bool {
 }
 
 /// Downloads every pending media item. Returns (stored files, errors).
-pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u64, u64)> {
+async fn download_pending(
+    app: &Arc<App>,
+    settings: &Settings,
+    cancel: &Cancel,
+) -> Result<(u64, u64)> {
+    if cancel.is_cancelled() {
+        return Ok((0, 0));
+    }
     let pending = {
         let db = app.db.lock().unwrap();
         for p in Platform::ALL {
@@ -270,12 +306,13 @@ pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u6
     let pacer = Arc::new(Pacer::new(Duration::from_millis(settings.download_delay_ms as u64)));
 
     let results: Vec<Result<bool>> = futures::stream::iter(pending)
+        .take_while(|_| std::future::ready(!cancel.is_cancelled()))
         .map(|m| {
             let (app, http, settings, pacer) =
                 (app.clone(), http.clone(), settings.clone(), pacer.clone());
             async move {
                 let id = m.id;
-                let r = process_media(&app, &http, &settings, &pacer, m).await;
+                let r = process_media(&app, &http, &settings, &pacer, cancel, m).await;
                 if let Err(e) = &r {
                     let _ = app.db.lock().unwrap().mark_attempt_failed(id, &format!("{e:#}"));
                     tracing::warn!("media {id}: {e:#}");
@@ -321,15 +358,20 @@ async fn process_media(
     http: &reqwest::Client,
     settings: &Settings,
     pacer: &Pacer,
+    cancel: &Cancel,
     m: PendingMedia,
 ) -> Result<bool> {
     if m.kind == MediaKind::Video || (m.kind == MediaKind::Gif && m.url.contains(".mp4")) {
         app.db.lock().unwrap().mark_skipped(m.id, "video is not supported yet")?;
         return Ok(false);
     }
-    pacer.wait().await;
-    let bytes =
-        download(http, likes_providers::file_requests(m.platform, &m.url), OPTIONAL_WAIT).await?;
+    // nothing is on the disk yet, so a cancelled download is simply dropped
+    let bytes = async {
+        pacer.wait().await;
+        download(http, likes_providers::file_requests(m.platform, &m.url), OPTIONAL_WAIT).await
+    };
+    let Some(bytes) = cancel.unless(bytes).await else { return Ok(false) };
+    let bytes = bytes?;
     let hash = blake3::hash(&bytes).to_hex().to_string();
     {
         let db = app.db.lock().unwrap();
@@ -731,5 +773,223 @@ mod download_tests {
             PNG
         );
         assert!(run(vec![]).await.is_err());
+    }
+}
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+    use crate::Mode;
+    use axum::extract::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
+
+    const SOURCE: Source = Source::RedditSaved;
+    const SOON: Duration = Duration::from_secs(5);
+
+    fn posts(ids: std::ops::RangeInclusive<u32>, base: &str) -> Vec<Post> {
+        ids.rev()
+            .map(|id| Post {
+                platform: Platform::Reddit,
+                id: id.to_string(),
+                author: "alice".into(),
+                title: String::new(),
+                permalink: String::new(),
+                created_at: None,
+                community: None,
+                nsfw: false,
+                media: vec![MediaRef { url: format!("{base}/{id}"), kind: MediaKind::Image }],
+            })
+            .collect()
+    }
+
+    /// Two posts a page, newest first. `stuck`: the page that never comes.
+    struct Feed {
+        newest: u32,
+        base: String,
+        stuck: Option<u32>,
+        limited: bool,
+        asked: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for Feed {
+        fn platform(&self) -> Platform {
+            Platform::Reddit
+        }
+        async fn whoami(&self) -> likes_providers::Result<String> {
+            Ok("alice".into())
+        }
+        async fn fetch_page(
+            &self,
+            _: Source,
+            cursor: Option<String>,
+        ) -> likes_providers::Result<likes_providers::Page> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            let page = cursor.map_or(0, |c| c.parse().unwrap());
+            if self.limited {
+                return Err(ProviderError::RateLimited(Duration::from_secs(600)));
+            }
+            if self.stuck == Some(page) {
+                std::future::pending::<()>().await;
+            }
+            let top = self.newest - page * 2;
+            Ok(likes_providers::Page {
+                posts: posts(top - 1..=top, &self.base),
+                next: (top > 2).then(|| (page + 1).to_string()),
+            })
+        }
+    }
+
+    async fn until(what: impl Fn() -> bool) {
+        tokio::time::timeout(SOON, async {
+            while !what() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("in time");
+    }
+
+    /// One test: the directories come from the environment of the process.
+    #[tokio::test]
+    async fn stops_at_once_and_goes_on_later() {
+        let dir = std::env::temp_dir().join(format!("likes-cancel-test-{}", std::process::id()));
+        // SAFETY: no other test of this binary uses these variables
+        unsafe {
+            std::env::set_var(likes_core::paths::ENV_CONFIG_DIR, dir.join("config"));
+            std::env::set_var(likes_core::paths::ENV_DATA_DIR, dir.join("data"));
+            std::env::set_var(likes_core::paths::ENV_STORAGE_DIR, dir.join("pictures"));
+            std::env::set_var(likes_core::secrets::ENV_KEY_FILE, dir.join("key"));
+        }
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        let app = App::new(Mode::Desktop, Box::new(|| {}), Box::new(|| {})).unwrap();
+        {
+            let mut s = app.settings.lock().unwrap();
+            s.classifier.ai = AiLevel::None;
+            s.storage_root = dir.join("pictures");
+            s.max_parallel_downloads = 2;
+        }
+        let settings = app.settings();
+
+        // every download hangs until the server is opened
+        let served = Arc::new(AtomicUsize::new(0));
+        let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (count, is_open) = (served.clone(), open.clone());
+        let files = axum::Router::new().route(
+            "/{id}",
+            axum::routing::get(move |Path(id): Path<u32>| {
+                let (count, is_open) = (count.clone(), is_open.clone());
+                async move {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    if !is_open.load(Ordering::SeqCst) {
+                        std::future::pending::<()>().await;
+                    }
+                    [b"\x89PNG\r\n".as_slice(), &id.to_le_bytes()].concat()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, files).await.unwrap() });
+        let feed = |newest, stuck, limited| Feed {
+            newest,
+            base: base.clone(),
+            stuck,
+            limited,
+            asked: Default::default(),
+        };
+        // starts the scan and cancels it at the given request
+        let cancelled_at = async |feed: Feed, request: usize| {
+            let cancel = Cancel::default();
+            let started = Instant::now();
+            let (n, ()) =
+                tokio::join!(fetch_source(&app, &settings, &feed, SOURCE, &cancel), async {
+                    until(|| feed.asked.load(Ordering::SeqCst) == request).await;
+                    cancel.cancel();
+                });
+            assert!(started.elapsed() < SOON);
+            n.unwrap()
+        };
+        let whole = async |newest| {
+            let feed = feed(newest, None, false);
+            let n = fetch_source(&app, &settings, &feed, SOURCE, &Cancel::default()).await;
+            (n.unwrap(), feed.asked.load(Ordering::SeqCst))
+        };
+
+        // the feed: an ordinary scan, one cancelled on its second page, one that makes up
+        assert_eq!(whole(4).await, (4, 2));
+        assert_eq!(cancelled_at(feed(10, Some(1), false), 2).await, 2);
+        assert_eq!(whole(10).await, (4, 4));
+        assert_eq!(whole(10).await, (0, 1));
+        // the wait a service asked for
+        assert_eq!(cancelled_at(feed(10, None, true), 1).await, 0);
+
+        // the files: two downloads hang, the rest has not begun
+        let cancel = Cancel::default();
+        let (r, ()) = tokio::join!(download_pending(&app, &settings, &cancel), async {
+            until(|| served.load(Ordering::SeqCst) == 2).await;
+            cancel.cancel();
+        });
+        assert_eq!(r.unwrap(), (0, 0));
+        // the pause between downloads
+        let mut slow = settings.clone();
+        slow.download_delay_ms = 60_000;
+        let cancel = Cancel::default();
+        let (r, ()) = tokio::join!(download_pending(&app, &slow, &cancel), async {
+            until(|| served.load(Ordering::SeqCst) == 3).await;
+            cancel.cancel();
+        });
+        assert_eq!(r.unwrap(), (0, 0));
+        // a stop before the start
+        let cancel = Cancel::default();
+        cancel.cancel();
+        assert_eq!(download_pending(&app, &settings, &cancel).await.unwrap(), (0, 0));
+
+        let pending = app.db.lock().unwrap().pending_media(100).unwrap();
+        assert_eq!(pending.len(), 10, "everything stays in the queue");
+        // an attempt spent on a stopped download would run out here
+        for m in pending.iter().filter(|m| m.post_id.parse::<u32>().unwrap() > 4) {
+            app.db.lock().unwrap().mark_attempt_failed(m.id, "x").unwrap();
+            app.db.lock().unwrap().mark_attempt_failed(m.id, "x").unwrap();
+        }
+        assert_eq!(app.db.lock().unwrap().pending_count().unwrap(), 10);
+        for m in pending.iter().filter(|m| m.post_id.parse::<u32>().unwrap() > 4) {
+            app.db.lock().unwrap().mark_attempt_failed(m.id, "x").unwrap();
+        }
+        open.store(true, Ordering::SeqCst);
+        let r = download_pending(&app, &settings, &Cancel::default()).await;
+        assert_eq!(r.unwrap(), (4, 0));
+        let stored: Vec<_> = std::fs::read_dir(&settings.storage_root)
+            .unwrap()
+            .map(|f| f.unwrap().path().extension().unwrap().to_owned())
+            .collect();
+        assert_eq!(stored, ["png"; 4], "no unfinished files");
+
+        // requests: one taken back before its start, then a whole cancelled run
+        app.request_sync();
+        app.cancel_sync();
+        assert!(app.begin_sync(true).is_none());
+        assert!(!app.status().sync_cancelling);
+        app.request_sync();
+        let cancel = app.begin_sync(true).unwrap();
+        app.cancel_sync();
+        assert!(app.status().sync_cancelling);
+        run(&app, "manual", None, &cancel).await;
+        let st = app.status();
+        assert!(!st.sync_cancelling && st.phase == SyncPhase::Idle && st.last_sync.is_none());
+        let db = app.db.lock().unwrap();
+        assert_eq!(db.recent_runs(1).unwrap()[0].message.as_deref(), Some(SyncRun::CANCELLED));
+        assert!(db.last_finished_run().unwrap().is_none());
+        drop(db);
+        // too late: nothing is left behind
+        app.cancel_sync();
+        app.cancel_sorting();
+        assert!(!app.status().sync_cancelling && !app.status().sorting_cancelling);
+        // the next scheduled one is not affected
+        assert!(!app.begin_sync(false).unwrap().is_cancelled());
+
+        drop(app);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

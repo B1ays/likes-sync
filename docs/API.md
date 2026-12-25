@@ -93,9 +93,11 @@ since the program started.
 | Method and address | Body | Answer |
 |---|---|---|
 | `POST /api/v1/sync` | empty or `{"platform": "reddit"\|"x"\|"tumblr"\|"bluesky"\|"pixiv"}` | 204, the sync has started |
+| `POST /api/v1/sync/cancel` | — | 204, stop the sync; what has not been downloaded stays in the queue. Also 204 when nothing is running |
 | `POST /api/v1/media/retry-failed` | — | 204, retry the failed downloads |
 | `POST /api/v1/components/download` | `{"component":"clip"}` or `{}` | 204, download one component (`clip`, `tagger`, `ocr`, `runtime`, `direct_ml`) or everything the current settings still need. The state is in `components` of `/api/v1/status` and of the `status` events |
 | `POST /api/v1/library/reclassify` | — | 204, analyse and sort all files again |
+| `POST /api/v1/library/reclassify/cancel` | — | 204, stop analysing after the file in progress. Moving files after a change of settings is not stopped |
 | `POST /api/v1/search` | `MediaQuery` | `{"total", "items": [MediaRecord]}` |
 | `GET /api/v1/tags?kind=character&limit=100` | — | `[{"kind", "name", "files"}]`; `kind`: `character`, `fandom`, `general` or none |
 | `GET /api/v1/media/recent?limit=50` | — | `[MediaRecord]` |

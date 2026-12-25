@@ -332,6 +332,11 @@ async fn api_flow() {
         StatusCode::OK
     );
     assert_eq!(c.send("POST", "/api/v1/sync", &ro, None).await.0, StatusCode::FORBIDDEN);
+    for path in ["/api/v1/sync/cancel", "/api/v1/library/reclassify/cancel"] {
+        assert_eq!(c.send("POST", path, &ro, None).await.0, StatusCode::FORBIDDEN);
+        // nothing to stop is not an error
+        assert_eq!(c.send("POST", path, &me, None).await.0, StatusCode::NO_CONTENT);
+    }
     assert_eq!(c.send("GET", "/api/v1/tokens", &ro, None).await.0, StatusCode::FORBIDDEN);
     let (_, _, list) = c.send("GET", "/api/v1/tokens", &me, None).await;
     assert!(list[0]["last_used"].is_string());

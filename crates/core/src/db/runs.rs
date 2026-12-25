@@ -63,12 +63,15 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// When the last sync that went to the end finished.
     pub fn last_finished_run(&self) -> Result<Option<DateTime<Utc>>> {
         Ok(self
             .conn
-            .query_row("SELECT MAX(finished_at) FROM sync_runs", [], |r| {
-                r.get::<_, Option<String>>(0)
-            })
+            .query_row(
+                "SELECT MAX(finished_at) FROM sync_runs WHERE message IS NOT ?1",
+                [SyncRun::CANCELLED],
+                |r| r.get::<_, Option<String>>(0),
+            )
             .map(parse_ts)?)
     }
 

@@ -25,6 +25,10 @@ impl Handler for IpcHandler {
                 app.request_platform_sync(platform);
                 Response::Ok
             }
+            Request::CancelSync => {
+                app.cancel_sync();
+                Response::Ok
+            }
             Request::Accounts => Response::Accounts(app.accounts()),
             Request::StartLogin { platform, link } => {
                 match accounts::start_login(app, platform, link, None) {
@@ -90,6 +94,10 @@ impl Handler for IpcHandler {
             },
             Request::Reclassify => {
                 library::spawn(app, library::Pass::All);
+                Response::Ok
+            }
+            Request::CancelSorting => {
+                app.cancel_sorting();
                 Response::Ok
             }
             Request::Search { query } => match app.db.lock().unwrap().search(&query) {

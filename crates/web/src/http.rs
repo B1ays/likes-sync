@@ -159,6 +159,7 @@ pub async fn call(req: Request) -> Result<Response, String> {
         Request::SyncPlatform { platform } => {
             post_ok("/api/v1/sync", Some(json!({ "platform": platform }))).await?
         }
+        Request::CancelSync => post_ok("/api/v1/sync/cancel", None).await?,
         Request::Accounts => Response::Accounts(get("/api/v1/accounts").await?),
         Request::StartLogin { platform, link } => {
             post_ok(&account(platform, "/login"), link.map(|l| json!({ "link": l }))).await?
@@ -200,6 +201,7 @@ pub async fn call(req: Request) -> Result<Response, String> {
             post_ok("/api/v1/components/download", Some(json!({ "component": component }))).await?
         }
         Request::Reclassify => post_ok("/api/v1/library/reclassify", None).await?,
+        Request::CancelSorting => post_ok("/api/v1/library/reclassify/cancel", None).await?,
         Request::Search { query } => {
             let body = serde_json::to_string(&query).map_err(|e| e.to_string())?;
             Response::Search(parse(&send("POST", "/api/v1/search", Some(body)).await?)?)

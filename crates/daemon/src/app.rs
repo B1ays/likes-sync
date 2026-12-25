@@ -10,6 +10,8 @@ use likes_core::secrets::SecretStore;
 use likes_ipc::{Event, LogLevel};
 use tokio::sync::{Notify, broadcast};
 
+use crate::cancel::Cancel;
+
 /// Desktop (tray, window, IPC for the window) or a server without a screen.
 pub enum Mode {
     Desktop,
@@ -29,11 +31,17 @@ pub struct App {
     pub sync_requested: std::sync::atomic::AtomicBool,
     /// Restricts the requested sync to one platform (None = all).
     pub sync_only: Mutex<Option<Platform>>,
+    /// Stops the sync in progress.
+    pub(crate) sync_cancel: Mutex<Option<Cancel>>,
     pub classifier: Arc<Mutex<Option<Analyzer>>>,
     /// Last time the models were needed: they are unloaded after a while without work.
     pub classifier_used: Mutex<std::time::Instant>,
     /// A re-analysis / re-sort pass is running.
     pub resort_running: std::sync::atomic::AtomicBool,
+    /// A re-analysis of every file is running or waiting.
+    pub(crate) resort_all: std::sync::atomic::AtomicBool,
+    /// Stops the pass in progress, when it may be stopped.
+    pub(crate) sorting_cancel: Mutex<Option<Cancel>>,
     /// More components are needed than the download in progress brings.
     pub(crate) install_more: std::sync::atomic::AtomicBool,
     pub(crate) reading: crate::reading::State,
@@ -84,6 +92,7 @@ impl App {
             status: Mutex::new(DaemonStatus {
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 phase: SyncPhase::Idle,
+                sync_cancelling: false,
                 current_source: None,
                 progress_done: 0,
                 progress_total: 0,
@@ -95,6 +104,8 @@ impl App {
                 classifier_device: None,
                 sorting_done: 0,
                 sorting_total: 0,
+                sorting_cancellable: false,
+                sorting_cancelling: false,
                 reading_done: 0,
                 reading_total: 0,
                 web: Default::default(),
@@ -102,6 +113,9 @@ impl App {
             wake: Notify::new(),
             sync_requested: Default::default(),
             sync_only: Mutex::new(None),
+            sync_cancel: Mutex::new(None),
+            resort_all: Default::default(),
+            sorting_cancel: Mutex::new(None),
             classifier: Arc::new(Mutex::new(None)),
             classifier_used: Mutex::new(std::time::Instant::now()),
             resort_running: Default::default(),

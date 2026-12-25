@@ -1,4 +1,4 @@
-//! Debug client: cargo run -p likes-ipc --example ctl -- <ping|status|accounts|stats|media|runs|settings|sync|reclassify|retry|login-reddit|login-x|events|shutdown|gpu on|off|web on|off [lan]|web-password [--clear]|tags [character|fandom|general]|search kind:name...>
+//! Debug client: cargo run -p likes-ipc --example ctl -- <ping|status|accounts|stats|media|runs|settings|sync|cancel-sync|reclassify|cancel-sorting|retry|login-reddit|login-x|events|shutdown|gpu on|off|web on|off [lan]|web-password [--clear]|tags [character|fandom|general]|search kind:name...>
 
 use likes_core::model::{MediaQuery, Platform, TagKind, TagRef};
 use likes_ipc::{Client, Request};
@@ -60,7 +60,9 @@ fn main() -> anyhow::Result<()> {
         "runs" => Request::RecentRuns { limit: 5 },
         "settings" => Request::GetSettings,
         "sync" => Request::SyncNow,
+        "cancel-sync" => Request::CancelSync,
         "reclassify" => Request::Reclassify,
+        "cancel-sorting" => Request::CancelSorting,
         "retry" => Request::RetryFailed,
         "login-reddit" => Request::StartLogin { platform: Platform::Reddit, link: None },
         "login-x" => Request::StartLogin { platform: Platform::X, link: None },
