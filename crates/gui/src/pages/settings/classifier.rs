@@ -9,7 +9,6 @@ use gpui_kit::*;
 use likes_core::config::{CustomCharacter, Settings};
 use likes_core::i18n::Msg;
 use likes_core::model::{AiLevel, FolderKind};
-use likes_core::protocol::Request;
 use likes_core::{msg, t};
 
 use super::{SettingsPage, field, section};
@@ -207,6 +206,7 @@ impl SettingsPage {
     ) -> Div {
         let cls = &self.draft.classifier;
         let basic = cls.ai == AiLevel::Basic;
+        let status = self.shell.upgrade().and_then(|s| s.read(cx).status.clone());
         ui::card(p)
             .px(px(18.))
             .py(px(16.))
@@ -257,16 +257,15 @@ impl SettingsPage {
                             .child(hint),
                     )
             }))
-            .child(div().pt(px(4.)).flex().child(ui::button(
+            .child(div().pt(px(4.)).flex().child(ui::resort_button(
                 "reclassify-all",
                 p,
-                Kind::Normal,
-                Some(IconName::RefreshCw),
+                status.as_ref(),
                 t!(sorting.resort_all),
-                {
+                |r| {
                     let shell = self.shell.clone();
                     Box::new(move |_, _, cx| {
-                        let _ = shell.update(cx, |s, cx| s.send(Request::Reclassify, cx));
+                        let _ = shell.update(cx, |s, cx| s.send(r.clone(), cx));
                     })
                 },
             )))

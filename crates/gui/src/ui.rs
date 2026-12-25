@@ -4,6 +4,10 @@ use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use likes_core::model::DaemonStatus;
+use likes_core::protocol::Request;
+use likes_core::t;
+
 use crate::palette::Palette;
 
 pub type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -59,6 +63,8 @@ pub enum Kind {
     Normal,
     Primary,
     Danger,
+    /// Stops what is going on.
+    Cancel,
 }
 
 pub fn button(
@@ -69,10 +75,59 @@ pub fn button(
     label: impl Into<SharedString>,
     on_click: Handler,
 ) -> Stateful<Div> {
+    button_face(id, p, kind, ic, label)
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.88))
+        .on_click(on_click)
+}
+
+/// Stops work in progress; `stopping`: it was pressed already.
+pub fn cancel_button(
+    id: impl Into<ElementId>,
+    p: &Palette,
+    label: impl Into<SharedString>,
+    stopping: bool,
+    on_click: Handler,
+) -> Stateful<Div> {
+    if stopping {
+        button_face(id, p, Kind::Cancel, None, t!(common.stopping)).opacity(0.55)
+    } else {
+        button(id, p, Kind::Cancel, Some(IconName::Close), label, on_click)
+    }
+}
+
+/// Sorts every file again, or stops the sorting in progress.
+pub fn resort_button(
+    id: impl Into<ElementId>,
+    p: &Palette,
+    status: Option<&DaemonStatus>,
+    label: impl Into<SharedString>,
+    send: impl FnOnce(Request) -> Handler,
+) -> Stateful<Div> {
+    match status.filter(|s| s.sorting_total > 0 && s.sorting_cancellable) {
+        Some(s) => {
+            let send = send(Request::CancelSorting);
+            cancel_button(id, p, t!(sorting.cancel), s.sorting_cancelling, send)
+        }
+        None => {
+            let send = send(Request::Reclassify);
+            button(id, p, Kind::Normal, Some(IconName::RefreshCw), label, send)
+        }
+    }
+}
+
+fn button_face(
+    id: impl Into<ElementId>,
+    p: &Palette,
+    kind: Kind,
+    ic: Option<IconName>,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
     let (bg, border, fg) = match kind {
         Kind::Normal => (p.surf, p.border, p.text),
         Kind::Primary => (p.accent, p.accent, p.on_accent),
         Kind::Danger => (p.surf, p.border, p.danger),
+        Kind::Cancel => (p.danger_bg, p.danger_border, p.danger),
     };
     div()
         .id(id.into())
@@ -89,11 +144,8 @@ pub fn button(
         .gap(px(8.))
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
-        .hover(|s| s.opacity(0.88))
         .when_some(ic, |d, i| d.child(icon(i, 16., fg)))
         .child(label.into())
-        .on_click(on_click)
 }
 
 pub fn link(

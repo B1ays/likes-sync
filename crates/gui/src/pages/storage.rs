@@ -23,14 +23,9 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
     // without AI features there is nothing to sort by
     if s.settings.ai() != AiLevel::None {
         actions.push(
-            ui::button(
-                "reclassify",
-                p,
-                Kind::Normal,
-                Some(IconName::RefreshCw),
-                t!(storage.resort),
-                Shell::on(cx, |s, _, cx| s.send(Request::Reclassify, cx)),
-            )
+            ui::resort_button("reclassify", p, s.status.as_ref(), t!(storage.resort), |r| {
+                Shell::on(cx, move |s, _, cx| s.send(r.clone(), cx))
+            })
             .into_any_element(),
         );
     }

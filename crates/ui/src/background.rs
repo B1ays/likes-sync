@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use likes_core::model::{DaemonStatus, SyncPhase};
 use likes_core::protocol::Event;
 use likes_core::t;
 use likes_daemon::{App, Mode};
@@ -50,12 +51,54 @@ fn open_ui() {
     }
 }
 
-/// Waits until the settings change; false when the service is stopping.
-async fn next_settings_change(events: &mut tokio::sync::broadcast::Receiver<Event>) -> bool {
+/// What the sync item of the menu does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SyncItem {
+    Start,
+    Cancel,
+    Stopping,
+}
+
+impl SyncItem {
+    fn of(s: &DaemonStatus) -> Self {
+        match s.phase {
+            SyncPhase::Idle => Self::Start,
+            _ if s.sync_cancelling => Self::Stopping,
+            _ => Self::Cancel,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Start => t!(tray.sync),
+            Self::Cancel => t!(tray.cancel),
+            Self::Stopping => t!(common.stopping),
+        }
+    }
+
+    fn click(self, app: &App) {
+        match self {
+            Self::Start => app.request_sync(),
+            Self::Cancel => app.cancel_sync(),
+            Self::Stopping => {}
+        }
+    }
+}
+
+/// Waits until the menu has to change: with the settings (the language) or when a sync
+/// starts or ends. False when the service is stopping.
+async fn next_menu_change(
+    events: &mut tokio::sync::broadcast::Receiver<Event>,
+    shown: &mut SyncItem,
+) -> bool {
     use tokio::sync::broadcast::error::RecvError;
     loop {
         match events.recv().await {
             Ok(Event::SettingsChanged) | Err(RecvError::Lagged(_)) => return true,
+            Ok(Event::Status(s)) if SyncItem::of(&s) != *shown => {
+                *shown = SyncItem::of(&s);
+                return true;
+            }
             Ok(_) => {}
             Err(RecvError::Closed) => return false,
         }
@@ -84,7 +127,7 @@ mod platform {
         Menu(MenuEvent),
         Tray(TrayIconEvent),
         Quit,
-        /// The settings may have changed the language.
+        /// The language or the state of the sync may have changed.
         Relabel,
     }
 
@@ -114,7 +157,8 @@ mod platform {
         {
             let (mut events, proxy) = (app.events.subscribe(), proxy.clone());
             rt.spawn(async move {
-                while next_settings_change(&mut events).await {
+                let mut shown = SyncItem::Start;
+                while next_menu_change(&mut events, &mut shown).await {
                     let _ = proxy.send_event(UserEvent::Relabel);
                 }
             });
@@ -135,6 +179,7 @@ mod platform {
         let quit_item = MenuItem::new(t!(tray.quit), true, None);
         menu.append_items(&[&open_item, &sync_item, &PredefinedMenuItem::separator(), &quit_item])?;
         let mut tray = None;
+        let mut sync = SyncItem::Start;
 
         event_loop.run(move |event, _, control_flow| {
             *control_flow = ControlFlow::Wait;
@@ -152,7 +197,7 @@ mod platform {
                     if e.id == open_item.id() {
                         open_ui();
                     } else if e.id == sync_item.id() {
-                        app.request_sync();
+                        sync.click(&app);
                     } else if e.id == quit_item.id() {
                         // the window closes too; the loop exits on UserEvent::Quit
                         app.quit_all();
@@ -164,7 +209,9 @@ mod platform {
                 })) => open_ui(),
                 TaoEvent::UserEvent(UserEvent::Relabel) => {
                     open_item.set_text(t!(tray.open));
-                    sync_item.set_text(t!(tray.sync));
+                    sync = SyncItem::of(&app.status());
+                    sync_item.set_text(sync.label());
+                    sync_item.set_enabled(sync != SyncItem::Stopping);
                     quit_item.set_text(t!(tray.quit));
                 }
                 TaoEvent::UserEvent(UserEvent::Quit) => *control_flow = ControlFlow::Exit,
@@ -207,6 +254,7 @@ mod platform {
         }
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
             use ksni::menu::StandardItem;
+            let sync = SyncItem::of(&self.app.status());
             vec![
                 StandardItem {
                     label: t!(tray.open).into(),
@@ -215,8 +263,9 @@ mod platform {
                 }
                 .into(),
                 StandardItem {
-                    label: t!(tray.sync).into(),
-                    activate: Box::new(|t: &mut Self| t.app.request_sync()),
+                    label: sync.label().into(),
+                    enabled: sync != SyncItem::Stopping,
+                    activate: Box::new(move |t: &mut Self| sync.click(&t.app)),
                     ..Default::default()
                 }
                 .into(),
@@ -253,7 +302,8 @@ mod platform {
                 Ok(h) => {
                     let (mut events, tray) = (app.events.subscribe(), h.clone());
                     tokio::spawn(async move {
-                        while next_settings_change(&mut events).await {
+                        let mut shown = SyncItem::Start;
+                        while next_menu_change(&mut events, &mut shown).await {
                             // nothing to change in the state: the menu is read again
                             tray.update(|_| {}).await;
                         }

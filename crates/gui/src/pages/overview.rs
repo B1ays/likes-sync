@@ -28,21 +28,30 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
             .into_any_element(),
         );
     }
-    actions.push(
+    actions.push(if busy {
+        ui::cancel_button(
+            "cancel-sync",
+            p,
+            t!(common.cancel),
+            s.status.as_ref().is_some_and(|st| st.sync_cancelling),
+            Shell::on(cx, |s, _, cx| s.send(Request::CancelSync, cx)),
+        )
+        .into_any_element()
+    } else {
         ui::button(
             "sync-now",
             p,
             Kind::Primary,
             Some(IconName::RefreshCw),
-            if busy { t!(overview.syncing) } else { t!(overview.sync_now) },
-            Shell::on(cx, move |s, _, cx| {
+            t!(overview.sync_now),
+            Shell::on(cx, |s, _, cx| {
                 if !s.is_busy() {
                     s.send(Request::SyncNow, cx);
                 }
             }),
         )
-        .into_any_element(),
-    );
+        .into_any_element()
+    });
 
     super::frame_for(s.compact)
         .child(super::header(p, t!(nav.overview), t!(overview.subtitle), actions))
@@ -59,7 +68,7 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
                 )),
             ))
         }))
-        .child(status_card(s, p))
+        .child(status_card(s, p, cx))
         .child(kpis(s, p, cx))
         .child(
             super::columns(s.compact)
@@ -76,7 +85,7 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
         )
 }
 
-fn status_card(s: &Shell, p: &Palette) -> Div {
+fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     let st = s.status.clone();
     let (tag, line, frac) = match &st {
         None => (t!(overview.no_connection), t!(overview.connecting).to_string(), None),
@@ -152,6 +161,20 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
         }
         (true, t)
     };
+    let cancel = st.as_ref().filter(|s| s.sorting_total > 0 && s.sorting_cancellable).map(|s| {
+        if s.sorting_cancelling {
+            ui::sub(p, t!(common.stopping)).into_any_element()
+        } else {
+            ui::link(
+                "cancel-sorting",
+                p,
+                t!(common.cancel),
+                Shell::on(cx, |s, _, cx| s.send(Request::CancelSorting, cx)),
+            )
+            .flex_none()
+            .into_any_element()
+        }
+    });
     let missing = |c| {
         st.as_ref().and_then(|s| s.components.as_ref()).is_some_and(|x| !x.installed.contains(&c))
     };
@@ -225,7 +248,11 @@ fn status_card(s: &Shell, p: &Palette) -> Div {
                 .text_size(px(13.))
                 .child(fact(p, t!(overview.last_sync), div().child(last)))
                 .child(fact(p, t!(overview.next_sync), div().child(next)))
-                .child(fact(p, t!(overview.auto_sorting), checked(p, ok, sort_text)))
+                .child(fact(
+                    p,
+                    t!(overview.auto_sorting),
+                    checked(p, ok, sort_text).children(cancel),
+                ))
                 .child(fact(p, t!(overview.picture_text), checked(p, text_ok, text_state))),
         )
 }

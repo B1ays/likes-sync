@@ -145,6 +145,8 @@ Environment variables:
 '''
 
 [common]
+cancel = "Cancel"
+stopping = "Stopping…"
 download = "Download"
 retry = "Try again"
 nothing_failed = "everything is downloaded"
@@ -442,7 +444,6 @@ no_connection = "No connection"
 components_link = "Components in the settings"
 subtitle = "Sync state and recent downloads"
 sync_now = "Sync now"
-syncing = "Syncing…"
 
 [page]
 title = "Likes Sync: library"
@@ -571,6 +572,7 @@ waiting = "Waiting for the program to answer"
 starting = "Starting the background service"
 
 [sorting]
+cancel = "Cancel sorting"
 folders_by_look = "The program chooses the folder by the look of the picture. You can rename the folders"
 comics_full = "Only with the full AI features"
 memes_look = "A caption over the picture"
@@ -624,6 +626,7 @@ in_folders = { one = "in {n} folder", other = "in {n} folders" }
 in_fandoms = { one = "in {n} fandom", other = "in {n} fandoms" }
 
 [tray]
+cancel = "Cancel sync"
 open = "Open Likes Sync"
 sync = "Sync now"
 quit = "Quit"
