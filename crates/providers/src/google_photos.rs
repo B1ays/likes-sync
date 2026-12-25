@@ -265,11 +265,15 @@ impl GooglePhotos {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| crate::google_traffic::retry_after(v, chrono::Utc::now())),
         );
-        if let Some(minimum) = overload_pause(status, authenticated) {
-            // 403 may be a policy refusal rather than an expired credential.
-            // Pause the provider; never open a login window just to evade that refusal.
+        if let Some(minimum) = overload_pause(status, retry) {
             tracing::warn!("Google Photos: pausing HTTP requests after status {status}");
             return Err(ProviderError::RateLimited(traffic.reject(retry, minimum)));
+        }
+        // An ordinary authenticated 403 is an access refusal, not proof of
+        // throttling. Defer this item without retrying it via another route;
+        // the download circuit still stops consecutive failures.
+        if authenticated && status == reqwest::StatusCode::FORBIDDEN {
+            return Err(ProviderError::Deferred("Google Photos HTTP 403 (access refused)".into()));
         }
         if status.is_success() {
             traffic.success(epoch);
@@ -520,7 +524,10 @@ where
 fn stop_fallback(error: &ProviderError) -> bool {
     matches!(
         error,
-        ProviderError::Auth(_) | ProviderError::RateLimited(_) | ProviderError::UnsupportedMedia
+        ProviderError::Auth(_)
+            | ProviderError::RateLimited(_)
+            | ProviderError::UnsupportedMedia
+            | ProviderError::Deferred(_)
     )
 }
 
@@ -593,11 +600,12 @@ fn validate_image(bytes: &[u8], expected: Option<(u32, u32)>) -> Result<()> {
     Ok(())
 }
 
-fn overload_pause(status: reqwest::StatusCode, authenticated: bool) -> Option<Duration> {
-    if authenticated && status == reqwest::StatusCode::FORBIDDEN {
-        Some(Duration::from_secs(900))
-    } else if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+fn overload_pause(status: reqwest::StatusCode, retry: Option<Duration>) -> Option<Duration> {
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
         Some(Duration::from_secs(60))
+    } else if status == reqwest::StatusCode::FORBIDDEN && retry.is_some() {
+        // Honor an explicit server cooldown, but invent no 15-minute minimum.
+        Some(Duration::ZERO)
     } else {
         None
     }
@@ -790,11 +798,14 @@ mod tests {
     #[test]
     fn overload_refusal_is_distinct_from_explicit_sign_in() {
         use reqwest::StatusCode as S;
-        assert_eq!(overload_pause(S::TOO_MANY_REQUESTS, true), Some(Duration::from_secs(60)));
-        assert_eq!(overload_pause(S::SERVICE_UNAVAILABLE, false), Some(Duration::from_secs(60)));
-        assert_eq!(overload_pause(S::FORBIDDEN, true), Some(Duration::from_secs(900)));
-        assert_eq!(overload_pause(S::FORBIDDEN, false), None);
-        assert_eq!(overload_pause(S::UNAUTHORIZED, true), None);
+        assert_eq!(overload_pause(S::TOO_MANY_REQUESTS, None), Some(Duration::from_secs(60)));
+        assert_eq!(overload_pause(S::SERVICE_UNAVAILABLE, None), Some(Duration::from_secs(60)));
+        assert_eq!(overload_pause(S::FORBIDDEN, None), None);
+        assert_eq!(
+            overload_pause(S::FORBIDDEN, Some(Duration::from_secs(120))),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(overload_pause(S::UNAUTHORIZED, None), None);
         assert!(sign_in_redirect(&Url::parse("https://accounts.google.com/ServiceLogin").unwrap()));
         assert!(!sign_in_redirect(
             &Url::parse("https://accounts.google.com.example.test/").unwrap()
@@ -1097,6 +1108,37 @@ mod tests {
             .await
             .unwrap(),
             vec![3]
+        );
+    }
+
+    #[tokio::test]
+    async fn access_refusal_defers_only_this_item_without_fallback() {
+        let cache = ScannedMedia {
+            base: Url::parse("https://lh3.googleusercontent.com/base").ok(),
+            dimensions: None,
+        };
+        let failures = AtomicUsize::new(0);
+        let result = resolve_original(
+            cache.clone(),
+            &failures,
+            |_, _| async {
+                Err(ProviderError::Deferred("Google Photos HTTP 403 (access refused)".into()))
+            },
+            || async { panic!("no alternate route after access refusal") },
+        )
+        .await;
+        assert!(matches!(result, Err(ProviderError::Deferred(_))));
+        assert_eq!(failures.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            resolve_original(
+                cache,
+                &failures,
+                |_, _| async { Ok(vec![1]) },
+                || async { panic!("next available image should be fetched directly") },
+            )
+            .await
+            .unwrap(),
+            vec![1]
         );
     }
 
