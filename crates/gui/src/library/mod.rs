@@ -142,15 +142,6 @@ const FACET_TITLES: [Msg; 4] =
 
 const SORTS: [Msg; 2] = [msg!(library.newest_first), msg!(library.oldest_first)];
 
-/// Folders offered in the filter, as in the mockup.
-const FOLDERS: [Option<FolderKind>; 5] = [
-    None,
-    Some(FolderKind::Art),
-    Some(FolderKind::Comics),
-    Some(FolderKind::Memes),
-    Some(FolderKind::Photos),
-];
-
 /// The block with the text of the selected picture.
 #[derive(Default)]
 pub(crate) struct PictureText {
@@ -472,14 +463,14 @@ pub fn render<H: Host>(
             ))
         });
 
-    let folder_items = FOLDERS
-        .iter()
+    // every folder the sorting may put a file into
+    let folder_items = std::iter::once(None)
+        .chain(FolderKind::ALL.map(Some))
         .map(|f| {
             let label: SharedString = match f {
                 None => t!(library.all_folders).into(),
-                Some(k) => s.folders().get(*k).to_string().into(),
+                Some(k) => s.folders().get(k).to_string().into(),
             };
-            let f = *f;
             let h = on(cx, move |s: &mut H, _, cx| {
                 s.lib_mut().folder = f;
                 search(s, false, cx);
@@ -497,13 +488,22 @@ pub fn render<H: Host>(
         return keys(s, page, cx).into_any_element();
     }
 
+    // the folders are as wide as their names; in a narrow window they go under the search
     let toolbar = div()
         .flex()
+        .flex_wrap()
         .gap(px(12.))
         .items_center()
-        .child(search_box)
-        .child(div().w(px(340.)).flex_none().child(ui::segmented(p, "lib-folder", folder_items)))
-        .child(div().w(px(160.)).flex_none().child(Select::new(&s.lib().sort)));
+        .child(search_box.min_w(px(200.)))
+        .child(
+            div()
+                .max_w_full()
+                .flex()
+                .gap(px(12.))
+                .items_center()
+                .child(div().min_w_0().child(ui::segmented_wrap(p, "lib-folder", folder_items)))
+                .child(div().w(px(160.)).flex_none().child(Select::new(&s.lib().sort))),
+        );
 
     // Both panels pin at the same top edge but reach the row bottom independently.
     let sticky = s.lib().sticky_row.clone();
