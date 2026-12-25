@@ -364,14 +364,26 @@ pub async fn fetch_source(
         let mut new_on_page = 0u64;
         {
             let mut db = app.db.lock().unwrap();
-            for (post, i) in page.posts.iter().zip(seen as i64..) {
-                if cancel.cancelled() {
-                    return Ok(new_posts + new_on_page);
+            if full_library {
+                new_on_page = db.upsert_google_page(
+                    &page.posts,
+                    started - seen as i64,
+                    initial && !sample,
+                    || cancel.cancelled(),
+                )?;
+            } else {
+                for (post, i) in page.posts.iter().zip(seen as i64..) {
+                    if cancel.cancelled() {
+                        return Ok(new_posts + new_on_page);
+                    }
+                    // 18+ media is stored too; download_pending skips or requeues it per setting.
+                    if db.upsert_post(post, source, started - i, initial && !sample)? {
+                        new_on_page += 1;
+                    }
                 }
-                // 18+ media is stored too; download_pending skips or requeues it per setting.
-                if db.upsert_post(post, source, started - i, initial && !sample)? {
-                    new_on_page += 1;
-                }
+            }
+            if cancel.cancelled() {
+                return Ok(new_posts + new_on_page);
             }
         }
         new_posts += new_on_page;

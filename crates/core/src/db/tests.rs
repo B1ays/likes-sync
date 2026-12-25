@@ -50,6 +50,73 @@ fn post_dedup_and_pipeline() {
     assert_eq!(x.files, 0);
 }
 
+fn google_post(id: &str) -> Post {
+    let mut p = post(id, &[id]);
+    p.platform = Platform::GooglePhotos;
+    p
+}
+
+#[test]
+fn google_page_skips_known_rows_and_keeps_pending_and_old_dated_new_media() {
+    let mut db = Db::open_in_memory().unwrap();
+    let source = Source::GooglePhotosLibrary;
+    let known = google_post("known");
+    let pending = google_post("pending");
+    db.upsert_post(&known, source, 10, false).unwrap();
+    db.upsert_post(&pending, source, 9, false).unwrap();
+    let known_id = db.pending_media(10).unwrap().iter().find(|m| m.post_id == "known").unwrap().id;
+    db.mark_done(known_id, "hash", "C:/fake/known.jpg", 100, None, None).unwrap();
+    // Even INSERT OR IGNORE would trigger this sentinel; the optimized scan
+    // must not attempt writes for either existing item, including pending files.
+    db.conn.execute_batch(
+        "CREATE TRIGGER forbid_known_insert BEFORE INSERT ON posts
+         WHEN NEW.post_id IN ('known', 'pending') BEGIN SELECT RAISE(ABORT, 'known post rewritten'); END;"
+    ).unwrap();
+    let mut old_new = google_post("old-new");
+    old_new.created_at = chrono::DateTime::from_timestamp(1, 0);
+    assert_eq!(db.upsert_google_page(&[known, pending, old_new], 100, false, || false).unwrap(), 1);
+    let queued = db.pending_media(10).unwrap();
+    assert_eq!(
+        queued.iter().map(|m| m.post_id.as_str()).collect::<Vec<_>>(),
+        ["pending", "old-new"]
+    );
+    assert_eq!(db.stats("C:/fake").unwrap().total_files, 1);
+    let known_id_order: i64 = db
+        .conn
+        .query_row("SELECT feed_order FROM media WHERE id = ?1", [known_id], |r| r.get(0))
+        .unwrap();
+    assert_eq!(known_id_order, 10);
+}
+
+#[test]
+fn google_page_preserves_initial_reorder_and_partial_cancellation() {
+    let mut db = Db::open_in_memory().unwrap();
+    let source = Source::GooglePhotosLibrary;
+    let known = google_post("known");
+    db.upsert_post(&known, source, 10, false).unwrap();
+    let calls = std::cell::Cell::new(0);
+    assert_eq!(
+        db.upsert_google_page(
+            &[known, google_post("first"), google_post("later")],
+            100,
+            true,
+            || {
+                calls.set(calls.get() + 1);
+                calls.get() > 2
+            }
+        )
+        .unwrap(),
+        1
+    );
+    let order: i64 = db
+        .conn
+        .query_row("SELECT feed_order FROM media WHERE post_id = 'known'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(order, 100);
+    assert!(db.has_post_source(Platform::GooglePhotos, "first", source).unwrap());
+    assert!(!db.has_post_source(Platform::GooglePhotos, "later", source).unwrap());
+}
+
 /// Stores a file of a post in `platform` with its fingerprint; returns its id.
 fn stored(
     db: &mut Db,
