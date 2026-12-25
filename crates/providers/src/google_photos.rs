@@ -214,6 +214,9 @@ impl GooglePhotos {
                 .connect_timeout(Duration::from_secs(15))
                 .timeout(Duration::from_secs(180))
                 .redirect(reqwest::redirect::Policy::none())
+                // Every retry must pass the shared budget rather than silently
+                // starting a second HTTP request inside reqwest.
+                .retry(reqwest::retry::never())
         };
         let http = client().cookie_provider(jar.clone()).build()?;
         let public_http = client().build()?;
@@ -244,16 +247,42 @@ impl GooglePhotos {
         }
     }
 
+    async fn send(
+        &self,
+        request: reqwest::RequestBuilder,
+        authenticated: bool,
+    ) -> Result<reqwest::Response> {
+        let traffic = crate::google_traffic::shared();
+        let epoch = traffic.admit().await?;
+        let response = request.send().await.map_err(|e| e.without_url())?;
+        let (status, retry) = (
+            response.status(),
+            response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| crate::google_traffic::retry_after(v, chrono::Utc::now())),
+        );
+        if let Some(minimum) = overload_pause(status, authenticated) {
+            // 403 may be a policy refusal rather than an expired credential.
+            // Pause the provider; never open a login window just to evade that refusal.
+            tracing::warn!("Google Photos: pausing HTTP requests after status {status}");
+            return Err(ProviderError::RateLimited(traffic.reject(retry, minimum)));
+        }
+        if status.is_success() {
+            traffic.success(epoch);
+        }
+        Ok(response)
+    }
+
     async fn context(&self) -> Result<&Context> {
         self.context
             .get_or_try_init(|| async {
                 let mut url = Url::parse("https://photos.google.com/u/0/").unwrap();
                 for _ in 0..5 {
                     let resp = self
-                        .photo_request(self.http.get(url.clone()), &url)
-                        .send()
-                        .await
-                        .map_err(|e| e.without_url())?;
+                        .send(self.photo_request(self.http.get(url.clone()), &url), true)
+                        .await?;
                     if resp.status().is_redirection() {
                         let location = resp
                             .headers()
@@ -262,9 +291,11 @@ impl GooglePhotos {
                             .and_then(|v| url.join(v).ok())
                             .ok_or_else(|| parse_error("redirect without address"))?;
                         if !photos_host(&location) {
-                            return Err(ProviderError::Auth(
-                                t!(error.google_photos_session).into(),
-                            ));
+                            return Err(if sign_in_redirect(&location) {
+                                ProviderError::Auth(t!(error.google_photos_session).into())
+                            } else {
+                                parse_error("unexpected account-page redirect")
+                            });
                         }
                         url = location;
                         continue;
@@ -290,7 +321,7 @@ impl GooglePhotos {
             "generic".into()
         };
         let payload = json!([[[rpc, data.to_string(), null, id]]]).to_string();
-        let response = self
+        let request = self
             .photo_request(self.http.post(c.endpoint.clone()), &c.endpoint)
             .header(REFERER, format!("{SITE}/"))
             .query(&[
@@ -300,10 +331,18 @@ impl GooglePhotos {
                 ("bl", &c.build),
                 ("rt", "c"),
             ])
-            .form(&[("f.req", &payload), ("at", &c.csrf)])
-            .send()
-            .await
-            .map_err(|e| e.without_url())?;
+            .form(&[("f.req", &payload), ("at", &c.csrf)]);
+        let response = self.send(request, true).await?;
+        if response.status().is_redirection()
+            && response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| c.endpoint.join(v).ok())
+                .is_some_and(|url| sign_in_redirect(&url))
+        {
+            return Err(ProviderError::Auth(t!(error.google_photos_session).into()));
+        }
         let body = status(response)?.text().await.map_err(|e| e.without_url())?;
         parse_rpc(&body, rpc)
     }
@@ -358,7 +397,7 @@ impl GooglePhotos {
                 self.public_http.get(url.clone())
             }
             .header(REFERER, format!("{SITE}/"));
-            let resp = req.send().await.map_err(|e| e.without_url())?;
+            let resp = self.send(req, authenticated).await?;
             if resp.status().is_redirection() {
                 let next = resp
                     .headers()
@@ -366,13 +405,11 @@ impl GooglePhotos {
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| url.join(v).ok())
                     .ok_or_else(|| parse_error("invalid original redirect"))?;
-                if next.host_str() == Some("accounts.google.com") {
-                    if page_host {
+                if sign_in_redirect(&next) {
+                    if authenticated {
                         return Err(ProviderError::Auth(t!(error.google_photos_session).into()));
                     }
-                    return Err(parse_error(
-                        "media service requires the separate image Cookie header",
-                    ));
+                    return Err(parse_error("CDN address redirected to sign-in"));
                 }
                 if !download_host(&next) {
                     // Report only a recognized Google host, never its path, query,
@@ -397,12 +434,8 @@ impl GooglePhotos {
                 continue;
             }
             // A rejected CDN signature is not a rejected Google account session.
-            if !page_host && matches!(resp.status().as_u16(), 401 | 403) {
-                return Err(parse_error(if authenticated {
-                    "Photos media service rejected the session"
-                } else {
-                    "CDN address rejected"
-                }));
+            if !authenticated && matches!(resp.status().as_u16(), 401 | 403) {
+                return Err(parse_error("CDN address rejected"));
             }
             let resp = status(resp)?;
             let bytes = resp.bytes().await.map_err(|e| e.without_url())?;
@@ -550,24 +583,44 @@ fn validate_image(bytes: &[u8], expected: Option<(u32, u32)>) -> Result<()> {
     Ok(())
 }
 
+fn overload_pause(status: reqwest::StatusCode, authenticated: bool) -> Option<Duration> {
+    if authenticated && status == reqwest::StatusCode::FORBIDDEN {
+        Some(Duration::from_secs(900))
+    } else if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+        Some(Duration::from_secs(60))
+    } else {
+        None
+    }
+}
+
+fn sign_in_redirect(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str() == Some("accounts.google.com")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
 fn status(resp: reqwest::Response) -> Result<reqwest::Response> {
     let status = resp.status();
     if status.is_success() {
         return Ok(resp);
     }
-    // Never log a private URL or a response body from Google.
-    if status.as_u16() == 429 {
-        let wait = resp
-            .headers()
-            .get("retry-after")
-            .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
-            .unwrap_or(60);
-        return Err(ProviderError::RateLimited(Duration::from_secs(wait.clamp(1, 3600))));
-    }
-    if matches!(status.as_u16(), 401 | 403) || status.is_redirection() {
+    if status.as_u16() == 401 {
         return Err(ProviderError::Auth(format!("Google Photos session rejected (HTTP {status})")));
     }
+    // Unknown redirects and access refusals never trigger automatic sign-in.
     Err(ProviderError::Other(anyhow::anyhow!("Google Photos HTTP {status}")))
+}
+
+/// Shared cooldown, including a server-specified pause saved before a restart.
+pub fn request_cooldown() -> Option<Duration> {
+    crate::google_traffic::shared().remaining()
+}
+
+/// Circuit breaker for repeated file errors, including errors without HTTP status.
+pub fn pause_after_errors() -> Duration {
+    crate::google_traffic::shared().reject(None, Duration::from_secs(300))
 }
 
 fn parse_context(page: &str, source_path: &str) -> Result<Context> {
@@ -716,11 +769,29 @@ impl Provider for GooglePhotos {
     fn scanned_media(&self, key: &str) -> bool {
         self.media.read().unwrap().contains_key(key)
     }
+    fn pause_after_repeated_errors(&self) {
+        pause_after_errors();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overload_refusal_is_distinct_from_explicit_sign_in() {
+        use reqwest::StatusCode as S;
+        assert_eq!(overload_pause(S::TOO_MANY_REQUESTS, true), Some(Duration::from_secs(60)));
+        assert_eq!(overload_pause(S::SERVICE_UNAVAILABLE, false), Some(Duration::from_secs(60)));
+        assert_eq!(overload_pause(S::FORBIDDEN, true), Some(Duration::from_secs(900)));
+        assert_eq!(overload_pause(S::FORBIDDEN, false), None);
+        assert_eq!(overload_pause(S::UNAUTHORIZED, true), None);
+        assert!(sign_in_redirect(&Url::parse("https://accounts.google.com/ServiceLogin").unwrap()));
+        assert!(!sign_in_redirect(
+            &Url::parse("https://accounts.google.com.example.test/").unwrap()
+        ));
+        assert!(!sign_in_redirect(&Url::parse("https://photos.google.com/").unwrap()));
+    }
+
     #[test]
     fn library_page_uses_stable_ids_and_cursor() {
         let data = json!([[ ["abc_123", ["https://lh3.googleusercontent.com/secret", 100, 100], 1700000000000i64, "hash", 0, 0, {"396644657":["text"]}], ["video-2", null, 1700000000001i64, null, null, null, {"76647426":[1000]}] ], "next", "1700000000000"]);

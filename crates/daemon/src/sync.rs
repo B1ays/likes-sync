@@ -451,6 +451,7 @@ fn google_cooldown(app: &App) -> Option<Duration> {
         .lock()
         .unwrap()
         .and_then(|at| at.checked_duration_since(tokio::time::Instant::now()))
+        .max(likes_providers::google_photos::request_cooldown())
 }
 
 #[derive(Default)]
@@ -567,7 +568,7 @@ async fn download_pending_inner(
     let deferred = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let auth_errors = Arc::new(std::sync::atomic::AtomicU64::new(0));
     // Bound the already-started Google requests separately from other providers.
-    let google_limit = Arc::new(tokio::sync::Semaphore::new(if sample { 1 } else { 4 }));
+    let google_limit = Arc::new(tokio::sync::Semaphore::new(if sample { 1 } else { 8 }));
 
     futures::stream::iter(pending)
         .take_while(|_| futures::future::ready(!cancel.cancelled()))
@@ -627,6 +628,9 @@ async fn download_pending_inner(
                                 app.db.lock().unwrap().mark_attempt_failed(id, &format!("{e:#}"));
                         }
                         if opened {
+                            if !auth && !rate && let Some(provider) = google_photos.as_ref() {
+                                provider.pause_after_repeated_errors();
+                            }
                             app.log(
                                 LogLevel::Error,
                                 t!(log.google_paused, e = format_args!("{e:#}")),

@@ -3,6 +3,7 @@
 pub mod bluesky;
 mod error;
 pub mod google_photos;
+mod google_traffic;
 mod http;
 pub mod oauth;
 pub mod pixiv;
@@ -42,6 +43,8 @@ pub trait Provider: Send + Sync {
     fn scanned_media(&self, _key: &str) -> bool {
         false
     }
+    /// A provider may impose an extra service-level pause after repeated failures.
+    fn pause_after_repeated_errors(&self) {}
 }
 
 /// Builds the provider for a platform/mode from a stored credential.

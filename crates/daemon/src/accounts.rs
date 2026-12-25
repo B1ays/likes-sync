@@ -110,7 +110,11 @@ pub fn start_login(
 /// browser, change the account, or try to bypass a Google authentication challenge.
 pub(crate) async fn reconnect_google(app: &Arc<App>, cancel: &crate::app::SyncCancel) -> bool {
     let platform = Platform::GooglePhotos;
-    if app.is_server() || cancel.cancelled() || !app.settings().google_photos_auto_reconnect {
+    if app.is_server()
+        || cancel.cancelled()
+        || !app.settings().google_photos_auto_reconnect
+        || likes_providers::google_photos::request_cooldown().is_some()
+    {
         return false;
     }
     let Ok(data) = likes_core::paths::data_dir() else { return false };
