@@ -315,4 +315,4 @@ Use **Test download (5)** on the desktop Google Photos account page to fetch the
 Protocol reference: [google_photos_web_client](https://github.com/xob0t/google_photos_web_client) (MIT).
 
 
-The optional Ember, Ember Dark and Ember Light palettes adapt the design tokens and rounded shapes of [B1ays/luci-theme-ember](https://github.com/B1ays/luci-theme-ember) (Apache-2.0). Standard themes remain unchanged.
+The optional Ember, Ember Dark and Ember Light palettes adapt the design tokens and rounded shapes of [B1ays/luci-theme-ember](https://github.com/B1ays/luci-theme-ember) (Apache-2.0). Standard themes retain their palettes. On Windows 11 the native title bar and border follow the selected palette; older Windows versions retain the native frame with dark-mode support where available. High-contrast Windows colors are always respected.

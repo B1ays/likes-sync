@@ -401,6 +401,7 @@ sync_manual = "Синхронизация запущена вручную"
 tumblr_signed_in = "Tumblr: вход выполнен"
 
 [login]
+window_title = "Likes Sync · Вход в {platform}"
 title = "Вход в Likes Sync"
 password = "Пароль"
 show_password = "Показать пароль"

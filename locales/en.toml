@@ -399,6 +399,7 @@ sync_manual = "Sync started by hand"
 tumblr_signed_in = "Tumblr: signed in"
 
 [login]
+window_title = "Likes Sync · Sign in to {platform}"
 title = "Sign in to Likes Sync"
 password = "Password"
 show_password = "Show password"

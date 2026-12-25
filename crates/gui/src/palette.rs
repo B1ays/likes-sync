@@ -2,7 +2,7 @@
 //! Ember design tokens from htdocs/luci-static/ember/ember.css (Apache-2.0).
 
 use gpui_kit::{Hsla, px, rgb};
-use likes_core::config::ThemeChoice;
+use likes_core::{config::ThemeChoice, window_theme::ChromePalette};
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -42,17 +42,18 @@ fn c(hex: u32) -> Hsla {
 
 impl Palette {
     pub fn light() -> Self {
+        let chrome = ChromePalette::for_choice(ThemeChoice::Light, false);
         Self {
             ember: false,
             viewer_bg: c(0xE6E8EC),
             accent_hover: c(0x1F4FD1),
             bg: c(0xFBFBFC),
-            side: c(0xF6F7F9),
+            side: c(chrome.side),
             surf: c(0xFFFFFF),
-            border: c(0xE3E5EA),
-            divider: c(0xEFF0F3),
-            text: c(0x1B1E24),
-            muted: c(0x5B6170),
+            border: c(chrome.border),
+            divider: c(chrome.divider),
+            text: c(chrome.text),
+            muted: c(chrome.muted),
             track: c(0xE8EAF0),
             accent: c(0x1F4FD1),
             accent_text: c(0x1F4FD1),
@@ -74,17 +75,18 @@ impl Palette {
     }
 
     pub fn dark() -> Self {
+        let chrome = ChromePalette::for_choice(ThemeChoice::Dark, false);
         Self {
             ember: false,
             viewer_bg: c(0x0C0D10),
             accent_hover: c(0x3B6BEA),
             bg: c(0x15171C),
-            side: c(0x111317),
+            side: c(chrome.side),
             surf: c(0x1C1F26),
-            border: c(0x2A2E37),
-            divider: c(0x252831),
-            text: c(0xE7E9EE),
-            muted: c(0x9AA1AE),
+            border: c(chrome.border),
+            divider: c(chrome.divider),
+            text: c(chrome.text),
+            muted: c(chrome.muted),
             track: c(0x2A2E37),
             accent: c(0x3B6BEA),
             accent_text: c(0x8DADFF),
@@ -106,17 +108,18 @@ impl Palette {
     }
 
     pub fn ember_light() -> Self {
+        let chrome = ChromePalette::for_choice(ThemeChoice::EmberLight, false);
         Self {
             ember: true,
             viewer_bg: c(0xEBE4DC),
             accent_hover: c(0x964E00),
             bg: c(0xF5F0EB),
-            side: c(0xEFE9E2),
+            side: c(chrome.side),
             surf: c(0xFFFDFB),
-            border: c(0xD6CABE),
-            divider: c(0xE7DFD5),
-            text: c(0x1F1C1A),
-            muted: c(0x5E544C),
+            border: c(chrome.border),
+            divider: c(chrome.divider),
+            text: c(chrome.text),
+            muted: c(chrome.muted),
             track: c(0xE6DDD3),
             accent: c(0xB05E00),
             accent_text: c(0x9E5300),
@@ -138,17 +141,18 @@ impl Palette {
     }
 
     pub fn ember_dark() -> Self {
+        let chrome = ChromePalette::for_choice(ThemeChoice::EmberDark, false);
         Self {
             ember: true,
             viewer_bg: c(0x161412),
             accent_hover: c(0xFFA51F),
             bg: c(0x1F1C1A),
-            side: c(0x1B1816),
+            side: c(chrome.side),
             surf: c(0x2A2522),
-            border: c(0x47403A),
-            divider: c(0x352F2B),
-            text: c(0xFAF6F2),
-            muted: c(0xB0A499),
+            border: c(chrome.border),
+            divider: c(chrome.divider),
+            text: c(chrome.text),
+            muted: c(chrome.muted),
             track: c(0x3E3833),
             accent: c(0xEC9109),
             accent_text: c(0xFFA51F),
@@ -280,7 +284,7 @@ pub fn paint_theme(t: &mut gpui_kit::component::Theme, font: &str, choice: Theme
 mod tests {
     use super::{Palette, c};
     use gpui_kit::{Hsla, Rgba};
-    use likes_core::config::ThemeChoice;
+    use likes_core::{config::ThemeChoice, window_theme::ChromePalette};
 
     fn luminance(color: Hsla) -> f32 {
         let rgb = Rgba::from(color);

@@ -74,11 +74,11 @@ pub enum ThemeChoice {
 }
 
 impl ThemeChoice {
-    pub fn is_ember(self) -> bool {
+    pub const fn is_ember(self) -> bool {
         matches!(self, Self::Ember | Self::EmberDark | Self::EmberLight)
     }
 
-    pub fn forced_dark(self) -> Option<bool> {
+    pub const fn forced_dark(self) -> Option<bool> {
         match self {
             Self::System | Self::Ember => None,
             Self::Dark | Self::EmberDark => Some(true),

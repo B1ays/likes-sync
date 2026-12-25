@@ -311,4 +311,4 @@ Likes Sync распространяется по [лицензии MIT](LICENSE)
 Протокол: [google_photos_web_client](https://github.com/xob0t/google_photos_web_client) (MIT).
 
 
-Темы Ember, Ember Dark и Ember Light используют палитру и скругления [B1ays/luci-theme-ember](https://github.com/B1ays/luci-theme-ember) (Apache-2.0). Стандартные темы сохранены.
+Темы Ember, Ember Dark и Ember Light используют палитру и скругления [B1ays/luci-theme-ember](https://github.com/B1ays/luci-theme-ember) (Apache-2.0). Стандартные палитры сохранены. В Windows 11 обычный системный заголовок и рамка окна следуют выбранной теме; в более ранних версиях Windows сохраняется системная рамка с тёмным режимом, если он поддерживается. При высокой контрастности используются системные цвета.

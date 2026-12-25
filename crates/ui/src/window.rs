@@ -41,14 +41,41 @@ pub fn main() -> i32 {
         };
         gpui_kit::open_window(options, cx, |window, cx| {
             let settings = likes_core::config::Settings::load().unwrap_or_default();
+            let backend = Rc::new(desktop::Desktop::default());
+            #[cfg(windows)]
+            {
+                // Set the initial color before the first content frame; the shared
+                // appearance callback also reapplies it after GPUI updates its mode.
+                let dark = matches!(
+                    window.appearance(),
+                    WindowAppearance::Dark | WindowAppearance::VibrantDark
+                );
+                likes_gui::backend::Backend::set_window_caption(
+                    backend.as_ref(),
+                    window,
+                    likes_core::window_theme::ChromePalette::for_choice(settings.theme, dark),
+                );
+                let backend = backend.clone();
+                // Some high-contrast settings changes do not change the OS dark/light
+                // appearance event. Check only the accessibility flag; no render and
+                // no DWM update unless the resulting native style changes.
+                window
+                    .spawn(cx, async move |cx| {
+                        loop {
+                            cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                            if cx
+                                .update(|window, _| backend.refresh_caption(window, false))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    })
+                    .detach();
+            }
             cx.new(|cx| {
                 placement::remember(window, cx);
-                likes_gui::shell::Shell::new(
-                    Rc::new(desktop::Desktop::default()),
-                    settings,
-                    window,
-                    cx,
-                )
+                likes_gui::shell::Shell::new(backend, settings, window, cx)
             })
         })
         .detach_and_log_err(cx);

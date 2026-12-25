@@ -72,6 +72,7 @@ pub struct Shell {
     /// Talks to the daemon: IPC in the window, HTTP in the browser.
     pub backend: Rc<dyn Backend>,
     pub caps: Caps,
+    main_window: AnyWindowHandle,
     pub(crate) onboarding: crate::pages::onboarding::Onboarding,
     /// The settings came from the daemon, not from the file the window read by itself.
     settings_loaded: bool,
@@ -116,12 +117,21 @@ impl Shell {
         .detach();
 
         let font = caps.font;
-        let subs = vec![cx.observe_window_appearance(window, move |this, window, cx| {
-            if this.settings.theme.forced_dark().is_none() {
-                apply_theme(this.settings.theme, font, window, cx);
-            }
-        })];
+        let subs = vec![
+            cx.observe_window_appearance(window, move |this, window, cx| {
+                if this.settings.theme.forced_dark().is_none() {
+                    apply_theme(this.settings.theme, font, window, cx);
+                }
+                // The platform may update its native dark-mode attribute after
+                // this event, so apply our frame on the next real frame.
+                schedule_window_caption(this.backend.clone(), this.settings.theme, window, cx);
+            }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                schedule_window_caption(this.backend.clone(), this.settings.theme, window, cx);
+            }),
+        ];
         apply_theme(settings.theme, font, window, cx);
+        schedule_window_caption(backend.clone(), settings.theme, window, cx);
         apply_language(settings.language);
         let service_inputs = crate::pages::service::ServiceInputs::new(&settings, window, cx);
         let lib = crate::pages::library::Library::new(window, cx);
@@ -157,6 +167,7 @@ impl Shell {
             top_tags: Vec::new(),
             backend,
             caps,
+            main_window: window.window_handle(),
             onboarding: Default::default(),
             settings_loaded: false,
             compact: false,
@@ -450,11 +461,15 @@ impl Shell {
         if theme_changed {
             let theme = self.settings.theme;
             let font = self.caps.font;
-            // window-free path; appearance observer keeps System in sync afterwards
+            let handle = self.main_window;
+            let backend = self.backend.clone();
+            // Use this view's own window even if inactive or a settings change
+            // arrives from another client. Never paint the currently focused popup.
             cx.defer(move |cx| {
-                if let Some(w) = cx.active_window() {
-                    let _ = w.update(cx, |_, window, cx| apply_theme(theme, font, window, cx));
-                }
+                let _ = handle.update(cx, |_, window, cx| {
+                    apply_theme(theme, font, window, cx);
+                    schedule_window_caption(backend, theme, window, cx);
+                });
             });
         }
         if let Some(page) = &self.settings_page {
@@ -476,6 +491,7 @@ impl Shell {
 
     pub fn set_theme(&mut self, theme: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {
         apply_theme(theme, self.caps.font, window, cx);
+        schedule_window_caption(self.backend.clone(), theme, window, cx);
         let mut st = self.settings.clone();
         st.theme = theme;
         self.settings.theme = theme;
@@ -873,6 +889,20 @@ pub fn apply_language(choice: LanguageChoice) -> bool {
     let now = i18n::current();
     gpui_kit::component::set_locale(now.code());
     now != before
+}
+
+fn schedule_window_caption(
+    backend: Rc<dyn Backend>,
+    theme: ThemeChoice,
+    window: &Window,
+    cx: &App,
+) {
+    if !(backend.caps().local && backend.caps().windows) {
+        return;
+    }
+    let palette = likes_core::window_theme::ChromePalette::for_choice(theme, cx.theme().is_dark());
+    // Run after the toolkit's native theme change, not from its window event handler.
+    window.on_next_frame(move |window, _| backend.set_window_caption(window, palette));
 }
 
 /// Switches the component theme and paints it with the mockup palette.
