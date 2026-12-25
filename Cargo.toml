@@ -66,6 +66,14 @@ simd-adler32 = { opt-level = 3 }
 [profile.desktop-png]
 inherits = "release"
 
+# To try a change in the app quickly: release settings, but built in parallel and only
+# what has changed. The program is larger; what is given to people is built with release.
+[profile.quick]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
+
 # Independent release defaults keep desktop package overrides out of WASM and benchmarks.
 [profile.desktop-baseline]
 inherits = "dev"
@@ -112,3 +120,10 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+# The browser client that goes with quick.
+[profile.web-quick]
+inherits = "web-release"
+lto = "off"
+codegen-units = 16
+incremental = true

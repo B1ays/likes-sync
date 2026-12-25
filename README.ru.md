@@ -244,6 +244,7 @@ API хранятся в файле `secrets.bin`, доступном тольк�
 ```powershell
 # Windows: портативная папка и zip в dist\
 scripts\build-portable.cmd              # или: -NoWeb, без веб-интерфейса
+scripts\build-portable.cmd -Quick       # проверить правку: быстрее, файл больше, без zip
 ```
 
 ```bash

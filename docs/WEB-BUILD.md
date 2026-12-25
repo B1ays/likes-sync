@@ -17,7 +17,8 @@ names, applies `wasm-opt -Os`, validates the module and makes gzip and Brotli ve
 the resources at the highest compression, which takes about a minute. It adds hints to
 `index.html` that let the browser load the module and the fonts at once, without waiting for
 `main.js`. Only icons from the component set go into the `assets` folder, as in the desktop
-program. For debugging use `-Profile debug` on Windows or `bash scripts/build-web.sh debug`.
+program. To try a change use
+`-Profile quick` on Windows: no `wasm-opt` and no compressed copies. For debugging use `-Profile debug` on Windows or `bash scripts/build-web.sh debug`.
 
 Deploy the whole folder `target/release/web` next to the program. `index.html` and `main.js`
 are checked every time the page opens. The names of the module, its JS glue and the fonts

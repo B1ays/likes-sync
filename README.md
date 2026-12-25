@@ -248,6 +248,7 @@ You need:
 ```powershell
 # Windows: a portable folder and zip in dist\
 scripts\build-portable.cmd              # or -NoWeb, without the web interface
+scripts\build-portable.cmd -Quick       # to try a change: faster, larger, no zip
 ```
 
 ```bash

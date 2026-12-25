@@ -1,8 +1,9 @@
 # Builds the portable version of Likes Sync: a folder and a zip in .\dist that
 # run on another computer without installing anything.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\build-portable.ps1 [-NoWeb] [-NoZip] [-Licenses] [-Out <dir>]
+#   powershell -ExecutionPolicy Bypass -File scripts\build-portable.ps1 [-Quick] [-NoWeb] [-NoZip] [-Licenses] [-Out <dir>]
 #
+#   -Quick  to try a change: builds much faster, the program is larger; no archive
 #   -NoWeb  skip the library in a browser (no wasm32 target or Node.js needed)
 #   -NoZip  only the folder, no archive
 #   -Licenses  add the licenses of the Rust libraries (needs cargo-about); for releases
@@ -13,6 +14,7 @@
 # downloads them on first start, as it does when built from source.
 
 param(
+    [switch]$Quick,
     [switch]$NoWeb,
     [switch]$NoZip,
     [switch]$Licenses,
@@ -31,26 +33,27 @@ $version = $m.Groups[1].Value
 $name = "LikesSync-$version-win-x64"
 
 Write-Host "== building $name"
-& cargo build --release -p likes-ui
+$cargoProfile = if ($Quick) { "quick" } else { "release" }
+& cargo build --profile $cargoProfile -p likes-ui
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 if (-not $NoWeb) {
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "build-web.ps1") -Profile release
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "build-web.ps1") -Profile $cargoProfile
     if ($LASTEXITCODE -ne 0) { throw "build-web.ps1 failed" }
 }
 
-$release = Join-Path $root "target\release"
+$built = Join-Path $root "target\$cargoProfile"
 $dir = Join-Path $Out $name
 if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
 New-Item -ItemType Directory -Force $dir | Out-Null
 
 foreach ($exe in @("likes-sync.exe")) {
-    $src = Join-Path $release $exe
+    $src = Join-Path $built $exe
     if (-not (Test-Path $src)) { throw "$exe not built" }
     Copy-Item $src $dir
 }
 if (-not $NoWeb) {
-    $web = Join-Path $release "web"
+    $web = Join-Path $built "web"
     if (-not (Test-Path (Join-Path $web "pkg\likes_web_bg*.wasm"))) { throw "browser client not built" }
     Copy-Item -Recurse $web (Join-Path $dir "web")
 }
@@ -84,7 +87,8 @@ if ($Licenses) {
     if ($LASTEXITCODE -ne 0) { throw "cargo about failed" }
 }
 
-if (-not $NoZip) {
+# an archive is for other people: only from the release build
+if (-not $NoZip -and -not $Quick) {
     $zip = Join-Path $Out "$name.zip"
     if (Test-Path $zip) { Remove-Item -Force $zip }
     Compress-Archive -Path $dir -DestinationPath $zip -CompressionLevel Optimal

@@ -7,18 +7,20 @@ import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
 const [, , out, profile, iconCrate] = process.argv;
-if (!out || !["release", "debug"].includes(profile) || !iconCrate) {
-    throw Error("Expected output folder, release|debug and the gpui-kit-assets folder");
+if (!out || !["release", "quick", "debug"].includes(profile) || !iconCrate) {
+    throw Error("Expected output folder, release|quick|debug and the gpui-kit-assets folder");
 }
 const pkg = join(out, "pkg");
 const release = profile === "release";
+// quick has the names of a release, which browsers cache right, without the slow steps
+const hashed = profile !== "debug";
 const main = join(out, "main.js");
 let entry = readFileSync(main, "utf8");
 
 function emit(name, data) {
     const { name: stem, ext } = parse(name);
     const hash = createHash("sha256").update(data).digest("hex").slice(0, 16);
-    const versioned = release ? `${stem}.${hash}${ext}` : name;
+    const versioned = hashed ? `${stem}.${hash}${ext}` : name;
     const path = join(pkg, versioned);
     writeFileSync(path, data);
     if (release) {
@@ -34,26 +36,29 @@ function emit(name, data) {
     return versioned;
 }
 
-if (release) {
+if (hashed) {
     const wasm = "likes_web_bg.wasm";
     const js = "likes_web.js";
     const input = join(pkg, wasm);
-    const optimized = input + ".opt";
+    if (release) optimize(input);
+    const bytes = readFileSync(input);
+    if (!WebAssembly.validate(bytes)) throw Error("Invalid WASM");
+    const glue = readFileSync(join(pkg, js), "utf8");
+    if (!glue.includes(wasm) || !entry.includes(js)) throw Error("Unexpected wasm-bindgen filenames");
+    const wasmName = emit(wasm, bytes);
+    const jsName = emit(js, glue.replaceAll(wasm, wasmName));
+    entry = entry.replaceAll(js, jsName);
+    for (const file of [input, join(pkg, js)]) unlinkSync(file);
+}
+
+function optimize(path) {
     const native = process.env.WASM_OPT;
     const cli = fileURLToPath(new URL("./node_modules/binaryen/bin/wasm-opt", import.meta.url));
     const run = args => execFileSync(native || process.execPath, native ? args : [cli, ...args], { encoding: "utf8" });
     const version = run(["--version"]);
     if (!/version 132\b/.test(version)) throw Error("Expected Binaryen 132, got " + version);
     console.log("Optimizing web client with", version.trim());
-    run([input, "-Os", "-o", optimized]);
-    const bytes = readFileSync(optimized);
-    if (!WebAssembly.validate(bytes)) throw Error("Invalid optimized WASM");
-    const glue = readFileSync(join(pkg, js), "utf8");
-    if (!glue.includes(wasm) || !entry.includes(js)) throw Error("Unexpected wasm-bindgen filenames");
-    const wasmName = emit(wasm, bytes);
-    const jsName = emit(js, glue.replaceAll(wasm, wasmName));
-    entry = entry.replaceAll(js, jsName);
-    for (const file of [optimized, input, join(pkg, js)]) unlinkSync(file);
+    run([path, "-Os", "-o", path]);
 }
 
 for (const [, font] of entry.matchAll(/"\.\/pkg\/([\w-]+\.ttf)"/g)) {

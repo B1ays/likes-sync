@@ -1,12 +1,14 @@
 # Builds the library-in-a-browser client (crates/web) and puts it next to the
 # daemon: target\<profile>\web. The daemon serves it when web access is on.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\build-web.ps1 [-Profile release|debug]
+#   powershell -ExecutionPolicy Bypass -File scripts\build-web.ps1 [-Profile release|quick|debug]
+#
+# quick is for trying a change: no wasm-opt and no compressed copies.
 #
 # Needs Node.js 18+, npm and the wasm32-unknown-unknown Rust target.
 # wasm-bindgen-cli of the version in Cargo.lock is installed into .\tools on first use.
 
-param([ValidateSet("release", "debug")][string]$Profile = "release")
+param([ValidateSet("release", "quick", "debug")][string]$Profile = "release")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -14,9 +16,11 @@ Set-Location $root
 $args_ = @("build", "-p", "likes-web", "--target", "wasm32-unknown-unknown")
 $cargoProfile = $Profile
 $bindFlags = @()
-if ($Profile -eq "release") {
-    $cargoProfile = "web-release"
+if ($Profile -ne "debug") {
+    $cargoProfile = "web-$Profile"
     $args_ += @("--profile", $cargoProfile)
+}
+if ($Profile -eq "release") {
     $bindFlags = @("--remove-name-section", "--remove-producers-section")
     if (-not $env:WASM_OPT -and -not (Test-Path "scripts/wasm/node_modules/binaryen/bin/wasm-opt")) {
         Push-Location scripts/wasm
