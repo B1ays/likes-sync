@@ -4,7 +4,8 @@ use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::Db;
-use crate::fingerprint::{self, Fingerprint};
+use super::prints::Prints;
+use crate::fingerprint::Fingerprint;
 use crate::model::*;
 
 impl Db {
@@ -20,33 +21,35 @@ impl Db {
     /// Keeps a file's fingerprint and joins it with the copies already stored. `None`:
     /// the file cannot be decoded. Returns true when it joined a card.
     pub fn set_fingerprint(&self, id: i64, f: Option<&Fingerprint>) -> Result<bool> {
-        let tx = self.conn.unchecked_transaction()?;
+        let mut prints = self.prints.borrow_mut();
+        let prints = match &mut *prints {
+            Some(p) => p,
+            none => none.insert(Prints::load(&self.conn)?),
+        };
         let hash = f.and_then(|f| f.hash);
+        let near = hash.map_or_else(Vec::new, |h| prints.near(&h));
+        let tx = self.conn.unchecked_transaction()?;
         tx.execute(
             "UPDATE media SET pdq = ?2, width = ?3, height = ?4, group_id = COALESCE(group_id, id) WHERE id = ?1",
             params![id, hash.as_ref().map_or(&[][..], |h| &h[..]), f.map(|f| f.width), f.map(|f| f.height)],
         )?;
         let mut joined = false;
-        if let Some(hash) = hash {
-            let mut near: Vec<(u32, i64)> = Vec::new();
-            {
-                let mut st = tx.prepare("SELECT id, pdq FROM media WHERE status = 'done' AND length(pdq) = 32 AND id <> ?1")?;
-                let mut rows = st.query([id])?;
-                while let Some(r) = rows.next()? {
-                    let Ok(other) = r.get_ref(1)?.as_blob()?.try_into() else { continue };
-                    let d = fingerprint::distance(&hash, other);
-                    if d <= fingerprint::SAME {
-                        near.push((d, r.get(0)?));
-                    }
-                }
-            }
-            near.sort_unstable();
-            for (_, other) in near {
-                joined |= Self::join(&tx, id, other)?;
+        for (_, other, print) in &near {
+            // it may have another fingerprint by now, or its file may be gone
+            let stored: bool = tx
+                .prepare_cached("SELECT EXISTS (SELECT 1 FROM media WHERE id = ?1 AND status = 'done' AND pdq = ?2)")?
+                .query_row(params![other, &print[..]], |r| r.get(0))?;
+            if stored && *other != id {
+                joined |= Self::join(&tx, id, *other)?;
             }
         }
         Self::pick_shown(&tx, id)?;
         tx.commit()?;
+        if let Some(hash) = hash
+            && !near.iter().any(|(_, other, print)| *other == id && *print == hash)
+        {
+            prints.add(id, hash);
+        }
         Ok(joined)
     }
 

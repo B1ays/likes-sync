@@ -137,6 +137,21 @@ fn copies_are_one_card() {
 }
 
 #[test]
+fn a_replaced_fingerprint_no_longer_joins() {
+    let mut db = Db::open_in_memory().unwrap();
+    let a = stored(&mut db, Platform::REDDIT, "a", 10, 500, [1; 32]);
+    let print = |byte| Fingerprint { width: 500, height: 500, hash: Some([byte; 32]) };
+    db.set_fingerprint(a, Some(&print(0xF0))).unwrap();
+    let old = stored(&mut db, Platform::REDDIT, "old", 20, 500, [1; 32]);
+    assert_eq!(found(&db, MediaQuery::default()), [old, a]);
+    let new = stored(&mut db, Platform::REDDIT, "new", 30, 900, [0xF0; 32]);
+    assert_eq!(found(&db, MediaQuery::default()), [new, old]);
+    // a file that is to be downloaded again is not a copy to join
+    db.conn.execute("UPDATE media SET status = 'pending' WHERE id = ?1", [old]).unwrap();
+    assert!(!db.set_fingerprint(a, Some(&print(1))).unwrap());
+}
+
+#[test]
 fn exact_copies_are_listed() {
     let mut db = Db::open_in_memory().unwrap();
     let a = stored(&mut db, Platform::REDDIT, "a", 10, 500, [7; 32]);

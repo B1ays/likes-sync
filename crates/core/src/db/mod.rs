@@ -3,6 +3,7 @@
 
 mod copies;
 mod library;
+mod prints;
 mod queue;
 mod runs;
 mod schema;
@@ -11,6 +12,7 @@ mod tags;
 mod tests;
 mod text;
 
+use std::cell::RefCell;
 use std::path::Path;
 
 use anyhow::Result;
@@ -25,6 +27,8 @@ pub struct Db {
     conn: Connection,
     /// Display threshold for content tags (settings.classifier.tag_threshold).
     tag_min: f32,
+    /// Read from the database when the first file is compared.
+    prints: RefCell<Option<prints::Prints>>,
 }
 
 impl Db {
@@ -44,7 +48,7 @@ impl Db {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         schema::migrate(&conn)?;
-        Ok(Self { conn, tag_min: 0.5 })
+        Ok(Self { conn, tag_min: 0.5, prints: RefCell::default() })
     }
 }
 
