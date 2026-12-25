@@ -21,3 +21,4 @@ gpui-kit = { version = "1", default-features = false, features = ["gpui-pre", "c
 
 [dev-dependencies]
 serde_json.workspace = true
+gpui-kit = { version = "1", default-features = false, features = ["gpui-pre", "component", "assets", "test-support"] }

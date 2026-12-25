@@ -7,54 +7,57 @@ use super::grid::reveal;
 use super::search::search;
 
 /// Arrows move the selection, Enter opens the selected file, Ctrl+C copies it and
-/// Ctrl+Shift+C the link to its post. Only while the page itself has the focus: in
-/// the search field the same keys work on the text.
-pub(super) fn keys<H: Host>(s: &H, page: Div, cx: &mut Context<H>) -> Div {
-    let focus = s.lib().focus.clone();
-    page.track_focus(&focus).on_key_down(cx.listener(
-        move |s: &mut H, e: &KeyDownEvent, window, cx| {
-            if !focus.is_focused(window) {
-                return;
-            }
-            let mods = e.keystroke.modifiers;
-            let key = e.keystroke.key.as_str();
-            // the browser names the key by its letter in the current layout: Cyrillic "с" too
-            if matches!(key, "c" | "с") && mods.secondary(cx) && !mods.alt {
-                let lib = s.lib();
-                let id = lib.viewer.as_ref().map(|v| v.id).or(lib.selected);
-                let Some(m) = lib.items.iter().find(|m| Some(m.id) == id).cloned() else { return };
-                if !e.is_held {
-                    if mods.shift { s.copy_link(&m, cx) } else { s.copy_picture(&m, cx) }
-                }
-                cx.stop_propagation();
-                return;
-            }
-            if s.lib().viewer.is_some() {
-                // shift is part of "+" on many layouts
-                if mods.alt || mods.platform || !crate::viewer::key(s, key, window, cx) {
-                    return;
-                }
+/// Ctrl+Shift+C the link to its post. Only while the page or the viewer has the
+/// focus: in the search field the same keys work on the text, and Escape leaves it.
+pub(crate) fn keys<H: Host, E: InteractiveElement>(s: &H, el: E, cx: &mut Context<H>) -> E {
+    let page = s.lib().focus.clone();
+    let viewer = s.lib().viewer_focus.clone();
+    el.on_key_down(cx.listener(move |s: &mut H, e: &KeyDownEvent, window, cx| {
+        let mods = e.keystroke.modifiers;
+        let key = e.keystroke.key.as_str();
+        if !page.is_focused(window) && !viewer.is_focused(window) {
+            if key == "escape" && !mods.modified() && s.lib().viewer.is_none() {
+                page.focus(window, cx);
                 cx.stop_propagation();
                 cx.notify();
-                return;
             }
-            if mods.modified() {
-                return;
+            return;
+        }
+        // the browser names the key by its letter in the current layout: Cyrillic "с" too
+        if matches!(key, "c" | "с") && mods.secondary(cx) && !mods.alt {
+            let lib = s.lib();
+            let id = lib.viewer.as_ref().map(|v| v.id).or(lib.selected);
+            let Some(m) = lib.items.iter().find(|m| Some(m.id) == id).cloned() else { return };
+            if !e.is_held {
+                if mods.shift { s.copy_link(&m, cx) } else { s.copy_picture(&m, cx) }
             }
-            if key == "enter" {
-                let lib = s.lib();
-                let Some(id) = lib.selected.filter(|id| lib.items.iter().any(|m| m.id == *id))
-                else {
-                    return;
-                };
-                crate::viewer::open(s, id, window, cx);
-            } else if !step(s, key, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if s.lib().viewer.is_some() {
+            // shift is part of "+" on many layouts
+            if mods.alt || mods.platform || !crate::viewer::key(s, key, window, cx) {
                 return;
             }
             cx.stop_propagation();
             cx.notify();
-        },
-    ))
+            return;
+        }
+        if mods.modified() {
+            return;
+        }
+        if key == "enter" {
+            let lib = s.lib();
+            let Some(id) = lib.selected.filter(|id| lib.items.iter().any(|m| m.id == *id)) else {
+                return;
+            };
+            crate::viewer::open(s, id, window, cx);
+        } else if !step(s, key, cx) {
+            return;
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }))
 }
 
 /// Moves the selection by one card (left, right) or one row (up, down) and

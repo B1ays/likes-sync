@@ -2,7 +2,7 @@
 //! the file over the whole window, fitted or zoomed and dragged, with the
 //! neighbours one arrow away.
 
-use gpui_kit::component::IconName;
+use gpui_kit::component::{FocusTrapElement as _, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::model::{MediaRecord, TagKind};
@@ -166,8 +166,7 @@ pub fn open<H: Host>(s: &mut H, id: i64, window: &mut Window, cx: &mut Context<H
     if s.builtin_viewer() {
         s.lib_mut().selected = Some(id);
         s.lib_mut().viewer = Some(Viewer::new(id));
-        // keys go to the library page, which hands them to the viewer
-        s.lib().focus.focus(window, cx);
+        s.lib().viewer_focus.focus(window, cx);
         cx.notify();
         return;
     }
@@ -762,28 +761,28 @@ pub fn render<H: Host>(
     };
 
     let sheet = info.then(|| info_sheet(s, p, &m, g.pixels, bar, cx));
-    Some(
-        div()
-            .id("viewer")
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .occlude()
-            .bg(backdrop)
-            .rounded_tl(corners.top_left)
-            .rounded_tr(corners.top_right)
-            .rounded_bl(corners.bottom_left)
-            .rounded_br(corners.bottom_right)
-            .flex()
-            .flex_col()
-            .when(!bare, |d| d.child(top))
-            .child(stage)
-            .when(!bare, |d| d.child(bottom))
-            .when_some(sheet, |d, x| d.child(x))
-            .into_any_element(),
-    )
+    let focus = s.lib().viewer_focus.clone();
+    let root = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .occlude()
+        .bg(backdrop)
+        .rounded_tl(corners.top_left)
+        .rounded_tr(corners.top_right)
+        .rounded_bl(corners.bottom_left)
+        .rounded_br(corners.bottom_right)
+        .flex()
+        .flex_col()
+        .when(!bare, |d| d.child(top))
+        .child(stage)
+        .when(!bare, |d| d.child(bottom))
+        .when_some(sheet, |d, x| d.child(x))
+        // Tab goes round inside the viewer, not into the page under it
+        .focus_trap("viewer", &focus);
+    Some(crate::library::keys(s, root, cx).into_any_element())
 }
 
 /// The service and the place the file came from; a click opens the post.

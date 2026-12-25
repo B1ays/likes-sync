@@ -31,7 +31,9 @@ use compact::compact_page;
 use detail::detail;
 use facets::facets;
 use grid::{columns, grid};
-use keys::keys;
+#[cfg(test)]
+mod keyboard_tests;
+pub(crate) use keys::keys;
 use search::{
     add_tags, count_text, enter, pick, pick_text, remove_text, suggestions, text_suggestion,
 };
@@ -202,6 +204,8 @@ pub struct Library {
     cols: Cell<u16>,
     /// The page itself: arrows and Enter work while it has the focus (not the search field).
     pub(crate) focus: FocusHandle,
+    /// The viewer holds the focus while it is open, so Tab cannot leave it.
+    pub(crate) viewer_focus: FocusHandle,
     input: Entity<InputState>,
     sort: Entity<SelectState<SearchableVec<SharedString>>>,
     _subs: Vec<Subscription>,
@@ -275,6 +279,7 @@ impl Library {
             cards_box: Default::default(),
             cols: Cell::new(1),
             focus: cx.focus_handle(),
+            viewer_focus: cx.focus_handle(),
             input,
             sort,
             _subs: subs,
@@ -479,12 +484,16 @@ pub fn render<H: Host>(
         })
         .collect();
 
-    // keys work as soon as the page opens, unless something else has the focus
-    if window.focused(cx).is_none() {
+    // keys work as soon as the page opens, unless something else has the focus;
+    // and again once the viewer, which held it, is closed
+    let lib = s.lib();
+    if window.focused(cx).is_none() || (lib.viewer.is_none() && lib.viewer_focus.is_focused(window))
+    {
         s.lib().focus.focus(window, cx);
     }
     if compact {
         let page = compact_page(s, p, search_box, folder_items, window, cx);
+        let page = page.track_focus(&s.lib().focus);
         return keys(s, page, cx).into_any_element();
     }
 
@@ -569,6 +578,7 @@ pub fn render<H: Host>(
         .child(crate::page::header(p, t!(nav.library), t!(library.subtitle), Vec::new()))
         .child(toolbar)
         .child(body);
+    let page = page.track_focus(&s.lib().focus);
     keys(s, page, cx).into_any_element()
 }
 
