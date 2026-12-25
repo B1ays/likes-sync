@@ -1,5 +1,6 @@
 //! The selected file: its data, tags and copies.
 
+use crate::ui::TabStop as _;
 use gpui_kit::component::IconName;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -145,6 +146,7 @@ pub(crate) fn picture_text<H: Host>(
         .text_size(px(if compact { 12. } else { 13. }))
         .font_weight(FontWeight::SEMIBOLD)
         .when(compact, |d| d.text_color(p.muted))
+        .tab_to(p, p.surf)
         .cursor_pointer()
         .child(ui::icon(
             if open { IconName::ChevronDown } else { IconName::ChevronRight },
@@ -164,6 +166,7 @@ pub(crate) fn picture_text<H: Host>(
         .gap(px(4.))
         .text_size(px(if compact { 13. } else { 12. }))
         .text_color(p.accent_text)
+        .tab_to(p, p.surf)
         .cursor_pointer()
         .hover(|d| d.underline())
         .child(ui::icon(IconName::Copy, 13., p.accent_text))
@@ -428,7 +431,8 @@ fn post_row<H: Host>(
                 .children(state),
         );
     let Some(url) = link else { return row };
-    row.cursor_pointer()
+    row.tab_to(p, p.surf)
+        .cursor_pointer()
         .hover(|d| d.bg(p.side))
         .child(
             div().h(px(tile)).flex_none().flex().items_center().justify_center().child(ui::icon(

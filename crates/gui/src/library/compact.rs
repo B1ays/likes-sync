@@ -1,5 +1,6 @@
 //! The phone layout: the page and the sheet that slides over it.
 
+use crate::ui::TabStop as _;
 use gpui_kit::component::IconName;
 use gpui_kit::component::select::Select;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,6 +14,7 @@ use super::{FACET_TITLES, Host, is_compact, phone_landscape};
 use crate::fmt;
 use crate::palette::Palette;
 use crate::ui::{self, Kind, on};
+use gpui_kit::component::FocusTrapElement as _;
 
 /// The phone layout: search, folders, a filters button, two columns of cards.
 pub(super) fn compact_page<H: Host>(
@@ -95,7 +97,12 @@ pub fn overlay<H: Host>(
         return None;
     }
     let tab = s.lib().sheet?;
-    Some(sheet(s, p, tab, window, cx).into_any_element())
+    let focus = s.lib().viewer_focus.clone();
+    if !focus.contains_focused(window, cx) {
+        focus.focus(window, cx);
+    }
+    let sheet = sheet(s, p, tab, window, cx).focus_trap("m-sheet", &focus);
+    Some(crate::library::keys(s, sheet, cx).into_any_element())
 }
 
 fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Context<H>) -> Div {
@@ -180,6 +187,7 @@ fn sheet<H: Host>(s: &H, p: &Palette, tab: usize, window: &Window, cx: &mut Cont
                                 .flex()
                                 .items_center()
                                 .justify_center()
+                                .tab_to(p, p.surf)
                                 .cursor_pointer()
                                 .child(ui::icon(IconName::Close, 18., p.text))
                                 .on_click(on(cx, |s: &mut H, _, _| s.lib_mut().sheet = None)),

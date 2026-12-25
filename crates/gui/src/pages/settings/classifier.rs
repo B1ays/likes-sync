@@ -1,5 +1,6 @@
 //! Tags, folders and the user's own characters.
 
+use crate::ui::TabStop as _;
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::slider::Slider;
@@ -297,6 +298,7 @@ impl SettingsPage {
                     div()
                         .id(SharedString::from(format!("char-rm-{i}")))
                         .when(compact, |d| d.self_end())
+                        .tab_to(p, p.surf)
                         .cursor_pointer()
                         .p(px(4.))
                         .child(ui::icon(IconName::Close, 13., p.muted))

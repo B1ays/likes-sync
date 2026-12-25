@@ -1,5 +1,6 @@
 //! The filters: services, characters, fandoms, tags.
 
+use crate::ui::TabStop as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::model::{Platform, TagRef};
@@ -75,6 +76,7 @@ fn facet_row(
         .id(SharedString::from(id))
         .flex()
         .items_center()
+        .tab_to(p, p.surf)
         .cursor_pointer()
         .when(compact, |d| d.min_h(px(44.)).py(px(6.)).flex_none().gap(px(12.)).text_size(px(15.)))
         .when(!compact, |d| d.py(px(3.)).gap(px(8.)).text_size(px(13.)))

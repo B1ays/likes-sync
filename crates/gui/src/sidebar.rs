@@ -1,6 +1,7 @@
 //! The navigation on the left (approved mockup «Сворачивание боковой панели»): full, or
 //! narrow with icons only. The app icon fades into the button that switches them.
 
+use crate::ui::TabStop as _;
 use likes_core::t;
 use std::time::Duration;
 
@@ -104,6 +105,7 @@ impl Shell {
             .occlude()
             .size(px(LOGO))
             .flex_none()
+            .tab_to(&p, p.side)
             .cursor_pointer()
             .on_hover(Self::hover(cx, Spot::Logo))
             .on_click(Self::on(cx, |s, _, cx| s.toggle_sidebar(cx)))
@@ -144,6 +146,7 @@ impl Shell {
                     .border_1()
                     .border_color(if active { p.border } else { transparent_black() })
                     .when(active, |d| d.bg(p.surf))
+                    .tab_to(&p, p.side)
                     .cursor_pointer()
                     .hover(|s| s.text_color(p.text))
                     .on_hover(Self::hover(cx, Spot::Nav(i)))
@@ -166,6 +169,7 @@ impl Shell {
                 .overflow_hidden()
                 .text_size(px(13.))
                 .text_color(p.muted)
+                .tab_to(&p, p.side)
                 .cursor_pointer()
                 .hover(|s| s.text_color(p.text))
                 .on_hover(Self::hover(cx, Spot::SignOut))

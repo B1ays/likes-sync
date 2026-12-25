@@ -1,3 +1,4 @@
+use crate::ui::TabStop as _;
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::switch::Switch;
@@ -356,7 +357,8 @@ pub(super) fn first_run_ways(s: &Shell, pl: Platform, p: &Palette, cx: &mut Cont
             ))
         } else {
             let hover = p.bg;
-            head.cursor_pointer()
+            head.tab_to(p, p.surf)
+                .cursor_pointer()
                 .hover(move |d| d.bg(hover))
                 .child(ui::icon(
                     if open { IconName::ChevronUp } else { IconName::ChevronDown },
@@ -702,6 +704,7 @@ pub fn render(
                 .gap(px(4.))
                 .text_size(px(13.))
                 .text_color(p.accent_text)
+                .tab_to(p, p.bg)
                 .cursor_pointer()
                 .hover(|d| d.underline())
                 .child(ui::icon(IconName::ArrowLeft, 14., p.accent_text))

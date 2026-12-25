@@ -11,12 +11,28 @@ use super::search::search;
 /// focus: in the search field the same keys work on the text, and Escape leaves it.
 pub(crate) fn keys<H: Host, E: InteractiveElement>(s: &H, el: E, cx: &mut Context<H>) -> E {
     let page = s.lib().focus.clone();
+    let grid = s.lib().grid_focus.clone();
     let viewer = s.lib().viewer_focus.clone();
-    el.on_key_down(cx.listener(move |s: &mut H, e: &KeyDownEvent, window, cx| {
+    el.capture_any_mouse_down(cx.listener(|s: &mut H, _: &MouseDownEvent, _, cx| {
+        if s.lib().grid_ring.replace(false) {
+            cx.notify();
+        }
+    }))
+    .on_key_down(cx.listener(move |s: &mut H, e: &KeyDownEvent, window, cx| {
+        // a key that does something here: the frame round the grid has served
+        if grid.is_focused(window) && s.lib().grid_ring.replace(false) {
+            cx.notify();
+        }
         let mods = e.keystroke.modifiers;
         let key = e.keystroke.key.as_str();
-        if !page.is_focused(window) && !viewer.is_focused(window) {
+        let here = page.is_focused(window)
+            || grid.is_focused(window)
+            || ((s.lib().viewer.is_some() || s.lib().sheet.is_some())
+                && viewer.contains_focused(window, cx));
+        if !here {
             if key == "escape" && !mods.modified() && s.lib().viewer.is_none() {
+                // closes the phone's filters too
+                s.lib_mut().sheet = None;
                 page.focus(window, cx);
                 cx.stop_propagation();
                 cx.notify();
@@ -32,6 +48,16 @@ pub(crate) fn keys<H: Host, E: InteractiveElement>(s: &H, el: E, cx: &mut Contex
                 if mods.shift { s.copy_link(&m, cx) } else { s.copy_picture(&m, cx) }
             }
             cx.stop_propagation();
+            return;
+        }
+        if s.lib().viewer.is_none() && s.lib().sheet.is_some() {
+            // the phone's filters lie over the grid
+            if key == "escape" && !mods.modified() {
+                s.lib_mut().sheet = None;
+                page.focus(window, cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
             return;
         }
         if s.lib().viewer.is_some() {

@@ -1,3 +1,4 @@
+use crate::ui::TabStop as _;
 use chrono::{Duration, Local, NaiveDate};
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -126,6 +127,7 @@ fn characters(list: &[TagCount], p: &Palette, compact: bool, cx: &mut Context<Sh
                     .gap(px(8.))
                     .py(px(6.))
                     .text_size(px(13.))
+                    .tab_to(p, p.surf)
                     .cursor_pointer()
                     .child(
                         div()
@@ -216,6 +218,7 @@ fn cloud(list: &[TagCount], p: &Palette, cx: &mut Context<Shell>) -> Div {
                     .text_size(px(size))
                     .font_weight(weight)
                     .text_color(color)
+                    .tab_to(p, p.surf)
                     .cursor_pointer()
                     .hover(|d| d.underline())
                     .child(t.name.clone())

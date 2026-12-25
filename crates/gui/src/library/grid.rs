@@ -60,6 +60,18 @@ pub(super) fn grid<H: Host>(
             let sliding = height > 0. && lib.viewer.as_ref().is_some_and(|v| v.sliding());
             div()
                 .relative()
+                .track_focus(&lib.grid_focus)
+                .when(lib.grid_ring.get(), |d| {
+                    // round the whole grid, clear of the cards
+                    let ring = [(p.accent_text, 8.), (p.bg, 6.)].map(|(color, spread)| BoxShadow {
+                        color,
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(spread),
+                        inset: false,
+                    });
+                    d.rounded(px(10.)).shadow(ring.to_vec())
+                })
                 .child(if sliding {
                     div().h(px(height))
                 } else {
@@ -151,7 +163,7 @@ fn card<H: Host>(
         .as_deref()
         .and_then(|t| s.lib().texts.iter().find_map(|q| likes_core::text::snippet(t, q)));
     // double click opens the file like the "Открыть" button (phone: one tap opens the file page)
-    let focus = s.lib().focus.clone();
+    let focus = s.lib().grid_focus.clone();
     div()
         .id(SharedString::from(format!("card-{id}")))
         .min_w_0()
@@ -280,6 +292,14 @@ fn services(p: &Palette, m: &MediaRecord) -> Div {
                     .child(copies.to_string()),
             )
         })
+}
+
+/// Brings the chosen card into view.
+pub(crate) fn reveal_selected<H: Host>(s: &H) {
+    let lib = s.lib();
+    if let Some(i) = lib.items.iter().position(|m| Some(m.id) == lib.selected) {
+        reveal(s, i);
+    }
 }
 
 /// Scrolls the page so the card's row is fully in view, measured from the last frame.

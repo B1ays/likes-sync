@@ -1,3 +1,4 @@
+use crate::ui::TabStop as _;
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -75,6 +76,7 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
                 .flex()
                 .flex_col()
                 .gap(px(14.))
+                .tab_to(p, p.bg)
                 .cursor_pointer()
                 .hover(|d| d.border_color(p.muted))
                 .child(

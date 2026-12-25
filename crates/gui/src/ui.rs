@@ -1,5 +1,8 @@
 //! Small building blocks styled after the mockups.
 
+use std::rc::Rc;
+
+use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -11,6 +14,56 @@ use likes_core::t;
 use crate::palette::Palette;
 
 pub type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// The frame of the element the keyboard is on: the accent colour round it, past a
+/// gap in `under`, the colour around the element.
+pub fn focus_ring(p: &Palette, under: Hsla) -> Vec<BoxShadow> {
+    [(p.accent_text, 4.), (under, 2.)]
+        .map(|(color, spread)| BoxShadow {
+            color,
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(spread),
+            inset: false,
+        })
+        .to_vec()
+}
+
+/// Lets the keyboard reach something drawn here: Tab stops on it, Enter and Space
+/// click it. A click with the mouse leaves the focus where it was.
+pub trait TabStop: InteractiveElement + ParentElement + Sized {
+    fn tab_to(self, p: &Palette, under: Hsla) -> Self {
+        let ring = focus_ring(p, under);
+        self.child(reveal_marker())
+            .tab_index(0)
+            .focus_visible(move |s| s.shadow(ring))
+            .on_mouse_down(MouseButton::Left, |_, window, _| press_stop(window))
+    }
+}
+
+thread_local! {
+    static PRESSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The mouse went down on a stop, which does not take the focus.
+fn press_stop(window: &mut Window) {
+    window.prevent_default();
+    PRESSED.set(true);
+}
+
+/// Whether the mouse went down on a stop since the last call. Something around the
+/// stops asks this to take the focus itself.
+pub fn stop_pressed() -> bool {
+    PRESSED.take()
+}
+
+impl<T: InteractiveElement + ParentElement> TabStop for T {}
+
+/// Tells the scrolling areas around where the element it is put in lies, so that
+/// Tab brings it into view, as it does the components' own controls.
+fn reveal_marker() -> impl IntoElement {
+    div().id("reveal").absolute().top_0().left_0().size_full().a11y_disabled(false)
+}
 
 pub fn card(p: &Palette) -> Div {
     div().bg(p.surf).border_1().border_color(p.border).rounded(px(10.))
@@ -76,6 +129,7 @@ pub fn button(
     on_click: Handler,
 ) -> Stateful<Div> {
     button_face(id, p, kind, ic, label)
+        .tab_to(p, p.surf)
         .cursor_pointer()
         .hover(|s| s.opacity(0.88))
         .on_click(on_click)
@@ -156,6 +210,8 @@ pub fn link(
 ) -> Stateful<Div> {
     div()
         .id(id.into())
+        .tab_to(p, p.surf)
+        .rounded(px(4.))
         .text_size(px(13.))
         .text_color(p.accent_text)
         .cursor_pointer()
@@ -175,8 +231,106 @@ pub fn progress(p: &Palette, frac: f32) -> Div {
 }
 
 /// Segmented control: one handler per option.
-pub fn segmented(p: &Palette, id: &str, items: Vec<(SharedString, bool, Handler)>) -> Div {
+pub fn segmented(p: &Palette, id: &str, items: Vec<(SharedString, bool, Handler)>) -> Segmented {
     segmented_grid(p, id, items, 0)
+}
+
+/// Segmented control; `cols` > 0 lays the segments out in a grid of that many
+/// columns. The highlight slides to the chosen segment.
+pub fn segmented_grid(
+    p: &Palette,
+    id: &str,
+    items: Vec<(SharedString, bool, Handler)>,
+    cols: usize,
+) -> Segmented {
+    Segmented { p: *p, id: id.to_string(), items, shape: Shape::Grid(cols) }
+}
+
+/// Segmented control whose segments are as wide as their labels need and wrap to the
+/// next line on a narrow phone. The highlight is painted from the places the segments
+/// got in the same frame, so it also slides between lines and between widths.
+pub fn segmented_wrap(
+    p: &Palette,
+    id: &str,
+    items: Vec<(SharedString, bool, Handler)>,
+) -> Segmented {
+    Segmented { p: *p, id: id.to_string(), items, shape: Shape::Wrap }
+}
+
+#[derive(Clone, Copy)]
+enum Shape {
+    Grid(usize),
+    Wrap,
+}
+
+#[derive(IntoElement)]
+pub struct Segmented {
+    p: Palette,
+    id: String,
+    items: Vec<(SharedString, bool, Handler)>,
+    shape: Shape,
+}
+
+/// What the keyboard needs on one segment.
+struct Keys {
+    handlers: Rc<Vec<Handler>>,
+    /// The control's one stop, carried by the chosen segment, so the focus
+    /// goes along when the arrows choose another one.
+    stop: FocusHandle,
+    chosen: usize,
+}
+
+impl Keys {
+    fn attach(&self, p: &Palette, i: usize, segment: Stateful<Div>) -> Stateful<Div> {
+        let handlers = self.handlers.clone();
+        let segment = segment
+            .rounded(px(6.))
+            .on_mouse_down(MouseButton::Left, |_, window, _| press_stop(window))
+            .on_click(move |e, window, cx| handlers[i](e, window, cx));
+        if i != self.chosen {
+            return segment;
+        }
+        let handlers = self.handlers.clone();
+        // the gap is of the highlight's colour, which the segment covers
+        let ring = focus_ring(p, p.surf);
+        segment
+            .child(reveal_marker())
+            .track_focus(&self.stop)
+            .focus_visible(move |s| s.shadow(ring))
+            .on_key_down(move |e, window, cx| {
+                let next = match e.keystroke.key.as_str() {
+                    "left" | "up" => i.checked_sub(1),
+                    "right" | "down" => Some(i + 1).filter(|n| *n < handlers.len()),
+                    _ => return,
+                };
+                cx.stop_propagation();
+                if let Some(n) = next {
+                    handlers[n](&ClickEvent::default(), window, cx);
+                }
+            })
+    }
+}
+
+impl RenderOnce for Segmented {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = SharedString::from(format!("{}-focus", self.id));
+        let stop = window.use_keyed_state(key, cx, |_, cx| cx.focus_handle().tab_stop(true));
+        let chosen = self.items.iter().position(|(_, on, _)| *on).unwrap_or(0);
+        let mut handlers = Vec::new();
+        let items: Vec<(SharedString, bool)> = self
+            .items
+            .into_iter()
+            .map(|(label, on, h)| {
+                handlers.push(h);
+                (label, on)
+            })
+            .collect();
+        let keys = Keys { handlers: Rc::new(handlers), stop: stop.read(cx).clone(), chosen };
+        match self.shape {
+            Shape::Grid(cols) => draw_grid(&self.p, &self.id, items, cols, keys),
+            Shape::Wrap => draw_wrap(&self.p, &self.id, items, keys),
+        }
+    }
 }
 
 /// Last and previous selection of each segmented control, for the sliding pill.
@@ -221,18 +375,17 @@ fn slide_animation() -> Animation {
     Animation::new(std::time::Duration::from_millis(220)).with_easing(ease_out_quint())
 }
 
-/// Segmented control; `cols` > 0 lays the segments out in a grid of that many
-/// columns. The highlight slides to the chosen segment.
-pub fn segmented_grid(
+fn draw_grid(
     p: &Palette,
     id: &str,
-    items: Vec<(SharedString, bool, Handler)>,
+    items: Vec<(SharedString, bool)>,
     cols: usize,
+    keys: Keys,
 ) -> Div {
     let n = items.len().max(1);
     let cols = if cols == 0 { n } else { cols.min(n) };
     let rows = n.div_ceil(cols);
-    let selected = items.iter().position(|(_, on, _)| *on);
+    let selected = items.iter().position(|(_, on)| *on);
     let place = |i: usize| ((i % cols) as f32 / cols as f32, (i / cols) as f32 / rows as f32);
     let pill = selected.map(|to| {
         let (from, to, epoch) = slide(id, to);
@@ -257,8 +410,8 @@ pub fn segmented_grid(
                 },
             )
     });
-    let segments = items.into_iter().enumerate().map(|(i, (label, on, h))| {
-        div()
+    let segments = items.into_iter().enumerate().map(|(i, (label, on))| {
+        let segment = div()
             .id(SharedString::from(format!("{id}-{i}")))
             .when(cols == n, |d| d.flex_1())
             .h(px(28.))
@@ -269,8 +422,8 @@ pub fn segmented_grid(
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .text_color(if on { p.text } else { p.muted })
-            .child(label)
-            .on_click(h)
+            .child(label);
+        keys.attach(p, i, segment)
     });
     let inner = div().relative().w_full().children(pill);
     let inner = if cols == n {
@@ -281,12 +434,9 @@ pub fn segmented_grid(
     div().p(px(3.)).rounded(px(8.)).bg(p.seg).child(inner)
 }
 
-/// Segmented control whose segments are as wide as their labels need and wrap to the
-/// next line on a narrow phone. The highlight is painted from the places the segments
-/// got in the same frame, so it also slides between lines and between widths.
-pub fn segmented_wrap(p: &Palette, id: &str, items: Vec<(SharedString, bool, Handler)>) -> Div {
+fn draw_wrap(p: &Palette, id: &str, items: Vec<(SharedString, bool)>, keys: Keys) -> Div {
     let places: std::rc::Rc<std::cell::RefCell<Vec<Bounds<Pixels>>>> = Default::default();
-    let selected = items.iter().position(|(_, on, _)| *on).unwrap_or(0);
+    let selected = keys.chosen;
     let (from, to, epoch) = slide(id, selected);
     let (key, seen, bg, border) = (id.to_string(), places.clone(), p.surf, p.border);
     let pill = div().absolute().top_0().left_0().size_full().with_animation(
@@ -318,8 +468,8 @@ pub fn segmented_wrap(p: &Palette, id: &str, items: Vec<(SharedString, bool, Han
             )
         },
     );
-    let segments = items.into_iter().enumerate().map(|(i, (label, on, h))| {
-        div()
+    let segments = items.into_iter().enumerate().map(|(i, (label, on))| {
+        let segment = div()
             .id(SharedString::from(format!("{id}-{i}")))
             .flex_grow(1.)
             .min_w_0()
@@ -333,8 +483,8 @@ pub fn segmented_wrap(p: &Palette, id: &str, items: Vec<(SharedString, bool, Han
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .text_color(if on { p.text } else { p.muted })
-            .child(label)
-            .on_click(h)
+            .child(label);
+        keys.attach(p, i, segment)
     });
     div().flex_none().w_full().rounded(px(8.)).bg(p.seg).child(
         div()

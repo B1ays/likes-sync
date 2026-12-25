@@ -8,11 +8,12 @@ mod grid;
 mod keys;
 mod search;
 
+use crate::ui::TabStop as _;
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis};
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
 use gpui_kit::component::{IconName, IndexPath};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -204,6 +205,13 @@ pub struct Library {
     cols: Cell<u16>,
     /// The page itself: arrows and Enter work while it has the focus (not the search field).
     pub(crate) focus: FocusHandle,
+    /// The cards as one stop for Tab; the arrows choose among them.
+    pub(crate) grid_focus: FocusHandle,
+    /// Tab has just brought the keyboard to the grid: the whole grid shows the frame
+    /// until a key or a click does something there.
+    pub(crate) grid_ring: Cell<bool>,
+    /// The grid had the focus on the last frame, to tell when it arrives.
+    grid_had_focus: Cell<bool>,
     /// The viewer holds the focus while it is open, so Tab cannot leave it.
     pub(crate) viewer_focus: FocusHandle,
     input: Entity<InputState>,
@@ -280,6 +288,9 @@ impl Library {
             cols: Cell::new(1),
             focus: cx.focus_handle(),
             viewer_focus: cx.focus_handle(),
+            grid_focus: cx.focus_handle().tab_index(0).tab_stop(true),
+            grid_ring: Cell::new(false),
+            grid_had_focus: Cell::new(false),
             input,
             sort,
             _subs: subs,
@@ -339,6 +350,7 @@ pub fn render<H: Host>(
                 .child(
                     div()
                         .id(SharedString::from(format!("rm-{}-{}", f.kind.as_str(), f.name)))
+                        .tab_to(p, p.surf)
                         .cursor_pointer()
                         .child(ui::icon(IconName::Close, 11., p.muted))
                         .on_click(on(cx, move |s, _, cx| toggle(s, t.clone(), cx))),
@@ -360,6 +372,7 @@ pub fn render<H: Host>(
                 .child(
                     div()
                         .id(("rm-text", i))
+                        .tab_to(p, p.surf)
                         .cursor_pointer()
                         .child(ui::icon(IconName::Close, 11., p.muted))
                         .on_click(on(cx, move |s, _, cx| remove_text(s, &t, cx))),
@@ -414,6 +427,7 @@ pub fn render<H: Host>(
                                     .flex()
                                     .items_center()
                                     .gap(px(8.))
+                                    .tab_to(p, p.surf)
                                     .cursor_pointer()
                                     .hover(|d| d.bg(p.seg))
                                     .child(ui::text_icon(p, 14.))
@@ -457,6 +471,7 @@ pub fn render<H: Host>(
                             .py(px(6.))
                             .flex()
                             .justify_between()
+                            .tab_to(p, p.surf)
                             .cursor_pointer()
                             .hover(|d| d.bg(p.seg))
                             .child(div().text_size(px(13.)).child(t.name.clone()))
@@ -487,13 +502,24 @@ pub fn render<H: Host>(
     // keys work as soon as the page opens, unless something else has the focus;
     // and again once the viewer, which held it, is closed
     let lib = s.lib();
-    if window.focused(cx).is_none() || (lib.viewer.is_none() && lib.viewer_focus.is_focused(window))
+    if window.focused(cx).is_none()
+        || (lib.viewer.is_none() && lib.sheet.is_none() && lib.viewer_focus.is_focused(window))
     {
         s.lib().focus.focus(window, cx);
     }
+    let lib = s.lib();
+    let on_grid = lib.grid_focus.is_focused(window);
+    let was_on_grid = lib.grid_had_focus.replace(on_grid);
+    if !on_grid {
+        lib.grid_ring.set(false);
+    } else if !was_on_grid && window.last_input_was_keyboard() {
+        lib.grid_ring.set(true);
+        // the card chosen before, if any, may be far down the page
+        grid::reveal_selected(s);
+    }
     if compact {
         let page = compact_page(s, p, search_box, folder_items, window, cx);
-        let page = page.track_focus(&s.lib().focus);
+        let page = takes_keys(s, page, cx);
         return keys(s, page, cx).into_any_element();
     }
 
@@ -559,7 +585,10 @@ pub fn render<H: Host>(
                 .max_h(px(max_height))
                 .overflow_y_scroll()
                 .track_scroll(tags)
-                .child(facets(s, p, cx)),
+                .child(facets(s, p, cx))
+                .map(|d| {
+                    Scrollbar::bind_scroll_parent(d, Rc::new(tags.clone()), ScrollbarAxis::Vertical)
+                }),
         )
         .child(
             div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(tags)),
@@ -578,8 +607,27 @@ pub fn render<H: Host>(
         .child(crate::page::header(p, t!(nav.library), t!(library.subtitle), Vec::new()))
         .child(toolbar)
         .child(body);
-    let page = page.track_focus(&s.lib().focus);
+    let page = takes_keys(s, page, cx);
     keys(s, page, cx).into_any_element()
+}
+
+/// A click on the page gives it the keys, also a click on a folder or a filter, which
+/// do not take the focus themselves: the arrows then move over the grid, not in the
+/// search field.
+fn takes_keys<H: Host>(s: &H, page: Div, cx: &mut Context<H>) -> Div {
+    page.track_focus(&s.lib().focus)
+        // forgets a press outside the page
+        .capture_any_mouse_down(|_, _, _| {
+            ui::stop_pressed();
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|s: &mut H, _: &MouseDownEvent, window, cx| {
+                if ui::stop_pressed() && !s.lib().grid_focus.is_focused(window) {
+                    s.lib().focus.clone().focus(window, cx);
+                }
+            }),
+        )
 }
 
 fn sticky_panel(panel: Div, shift: f32, row_h: f32, height: Rc<Cell<f32>>) -> Div {

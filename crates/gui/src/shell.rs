@@ -1,5 +1,6 @@
 //! Root view: sidebar, page routing, daemon data and actions.
 
+use crate::ui::TabStop as _;
 use likes_core::config::LanguageChoice;
 use likes_core::i18n;
 use likes_core::{msg, t};
@@ -8,7 +9,7 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
-use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis};
 use gpui_kit::component::{ActiveTheme, IconName, Theme, ThemeMode};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -127,6 +128,16 @@ impl Shell {
             }
         })];
         apply_theme(settings.theme, font, window, cx);
+        // Tab cannot go on from something no longer drawn, such as the page just left;
+        // the library takes the keys back itself
+        let lost = cx.on_focus_lost(window, |s: &mut Self, window, cx| {
+            if s.page == Page::Library && s.lib.viewer.is_none() && s.lib.sheet.is_none() {
+                s.lib.focus.clone().focus(window, cx);
+            } else {
+                window.blur(cx);
+            }
+        });
+        let subs = subs.into_iter().chain([lost]).collect();
         apply_language(settings.language);
         let service_inputs = crate::pages::service::ServiceInputs::new(&settings, window, cx);
         let lib = crate::pages::library::Library::new(window, cx);
@@ -611,6 +622,7 @@ impl Shell {
                         .items_center()
                         .gap(px(6.))
                         .text_size(px(13.))
+                        .tab_to(p, p.bg)
                         .cursor_pointer()
                         .child(ui::icon(IconName::ArrowLeft, 15., p.text))
                         .child(t!(common.sign_out))
@@ -641,6 +653,7 @@ impl Shell {
                     .items_center()
                     .justify_center()
                     .gap(px(3.))
+                    .tab_to(p, p.surf)
                     .cursor_pointer()
                     .text_size(px(label_size))
                     .font_weight(FontWeight::MEDIUM)
@@ -779,7 +792,7 @@ impl Render for Shell {
             .min_w_0()
             .min_h_0()
             .h_full()
-            .child(
+            .child(Scrollbar::bind_scroll_parent(
                 div()
                     .id("main")
                     .size_full()
@@ -789,7 +802,10 @@ impl Render for Shell {
                     .child(page)
                     // the end of the page can be scrolled out from under the address bar
                     .when(self.compact, |d| d.child(div().h(covered_bottom(window)))),
-            )
+                // Tab brings what it stops on into view
+                std::rc::Rc::new(self.main_scroll.clone()),
+                ScrollbarAxis::Vertical,
+            ))
             .when(!cfg!(target_family = "wasm"), |d| {
                 d.child(
                     div()

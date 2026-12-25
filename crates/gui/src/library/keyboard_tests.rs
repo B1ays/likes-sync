@@ -4,7 +4,8 @@ use std::rc::Rc;
 
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::{
-    AppContext as _, Entity, Focusable as _, ImageSource, Task, TestAppContext, VisualTestContext,
+    AppContext as _, Entity, Focusable as _, ImageSource, KeyUpEvent, Keystroke, Modifiers, Task,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use likes_core::config::{LanguageChoice, Settings};
 use likes_core::model::MediaRecord;
@@ -107,7 +108,7 @@ fn tab_stays_in_the_viewer(cx: &mut TestAppContext) {
     for keys in ["tab", "tab tab tab", "shift-tab"] {
         cx.simulate_keystrokes(keys);
         cx.update(|window, cx| {
-            assert!(shell.read(cx).lib.viewer_focus.is_focused(window), "after {keys}");
+            assert!(shell.read(cx).lib.viewer_focus.contains_focused(window, cx), "after {keys}");
         });
     }
     cx.simulate_keystrokes("right");
@@ -132,14 +133,130 @@ fn escape_leaves_the_search_field(cx: &mut TestAppContext) {
     assert_eq!(selected(&shell, cx), Some(1));
 }
 
+/// Presses Tab until the grid has the focus; how many presses that took.
+fn tab_to_grid(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> usize {
+    for presses in 1..60 {
+        cx.simulate_keystrokes("tab");
+        if cx.update(|window, cx| shell.read(cx).lib.grid_focus.is_focused(window)) {
+            return presses;
+        }
+    }
+    panic!("Tab never reaches the grid");
+}
+
 #[gpui_kit::test]
-fn escape_leaves_the_sort_list(cx: &mut TestAppContext) {
+fn tab_goes_from_the_sidebar_to_the_grid(cx: &mut TestAppContext) {
     let (shell, cx) = library(cx);
-    // the search field, then the sort list
-    cx.simulate_keystrokes("tab tab");
-    cx.update(|window, cx| {
-        assert!(!shell.read(cx).lib.focus.is_focused(window));
-    });
-    cx.simulate_keystrokes("escape right");
+    // five pages of the sidebar and its toggle, the search, the folders, the sort list
+    assert!(tab_to_grid(&shell, cx) >= 9);
+    // the whole grid is framed, no card is chosen yet
+    let framed = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.lib.grid_ring.get());
+    assert!(framed(cx));
+    assert_eq!(selected(&shell, cx), None);
+    // the first arrow takes the frame away and chooses the first card
+    cx.simulate_keystrokes("right");
+    assert!(!framed(cx));
     assert_eq!(selected(&shell, cx), Some(1));
+    cx.simulate_keystrokes("right");
+    assert_eq!(selected(&shell, cx), Some(2));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(shown(&shell, cx), Some(2));
+}
+
+#[gpui_kit::test]
+fn the_folders_are_one_stop_with_arrows_inside(cx: &mut TestAppContext) {
+    let (shell, cx) = library(cx);
+    let folder = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.lib.folder);
+    // Tab until the arrows move the folders
+    let mut stops = 0;
+    while folder(cx).is_none() {
+        stops += 1;
+        assert!(stops < 30, "Tab never reaches the folders");
+        cx.simulate_keystrokes("tab right");
+    }
+    let first = folder(cx);
+    // the focus went along with the choice
+    cx.simulate_keystrokes("right");
+    assert_ne!(folder(cx), first);
+    cx.simulate_keystrokes("left left");
+    assert_eq!(folder(cx), None);
+}
+
+#[gpui_kit::test]
+fn a_long_page_scrolls_to_the_focus(cx: &mut TestAppContext) {
+    let (shell, cx) = library(cx);
+    cx.simulate_resize(size(px(1100.), px(360.)));
+    shell.update(cx, |s, cx| {
+        s.page = Page::Settings;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let scrolled = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| f32::from(s.main_scroll.offset().y))
+    };
+    assert_eq!(scrolled(cx), 0.);
+    for _ in 0..20 {
+        cx.simulate_keystrokes("tab");
+    }
+    assert!(scrolled(cx) < 0., "the page stayed at the top");
+}
+
+/// Enter as a person presses it: a button clicks when the key comes up.
+fn press_enter(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("enter");
+    cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("enter").unwrap() });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn enter_presses_what_tab_has_reached(cx: &mut TestAppContext) {
+    let (shell, cx) = library(cx);
+    // back from the library page: the last page of the sidebar
+    cx.simulate_keystrokes("shift-tab");
+    press_enter(cx);
+    assert!(shell.read_with(cx, |s, _| s.page == Page::Settings));
+}
+
+/// Clicks along the row of the search field and the folders, each time with the focus
+/// on `start`, until `hit` tells that the click did something. False: it never did.
+fn click_along_toolbar(
+    shell: &Entity<Shell>,
+    cx: &mut VisualTestContext,
+    start: &gpui_kit::FocusHandle,
+    hit: impl Fn(&Entity<Shell>, &mut VisualTestContext) -> bool,
+) -> bool {
+    for y in [124., 140., 108.] {
+        for x in (250..1900).step_by(40) {
+            cx.update(|window, cx| start.focus(window, cx));
+            cx.run_until_parked();
+            cx.simulate_click(point(px(x as f32), px(y)), Modifiers::default());
+            cx.run_until_parked();
+            if hit(shell, cx) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[gpui_kit::test]
+fn a_click_on_a_folder_gives_the_grid_the_keys(cx: &mut TestAppContext) {
+    let (shell, cx) = library(cx);
+    let search = shell.read_with(cx, |s, cx| s.lib.input.focus_handle(cx));
+    let folder = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| s.lib.folder.is_some())
+    };
+    assert!(click_along_toolbar(&shell, cx, &search, folder), "no folder was clicked");
+    // the search field had the focus; the folder itself does not take it
+    cx.update(|window, cx| assert!(shell.read(cx).lib.focus.is_focused(window)));
+}
+
+#[gpui_kit::test]
+fn a_click_on_the_search_field_stays_there(cx: &mut TestAppContext) {
+    let (shell, cx) = library(cx);
+    let page = shell.read_with(cx, |s, _| s.lib.focus.clone());
+    let in_search = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| shell.read(cx).lib.input.focus_handle(cx).is_focused(window))
+    };
+    assert!(click_along_toolbar(&shell, cx, &page, in_search), "the field never got the focus");
 }

@@ -2,6 +2,7 @@
 //! the file over the whole window, fitted or zoomed and dragged, with the
 //! neighbours one arrow away.
 
+use crate::ui::TabStop as _;
 use gpui_kit::component::{FocusTrapElement as _, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -302,6 +303,7 @@ fn round_button<H: Host>(
         .border_1()
         .border_color(p.border)
         .bg(p.surf)
+        .tab_to(p, p.surf)
         .cursor_pointer()
         .hover(|d| d.opacity(0.88))
         .child(ui::icon(icon, if size > 40. { 22. } else { 16. }, p.text))
@@ -604,6 +606,7 @@ pub fn render<H: Host>(
                 .items_center()
                 .justify_center()
                 .rounded(px(6.))
+                .tab_to(p, p.surf)
                 .cursor_pointer()
                 .when(active, |d| d.bg(p.seg))
                 .hover(|d| d.bg(p.seg))
@@ -762,6 +765,10 @@ pub fn render<H: Host>(
 
     let sheet = info.then(|| info_sheet(s, p, &m, g.pixels, bar, cx));
     let focus = s.lib().viewer_focus.clone();
+    // a button that went away (the first or the last file) took the focus with it
+    if !focus.contains_focused(window, cx) {
+        focus.focus(window, cx);
+    }
     let root = div()
         .absolute()
         .top_0()
@@ -799,7 +806,8 @@ fn post_link<H: Host>(p: &Palette, m: &MediaRecord, cx: &mut Context<H>) -> Stat
         .child(crate::pages::brand::badge(m.platform, 18.).rounded(px(5.)))
         .child(place);
     let Some(url) = crate::library::post_url(m) else { return link };
-    link.cursor_pointer()
+    link.tab_to(p, p.surf)
+        .cursor_pointer()
         .hover(|d| d.underline())
         .child(ui::icon(IconName::ExternalLink, 13., p.muted))
         .on_click(cx.listener(move |s: &mut H, _: &ClickEvent, _, _| s.open_url(&url)))
@@ -999,6 +1007,7 @@ fn info_sheet<H: Host>(
                                 .border_1()
                                 .border_color(p.border)
                                 .bg(p.surf)
+                                .tab_to(p, p.surf)
                                 .cursor_pointer()
                                 .child(ui::icon(IconName::Close, 18., p.text))
                                 .on_click(hide(cx)),

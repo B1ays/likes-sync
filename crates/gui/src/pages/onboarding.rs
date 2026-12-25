@@ -1,6 +1,7 @@
 //! The first-run steps of a new installation: what the program does, signing in to
 //! a service, and which AI features to use. They fill the window instead of its pages.
 
+use crate::ui::TabStop as _;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -381,6 +382,7 @@ fn service_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoEle
             let d = div()
                 .id(SharedString::from(format!("first-{}", pl.as_str())))
                 .relative()
+                .tab_to(&p, p.surf)
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover))
                 .child(row(pl, feeds, cx).draw(0.))
@@ -518,6 +520,7 @@ fn ai(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 .border_color(if on { border } else { transparent_black() })
                 .rounded(px(10.))
                 .bg(p.surf)
+                .tab_to(p, p.bg)
                 .cursor_pointer()
                 .relative()
                 .when(!on, |d| {
