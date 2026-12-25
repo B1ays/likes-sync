@@ -22,7 +22,7 @@ pub(super) static SERVICE: Service = Service {
         cookies: &["PHPSESSID"],
         account_cookie: Some(AccountCookie {
             name: "PHPSESSID",
-            is_account: |v| pixiv_user_id(v).is_some(),
+            is_account: Check::Code(|v| pixiv_user_id(v).is_some()),
             hint: msg!(service.pixiv_cookie_hint),
         }),
         mail_link: None,

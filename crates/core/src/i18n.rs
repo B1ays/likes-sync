@@ -25,7 +25,12 @@ pub enum Lang {
 
 /// Name of a text; `get` gives it in the current language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Msg(u16);
+pub enum Msg {
+    /// From locales/*.toml.
+    Own(u16),
+    /// From a plugin, one per language in the order of [`Lang::ALL`].
+    Given([&'static str; 2]),
+}
 
 #[macro_export]
 macro_rules! t {
@@ -58,6 +63,8 @@ thread_local! {
 }
 
 impl Lang {
+    pub const ALL: [Lang; 2] = [Lang::Ru, Lang::En];
+
     fn from_u8(v: u8) -> Self {
         if v == Lang::Ru as u8 { Lang::Ru } else { Lang::En }
     }
@@ -72,7 +79,7 @@ impl Lang {
     /// From a tag like "ru-RU", "en_US.UTF-8"; None when the program has no such language.
     pub fn from_tag(tag: &str) -> Option<Self> {
         let code = tag.trim().split(['-', '_', '.', ';', '@']).next()?;
-        [Lang::Ru, Lang::En].into_iter().find(|l| code.eq_ignore_ascii_case(l.code()))
+        Lang::ALL.into_iter().find(|l| code.eq_ignore_ascii_case(l.code()))
     }
 
     /// The first language of an Accept-Language header that the program has. Browsers
@@ -100,12 +107,16 @@ impl Msg {
     }
 
     pub fn in_lang(self, lang: Lang) -> &'static str {
-        TEXTS[self.0 as usize][lang as usize][0]
+        match self {
+            Msg::Own(n) => TEXTS[n as usize][lang as usize][0],
+            Msg::Given(texts) => texts[lang as usize],
+        }
     }
 
     fn form(self, n: u64) -> &'static str {
         let lang = current();
-        let forms = TEXTS[self.0 as usize][lang as usize];
+        let Msg::Own(own) = self else { return self.in_lang(lang) };
+        let forms = TEXTS[own as usize][lang as usize];
         forms[lang.plural(n).min(forms.len() - 1)]
     }
 }
@@ -120,12 +131,12 @@ impl Display for Msg {
 /// the current one, if it is one of the fixed texts.
 pub fn retell(message: &str) -> String {
     let known = TEXTS.iter().position(|langs| langs.iter().any(|forms| forms[0] == message));
-    known.map_or_else(|| message.to_string(), |i| Msg(i as u16).get().to_string())
+    known.map_or_else(|| message.to_string(), |i| Msg::Own(i as u16).get().to_string())
 }
 
 /// A text by its full name, for pages made outside the program ("login.title").
 pub fn by_name(name: &str) -> Option<&'static str> {
-    NAMES.iter().position(|n| *n == name).map(|i| Msg(i as u16).get())
+    NAMES.iter().position(|n| *n == name).map(|i| Msg::Own(i as u16).get())
 }
 
 /// Puts texts into an HTML page: `{{login.title}}`, and `{{lang}}` for the language.

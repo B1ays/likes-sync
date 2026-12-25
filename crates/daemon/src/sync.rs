@@ -371,7 +371,9 @@ async fn process_media(
     // nothing is on the disk yet, so a cancelled download is simply dropped
     let bytes = async {
         pacer.wait().await;
-        download(http, likes_providers::file_requests(m.platform, &m.url), OPTIONAL_WAIT).await
+        let requests = likes_providers::file_requests(m.platform, &m.url).await;
+        let own = likes_providers::file_client(m.platform);
+        download(own.as_ref().unwrap_or(http), requests, OPTIONAL_WAIT).await
     };
     let Some(bytes) = cancel.unless(bytes).await else { return Ok(false) };
     let bytes = bytes?;
@@ -499,7 +501,7 @@ async fn download(
     for r in requests {
         let get = async {
             let mut req = http.get(&r.url);
-            if let Some(referer) = r.referer {
+            if let Some(referer) = r.referer.as_deref() {
                 req = req.header(reqwest::header::REFERER, referer);
             }
             let resp = if r.optional {
@@ -509,7 +511,7 @@ async fn download(
             } else {
                 req.send().await?
             };
-            Ok::<_, anyhow::Error>(resp.error_for_status()?.bytes().await?)
+            read_file(resp.error_for_status()?).await
         };
         let error = match get.await {
             Ok(b) if !r.optional || sniff_ext(&b).is_some() => return Ok(b),
@@ -521,6 +523,18 @@ async fn download(
         failed = Some(error);
     }
     Err(failed.context("no address")?)
+}
+
+/// Far above any picture; what is larger would only fill the memory.
+const MAX_FILE: usize = 512 << 20;
+
+async fn read_file(mut resp: reqwest::Response) -> Result<axum::body::Bytes> {
+    let mut all = Vec::with_capacity(resp.content_length().unwrap_or(0).min(64 << 20) as usize);
+    while let Some(chunk) = resp.chunk().await? {
+        anyhow::ensure!(all.len() + chunk.len() <= MAX_FILE, "larger than {} MB", MAX_FILE >> 20);
+        all.extend_from_slice(&chunk);
+    }
+    Ok(all.into())
 }
 
 fn not_found(e: &anyhow::Error) -> bool {
@@ -768,7 +782,7 @@ mod download_tests {
         assert!(run(vec![req("/guarded", false)]).await.is_err());
         assert_eq!(
             run(vec![FileRequest {
-                referer: Some("https://example.com/"),
+                referer: Some("https://example.com/".into()),
                 ..req("/guarded", false)
             }])
             .await

@@ -17,6 +17,7 @@ path = "src/lib.rs"
 likes-core.workspace = true
 likes-ipc.workspace = true
 likes-providers.workspace = true
+likes-plugins.workspace = true
 likes-classifier.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true

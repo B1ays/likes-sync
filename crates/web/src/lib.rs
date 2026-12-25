@@ -17,6 +17,7 @@ use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::*;
 use likes_core::config::{LanguageChoice, Settings};
 use likes_core::i18n;
+use likes_core::service::manifest::Described;
 use likes_gui::backend::Caps;
 use likes_gui::palette::Palette;
 use likes_gui::shell::{Page, Shell};
@@ -78,6 +79,9 @@ impl Root {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.spawn_in(window, async move |this, cx| {
             let info = http::get::<http::Info>("/api/v1/info").await;
+            // before the settings, which take their defaults from the services
+            let plugins = http::get::<Vec<Described>>("/api/v1/plugins").await.unwrap_or_default();
+            likes_core::service::add(plugins.iter().filter_map(|p| p.service().ok()).collect());
             // the settings come first: pages must never save over them with defaults.
             let probe = http::fetch("GET", "/api/v1/settings", None).await;
             let input_cx = cx.clone();

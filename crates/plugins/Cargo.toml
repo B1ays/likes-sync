@@ -1,0 +1,27 @@
+[package]
+name = "likes-plugins"
+description = "Runs the plugins of Likes Sync: services that are not built in"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+likes-core.workspace = true
+likes-providers.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+wasmtime = { version = "52", default-features = false, features = ["runtime", "cranelift", "component-model", "async", "std", "parallel-compilation"] }
+wasmtime-wasi = { version = "52", default-features = false, features = ["p2"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+toml.workspace = true

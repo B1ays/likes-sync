@@ -19,6 +19,7 @@ likes-core.workspace = true
 likes-ipc.workspace = true
 likes-gui.workspace = true
 likes-daemon = { path = "../daemon" }
+likes-plugins.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 futures.workspace = true

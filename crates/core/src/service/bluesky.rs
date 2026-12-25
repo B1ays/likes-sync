@@ -19,7 +19,7 @@ pub(super) static SERVICE: Service = Service {
         create_label: msg!(service.create_password),
         name_placeholder: "name.bsky.social",
         password_placeholder: "xxxx-xxxx-xxxx-xxxx",
-        looks_right: is_bluesky_app_password,
+        looks_right: Check::Code(is_bluesky_app_password),
         wrong: msg!(error.not_app_password),
     })],
     look: Look {

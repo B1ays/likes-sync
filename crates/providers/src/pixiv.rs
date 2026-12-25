@@ -195,12 +195,13 @@ fn original_urls(url: &str) -> Vec<String> {
 pub(crate) fn file_requests(url: &str) -> Vec<FileRequest> {
     original_urls(url)
         .into_iter()
-        .map(|u| FileRequest { referer: Some(FILE_REFERER), ..FileRequest::plain(u) })
+        .map(|u| FileRequest { referer: Some(FILE_REFERER.into()), ..FileRequest::plain(u) })
         .collect()
 }
 
 pub(crate) struct Connect;
 
+#[async_trait]
 impl crate::connector::Connector for Connect {
     fn platform(&self) -> Platform {
         Platform::PIXIV
@@ -217,7 +218,7 @@ impl crate::connector::Connector for Connect {
         })
     }
 
-    fn file_requests(&self, url: &str) -> Vec<FileRequest> {
+    async fn file_requests(&self, url: &str) -> Vec<FileRequest> {
         file_requests(url)
     }
 }
@@ -299,7 +300,7 @@ mod tests {
         assert!(
             file_requests(&format!("{ORIGINAL}_p1.jpg"))
                 .iter()
-                .all(|r| r.referer == Some(FILE_REFERER) && !r.optional)
+                .all(|r| r.referer.as_deref() == Some(FILE_REFERER) && !r.optional)
         );
         let limited = "https://i.pximg.net/c/250x250_80_a2/img-master/img/2026/12/21/05/18/17/153498190-0a1b2c_p0_square1200.jpg";
         assert_eq!(

@@ -1,0 +1,129 @@
+/// What a likes-sync plugin and the program say to each other.
+///
+/// What the service is (its name, feeds, hosts, ways to sign in, texts) is in
+/// `plugin.toml`, which the program reads without running the plugin.
+///
+/// The program also gives the plugin the clock and random numbers of WASI. Files,
+/// environment variables and sockets are not there: `host.http` is the only way out.
+/// Each call gets a fresh instance, so nothing kept in memory outlives it.
+package likes-sync:plugin@0.1.0;
+
+interface types {
+  /// What signing in left. The program keeps it encrypted, apart from other services.
+  record session {
+    username: option<string>,
+    access-token: option<string>,
+    /// None after an OAuth sign-in: the program renews those tokens itself.
+    refresh-token: option<string>,
+    /// Unix seconds.
+    expires-at: option<s64>,
+    /// Cookies of the site, for the ones named in `plugin.toml`.
+    cookies: list<tuple<string, string>>,
+    /// Whatever else the plugin needs next time, such as the account's number.
+    data: list<tuple<string, string>>,
+  }
+
+  variant error {
+    /// The session is over: the user has to sign in again.
+    auth(string),
+    /// Seconds to wait before the same call.
+    rate-limited(u32),
+    /// Anything else, in words for the user.
+    other(string),
+  }
+
+  record page {
+    /// Newest first, as in the feed. Posts without media stay in, with no `media`:
+    /// they show how far the last sync got. An empty page ends the feed.
+    posts: list<post>,
+    /// What to pass for the next page; none: this was the last one.
+    next: option<string>,
+  }
+
+  record post {
+    /// Unique within the service, and the same every time.
+    id: string,
+    author: string,
+    title: string,
+    link: string,
+    /// Unix seconds.
+    created-at: option<s64>,
+    community: option<string>,
+    nsfw: bool,
+    media: list<media>,
+  }
+
+  record media {
+    /// Kept in the database; `file-requests` turns it into addresses to try.
+    url: string,
+    kind: media-kind,
+  }
+
+  enum media-kind { image, gif, video }
+
+  /// One address to try for a file. On a 404 the program tries the next one.
+  record file-request {
+    url: string,
+    referer: option<string>,
+    /// Better than the next one but not vital: any failure moves on too.
+    optional: bool,
+  }
+}
+
+interface host {
+  record request {
+    method: string,
+    /// https, on one of the `hosts` in `plugin.toml`.
+    url: string,
+    headers: list<tuple<string, string>>,
+    body: option<list<u8>>,
+  }
+
+  record response {
+    /// Every status is an answer, not an error. Redirects are not followed.
+    status: u16,
+    headers: list<tuple<string, string>>,
+    body: list<u8>,
+  }
+
+  variant http-error {
+    /// The address is not among the plugin's hosts, or leads into a local network.
+    not-allowed,
+    too-large,
+    /// No connection, no answer in time.
+    failed(string),
+  }
+
+  http: func(request: request) -> result<response, http-error>;
+
+  /// To the program's log. Never log sessions.
+  log: func(message: string);
+
+  /// Language of the interface, for error texts: "en", "ru".
+  language: func() -> string;
+}
+
+interface service {
+  use types.{session, error, page, file-request};
+
+  /// Checks the session and returns the account name.
+  whoami: func(session: session) -> result<string, error>;
+
+  /// `feed` is a `key` from `plugin.toml`; no `cursor`: from the top.
+  fetch-page: func(session: session, feed: string, cursor: option<string>) -> result<page, error>;
+
+  /// Only for `[sign_in.app_password]`. The program does not keep the password.
+  sign-in: func(name: string, password: string) -> result<session, error>;
+
+  /// Only for `[sign_in.app_password]`, when `expires-at` is near.
+  refresh: func(session: session) -> result<session, error>;
+
+  /// Where to get the file behind a stored `url`, best first. No session here.
+  /// An empty list: the `url` itself.
+  file-requests: func(url: string) -> list<file-request>;
+}
+
+world plugin {
+  import host;
+  export service;
+}

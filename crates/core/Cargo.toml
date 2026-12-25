@@ -19,6 +19,7 @@ anyhow = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
 chrono.workspace = true
+regex-lite = "0.1"
 toml = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 directories = { workspace = true, optional = true }

@@ -286,6 +286,7 @@ GitHub Actions при каждом push и pull request проверяют фо�
 - [docs/SERVER.ru.md](docs/SERVER.ru.md): режим сервера, systemd, Docker, прокси, вход по cookie.
 - [docs/API.ru.md](docs/API.ru.md): HTTP API.
 - [docs/openapi.yaml](docs/openapi.yaml): спецификация OpenAPI 3.1 (на английском).
+- [docs/PLUGINS.ru.md](docs/PLUGINS.ru.md): плагины для других сервисов: установка и разработка.
 - [docs/WEB-BUILD.ru.md](docs/WEB-BUILD.ru.md): сборка веб-клиента.
 - [docs/DESKTOP-BENCH.ru.md](docs/DESKTOP-BENCH.ru.md): размер и скорость профилей настольной сборки.
 - [CONTRIBUTING.md](CONTRIBUTING.md): как сообщить об ошибке и прислать изменения (на английском).

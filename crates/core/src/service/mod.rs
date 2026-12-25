@@ -1,9 +1,11 @@
 //! What the program knows about each service: one module per service, in this folder.
 //! What the program does with a service (signing in, reading feeds, getting files)
 //! is in `likes-providers`, which has a module of the same name. A new service needs
-//! both, and an entry in the two lists ([`ALL`] here, the connectors there).
+//! both, and an entry in the two lists ([`BUILT_IN`] here, the connectors there).
+//! The services of plugins come from their [`manifest`]s.
 
 mod bluesky;
+pub mod manifest;
 mod pixiv;
 mod reddit;
 mod tumblr;
@@ -14,6 +16,9 @@ pub use pixiv::pixiv_user_id;
 pub use reddit::reddit_magic_link;
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use regex_lite::Regex;
 
 use crate::i18n::Msg;
 use crate::model::{AuthMode, Platform, Source};
@@ -51,10 +56,23 @@ pub struct Feed {
     pub title: Msg,
 }
 
-/// Every service, in the order they are listed everywhere. Their keys and those of
-/// their feeds differ.
-pub static ALL: &[&Service] =
+/// The built-in services, in the order they are listed everywhere. Their keys and those
+/// of their feeds differ.
+static BUILT_IN: &[&Service] =
     &[&reddit::SERVICE, &x::SERVICE, &tumblr::SERVICE, &bluesky::SERVICE, &pixiv::SERVICE];
+
+/// The services of plugins. Set once, at the start.
+static ADDED: OnceLock<Vec<Service>> = OnceLock::new();
+
+/// Adds the services of plugins after the built-in ones. Call it before the settings are
+/// read: they take their defaults from the services. Only the first call counts.
+pub fn add(services: Vec<Service>) {
+    let _ = ADDED.set(services);
+}
+
+fn all() -> impl Iterator<Item = &'static Service> {
+    BUILT_IN.iter().copied().chain(ADDED.get().into_iter().flatten())
+}
 
 /// Stands for a service whose files are kept but which the program no longer has.
 static UNKNOWN: Service = Service {
@@ -128,7 +146,7 @@ pub struct MailLink {
 pub struct AccountCookie {
     pub name: &'static str,
     /// Tells a signed-in account's value from a visitor's.
-    pub is_account: fn(&str) -> bool,
+    pub is_account: Check,
     /// How to recognize the right value, for the user.
     pub hint: Msg,
 }
@@ -158,8 +176,24 @@ pub struct AppPasswordLogin {
     pub name_placeholder: &'static str,
     pub password_placeholder: &'static str,
     /// Tells such a password from the account's main one, which must not leave the form.
-    pub looks_right: fn(&str) -> bool,
+    pub looks_right: Check,
     pub wrong: Msg,
+}
+
+/// Whether a value has the right form.
+#[derive(Debug)]
+pub enum Check {
+    Code(fn(&str) -> bool),
+    Pattern(Regex),
+}
+
+impl Check {
+    pub fn passes(&self, value: &str) -> bool {
+        match self {
+            Check::Code(f) => f(value),
+            Check::Pattern(p) => p.is_match(value),
+        }
+    }
 }
 
 impl SignIn {
@@ -191,7 +225,9 @@ impl SiteLogin {
 
     /// The cookie that shows a visitor's session, if it is one.
     pub fn visitor(&self, jar: &BTreeMap<String, String>) -> Option<&AccountCookie> {
-        self.account_cookie.as_ref().filter(|c| jar.get(c.name).is_some_and(|v| !(c.is_account)(v)))
+        self.account_cookie
+            .as_ref()
+            .filter(|c| jar.get(c.name).is_some_and(|v| !c.is_account.passes(v)))
     }
 }
 
@@ -200,7 +236,7 @@ const LOOPBACK: &str = "http://127.0.0.1:65010/callback";
 impl Platform {
     /// The services the program has.
     pub fn all() -> impl Iterator<Item = Platform> {
-        ALL.iter().map(|s| Platform::stored(s.key).expect("a service's key is a name"))
+        all().map(|s| Platform::stored(s.key).expect("a service's key is a name"))
     }
 
     /// The service of this name, if the program has it.
@@ -209,11 +245,11 @@ impl Platform {
     }
 
     pub fn is_known(&self) -> bool {
-        ALL.iter().any(|s| s.key == self.as_str())
+        all().any(|s| s.key == self.as_str())
     }
 
     pub fn service(self) -> &'static Service {
-        ALL.iter().copied().find(|s| s.key == self.as_str()).unwrap_or(&UNKNOWN)
+        all().find(|s| s.key == self.as_str()).unwrap_or(&UNKNOWN)
     }
 
     /// The service's title; its name when the program no longer has it.
@@ -258,7 +294,7 @@ impl Platform {
 impl Source {
     /// The feeds of all the services.
     pub fn all() -> impl Iterator<Item = Source> {
-        ALL.iter().flat_map(|s| s.feeds.iter().map(|f| f.source))
+        all().flat_map(|s| s.feeds.iter().map(|f| f.source))
     }
 
     /// The feed of this name, if the program has it.
@@ -272,7 +308,7 @@ impl Source {
     }
 
     fn feed(&self) -> Option<&'static Feed> {
-        ALL.iter().flat_map(|s| s.feeds).find(|f| f.source == *self)
+        all().flat_map(|s| s.feeds).find(|f| f.source == *self)
     }
 
     /// The feed's title; its name when the program no longer has it.

@@ -31,6 +31,7 @@ connected = "Connected"
 
 [brand]
 other_feeds = "likes"
+other_nsfw = "Posts the service marks as adult"
 pixiv_site = "Sign in in a Pixiv window, as in a browser. Pixiv has no official API for programs."
 pixiv_skipped = "Illustrations are downloaded, with all their pages. Manga and animations are skipped."
 pixiv_nsfw = "Works marked R-18 and R-18G"
@@ -70,6 +71,11 @@ outdated = "The request is out of date. Start signing in again."
 no_link = "No connection to the program. Start signing in again."
 
 [cli]
+plugin_usage = "usage: likes-sync plugin check <folder>  (plugin.toml, logo.svg, plugin.wasm)"
+plugin_ok = '''
+The plugin is fine: {title} {version}
+Feeds:  {feeds}
+Hosts:  {hosts}'''
 bad_mask = "“{s}”: wrong mask"
 bad_ip = "“{s}”: not an IP address"
 no_host_name = "“{s}”: no host name"
@@ -118,6 +124,7 @@ likes-sync: syncs the posts you like on Reddit, X, Tumblr, Bluesky and Pixiv
   likes-sync --background    work in the background, with a tray icon
   likes-sync server …        server mode without a screen: only the web interface
                              (more: likes-sync server --help)
+  likes-sync plugin check …  check the folder of a plugin before installing it
   likes-sync --version       version
 '''
 server_usage = '''

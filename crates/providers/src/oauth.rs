@@ -194,7 +194,7 @@ pub async fn refresh(platform: Platform, client_id: &str, c: &Credential) -> Res
 }
 
 /// The usual way: the refresh token is exchanged at the token endpoint.
-pub(crate) async fn refresh_token(
+pub async fn refresh_token(
     platform: Platform,
     client_id: &str,
     c: &Credential,

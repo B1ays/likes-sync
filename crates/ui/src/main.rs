@@ -2,6 +2,7 @@
 //!   likes-sync                 the window (starts the background service if needed)
 //!   likes-sync --background    the background service with a tray icon
 //!   likes-sync server …        a server without a screen: the web interface only
+//!   likes-sync plugin check …  looks at a plugin without installing it
 //!   likes-sync --login …       the sign-in window (Windows; started by the service)
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -14,6 +15,7 @@ mod clipboard;
 mod console;
 mod desktop;
 mod placement;
+mod plugin;
 mod server;
 mod thumbs;
 mod ui;
@@ -35,12 +37,20 @@ fn main() {
             args.push(a);
         }
     }
+    // a plugin being checked may be installed too: its names must not seem taken
+    if args.first().is_none_or(|a| a != "plugin") {
+        likes_core::plugins::load();
+    }
     let code = match args.first().map(String::as_str) {
         None => window::main(),
         Some("--background" | "--daemon") => background::main(),
         Some("server") => {
             console::attach();
             server::main(&args[1..])
+        }
+        Some("plugin") => {
+            console::attach();
+            plugin::main(&args[1..])
         }
         #[cfg(windows)]
         Some("--login") => match likes_login::run(&args[1..]) {

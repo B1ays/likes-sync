@@ -1,0 +1,40 @@
+api = "0.1"
+id = "hostile"
+version = "1"
+title = "Hostile"
+site = "good.example"
+hosts = ["good.example", "*.cdn.example"]
+
+[[feeds]]
+key = "addresses"
+title = "addresses"
+
+[[feeds]]
+key = "headers"
+title = "headers"
+
+[[feeds]]
+key = "requests"
+title = "requests"
+
+[[feeds]]
+key = "spin"
+title = "spin"
+
+[[feeds]]
+key = "memory"
+title = "memory"
+
+[[feeds]]
+key = "computer"
+title = "computer"
+
+[[feeds]]
+key = "posts"
+title = "posts"
+
+[sign_in.site]
+note = "Cookies"
+login_url = "https://good.example/login"
+cookie_url = "https://good.example/"
+cookies = ["session"]

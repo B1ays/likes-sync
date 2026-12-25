@@ -60,6 +60,8 @@ impl App {
         quit: Box<dyn Fn() + Send + Sync>,
         restart: Box<dyn Fn() + Send + Sync>,
     ) -> Result<Arc<Self>> {
+        // before the settings: they take their defaults from the services
+        likes_plugins::start();
         let mut settings = Settings::load().unwrap_or_else(|e| {
             tracing::error!("settings unreadable, using defaults: {e:#}");
             Settings::default()

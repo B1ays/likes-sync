@@ -29,6 +29,7 @@ pub(super) fn routes() -> Router<Ctx> {
         .route("/tokens", get(auth::tokens).post(auth::add_token))
         .route("/tokens/{id}", delete(auth::remove_token))
         .route("/info", get(info))
+        .route("/plugins", get(plugins))
         .route(
             "/status",
             get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Status).await }),
@@ -158,6 +159,12 @@ async fn info(State(ctx): State<Ctx>) -> Json<Info> {
         os: std::env::consts::OS,
         folders: ctx.app.settings().classifier.folders,
     })
+}
+
+/// The descriptions of the plugins: the browser client makes their services from them.
+async fn plugins() -> Response {
+    let plugins = &likes_core::plugins::load().plugins;
+    Json(plugins.iter().map(|p| &p.described).collect::<Vec<_>>()).into_response()
 }
 
 /// An optional JSON body: empty is the default.

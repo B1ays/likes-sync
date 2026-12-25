@@ -290,6 +290,7 @@ puts them into a draft release.
 - [docs/SERVER.md](docs/SERVER.md): server mode, systemd, Docker, proxies, cookie sign-in.
 - [docs/API.md](docs/API.md): the HTTP API.
 - [docs/openapi.yaml](docs/openapi.yaml): the OpenAPI 3.1 spec.
+- [docs/PLUGINS.md](docs/PLUGINS.md): plugins for other services: installing and writing them.
 - [docs/WEB-BUILD.md](docs/WEB-BUILD.md): building the web client.
 - [docs/DESKTOP-BENCH.md](docs/DESKTOP-BENCH.md): size and speed of the desktop build profiles.
 - [CONTRIBUTING.md](CONTRIBUTING.md): reporting problems and sending changes.

@@ -31,6 +31,7 @@ connected = "Подключён"
 
 [brand]
 other_feeds = "лайков"
+other_nsfw = "Посты, которые сервис помечает как взрослые"
 pixiv_site = "Вход в окне Pixiv, как в браузере. Официального API для программ у Pixiv нет."
 pixiv_skipped = "Скачиваются иллюстрации, все страницы. Манга и анимации пропускаются."
 pixiv_nsfw = "Работы с отметкой R-18 и R-18G"
@@ -70,6 +71,11 @@ outdated = "Запрос устарел. Начните вход заново."
 no_link = "Нет связи с приложением. Начните вход заново."
 
 [cli]
+plugin_usage = "использование: likes-sync plugin check <папка>  (plugin.toml, logo.svg, plugin.wasm)"
+plugin_ok = '''
+Плагин в порядке: {title} {version}
+Ленты:  {feeds}
+Домены: {hosts}'''
 bad_mask = "«{s}» — неверная маска"
 bad_ip = "«{s}» — не IP-адрес"
 no_host_name = "«{s}» — нет имени сервера"
@@ -120,6 +126,7 @@ likes-sync: синхронизация понравившихся постов R
   likes-sync --background    работать в фоне, со значком в трее
   likes-sync server …        режим сервера без экрана: только веб-интерфейс
                              (подробнее: likes-sync server --help)
+  likes-sync plugin check …  проверить папку плагина до установки
   likes-sync --version       версия
 '''
 server_usage = '''

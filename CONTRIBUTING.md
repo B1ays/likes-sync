@@ -47,6 +47,9 @@ cargo clippy --workspace --exclude likes-web --all-targets -- -D warnings
 cargo test --workspace --exclude likes-web
 ```
 
+The tests of plugins build two of them and are skipped without the target:
+`rustup target add wasm32-wasip2`.
+
 The window and the browser share the pages in `crates/gui`. After changing them, check the
 web client too:
 
@@ -81,12 +84,14 @@ forms, the settings and the API are built from these two.
 
 1. What it is: `crates/core/src/service/<name>.rs`. Name, feeds, ways to sign in, links,
    logo (in `crates/core/assets/brands`) and texts. Name its feeds with `Source::literal` and add it
-   to `ALL` in `service/mod.rs`.
+   to `BUILT_IN` in `service/mod.rs`.
 2. What it does: `crates/providers/src/<name>.rs`. The provider that reads the feeds and
    its `Connector`, with tests on saved replies of the service. Clean those replies of real
    names and links. Add the connector to the list in `connector.rs`.
 
 The tests point at what is still missing.
+
+A service can also be a plugin, outside the program: see [docs/PLUGINS.md](docs/PLUGINS.md).
 
 ## Pull requests
 

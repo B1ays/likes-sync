@@ -1,7 +1,7 @@
 //! Fetching liked/saved posts from social networks.
 
 pub mod bluesky;
-mod connector;
+pub mod connector;
 mod error;
 mod http;
 pub mod oauth;
@@ -12,6 +12,7 @@ mod x;
 pub mod x_api;
 pub mod x_graphql;
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -62,22 +63,27 @@ pub async fn sign_in_with_app_password(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileRequest {
     pub url: String,
-    pub referer: Option<&'static str>,
+    pub referer: Option<Cow<'static, str>>,
     /// Better than the next one but not vital: any failure, or an answer that is
     /// not a picture, moves on too.
     pub optional: bool,
 }
 
 impl FileRequest {
-    fn plain(url: impl Into<String>) -> Self {
+    pub fn plain(url: impl Into<String>) -> Self {
         Self { url: url.into(), referer: None, optional: false }
     }
 }
 
-/// Where to get the file behind a stored link, best first; never empty.
-pub fn file_requests(platform: Platform, url: &str) -> Vec<FileRequest> {
+/// What a service's files are got with, when it is not the program's usual client.
+pub fn file_client(platform: Platform) -> Option<reqwest::Client> {
+    connector::of(platform)?.file_client()
+}
+
+/// Where to get the file behind a stored link, best first.
+pub async fn file_requests(platform: Platform, url: &str) -> Vec<FileRequest> {
     match connector::of(platform) {
-        Some(service) => service.file_requests(url),
+        Some(service) => service.file_requests(url).await,
         None => vec![FileRequest::plain(url)],
     }
 }
@@ -134,11 +140,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn file_requests_per_service() {
+    #[tokio::test]
+    async fn file_requests_per_service() {
         let link = "https://i.redd.it/a.jpg";
         for p in Platform::all() {
-            let r = file_requests(p, link);
+            let r = file_requests(p, link).await;
             assert_eq!(
                 r.last().map(|r| (r.url.as_str(), r.optional)),
                 Some((link, false)),

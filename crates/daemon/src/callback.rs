@@ -132,8 +132,10 @@ async fn page(
     let html = i18n::with(crate::web::language_of(&headers), || {
         i18n::fill_page(&include_str!("callback.html").replace("{{mode}}", mode))
     });
-    // a service's title is the program's own text: it needs no escaping
-    let html = html.replace("{service}", on_server.map_or("", |p| p.service().title));
+    // the title may be a plugin's
+    let title = on_server.map_or("", |p| p.service().title);
+    let title = title.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
+    let html = html.replace("{service}", &title);
     ([
         ("cache-control","no-store"),
         ("referrer-policy","no-referrer"),

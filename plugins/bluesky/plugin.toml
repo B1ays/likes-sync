@@ -1,0 +1,68 @@
+# Bluesky as a plugin: an example, and what the program's tests run.
+# A plugin is a folder with this file, plugin.wasm and logo.svg.
+
+# Version of the contract in plugins/wit/plugin.wit.
+api = "0.1"
+# In the database, file names and settings: never change it. a-z, 0-9 and _.
+# The names of the built-in services are taken.
+id = "bluesky_plugin"
+version = "0.1.0"
+title = "Bluesky (plugin)"
+site = "bsky.app"
+# Before an account name.
+name_prefix = "@"
+
+# Everywhere the plugin and the downloads of its files may go: https only. The user
+# sees this list. "*." stands for any subdomain. Accounts on servers of their own are
+# not here, so this example does not serve them.
+hosts = ["bsky.social", "*.host.bsky.network", "cdn.bsky.app"]
+
+# Texts are one string, or one per language; "en" is required then.
+[text]
+nsfw = { en = "Posts labelled as adult content", ru = "Посты с меткой для взрослых" }
+
+[look]
+# logo.svg is white on transparent. Share of the badge it takes.
+color = "#1185FE"
+scale = 0.58
+
+# Stored as "<id>_<key>".
+[[feeds]]
+key = "likes"
+title = { en = "Likes", ru = "Лайки" }
+
+[[feeds]]
+key = "bookmarks"
+title = { en = "Bookmarks", ru = "Закладки" }
+
+# At least one way to sign in: site, oauth or app_password. The first two are done by
+# the program and need no code in the plugin:
+#
+# [sign_in.site]
+# note = "..."
+# login_url = "https://example.com/login"
+# cookie_url = "https://example.com/"
+# cookies = ["session"]
+# # When visitors get the cookie too: what a signed-in one looks like.
+# account_cookie = { name = "session", pattern = "^[0-9]+_.+$", hint = "..." }
+#
+# [sign_in.oauth]
+# note = "..."
+# authorize_url = "https://example.com/oauth/authorize"
+# token_url = "https://example.com/oauth/token"
+# scope = "read"
+# client = "id"            # basic, id, id_and_secret
+# pkce = true
+# refusal_signs_out = true
+# extra = { duration = "permanent" }
+
+[sign_in.app_password]
+note = { en = "Sign in with your handle and an app password. The main account password is not needed, and you can revoke access at any time.", ru = "Вход по имени пользователя и паролю приложения. Основной пароль от аккаунта не нужен, а доступ можно отозвать в любой момент." }
+steps = { en = "Create a password in Bluesky: Settings → Privacy and security → App passwords. Likes Sync does not keep it.", ru = "Создайте пароль в Bluesky: Настройки → Конфиденциальность и безопасность → Пароли приложений. Likes Sync его не сохраняет." }
+create_url = "https://bsky.app/settings/app-passwords"
+create_label = { en = "Create a password in Bluesky", ru = "Создать пароль в Bluesky" }
+name_placeholder = "name.bsky.social"
+password_placeholder = "xxxx-xxxx-xxxx-xxxx"
+# Anything else is refused in the form, so that the main password never leaves it.
+pattern = "^[a-z0-9]{4}(-[a-z0-9]{4}){3}$"
+wrong = { en = "An app password like xxxx-xxxx-xxxx-xxxx is needed, not the account password", ru = "Нужен пароль приложения вида xxxx-xxxx-xxxx-xxxx, а не пароль от аккаунта" }

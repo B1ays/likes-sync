@@ -83,6 +83,7 @@ since the program started.
 |---|---|
 | `GET /healthz` (no sign-in) | `ok` |
 | `GET /api/v1/info` | `{"version", "mode": "server"\|"desktop", "os": "windows"\|"linux"\|…, "folders"}` |
+| `GET /api/v1/plugins` | installed [plugins](PLUGINS.md): `[{"manifest": plugin.toml as JSON, "logo": SVG}]` |
 | `GET /api/v1/status` | `DaemonStatus`: sync phase, progress, last and next sync, classifier, web |
 | `GET /api/v1/events` | a stream of Server-Sent Events, see below |
 | `GET /api/v1/stats` | storage statistics |

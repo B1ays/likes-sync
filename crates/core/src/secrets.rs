@@ -30,6 +30,9 @@ pub struct Credential {
     pub service: Option<String>,
     /// Session cookies (name -> value).
     pub cookies: BTreeMap<String, String>,
+    /// What a plugin keeps for itself.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub data: BTreeMap<String, String>,
 }
 
 /// A token for scripts and other programs. Only a hash of the token is kept.

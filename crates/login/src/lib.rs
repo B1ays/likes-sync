@@ -31,6 +31,7 @@ fn window_icon() -> Option<Icon> {
 
 /// `args`: the platform, then optionally `--link-stdin`.
 pub fn run(args: &[String]) -> anyhow::Result<()> {
+    likes_core::plugins::load();
     let arg = args.first().cloned().unwrap_or_default();
     let platform = Platform::parse(&arg)
         .ok_or_else(|| anyhow::anyhow!("usage: --login <reddit|x|pixiv> [--link-stdin]"))?;

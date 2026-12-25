@@ -119,7 +119,7 @@ fn main() {
         }
         let name = &key.1;
         if wanted.is_empty() {
-            writeln!(modules, "    pub const {name}: Msg = Msg({n});").unwrap();
+            writeln!(modules, "    pub const {name}: Msg = Msg::Own({n});").unwrap();
             continue;
         }
         let fields: String = wanted
@@ -142,8 +142,11 @@ fn main() {
                 }
             })
             .collect();
-        let template =
-            if counted { format!("Msg({n}).form(*self.n)") } else { format!("Msg({n}).get()") };
+        let template = if counted {
+            format!("Msg::Own({n}).form(*self.n)")
+        } else {
+            format!("Msg::Own({n}).get()")
+        };
         writeln!(
             modules,
             "    pub struct {name}<'a> {{ {fields}}}\n    impl {name}<'_> {{ pub fn text(self) -> String {{ fill({template}, &[{values}]) }} }}"

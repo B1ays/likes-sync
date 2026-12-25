@@ -7,12 +7,23 @@ pub enum ProviderError {
     Auth(String),
     #[error("rate limited, retry after {0:?}")]
     RateLimited(Duration),
-    #[error("{0}")]
+    #[error(transparent)]
     Http(#[from] reqwest::Error),
     #[error("unexpected response: {0}")]
     Parse(String),
-    #[error("{0}")]
+    #[error(transparent)]
     Other(#[from] anyhow::Error),
 }
 
 pub type Result<T, E = ProviderError> = std::result::Result<T, E>;
+
+#[cfg(test)]
+mod tests {
+    use super::ProviderError;
+
+    #[test]
+    fn a_reason_is_said_once() {
+        let e = ProviderError::Other(anyhow::anyhow!("no such name"));
+        assert_eq!(format!("{:#}", anyhow::Error::from(e)), "no such name");
+    }
+}

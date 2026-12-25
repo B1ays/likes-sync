@@ -59,6 +59,16 @@ async fn api_flow() {
         std::env::set_var(likes_core::paths::ENV_STORAGE_DIR, dir.join("pictures"));
         std::env::set_var(likes_core::secrets::ENV_KEY_FILE, dir.join("key"));
     }
+    // a plugin and one with a mistake; their code is not opened here
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/bluesky");
+    for folder in ["good", "bad"] {
+        let to = dir.join("data/plugins").join(folder);
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::copy(example.join("plugin.toml"), to.join("plugin.toml")).unwrap();
+        std::fs::copy(example.join("logo.svg"), to.join("logo.svg")).unwrap();
+        std::fs::write(to.join("plugin.wasm"), "").unwrap();
+    }
+    std::fs::write(dir.join("data/plugins/bad/plugin.toml"), "nonsense").unwrap();
     let cfg = ServerConfig {
         listen: ([127, 0, 0, 1], 18791).into(),
         public_url: Some(PublicUrl::parse("https://likes.example.com").unwrap()),
@@ -199,6 +209,16 @@ async fn api_flow() {
     let accounts = accounts.as_array().unwrap();
     assert_eq!(accounts.len(), likes_core::model::Platform::all().count());
     let tumblr = accounts.iter().find(|a| a["platform"] == "tumblr").unwrap();
+    // a plugin is a service like the others
+    assert_eq!(c.send("GET", "/api/v1/plugins", &[], None).await.0, StatusCode::UNAUTHORIZED);
+    let (_, _, plugins) = c.send("GET", "/api/v1/plugins", &me, None).await;
+    assert_eq!(plugins.as_array().unwrap().len(), 1);
+    let described: likes_core::service::manifest::Described =
+        serde_json::from_value(plugins[0].clone()).unwrap();
+    assert_eq!(described.manifest.id, "bluesky_plugin");
+    assert!(accounts.iter().any(|a| a["platform"] == "bluesky_plugin" && a["mode"] == "o_auth"));
+    let (_, _, settings) = c.send("GET", "/api/v1/settings", &me, None).await;
+    assert_eq!(settings["sources"]["bluesky_plugin_likes"], true);
     assert_eq!(tumblr["mode"], "o_auth");
     assert_eq!(tumblr["connected"], false);
     assert_eq!(

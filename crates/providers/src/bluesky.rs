@@ -378,7 +378,7 @@ impl crate::connector::Connector for Connect {
         refresh(cred).await
     }
 
-    fn file_requests(&self, url: &str) -> Vec<FileRequest> {
+    async fn file_requests(&self, url: &str) -> Vec<FileRequest> {
         file_requests(url)
     }
 }

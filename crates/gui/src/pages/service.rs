@@ -987,7 +987,7 @@ fn password_sign_in(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut C
         form.error = Some(t!(service.enter_handle).into());
         return;
     }
-    if !(login.looks_right)(&password) {
+    if !login.looks_right.passes(&password) {
         form.error = Some(if password.is_empty() {
             t!(service.enter_app_password).into()
         } else {

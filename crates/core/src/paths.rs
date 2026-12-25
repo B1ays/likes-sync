@@ -65,6 +65,11 @@ pub fn models_dir() -> Result<PathBuf> {
     Ok(data_dir()?.join("models"))
 }
 
+/// Plugins, a folder each.
+pub fn plugins_dir() -> Result<PathBuf> {
+    Ok(data_dir()?.join("plugins"))
+}
+
 /// Pictures\LikesSync; ~/Pictures/LikesSync when the system names no pictures folder
 /// (Linux without xdg-user-dirs).
 pub fn default_storage_root() -> PathBuf {

@@ -1,7 +1,7 @@
 //! What a service's module tells the program how to do. What the service *is* (its
 //! feeds, cookies, ways to sign in) is in `likes_core::service`.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use likes_core::model::{AuthMode, Platform};
@@ -11,7 +11,7 @@ use likes_core::t;
 use crate::{FileRequest, Provider};
 
 #[async_trait]
-pub(crate) trait Connector: Sync {
+pub trait Connector: Send + Sync {
     fn platform(&self) -> Platform;
 
     /// The client for a stored credential; None when the service has no such sign-in.
@@ -36,14 +36,19 @@ pub(crate) trait Connector: Sync {
         crate::oauth::refresh_token(self.platform(), client_id, cred).await
     }
 
-    /// Where to get the file behind a stored link, best first; never empty.
-    fn file_requests(&self, url: &str) -> Vec<FileRequest> {
+    /// Where to get the file behind a stored link, best first.
+    async fn file_requests(&self, url: &str) -> Vec<FileRequest> {
         vec![FileRequest::plain(url)]
+    }
+
+    /// What its files are got with, when not every address will do.
+    fn file_client(&self) -> Option<reqwest::Client> {
+        None
     }
 }
 
 /// The parts of the OAuth 2 authorization-code flow that differ between services.
-pub(crate) struct OAuthFlow {
+pub struct OAuthFlow {
     pub token_url: &'static str,
     pub client: ClientAuth,
     pub scope: &'static str,
@@ -56,7 +61,7 @@ pub(crate) struct OAuthFlow {
 }
 
 /// How the app says who it is at the token endpoint.
-pub(crate) enum ClientAuth {
+pub enum ClientAuth {
     /// The id as the user name, without a password (an "installed app").
     Basic,
     /// The id in the form (a public client).
@@ -65,8 +70,8 @@ pub(crate) enum ClientAuth {
     IdAndSecret,
 }
 
-/// Every service's connector.
-static ALL: &[&dyn Connector] = &[
+/// The built-in services' connectors.
+static BUILT_IN: &[&dyn Connector] = &[
     &crate::reddit::Connect,
     &crate::x::Connect,
     &crate::tumblr::Connect,
@@ -74,8 +79,17 @@ static ALL: &[&dyn Connector] = &[
     &crate::pixiv::Connect,
 ];
 
+/// Those of plugins. Set once, at the start.
+static ADDED: OnceLock<Vec<Box<dyn Connector>>> = OnceLock::new();
+
+/// Adds the connectors of plugins. Only the first call counts.
+pub fn add(connectors: Vec<Box<dyn Connector>>) {
+    let _ = ADDED.set(connectors);
+}
+
 pub(crate) fn of(platform: Platform) -> Option<&'static dyn Connector> {
-    ALL.iter().copied().find(|c| c.platform() == platform)
+    let added = ADDED.get().into_iter().flatten().map(Box::as_ref);
+    BUILT_IN.iter().copied().chain(added).find(|c| c.platform() == platform)
 }
 
 /// As [`of`], where a service the program doesn't have is an error.

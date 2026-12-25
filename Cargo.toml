@@ -16,6 +16,7 @@ publish = false
 likes-core = { path = "crates/core" }
 likes-ipc = { path = "crates/ipc" }
 likes-providers = { path = "crates/providers" }
+likes-plugins = { path = "crates/plugins" }
 likes-classifier = { path = "crates/classifier" }
 likes-gui = { path = "crates/gui" }
 
