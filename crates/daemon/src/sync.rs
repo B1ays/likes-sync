@@ -488,6 +488,26 @@ impl GoogleGate {
     }
 }
 
+/// Limit actual Google network transfers separately from the bounded local
+/// processing pipeline. Retain the permit on a network failure until the
+/// caller has updated the provider circuit; the diagnostic remains sequential.
+struct GoogleTransfer<'a> {
+    permit: Option<tokio::sync::SemaphorePermit<'a>>,
+    gate: &'a std::sync::Mutex<GoogleGate>,
+    sequential: bool,
+    completed: bool,
+}
+
+impl GoogleTransfer<'_> {
+    fn downloaded(&mut self) {
+        self.completed = true;
+        self.gate.lock().unwrap().success();
+        if !self.sequential {
+            self.permit.take();
+        }
+    }
+}
+
 fn reset_download_progress(s: &mut DaemonStatus, total: u64) {
     s.progress_done = 0;
     s.progress_total = total;
@@ -579,7 +599,8 @@ async fn download_pending_inner(
     let gate = Arc::new(std::sync::Mutex::new(GoogleGate::default()));
     let deferred = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let auth_errors = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    // Bound the already-started Google requests separately from other providers.
+    // Bound active Google transfers separately from local classification.
+    // buffer_unordered still bounds the combined network + local pipeline.
     let google_limit = Arc::new(tokio::sync::Semaphore::new(if sample { 1 } else { 8 }));
 
     futures::stream::iter(pending)
@@ -595,8 +616,13 @@ async fn download_pending_inner(
                 if cancel.cancelled() { return; }
                 let google = m.platform == Platform::GooglePhotos;
                 let video = unsupported_video(&m);
-                let _permit = if google && !video {
-                    Some(tokio::select! { biased; _ = cancel.wait() => return, permit = google_limit.acquire() => permit.expect("open semaphore") })
+                let mut transfer = if google && !video {
+                    Some(GoogleTransfer {
+                        permit: Some(tokio::select! { biased; _ = cancel.wait() => return, permit = google_limit.acquire() => permit.expect("open semaphore") }),
+                        gate: &gate,
+                        sequential: sample,
+                        completed: false,
+                    })
                 } else {
                     None
                 };
@@ -612,12 +638,12 @@ async fn download_pending_inner(
                     app.update_status(|s| s.progress_attempted += 1);
                 }
                 let result =
-                    process_media(&app, &http, &settings, &pacer, google_photos.as_deref(), m, &cancel)
+                    process_media(&app, &http, &settings, &pacer, google_photos.as_deref(), m, &cancel, transfer.as_mut())
                         .await;
                 if result.is_err() && cancel.cancelled() { return; }
                 match &result {
-                    Ok(_) if google && !video => gate.lock().unwrap().success(),
-                    Err(e) if google => {
+                    Ok(_) if google && !video && transfer.as_ref().is_some_and(|t| !t.completed) => gate.lock().unwrap().success(),
+                    Err(e) if google && transfer.as_ref().is_none_or(|t| !t.completed) => {
                         let auth = is_auth_error(e);
                         let rate = rate_limit(e).is_some();
                         set_google_cooldown(&app, e);
@@ -652,7 +678,11 @@ async fn download_pending_inner(
                         }
                     }
                     Err(e) => {
-                        let _ = app.db.lock().unwrap().mark_attempt_failed(id, &format!("{e:#}"));
+                        // A local failure after a successful download should
+                        // not trip Google's network circuit.
+                        if !sample {
+                            let _ = app.db.lock().unwrap().mark_attempt_failed(id, &format!("{e:#}"));
+                        }
                         tracing::warn!("media {id}: {e:#}");
                     }
                     _ => {}
@@ -727,6 +757,7 @@ async fn process_media(
     google_photos: Option<&dyn Provider>,
     m: PendingMedia,
     cancel: &SyncCancel,
+    google_transfer: Option<&mut GoogleTransfer<'_>>,
 ) -> Result<bool> {
     anyhow::ensure!(!cancel.cancelled(), "cancelled");
     if unsupported_video(&m) {
@@ -756,6 +787,11 @@ async fn process_media(
         }
         other => other?,
     };
+    // Validated bytes are in memory. Give the network slot to another image
+    // while this file hashes, classifies, fingerprints and saves locally.
+    if let Some(transfer) = google_transfer {
+        transfer.downloaded();
+    }
     // From here, finish the classification and atomic save; never drop a file writer.
     let hash = blake3::hash(&bytes).to_hex().to_string();
     {
@@ -1097,6 +1133,42 @@ mod tests {
         gate.success();
         assert_eq!(gate.consecutive_failures, 0);
         assert_eq!(gate.failure(true), (true, false));
+    }
+
+    #[tokio::test]
+    async fn network_slot_is_released_before_local_processing_but_sample_stays_sequential() {
+        let gate = std::sync::Mutex::new(GoogleGate::default());
+        let slots = tokio::sync::Semaphore::new(8);
+        let mut transfers = Vec::new();
+        for _ in 0..8 {
+            transfers.push(GoogleTransfer {
+                permit: Some(slots.acquire().await.unwrap()),
+                gate: &gate,
+                sequential: false,
+                completed: false,
+            });
+        }
+        assert!(slots.try_acquire().is_err());
+        // The first file is still in the local pipeline, but another download
+        // may start immediately. No ninth simultaneous network transfer.
+        transfers[0].downloaded();
+        let replacement = slots.try_acquire().unwrap();
+        assert!(transfers[0].completed);
+        assert!(slots.try_acquire().is_err());
+        drop(replacement);
+        drop(transfers);
+        assert_eq!(slots.available_permits(), 8);
+        let one = tokio::sync::Semaphore::new(1);
+        let mut sample = GoogleTransfer {
+            permit: Some(one.acquire().await.unwrap()),
+            gate: &gate,
+            sequential: true,
+            completed: false,
+        };
+        sample.downloaded();
+        assert!(one.try_acquire().is_err());
+        drop(sample);
+        assert!(one.try_acquire().is_ok());
     }
 
     #[test]
