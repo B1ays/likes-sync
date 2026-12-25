@@ -68,7 +68,9 @@ fn build_login(platform: Platform, client_id: &str, state: String) -> Result<Pen
                 ("state", &state),
             ],
         )?,
-        Platform::Bluesky | Platform::Pixiv => bail!("{} has no OAuth sign-in", platform.title()),
+        Platform::Bluesky | Platform::Pixiv | Platform::GooglePhotos => {
+            bail!("{} has no OAuth sign-in", platform.title())
+        }
         Platform::X => url::Url::parse_with_params(
             "https://x.com/i/oauth2/authorize",
             &[
@@ -149,7 +151,9 @@ async fn token_request(
             f.push(("client_secret", secret.context("Tumblr Secret Key required")?));
             http.post("https://api.tumblr.com/v2/oauth2/token").form(&f)
         }
-        Platform::Bluesky | Platform::Pixiv => bail!("{} has no OAuth sign-in", platform.title()),
+        Platform::Bluesky | Platform::Pixiv | Platform::GooglePhotos => {
+            bail!("{} has no OAuth sign-in", platform.title())
+        }
         Platform::X => {
             let mut f = form.to_vec();
             f.push(("client_id", client_id));

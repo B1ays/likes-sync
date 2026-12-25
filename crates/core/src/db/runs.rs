@@ -54,7 +54,7 @@ impl Db {
     pub fn last_finished_run(&self) -> Result<Option<DateTime<Utc>>> {
         Ok(self
             .conn
-            .query_row("SELECT MAX(finished_at) FROM sync_runs", [], |r| {
+            .query_row("SELECT MAX(finished_at) FROM sync_runs WHERE message IS NULL OR message != 'cancelled'", [], |r| {
                 r.get::<_, Option<String>>(0)
             })
             .map(parse_ts)?)
@@ -72,10 +72,28 @@ impl Db {
             .unwrap_or(false))
     }
 
+    /// Mark before scanning so cancellation or a crash cannot leave false catch-up markers.
+    pub fn begin_source_scan(&self, source: Source) -> Result<bool> {
+        let interrupted = self
+            .conn
+            .query_row(
+                "SELECT scan_interrupted FROM source_state WHERE source = ?1",
+                [source.as_str()],
+                |r| r.get::<_, bool>(0),
+            )
+            .optional()?
+            .unwrap_or(false);
+        self.conn.execute(
+            "INSERT INTO source_state (source, scan_interrupted) VALUES (?1, 1) ON CONFLICT(source) DO UPDATE SET scan_interrupted = 1",
+            [source.as_str()],
+        )?;
+        Ok(interrupted)
+    }
+
     pub fn set_source_synced(&self, source: Source) -> Result<()> {
         self.conn.execute(
             "INSERT INTO source_state (source, initial_done, last_sync) VALUES (?1, 1, ?2)
-             ON CONFLICT(source) DO UPDATE SET initial_done = 1, last_sync = excluded.last_sync",
+             ON CONFLICT(source) DO UPDATE SET initial_done = 1, last_sync = excluded.last_sync, scan_interrupted = 0",
             params![source.as_str(), ts(Utc::now())],
         )?;
         Ok(())

@@ -50,3 +50,43 @@ async fn request_response_and_events() {
     tx.send(Event::AccountsChanged).unwrap();
     assert_eq!(sub.await.unwrap(), Event::AccountsChanged);
 }
+
+// Verify several real Windows clients can open the pipe even when the sole
+// async runtime worker cannot poll the accept loop for a short period.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn listeners_accept_burst_while_worker_is_busy() {
+    let pipe = format!(r"\\.\pipe\likes-sync-burst-{}", std::process::id());
+    let (tx, _) = broadcast::channel(16);
+    let server = tokio::spawn(serve(pipe.clone(), Arc::new(Echo), tx));
+    let p = pipe.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut c = Client::connect(&p).unwrap();
+        assert_eq!(c.call(&Request::Ping).unwrap(), Response::Pong { version: "test".into() });
+    })
+    .await
+    .unwrap();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    tokio::spawn(async move {
+        started_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(800));
+    });
+    let clients = tokio::task::spawn_blocking(move || {
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let mut clients = Vec::new();
+        for _ in 0..4 {
+            clients.push(Client::connect_timeout(&pipe, Duration::from_millis(100)).unwrap());
+        }
+        clients
+    })
+    .await
+    .unwrap();
+    tokio::task::spawn_blocking(move || {
+        for mut c in clients {
+            assert_eq!(c.call(&Request::Ping).unwrap(), Response::Pong { version: "test".into() });
+        }
+    })
+    .await
+    .unwrap();
+    server.abort();
+}

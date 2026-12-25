@@ -21,7 +21,11 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
     };
     let mut actions = Vec::new();
     // without AI features there is nothing to sort by
-    if s.settings.ai() != AiLevel::None {
+    if s.status.as_ref().is_some_and(|st| st.sorting_cancellable) {
+        actions.push(cancel_sort_button(s, p, cx));
+    } else if s.settings.ai() != AiLevel::None
+        && !s.status.as_ref().is_some_and(|st| st.sorting_active || st.sorting_total > 0)
+    {
         actions.push(
             ui::button(
                 "reclassify",
@@ -52,6 +56,9 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
 
     super::frame_for(s.compact)
         .child(super::header(p, t!(nav.storage), root, actions))
+        .when_some(s.status.as_ref().and_then(|st| sorting_feedback(st, p)), |d, feedback| {
+            d.child(feedback)
+        })
         .child(
             div()
                 .flex()
@@ -116,6 +123,54 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
                 )
                 .child(cloud(&s.top_tags, p, cx).flex_1().min_w_0()),
         )
+}
+
+pub(crate) fn cancel_sort_button(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> AnyElement {
+    let cancelling = s.status.as_ref().is_some_and(|st| st.sorting_cancelling);
+    ui::button(
+        "cancel-sort",
+        p,
+        Kind::Danger,
+        None,
+        if cancelling { t!(sorting.cancelling_sort) } else { t!(sorting.cancel_sort) },
+        Shell::on(cx, |s, _, cx| {
+            if s.status.as_ref().is_some_and(|st| st.sorting_cancellable && !st.sorting_cancelling)
+            {
+                s.send(Request::CancelSort, cx);
+            }
+        }),
+    )
+    .when(cancelling, |b| b.opacity(0.5))
+    .into_any_element()
+}
+
+pub(crate) fn sorting_feedback(st: &likes_core::model::DaemonStatus, p: &Palette) -> Option<Div> {
+    if st.sorting_active || st.sorting_total > 0 {
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .child(if st.sorting_cancelling {
+                    t!(sorting.cancelling_sort).into()
+                } else if st.sorting_total == 0 {
+                    t!(sorting.preparing_sort).into()
+                } else {
+                    t!(
+                        overview.analysing,
+                        done = fmt::num(st.sorting_done),
+                        total = fmt::num(st.sorting_total)
+                    )
+                })
+                .when(st.sorting_total > 0, |d| {
+                    d.child(ui::progress(p, st.sorting_done as f32 / st.sorting_total as f32))
+                }),
+        )
+    } else {
+        st.sorting_result.as_ref().map(|message| ui::sub(p, message.clone()))
+    }
 }
 
 fn characters(list: &[TagCount], p: &Palette, compact: bool, cx: &mut Context<Shell>) -> Div {

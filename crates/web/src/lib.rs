@@ -169,7 +169,11 @@ pub fn start(fonts: js_sys::Array) {
             let mode = if http::prefers_dark() { ThemeMode::Dark } else { ThemeMode::Light };
             Theme::change(mode, None, cx);
             Theme::update(cx, |t| {
-                likes_gui::palette::paint_theme(t, "Inter");
+                likes_gui::palette::paint_theme(
+                    t,
+                    "Inter",
+                    likes_core::config::ThemeChoice::System,
+                );
                 t.mono_font_family = "Inter".into();
             });
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {

@@ -15,6 +15,27 @@ use crate::{bridge, clipboard, thumbs, ui};
 #[derive(Default)]
 pub struct Desktop {
     thumbs: thumbs::Thumbs,
+    #[cfg(windows)]
+    caption: std::cell::Cell<Option<likes_core::window_theme::ChromePalette>>,
+    #[cfg(windows)]
+    applied_caption: std::cell::Cell<Option<likes_core::window_theme::CaptionStyle>>,
+}
+
+#[cfg(windows)]
+impl Desktop {
+    pub(crate) fn refresh_caption(&self, window: &Window, force: bool) {
+        use likes_core::window_theme::windows::{apply, high_contrast};
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Some(palette) = self.caption.get() else { return };
+        let style = palette.caption(window.is_window_active(), high_contrast());
+        if !force && self.applied_caption.get() == Some(style) {
+            return;
+        }
+        let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
+        apply(handle.hwnd.get(), style);
+        self.applied_caption.set(Some(style));
+    }
 }
 
 /// Exists while the sidebar is collapsed.
@@ -32,6 +53,16 @@ impl Backend for Desktop {
             compact_ok: false,
             touch: false,
         }
+    }
+
+    #[cfg(windows)]
+    fn set_window_caption(
+        &self,
+        window: &Window,
+        palette: likes_core::window_theme::ChromePalette,
+    ) {
+        self.caption.set(Some(palette));
+        self.refresh_caption(window, true);
     }
 
     fn call(&self, req: Request, cx: &mut App) -> Reply {

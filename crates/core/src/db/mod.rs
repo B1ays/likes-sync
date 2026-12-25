@@ -34,6 +34,22 @@ impl Db {
         Self::init(Connection::open(path)?)
     }
 
+    /// A separate WAL reader never takes the writer's application mutex.
+    /// No migrations or settings writes are allowed on this connection.
+    pub fn open_read_only(path: &Path) -> Result<Self> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Self { conn, tag_min: 0.5 })
+    }
+
+    /// Keep compound queries (e.g. Stats) on one consistent WAL snapshot.
+    pub fn read_snapshot<T>(&self, f: impl FnOnce(&Self) -> T) -> Result<T> {
+        let tx = self.conn.unchecked_transaction()?;
+        let result = f(self);
+        tx.commit()?;
+        Ok(result)
+    }
+
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
     }

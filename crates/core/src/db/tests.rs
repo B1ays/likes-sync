@@ -50,6 +50,73 @@ fn post_dedup_and_pipeline() {
     assert_eq!(x.files, 0);
 }
 
+fn google_post(id: &str) -> Post {
+    let mut p = post(id, &[id]);
+    p.platform = Platform::GooglePhotos;
+    p
+}
+
+#[test]
+fn google_page_skips_known_rows_and_keeps_pending_and_old_dated_new_media() {
+    let mut db = Db::open_in_memory().unwrap();
+    let source = Source::GooglePhotosLibrary;
+    let known = google_post("known");
+    let pending = google_post("pending");
+    db.upsert_post(&known, source, 10, false).unwrap();
+    db.upsert_post(&pending, source, 9, false).unwrap();
+    let known_id = db.pending_media(10).unwrap().iter().find(|m| m.post_id == "known").unwrap().id;
+    db.mark_done(known_id, "hash", "C:/fake/known.jpg", 100, None, None).unwrap();
+    // Even INSERT OR IGNORE would trigger this sentinel; the optimized scan
+    // must not attempt writes for either existing item, including pending files.
+    db.conn.execute_batch(
+        "CREATE TRIGGER forbid_known_insert BEFORE INSERT ON posts
+         WHEN NEW.post_id IN ('known', 'pending') BEGIN SELECT RAISE(ABORT, 'known post rewritten'); END;"
+    ).unwrap();
+    let mut old_new = google_post("old-new");
+    old_new.created_at = chrono::DateTime::from_timestamp(1, 0);
+    assert_eq!(db.upsert_google_page(&[known, pending, old_new], 100, false, || false).unwrap(), 1);
+    let queued = db.pending_media(10).unwrap();
+    assert_eq!(
+        queued.iter().map(|m| m.post_id.as_str()).collect::<Vec<_>>(),
+        ["pending", "old-new"]
+    );
+    assert_eq!(db.stats("C:/fake").unwrap().total_files, 1);
+    let known_id_order: i64 = db
+        .conn
+        .query_row("SELECT feed_order FROM media WHERE id = ?1", [known_id], |r| r.get(0))
+        .unwrap();
+    assert_eq!(known_id_order, 10);
+}
+
+#[test]
+fn google_page_preserves_initial_reorder_and_partial_cancellation() {
+    let mut db = Db::open_in_memory().unwrap();
+    let source = Source::GooglePhotosLibrary;
+    let known = google_post("known");
+    db.upsert_post(&known, source, 10, false).unwrap();
+    let calls = std::cell::Cell::new(0);
+    assert_eq!(
+        db.upsert_google_page(
+            &[known, google_post("first"), google_post("later")],
+            100,
+            true,
+            || {
+                calls.set(calls.get() + 1);
+                calls.get() > 2
+            }
+        )
+        .unwrap(),
+        1
+    );
+    let order: i64 = db
+        .conn
+        .query_row("SELECT feed_order FROM media WHERE post_id = 'known'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(order, 100);
+    assert!(db.has_post_source(Platform::GooglePhotos, "first", source).unwrap());
+    assert!(!db.has_post_source(Platform::GooglePhotos, "later", source).unwrap());
+}
+
 /// Stores a file of a post in `platform` with its fingerprint; returns its id.
 fn stored(
     db: &mut Db,
@@ -406,4 +473,49 @@ fn pictures_are_found_by_their_text() {
     assert_eq!(found(&db, q(&["?"])).len(), 2);
     assert_eq!(db.media_by_id(b).unwrap().unwrap().text.as_deref(), Some("SO HUNGRY\nlet's eat"));
     assert_eq!(db.media_by_id(c).unwrap().unwrap().text, None);
+}
+
+#[test]
+fn screenshot_filter_is_independent_of_tag_confidence() {
+    let mut db = Db::open_in_memory().unwrap();
+    db.upsert_post(&post("screens", &["shot", "drawing"]), Source::RedditSaved, 0, false).unwrap();
+    let ids: Vec<_> = db.pending_media(10).unwrap().iter().map(|m| m.id).collect();
+    db.mark_done(ids[0], "screenhash", "C:/x/Screenshots/shot.png", 10, Some("screenshots"), None)
+        .unwrap();
+    db.mark_done(ids[1], "arthash", "C:/x/Art/drawing.png", 10, Some("art"), None).unwrap();
+    db.set_analysis(ids[0], &[tag(TagKind::General, "rain", "rain", 0.55)], None).unwrap();
+    let query = MediaQuery { folder: Some(FolderKind::Screenshots), ..Default::default() };
+    db.set_tag_threshold(0.5);
+    let before = db.search(&query).unwrap();
+    assert_eq!(before.total, 1);
+    assert_eq!(before.items[0].id, ids[0]);
+    assert_eq!(before.items[0].tags.len(), 1);
+    db.set_tag_threshold(0.6);
+    let after = db.search(&query).unwrap();
+    assert_eq!(after.total, 1);
+    assert_eq!(after.items[0].id, ids[0]);
+    assert!(after.items[0].tags.is_empty());
+}
+
+#[test]
+fn every_category_remains_filterable_after_folder_rename() {
+    let mut db = Db::open_in_memory().unwrap();
+    let urls: Vec<_> =
+        FolderKind::ALL.iter().map(|kind| format!("fixture-{}", kind.key())).collect();
+    let refs: Vec<_> = urls.iter().map(String::as_str).collect();
+    db.upsert_post(&post("folder-fixture", &refs), Source::RedditSaved, 0, false).unwrap();
+    let pending = db.pending_media(100).unwrap();
+    assert_eq!(pending.len(), FolderKind::ALL.len());
+    for (kind, item) in FolderKind::ALL.into_iter().zip(pending) {
+        let key = kind.key();
+        let original = format!("C:/fixture/{key}/image.png");
+        let renamed = format!("C:/fixture/Renamed-{key}/image.png");
+        db.mark_done(item.id, &format!("hash-{key}"), &original, 10, Some(key), None).unwrap();
+        db.update_file(item.id, &renamed, key).unwrap();
+        let query = MediaQuery { folder: Some(kind), ..Default::default() };
+        let found = db.search(&query).unwrap();
+        assert_eq!(found.total, 1);
+        assert_eq!(found.items[0].id, item.id);
+        assert_eq!(found.items[0].category.as_deref(), Some(key));
+    }
 }

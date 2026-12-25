@@ -20,18 +20,37 @@ pub async fn serve(
     events: broadcast::Sender<Event>,
 ) -> Result<()> {
     use tokio::net::windows::named_pipe::ServerOptions;
-    let mut server = ServerOptions::new().first_pipe_instance(true).create(&pipe)?;
-    loop {
-        server.connect().await?;
-        let conn = server;
-        server = ServerOptions::new().create(&pipe)?;
-        let handler = handler.clone();
-        let events = events.clone();
-        tokio::spawn(async move {
-            if let Err(e) = connection(conn, handler, events).await {
-                tracing::debug!("ipc connection ended: {e:#}");
+    // Keep eight listening instances available even while an executor worker
+    // is busy. Creating only one instance left concurrent GUI requests waiting
+    // for the accept loop to run again, producing ERROR_PIPE_BUSY.
+    const LISTENERS: usize = 8;
+    let mut listeners = tokio::task::JoinSet::new();
+    let mut servers = Vec::with_capacity(LISTENERS);
+    for index in 0..LISTENERS {
+        servers.push(ServerOptions::new().first_pipe_instance(index == 0).create(&pipe)?);
+    }
+    for mut server in servers {
+        let (pipe, handler, events) = (pipe.clone(), handler.clone(), events.clone());
+        listeners.spawn(async move {
+            loop {
+                server.connect().await?;
+                let conn = server;
+                server = ServerOptions::new().create(&pipe)?;
+                let (handler, events) = (handler.clone(), events.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = connection(conn, handler, events).await {
+                        tracing::debug!("ipc connection ended: {e:#}");
+                    }
+                });
             }
+            #[allow(unreachable_code)]
+            Ok::<(), anyhow::Error>(())
         });
+    }
+    // A listener failure is still fatal, just as when there was one listener.
+    match listeners.join_next().await {
+        Some(result) => result?,
+        None => Ok(()),
     }
 }
 
@@ -81,10 +100,14 @@ async fn connection(
                 let mut rx = events.subscribe();
                 write_msg(&mut w, &Response::Ok).await?;
                 loop {
-                    match rx.recv().await {
-                        Ok(ev) => write_msg(&mut w, &Response::Event(ev)).await?,
-                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                        Err(broadcast::error::RecvError::Closed) => return Ok(()),
+                    tokio::select! {
+                        // Free abandoned subscriptions even when no events are emitted.
+                        _ = lines.next_line() => return Ok(()),
+                        event = rx.recv() => match event {
+                            Ok(ev) => write_msg(&mut w, &Response::Event(ev)).await?,
+                            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(broadcast::error::RecvError::Closed) => return Ok(()),
+                        }
                     }
                 }
             }

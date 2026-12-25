@@ -69,6 +69,7 @@ foreach ($name in "README.txt", "README.ru.txt") {
 $lic = Join-Path $dir "licenses"
 New-Item -ItemType Directory -Force $lic | Out-Null
 Copy-Item LICENSE (Join-Path $lic "Likes-Sync.txt")
+Copy-Item docs\licenses\Ember-Apache-2.0.txt (Join-Path $lic "Ember-Apache-2.0.txt")
 Copy-Item crates\web\fonts\Inter-LICENSE.txt (Join-Path $lic "Inter-OFL.txt")
 Copy-Item crates\web\fonts\DejaVu-LICENSE.txt (Join-Path $lic "DejaVu.txt")
 Copy-Item crates\gui\assets\brands\NOTICE.txt (Join-Path $lic "Service-logos.txt")

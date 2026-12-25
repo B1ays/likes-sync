@@ -300,3 +300,25 @@ puts them into a draft release.
 Likes Sync is released under the [MIT license](LICENSE). The bundled fonts, icons and
 libraries keep their own licenses. The service logos are trademarks of their owners.
 The models are downloaded separately under the terms of their authors.
+
+
+**Cancel sync** stops new requests and lets any active file write finish safely. Saved files remain, unfinished items stay queued, and the automatic schedule stays paused for this daemon session until you manually start a sync again. Cancellation is recorded separately from failures.
+
+### Google Photos
+
+Open **Accounts → Google Photos** and use the website sign-in, or paste the complete Cookie request header from the signed-in photos.google.com document into the first masked field. If downloads require media-host authorization, use the optional Image Cookie field for the request to `photos.fife.usercontent.google.com`; the two headers stay scoped separately. Google may reject embedded login; use the manual form in that case. These cookies grant access to your Google account: never share them or send them over unencrypted connections. On Windows the existing credential vault uses DPAPI. When using the web client connected to a desktop host, the website sign-in opens a window on that host; a headless server supports manual cookies.
+
+This unofficial, read-only provider scans your main and archived library without the first-sync likes limit, reuses temporary CDN addresses from the scan, with a guarded original-download fallback and sends files through the same local classification and duplicate detection pipeline. It cannot change or delete cloud photos. The current program skips video and does not support every camera format. Google may change its website, invalidating the integration. A separate account session may require reauthorization.
+
+Google Photos has separate programmatic HTTP request budgets: two account/metadata requests per second (including timeline pages and item-info lookups) and eight validated image/CDN requests per second. Each redirect uses its destination’s budget; both budgets share an overload cooldown. Up to eight file transfers may be in flight, further limited by the global concurrency setting. A transfer slot is released when the image bytes are available, before local classification and storage; the global concurrency setting still bounds the combined network and processing queue. On HTTP 429 or server overload (5xx), pending downloads pause; Retry-After (seconds or HTTP-date) and exponential backoff are respected, and the pause survives restart. An authenticated HTTP 403 without Retry-After defers that item without a fixed 15-minute pause or alternate-route retry; repeated failures still open the circuit. The full timeline is still checked for older-dated new media. Existing Google Photos records with matching media are skipped instead of rewritten, and new records are committed in page-sized batches; pending downloads still receive their current addresses.
+
+**Reconnect automatically** (enabled by default in the Google Photos settings) reopens the application's own saved sign-in window once after an authentication rejection and resumes pending downloads in the same full sync. It cannot change accounts or bypass Google confirmation. If the attempt is cancelled or unsuccessful, pending files stay queued. No retries for rate limits, no automatic reconnect in the five-file test or headless server.
+
+Use **Test download (5)** on the desktop or web Google Photos account page to fetch the first library page and try at most five pending images through the normal download, sorting and file-saving pipeline. Duplicate and unsupported files are skipped, so fewer than five files may be saved. Actual saved, failed and deferred counts appear in the sync log. Full-size responses are checked against known dimensions; a Google-transformed file is not guaranteed to be byte-for-byte identical to the uploaded original. For a test with no scheduled sync, start a fresh desktop process with `LIKES_SYNC_MANUAL_SYNC_ONLY=1` in its environment (the background process inherits it; existing settings are unchanged).
+
+Protocol reference: [google_photos_web_client](https://github.com/xob0t/google_photos_web_client) (MIT).
+
+
+The optional Ember, Ember Dark and Ember Light palettes adapt the design tokens and rounded shapes of [B1ays/luci-theme-ember](https://github.com/B1ays/luci-theme-ember) (Apache-2.0). Standard themes retain their palettes. On Windows 11 the native title bar and border follow the selected palette; older Windows versions retain the native frame with dark-mode support where available. High-contrast Windows colors are always respected.
+
+**Cancel sorting** is available during analysis and re-sorting in Overview, Storage and the classifier settings (desktop and web). The current file finishes safely; the remaining files are left untouched. Start a new pass when ready.

@@ -90,6 +90,17 @@ static PIXIV: Brand = Brand {
     api_note: None,
 };
 
+static GOOGLE_PHOTOS: Brand = Brand {
+    logo: include_bytes!("../../assets/brands/google_photos.svg"),
+    color: 0x4285F4,
+    scale: 0.65,
+    feeds: msg!(brand.google_photos_feeds),
+    nsfw: msg!(brand.google_photos_nsfw),
+    skipped: Some(msg!(brand.google_photos_skipped)),
+    site_note: Some(msg!(brand.google_photos_site)),
+    api_note: None,
+};
+
 pub fn brand(pl: Platform) -> &'static Brand {
     match pl {
         Platform::Reddit => &REDDIT,
@@ -97,6 +108,7 @@ pub fn brand(pl: Platform) -> &'static Brand {
         Platform::Tumblr => &TUMBLR,
         Platform::Bluesky => &BLUESKY,
         Platform::Pixiv => &PIXIV,
+        Platform::GooglePhotos => &GOOGLE_PHOTOS,
     }
 }
 

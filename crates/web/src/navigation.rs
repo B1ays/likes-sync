@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{ActiveTheme as _, IconNamed as _};
 use gpui_kit::{App, AsyncWindowContext, Entity, Hsla, Rgba, Window};
+use likes_core::config::ThemeChoice;
 use likes_core::i18n::{self, Lang};
 use likes_core::model::Platform;
 use likes_core::t;
@@ -75,6 +76,7 @@ struct Tabs {
     bar: TabBar,
     current: Page,
     dark: bool,
+    choice: ThemeChoice,
     lang: Lang,
 }
 
@@ -86,8 +88,8 @@ fn css(color: Hsla) -> String {
 
 /// The tabs as JSON for navigation.js; empty where there are none.
 fn tabs_spec(tabs: Option<Tabs>) -> String {
-    let Some(Tabs { bar, current, dark, .. }) = tabs else { return String::new() };
-    let p = Palette::for_dark(dark);
+    let Some(Tabs { bar, current, dark, choice, .. }) = tabs else { return String::new() };
+    let p = Palette::for_choice(choice, dark);
     let items: Vec<_> = NAV
         .into_iter()
         .map(|(page, icon, label)| serde_json::json!({ "label": label.get(), "icon": format!("/assets/{}", icon.path()), "current": page == current }))
@@ -153,11 +155,28 @@ fn name_page() {
 pub fn install(entity: &Entity<Shell>, mut window: AsyncWindowContext, cx: &mut App) {
     let shown = Cell::new(None::<Tabs>);
     let named = Cell::new(None::<Lang>);
+    let shown_theme = Cell::new(None::<(ThemeChoice, bool)>);
     let frame = move |s: &Shell, y: f32, max: f32, window: &Window, cx: &App| {
+        let dark = cx.theme().is_dark();
+        let choice = s.settings.theme;
+        if shown_theme.replace(Some((choice, dark))) != Some((choice, dark)) {
+            if let Some(root) =
+                web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element())
+            {
+                let scheme = match (choice.is_ember(), dark) {
+                    (true, true) => "ember-dark",
+                    (true, false) => "ember-light",
+                    (false, true) => "dark",
+                    (false, false) => "light",
+                };
+                let _ = root.set_attribute("data-likes-theme", scheme);
+            }
+        }
         let tabs = (s.compact && !s.first_run()).then(|| Tabs {
             bar: TabBar::new(window),
             current: s.nav_page(),
-            dark: cx.theme().is_dark(),
+            dark,
+            choice,
             lang: i18n::current(),
         });
         if named.replace(Some(i18n::current())) != Some(i18n::current()) {

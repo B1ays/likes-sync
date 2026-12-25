@@ -72,6 +72,7 @@ pub struct Shell {
     /// Talks to the daemon: IPC in the window, HTTP in the browser.
     pub backend: Rc<dyn Backend>,
     pub caps: Caps,
+    main_window: AnyWindowHandle,
     pub(crate) onboarding: crate::pages::onboarding::Onboarding,
     /// The settings came from the daemon, not from the file the window read by itself.
     settings_loaded: bool,
@@ -116,12 +117,21 @@ impl Shell {
         .detach();
 
         let font = caps.font;
-        let subs = vec![cx.observe_window_appearance(window, move |this, window, cx| {
-            if this.settings.theme == ThemeChoice::System {
-                apply_theme(ThemeChoice::System, font, window, cx);
-            }
-        })];
+        let subs = vec![
+            cx.observe_window_appearance(window, move |this, window, cx| {
+                if this.settings.theme.forced_dark().is_none() {
+                    apply_theme(this.settings.theme, font, window, cx);
+                }
+                // The platform may update its native dark-mode attribute after
+                // this event, so apply our frame on the next real frame.
+                schedule_window_caption(this.backend.clone(), this.settings.theme, window, cx);
+            }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                schedule_window_caption(this.backend.clone(), this.settings.theme, window, cx);
+            }),
+        ];
         apply_theme(settings.theme, font, window, cx);
+        schedule_window_caption(backend.clone(), settings.theme, window, cx);
         apply_language(settings.language);
         let service_inputs = crate::pages::service::ServiceInputs::new(&settings, window, cx);
         let lib = crate::pages::library::Library::new(window, cx);
@@ -157,6 +167,7 @@ impl Shell {
             top_tags: Vec::new(),
             backend,
             caps,
+            main_window: window.window_handle(),
             onboarding: Default::default(),
             settings_loaded: false,
             compact: false,
@@ -174,8 +185,8 @@ impl Shell {
         }
     }
 
-    pub fn palette(cx: &App) -> Palette {
-        Palette::for_dark(cx.theme().is_dark())
+    pub fn palette(choice: ThemeChoice, cx: &App) -> Palette {
+        Palette::for_choice(choice, cx.theme().is_dark())
     }
 
     // ---- daemon plumbing -------------------------------------------------
@@ -249,17 +260,21 @@ impl Shell {
                 if let Response::Runs(runs) = r {
                     for run in runs.into_iter().rev() {
                         let Some(at) = run.finished_at else { continue };
-                        let (level, text) = match &run.message {
-                            Some(m) if run.errors > 0 => (LogLevel::Warn, m.clone()),
-                            _ => (
-                                LogLevel::Info,
-                                t!(
-                                    log.sync_done,
-                                    posts = run.new_posts,
-                                    files = run.new_files,
-                                    errors = run.errors
-                                ),
-                            ),
+                        let cancelled = run.message.as_deref() == Some("cancelled");
+                        let level = LogLevel::sync_outcome(cancelled, run.new_files, run.errors);
+                        let text = if let Some(message) = &run.message
+                            && !cancelled
+                            && run.errors > 0
+                        {
+                            message.clone()
+                        } else {
+                            likes_core::protocol::sync_summary(
+                                &run.trigger,
+                                cancelled,
+                                run.new_posts,
+                                run.new_files,
+                                run.errors,
+                            )
                         };
                         s.journal.push_front(LogLine { at, level, text });
                     }
@@ -446,11 +461,15 @@ impl Shell {
         if theme_changed {
             let theme = self.settings.theme;
             let font = self.caps.font;
-            // window-free path; appearance observer keeps System in sync afterwards
+            let handle = self.main_window;
+            let backend = self.backend.clone();
+            // Use this view's own window even if inactive or a settings change
+            // arrives from another client. Never paint the currently focused popup.
             cx.defer(move |cx| {
-                if let Some(w) = cx.active_window() {
-                    let _ = w.update(cx, |_, window, cx| apply_theme(theme, font, window, cx));
-                }
+                let _ = handle.update(cx, |_, window, cx| {
+                    apply_theme(theme, font, window, cx);
+                    schedule_window_caption(backend, theme, window, cx);
+                });
             });
         }
         if let Some(page) = &self.settings_page {
@@ -472,6 +491,7 @@ impl Shell {
 
     pub fn set_theme(&mut self, theme: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {
         apply_theme(theme, self.caps.font, window, cx);
+        schedule_window_caption(self.backend.clone(), theme, window, cx);
         let mut st = self.settings.clone();
         st.theme = theme;
         self.settings.theme = theme;
@@ -721,7 +741,7 @@ impl Render for Shell {
             self.main_scroll.set_offset(point(px(0.), px(0.)));
         }
         self.compact = crate::library::is_compact(self, window);
-        let p = Self::palette(cx);
+        let p = Self::palette(self.settings.theme, cx);
         let first_run = self.first_run();
         let page: AnyElement = match self.page {
             // a window without saved settings: the daemon knows whether the program is new
@@ -871,13 +891,27 @@ pub fn apply_language(choice: LanguageChoice) -> bool {
     now != before
 }
 
+fn schedule_window_caption(
+    backend: Rc<dyn Backend>,
+    theme: ThemeChoice,
+    window: &Window,
+    cx: &App,
+) {
+    if !(backend.caps().local && backend.caps().windows) {
+        return;
+    }
+    let palette = likes_core::window_theme::ChromePalette::for_choice(theme, cx.theme().is_dark());
+    // Run after the toolkit's native theme change, not from its window event handler.
+    window.on_next_frame(move |window, _| backend.set_window_caption(window, palette));
+}
+
 /// Switches the component theme and paints it with the mockup palette.
 pub fn apply_theme(choice: ThemeChoice, font: &str, window: &mut Window, cx: &mut App) {
-    match choice {
-        ThemeChoice::System => Theme::sync_system_appearance(Some(window), cx),
-        ThemeChoice::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
-        ThemeChoice::Light => Theme::change(ThemeMode::Light, Some(window), cx),
+    match choice.forced_dark() {
+        None => Theme::sync_system_appearance(Some(window), cx),
+        Some(true) => Theme::change(ThemeMode::Dark, Some(window), cx),
+        Some(false) => Theme::change(ThemeMode::Light, Some(window), cx),
     }
-    Theme::update(cx, |t| crate::palette::paint_theme(t, font));
+    Theme::update(cx, |t| crate::palette::paint_theme(t, font, choice));
     window.refresh();
 }

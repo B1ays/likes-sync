@@ -132,8 +132,15 @@ mod platform {
         let menu = Menu::new();
         let open_item = MenuItem::new(t!(tray.open), true, None);
         let sync_item = MenuItem::new(t!(tray.sync), true, None);
+        let cancel_item = MenuItem::new(t!(overview.cancel_sync), true, None);
         let quit_item = MenuItem::new(t!(tray.quit), true, None);
-        menu.append_items(&[&open_item, &sync_item, &PredefinedMenuItem::separator(), &quit_item])?;
+        menu.append_items(&[
+            &open_item,
+            &sync_item,
+            &cancel_item,
+            &PredefinedMenuItem::separator(),
+            &quit_item,
+        ])?;
         let mut tray = None;
 
         event_loop.run(move |event, _, control_flow| {
@@ -153,6 +160,8 @@ mod platform {
                         open_ui();
                     } else if e.id == sync_item.id() {
                         app.request_sync();
+                    } else if e.id == cancel_item.id() {
+                        app.cancel_sync();
                     } else if e.id == quit_item.id() {
                         // the window closes too; the loop exits on UserEvent::Quit
                         app.quit_all();
@@ -165,6 +174,7 @@ mod platform {
                 TaoEvent::UserEvent(UserEvent::Relabel) => {
                     open_item.set_text(t!(tray.open));
                     sync_item.set_text(t!(tray.sync));
+                    cancel_item.set_text(t!(overview.cancel_sync));
                     quit_item.set_text(t!(tray.quit));
                 }
                 TaoEvent::UserEvent(UserEvent::Quit) => *control_flow = ControlFlow::Exit,
@@ -216,7 +226,17 @@ mod platform {
                 .into(),
                 StandardItem {
                     label: t!(tray.sync).into(),
-                    activate: Box::new(|t: &mut Self| t.app.request_sync()),
+                    activate: Box::new(|t: &mut Self| {
+                        t.app.request_sync();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+                StandardItem {
+                    label: t!(overview.cancel_sync).into(),
+                    activate: Box::new(|t: &mut Self| {
+                        t.app.cancel_sync();
+                    }),
                     ..Default::default()
                 }
                 .into(),

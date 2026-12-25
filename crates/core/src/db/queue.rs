@@ -38,41 +38,68 @@ impl Db {
         feed_order: i64,
         reorder: bool,
     ) -> Result<bool> {
-        let now = ts(Utc::now());
         let tx = self.conn.transaction()?;
-        tx.execute(
-            "INSERT OR IGNORE INTO posts (platform, post_id, author, title, permalink, community, nsfw, created_at, first_seen)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                post.platform.as_str(),
-                post.id,
-                post.author,
-                post.title,
-                post.permalink,
-                post.community,
-                post.nsfw,
-                post.created_at.map(ts),
-                now
-            ],
-        )?;
-        let new = tx.execute(
-            "INSERT OR IGNORE INTO post_sources (platform, post_id, source, seen_at) VALUES (?1, ?2, ?3, ?4)",
-            params![post.platform.as_str(), post.id, source.as_str(), now],
-        )? > 0;
-        for (i, m) in post.media.iter().enumerate() {
-            let added = tx.execute(
-                "INSERT OR IGNORE INTO media (platform, post_id, source, idx, url, kind, feed_order) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![post.platform.as_str(), post.id, source.as_str(), i as i64, m.url, kind_str(m.kind), feed_order],
+        let new = insert_post(&tx, post, source, feed_order, reorder, &ts(Utc::now()))?;
+        tx.commit()?;
+        Ok(new)
+    }
+
+    /// Google Photos has exactly one stable media URL per library entry.
+    /// Keep a full timeline scan (including old-dated new images), but avoid
+    /// writing rows already present and commit new entries one page at a time.
+    /// Pending rows stay in the queue, and first-scan reordering is preserved.
+    pub fn upsert_google_page(
+        &mut self,
+        posts: &[Post],
+        first_order: i64,
+        reorder: bool,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<u64> {
+        let tx = self.conn.transaction()?;
+        let source = Source::GooglePhotosLibrary;
+        let now = ts(Utc::now());
+        let mut new_posts = 0;
+        {
+            // url has a unique index. Require the exact matching source,
+            // post and media (rather than assuming every known post has a file).
+            let mut exists = tx.prepare_cached(
+                "SELECT 1 FROM media m
+                 JOIN post_sources ps ON ps.platform = m.platform AND ps.post_id = m.post_id AND ps.source = m.source
+                 JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id
+                 WHERE m.url = ?1 AND m.platform = ?2 AND m.post_id = ?3 AND m.source = ?4 AND m.idx = 0",
             )?;
-            if added == 0 && reorder {
-                tx.execute(
-                    "UPDATE media SET feed_order = ?1 WHERE url = ?2 AND source = ?3",
-                    params![feed_order, m.url, source.as_str()],
-                )?;
+            for (i, post) in posts.iter().enumerate() {
+                if cancelled() {
+                    break;
+                }
+                anyhow::ensure!(
+                    post.platform == Platform::GooglePhotos,
+                    "not a Google Photos entry"
+                );
+                if !reorder
+                    && post.media.len() == 1
+                    && exists
+                        .query_row(
+                            params![
+                                post.media[0].url,
+                                post.platform.as_str(),
+                                post.id,
+                                source.as_str()
+                            ],
+                            |_| Ok(()),
+                        )
+                        .optional()?
+                        .is_some()
+                {
+                    continue;
+                }
+                if insert_post(&tx, post, source, first_order - i as i64, reorder, &now)? {
+                    new_posts += 1;
+                }
             }
         }
         tx.commit()?;
-        Ok(new)
+        Ok(new_posts)
     }
 
     pub fn has_post_source(
@@ -224,6 +251,48 @@ impl Db {
             [],
         )? as u64)
     }
+}
+
+fn insert_post(
+    conn: &rusqlite::Connection,
+    post: &Post,
+    source: Source,
+    feed_order: i64,
+    reorder: bool,
+    now: &str,
+) -> Result<bool> {
+    conn.execute(
+            "INSERT OR IGNORE INTO posts (platform, post_id, author, title, permalink, community, nsfw, created_at, first_seen)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                post.platform.as_str(),
+                post.id,
+                post.author,
+                post.title,
+                post.permalink,
+                post.community,
+                post.nsfw,
+                post.created_at.map(ts),
+                now
+            ],
+        )?;
+    let new = conn.execute(
+            "INSERT OR IGNORE INTO post_sources (platform, post_id, source, seen_at) VALUES (?1, ?2, ?3, ?4)",
+            params![post.platform.as_str(), post.id, source.as_str(), now],
+        )? > 0;
+    for (i, m) in post.media.iter().enumerate() {
+        let added = conn.execute(
+                "INSERT OR IGNORE INTO media (platform, post_id, source, idx, url, kind, feed_order) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![post.platform.as_str(), post.id, source.as_str(), i as i64, m.url, kind_str(m.kind), feed_order],
+            )?;
+        if added == 0 && reorder {
+            conn.execute(
+                "UPDATE media SET feed_order = ?1 WHERE url = ?2 AND source = ?3",
+                params![feed_order, m.url, source.as_str()],
+            )?;
+        }
+    }
+    Ok(new)
 }
 
 fn kind_str(k: MediaKind) -> &'static str {

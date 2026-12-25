@@ -54,12 +54,21 @@ impl Shell {
                 self.component_dialog = false;
             }
         }
-        if old != status.components.as_ref()
+        let sorting_changed = self.status.as_ref().is_none_or(|s| {
+            s.sorting_done != status.sorting_done
+                || s.sorting_total != status.sorting_total
+                || s.sorting_active != status.sorting_active
+                || s.sorting_cancellable != status.sorting_cancellable
+                || s.sorting_cancelling != status.sorting_cancelling
+                || s.sorting_result != status.sorting_result
+        });
+        let components_changed = old != status.components.as_ref();
+        self.status = Some(status);
+        if (sorting_changed || components_changed)
             && let Some(page) = &self.settings_page
         {
             page.update(cx, |_, cx| cx.notify());
         }
-        self.status = Some(status);
     }
 
     fn install(&mut self, component: Option<Component>, cx: &mut Context<Self>) {

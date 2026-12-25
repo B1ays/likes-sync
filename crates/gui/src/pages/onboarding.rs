@@ -58,11 +58,12 @@ impl Default for Onboarding {
 }
 
 /// Bluesky and Pixiv before Tumblr, which needs an app of one's own.
-const SERVICES: [(Platform, Msg); 5] = [
+const SERVICES: [(Platform, Msg); 6] = [
     (Platform::Reddit, msg!(onboarding.reddit)),
     (Platform::X, msg!(onboarding.x)),
     (Platform::Bluesky, msg!(onboarding.x)),
     (Platform::Pixiv, msg!(onboarding.pixiv)),
+    (Platform::GooglePhotos, msg!(onboarding.google_photos)),
     (Platform::Tumblr, msg!(onboarding.tumblr)),
 ];
 

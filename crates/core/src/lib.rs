@@ -20,6 +20,7 @@ pub mod protocol;
 pub mod secrets;
 pub mod service;
 pub mod text;
+pub mod window_theme;
 #[cfg(feature = "native")]
 pub mod xmp;
 

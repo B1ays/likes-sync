@@ -2,7 +2,7 @@
 //! moving files after folder settings change, and rewriting tags in files.
 
 use likes_core::t;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -14,7 +14,7 @@ use likes_core::db::{AnalysisTarget, Targets};
 use likes_core::model::{AiLevel, FolderKind};
 use likes_ipc::LogLevel;
 
-use crate::app::App;
+use crate::app::{App, SyncCancel};
 use crate::sync::{ensure_classifier_ready, unique_path};
 
 /// Folders of the CLIP version, removed once empty.
@@ -41,26 +41,143 @@ pub fn folder_dir(settings: &Settings, folder: FolderKind) -> PathBuf {
     }
 }
 
-/// Runs a pass in the background. A pass asked for while another runs waits for it.
-pub fn spawn(app: &Arc<App>, pass: Pass) {
-    let app = app.clone();
-    tokio::spawn(async move {
-        while app.resort_running.swap(true, Ordering::SeqCst) {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+impl Pass {
+    fn cancellable(self) -> bool {
+        matches!(self, Self::All | Self::Missing)
+    }
+}
+
+#[derive(Clone)]
+struct SortRun {
+    pass: Pass,
+    cancel: SyncCancel,
+}
+
+#[derive(Default)]
+pub(crate) struct SortControl {
+    active: Option<SortRun>,
+    pending: VecDeque<Pass>,
+}
+
+impl SortControl {
+    fn begin(&mut self, pass: Pass) -> SortRun {
+        let run = SortRun { pass, cancel: SyncCancel::default() };
+        self.active = Some(run.clone());
+        run
+    }
+
+    fn cancel_active(&mut self) -> bool {
+        let Some(run) = &self.active else { return false };
+        if !run.pass.cancellable() {
+            return false;
         }
-        let r = run(&app, pass).await;
-        app.resort_running.store(false, Ordering::SeqCst);
-        if let Err(e) = r {
-            app.log(LogLevel::Error, t!(log.sorting_failed, e = format_args!("{e:#}")));
-        }
+        run.cancel.cancel();
+        // Do not immediately restart the very same kind of analysis already queued.
+        self.pending.retain(|p| *p != run.pass);
+        true
+    }
+}
+
+fn publish_start(app: &App, pass: Pass) {
+    app.update_status(|s| {
+        s.sorting_active = true;
+        s.sorting_cancellable = pass.cancellable();
+        s.sorting_cancelling = false;
+        s.sorting_total = 0;
+        s.sorting_done = 0;
+        s.sorting_result = None;
     });
 }
 
-async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
+/// One worker owns the queue. An explicit re-sort is never queued behind another pass.
+/// Automatic passes that apply new settings still run in order.
+pub fn spawn(app: &Arc<App>, pass: Pass) -> bool {
+    let run = {
+        let mut control = app.sorting_control.lock().unwrap();
+        if control.active.is_some() {
+            if pass == Pass::All {
+                return false;
+            }
+            if control.active.as_ref().is_some_and(|run| run.pass == pass && run.cancel.cancelled())
+            {
+                return true;
+            }
+            if !control.pending.contains(&pass) {
+                control.pending.push_back(pass);
+            }
+            return true;
+        }
+        let run = control.begin(pass);
+        app.resort_running.store(true, Ordering::SeqCst);
+        publish_start(app, pass);
+        run
+    };
+    let app = app.clone();
+    tokio::spawn(async move {
+        let mut next = Some(run);
+        while let Some(active) = next {
+            let pass = active.pass;
+            if let Err(e) = run_pass(&app, pass, &active.cancel).await {
+                let message = t!(log.sorting_failed, e = format_args!("{e:#}"));
+                app.update_status(|s| s.sorting_result = Some(message.clone()));
+                app.log(LogLevel::Error, message);
+            }
+            let mut control = app.sorting_control.lock().unwrap();
+            control.active = None;
+            next = control.pending.pop_front().map(|pass| control.begin(pass));
+            if let Some(run) = &next {
+                publish_start(&app, run.pass);
+            } else {
+                app.update_status(|s| {
+                    s.sorting_active = false;
+                    s.sorting_cancellable = false;
+                    s.sorting_cancelling = false;
+                    s.sorting_done = 0;
+                    s.sorting_total = 0;
+                });
+                app.resort_running.store(false, Ordering::SeqCst);
+            }
+        }
+    });
+    true
+}
+
+pub fn cancel(app: &App) -> bool {
+    let mut control = app.sorting_control.lock().unwrap();
+    if !control.cancel_active() {
+        return false;
+    }
+    app.update_status(|s| s.sorting_cancelling = true);
+    true
+}
+
+fn finish_cancelled(app: &App, processed: u64, moved: u64, failed: u64) {
+    let mut message = t!(log.sorting_cancelled, total = processed, moved = moved);
+    if failed > 0 {
+        message += &t!(log.sorted_failed, failed = failed);
+    }
+    app.update_status(|s| s.sorting_result = Some(message.clone()));
+    app.log(LogLevel::Cancelled, message);
+    app.emit(likes_ipc::Event::SettingsChanged);
+}
+
+/// Cancellation is checked between files, never by dropping an in-flight future.
+fn next_file<T>(targets: &mut impl Iterator<Item = T>, cancel: &SyncCancel) -> Option<T> {
+    if cancel.cancelled() { None } else { targets.next() }
+}
+
+async fn run_pass(app: &Arc<App>, pass: Pass, cancel: &SyncCancel) -> Result<()> {
+    if cancel.cancelled() {
+        finish_cancelled(app, 0, 0, 0);
+        return Ok(());
+    }
     let settings = app.settings();
     let ai = settings.ai();
     // without AI features stored files stay as they are; names are looked up by the tagger
     if ai == AiLevel::None || (pass == Pass::Text && ai != AiLevel::Full) {
+        if pass == Pass::All {
+            app.update_status(|s| s.sorting_result = Some(t!(overview.sorting_off).into()));
+        }
         return Ok(());
     }
     let which = match (pass, ai) {
@@ -69,17 +186,43 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
         _ => Targets::All,
     };
     let targets = app.db.lock().unwrap().analysis_targets(which)?;
-    if targets.is_empty() {
+    if cancel.cancelled() {
+        finish_cancelled(app, 0, 0, 0);
         return Ok(());
     }
+    if targets.is_empty() {
+        if pass == Pass::All {
+            app.update_status(|s| s.sorting_result = Some(t!(log.sorted, total = 0, moved = 0)));
+        }
+        return Ok(());
+    }
+    let total = targets.len() as u64;
+    app.update_status(|s| {
+        s.sorting_done = 0;
+        s.sorting_total = total;
+    });
     // the models are loaded only when there is something to analyze
     if matches!(pass, Pass::Missing | Pass::All | Pass::Text) {
         ensure_classifier_ready(app, &settings).await;
+        if cancel.cancelled() {
+            finish_cancelled(app, 0, 0, 0);
+            return Ok(());
+        }
         if app.classifier.lock().unwrap().is_none() {
+            app.update_status(|s| {
+                s.sorting_done = 0;
+                s.sorting_total = 0;
+                if pass == Pass::All {
+                    s.sorting_result = Some(
+                        s.classifier_message
+                            .clone()
+                            .unwrap_or_else(|| t!(sorting.models_unavailable).into()),
+                    );
+                }
+            });
             return Ok(());
         }
     }
-    let total = targets.len() as u64;
     if pass != Pass::Place || total > 50 {
         app.log(
             LogLevel::Info,
@@ -91,13 +234,10 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
             },
         );
     }
-    app.update_status(|s| {
-        s.sorting_done = 0;
-        s.sorting_total = total;
-    });
     let mut left_dirs: BTreeSet<PathBuf> = BTreeSet::new();
-    let (mut moved, mut failed) = (0u64, 0u64);
-    for t in targets {
+    let (mut processed, mut moved, mut failed) = (0u64, 0u64, 0u64);
+    let mut targets = targets.into_iter();
+    while let Some(t) = next_file(&mut targets, cancel) {
         // the settings may change during a long pass
         let settings = app.settings();
         if settings.ai() == AiLevel::None {
@@ -114,6 +254,7 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
                 tracing::warn!("file {}: {e:#}", t.id);
             }
         }
+        processed += 1;
         app.update_status(|s| s.sorting_done += 1);
     }
     let settings = app.settings();
@@ -125,14 +266,17 @@ async fn run(app: &Arc<App>, pass: Pass) -> Result<()> {
             let _ = std::fs::remove_dir(&dir); // only succeeds when empty
         }
     }
-    app.update_status(|s| {
-        s.sorting_done = 0;
-        s.sorting_total = 0;
-    });
-    let mut msg = t!(log.sorted, total = total, moved = moved);
+    if cancel.cancelled() && processed < total {
+        finish_cancelled(app, processed, moved, failed);
+        return Ok(());
+    }
+    let mut msg = t!(log.sorted, total = processed, moved = moved);
     if failed > 0 {
         msg += &t!(log.sorted_failed, failed = failed);
     }
+    app.update_status(|s| {
+        s.sorting_result = Some(msg.clone());
+    });
     app.log(LogLevel::Info, msg);
     app.emit(likes_ipc::Event::SettingsChanged); // UI refreshes lists and stats
     Ok(())
@@ -303,4 +447,54 @@ fn replace_keep_mtime(path: &Path, data: &[u8]) -> Result<()> {
     r?;
     std::fs::File::options().write(true).open(path)?.set_modified(mtime)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+
+    #[test]
+    fn cancel_does_not_leak_into_next_pass_or_discard_settings_changes() {
+        let mut control = SortControl::default();
+        let first = control.begin(Pass::Missing);
+        control.pending.extend([Pass::Missing, Pass::Text, Pass::Place]);
+        assert!(control.cancel_active());
+        assert!(first.cancel.cancelled());
+        assert_eq!(control.pending, VecDeque::from([Pass::Text, Pass::Place]));
+        let next = control.begin(Pass::Text);
+        assert!(!control.cancel_active());
+        assert!(!next.cancel.cancelled());
+        let next = control.begin(Pass::All);
+        assert!(!next.cancel.cancelled());
+        assert!(control.cancel_active());
+    }
+
+    #[tokio::test]
+    async fn cancellation_waits_for_current_file_and_never_starts_the_next() {
+        let cancel = SyncCancel::default();
+        let started = tokio::sync::Notify::new();
+        let release = tokio::sync::Notify::new();
+        let mut done = Vec::new();
+        let mut files = [1, 2, 3].into_iter();
+        tokio::join!(
+            async {
+                while let Some(file) = next_file(&mut files, &cancel) {
+                    started.notify_one();
+                    release.notified().await;
+                    done.push(file);
+                }
+            },
+            async {
+                started.notified().await;
+                cancel.cancel();
+                release.notify_one();
+            }
+        );
+        assert_eq!(done, [1]);
+        let next = SyncCancel::default();
+        while let Some(file) = next_file(&mut files, &next) {
+            done.push(file);
+        }
+        assert_eq!(done, [1, 2, 3]);
+    }
 }

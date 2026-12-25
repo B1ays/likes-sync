@@ -36,6 +36,16 @@ pub(super) fn routes() -> Router<Ctx> {
         .route("/events", get(events::events))
         .route("/sync", post(sync::sync_now))
         .route(
+            "/sync/google-photos/sample",
+            post(|State(c): State<Ctx>| async move {
+                call(&c, IpcRequest::SyncGooglePhotosSample).await
+            }),
+        )
+        .route(
+            "/sync/cancel",
+            post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::CancelSync).await }),
+        )
+        .route(
             "/accounts",
             get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Accounts).await }),
         )
@@ -81,6 +91,10 @@ pub(super) fn routes() -> Router<Ctx> {
         .route("/media/{id}/preview/{size}", get(files::preview_file))
         .route("/media/{id}/file", get(files::original_file))
         .route("/components/download", post(sync::download_components))
+        .route(
+            "/library/reclassify/cancel",
+            post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::CancelSort).await }),
+        )
         .route(
             "/library/reclassify",
             post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Reclassify).await }),

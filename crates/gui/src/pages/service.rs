@@ -36,6 +36,9 @@ pub struct ServiceInputs {
     cookies: Vec<(Platform, &'static str, Entity<InputState>)>,
     /// The cookie form is open (always on a server).
     cookies_open: bool,
+    // Google Photos uses the same session authentication for both sign-in methods.
+    // This is a presentation choice, never a setting or sign-out action.
+    google_cookie_tab: bool,
     /// Result of the last cookie sign-in: Ok or the message to show.
     cookie_result: Option<(Platform, Result<(), String>)>,
     _subs: Vec<Subscription>,
@@ -84,7 +87,16 @@ impl ServiceInputs {
         ));
         let mut cookies = Vec::new();
         for &pl in Platform::ALL.iter() {
-            for &name in pl.site_login().map_or(&[][..], |s| s.cookies) {
+            let names: Vec<&'static str> = if pl == Platform::GooglePhotos {
+                vec!["Cookie", "Media Cookie"]
+            } else {
+                pl.site_login()
+                    .into_iter()
+                    .flat_map(|s| s.cookies.iter().chain(s.optional_cookies))
+                    .copied()
+                    .collect()
+            };
+            for name in names {
                 let input = cx.new(|cx| {
                     InputState::new(window, cx).placeholder(t!(service.cookie_value)).masked(true)
                 });
@@ -147,6 +159,7 @@ impl ServiceInputs {
             link_error: None,
             cookies,
             cookies_open: false,
+            google_cookie_tab: false,
             cookie_result: None,
             _subs: subs,
         }
@@ -170,6 +183,28 @@ fn sign_in_with_cookies(s: &mut Shell, pl: Platform, window: &mut Window, cx: &m
     let mut cookies = std::collections::BTreeMap::new();
     for (name, input) in &inputs {
         let v = input.read(cx).value().trim().to_string();
+        if pl == Platform::GooglePhotos {
+            let media = *name == "Media Cookie";
+            if media && v.is_empty() {
+                continue;
+            }
+            let Some(parsed) = likes_core::links::google_photos_cookies(&v) else {
+                s.service_inputs.cookie_result =
+                    Some((pl, Err(t!(service.google_photos_cookie_invalid).into())));
+                return;
+            };
+            if media {
+                let prefix = likes_core::links::GOOGLE_PHOTOS_MEDIA_COOKIE_PREFIX;
+                cookies.extend(parsed.into_iter().map(|(k, v)| (format!("{prefix}{k}"), v)));
+            } else {
+                cookies.extend(parsed);
+            }
+            continue;
+        }
+        if v.is_empty() && pl.site_login().is_some_and(|site| site.optional_cookies.contains(name))
+        {
+            continue;
+        }
         if v.is_empty() {
             s.service_inputs.cookie_result = Some((pl, Err(t!(service.paste_value, name = name))));
             return;
@@ -264,13 +299,18 @@ pub(super) enum Way {
     AppPassword,
 }
 
-/// The ways that work from here: a browser cannot open the program's windows.
+/// Google Photos can open a sign-in window on the desktop host from its web UI.
+fn google_window_login(local: bool, server: bool) -> bool {
+    local || !server
+}
+
+/// The ways that work from here; a headless server cannot open a window.
 pub(super) fn ways(pl: Platform, local: bool, server: bool) -> Vec<Way> {
     let mut out = Vec::new();
     for way in pl.service().sign_in {
         match way {
             SignIn::Site(site) => {
-                if local {
+                if local || pl == Platform::GooglePhotos && google_window_login(local, server) {
                     out.push(Way::Window);
                     out.extend(site.mail_link.map(|_| Way::Link));
                 }
@@ -317,7 +357,12 @@ pub(super) fn first_run_ways(s: &Shell, pl: Platform, p: &Palette, cx: &mut Cont
     block.children(ways.into_iter().map(|way| {
         let (name, note): (&'static str, String) = match way {
             Way::Window => {
-                (t!(onboarding.way_window), t!(onboarding.way_window_note, service = title))
+                let note = if pl == Platform::GooglePhotos && !s.caps.local {
+                    t!(service.google_site_host_note).into()
+                } else {
+                    t!(onboarding.way_window_note, service = title)
+                };
+                (t!(onboarding.way_window), note)
             }
             Way::Link => (t!(onboarding.way_link), t!(onboarding.way_link_note, service = title)),
             Way::Cookies => {
@@ -444,15 +489,36 @@ fn switch_row(
     on: impl Fn(&bool, &mut Window, &mut App) + 'static,
 ) -> Div {
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .items_center()
         .gap(px(12.))
-        .child(Switch::new(id).checked(checked).on_click(on))
+        .child(div().flex_none().child(Switch::new(id).checked(checked).on_click(on)))
         .child(
             div()
                 .flex_1()
-                .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(title))
-                .child(div().text_size(px(12.)).text_color(p.muted).child(note)),
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .w_full()
+                        .whitespace_normal()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .whitespace_normal()
+                        .text_size(px(12.))
+                        .line_height(relative(1.4))
+                        .text_color(p.muted)
+                        .child(note),
+                ),
         )
 }
 
@@ -465,6 +531,7 @@ pub fn render(
 ) -> impl IntoElement + use<> {
     let conn = connection(s, pl);
     let connected = matches!(conn, Conn::Connected(_));
+    let has_sync_button = !matches!(conn, Conn::Disconnected);
     let ps = s.settings.platform(pl).clone();
     let brand = brand(pl);
     let ways = pl.service().sign_in;
@@ -475,9 +542,14 @@ pub fn render(
     // the sign-in window opens on the computer that runs the program: only from its own window
     let window_login = s.caps.local;
     // an app password is typed into the form below, here and in a browser alike
-    let login_button = window_login && !matches!(way, SignIn::AppPassword);
+    let google_site_tabs =
+        pl == Platform::GooglePhotos && google_window_login(window_login, s.caps.server);
+    let google_cookie_tab =
+        pl == Platform::GooglePhotos && (!google_site_tabs || s.service_inputs.google_cookie_tab);
+    // Google Photos puts its login controls inside the connection card.
+    let login_button = window_login && !matches!(way, SignIn::AppPassword) && !google_site_tabs;
 
-    let actions: Vec<AnyElement> = match conn {
+    let mut actions: Vec<AnyElement> = match conn {
         Conn::Disconnected if !login_button => vec![],
         Conn::Disconnected => vec![
             ui::button("login", p, Kind::Primary, None, t!(common.sign_in), login(cx))
@@ -490,7 +562,11 @@ pub fn render(
                 Kind::Normal,
                 Some(IconName::RefreshCw),
                 t!(service.sync),
-                Shell::on(cx, move |s, _, cx| s.send(Request::SyncPlatform { platform: pl }, cx)),
+                Shell::on(cx, move |s, _, cx| {
+                    if !s.is_busy() {
+                        s.send(Request::SyncPlatform { platform: pl }, cx);
+                    }
+                }),
             )
             .into_any_element(),
             ui::button(
@@ -504,6 +580,26 @@ pub fn render(
             .into_any_element(),
         ],
     };
+
+    if s.is_busy() {
+        if has_sync_button {
+            actions.remove(0);
+        }
+        actions.push(super::overview::cancel_button(s, p, cx));
+    }
+    if connected && pl == Platform::GooglePhotos && !s.is_busy() {
+        actions.push(
+            ui::button(
+                "google-sample",
+                p,
+                Kind::Normal,
+                None,
+                t!(service.google_sample),
+                Shell::on(cx, |s, _, cx| s.send(Request::SyncGooglePhotosSample, cx)),
+            )
+            .into_any_element(),
+        );
+    }
 
     let header = div()
         .flex()
@@ -562,6 +658,24 @@ pub fn render(
     };
     let mut conn_card = section(p, t!(service.connection))
         .gap(px(12.))
+        .when(google_site_tabs, |d| {
+            d.child(div().w_full().max_w(px(320.)).child(ui::segmented(
+                p,
+                "google-photos-login-method",
+                vec![
+                    (
+                        t!(service.way_site).into(),
+                        !google_cookie_tab,
+                        Shell::on(cx, |s, _, _| s.service_inputs.google_cookie_tab = false),
+                    ),
+                    (
+                        t!(service.google_cookie_tab).into(),
+                        google_cookie_tab,
+                        Shell::on(cx, |s, _, _| s.service_inputs.google_cookie_tab = true),
+                    ),
+                ],
+            )))
+        })
         .when(ways.len() > 1, |d| {
             d.child(
                 div().w_full().max_w(px(320.)).child(ui::segmented(
@@ -580,18 +694,38 @@ pub fn render(
                 )),
             )
         })
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(p.muted)
-                .line_height(relative(1.5))
-                .child(connection_note(pl, way, connected, window_login, s.caps.server)),
-        );
+        .child(div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(
+            if pl == Platform::GooglePhotos {
+                if google_cookie_tab {
+                    t!(service.google_cookie_tab_note).into()
+                } else if !s.caps.local {
+                    t!(service.google_site_host_note).into()
+                } else {
+                    t!(service.google_site_tab_note).into()
+                }
+            } else {
+                connection_note(pl, way, connected, window_login, s.caps.server)
+            },
+        ));
     match way {
         SignIn::AppPassword if !connected => {
             conn_card = conn_card.child(bluesky_form(s, p, false, cx))
         }
         SignIn::AppPassword => {}
+        SignIn::Site(site) if pl == Platform::GooglePhotos => {
+            if google_cookie_tab {
+                conn_card = conn_card.child(cookie_fields(s, pl, site, false, p, cx));
+            } else {
+                conn_card = conn_card.child(div().flex().child(ui::button(
+                    "google-photos-site-login",
+                    p,
+                    Kind::Primary,
+                    None,
+                    if connected { t!(service.sign_in_again) } else { t!(common.sign_in) },
+                    login(cx),
+                )));
+            }
+        }
         SignIn::Site(site) => {
             conn_card = conn_card.child(cookie_form(s, pl, site, p, cx));
             if site.mail_link.is_some() && window_login {
@@ -661,6 +795,27 @@ pub fn render(
             });
         },
     ));
+
+    let shell = cx.entity().downgrade();
+    let params = params.when(pl == Platform::GooglePhotos && google_site_tabs, |d| {
+        d.child(switch_row(
+            "google-auto-reconnect".into(),
+            s.settings.google_photos_auto_reconnect,
+            t!(service.google_auto_reconnect).into(),
+            t!(service.google_auto_reconnect_note).into(),
+            p,
+            move |v, _, cx| {
+                let v = *v;
+                let _ = shell.update(cx, |s, cx| {
+                    let mut st = s.settings.clone();
+                    st.google_photos_auto_reconnect = v;
+                    s.settings.google_photos_auto_reconnect = v;
+                    s.save_settings(st, cx);
+                    cx.notify();
+                });
+            },
+        ))
+    });
 
     let summary =
         s.stats.as_ref().and_then(|st| st.by_platform.iter().find(|x| x.platform == pl).cloned());
@@ -1128,6 +1283,7 @@ fn cookie_fields(
     p: &Palette,
     cx: &mut Context<Shell>,
 ) -> Div {
+    let across = across && pl != Platform::GooglePhotos;
     let result = s.service_inputs.cookie_result.as_ref().filter(|r| r.0 == pl).map(|r| r.1.clone());
     let names = match site.cookies {
         [first @ .., last] if !first.is_empty() => {
@@ -1141,12 +1297,24 @@ fn cookie_fields(
             .flex_col()
             .gap(px(4.))
             .when(across, |d| d.flex_1().min_w_0())
-            .child(ui::lbl(p, name.to_string()))
+            .child(ui::lbl(
+                p,
+                if pl == Platform::GooglePhotos && *name == "Media Cookie" {
+                    t!(service.google_photos_media_cookie).to_string()
+                } else if site.optional_cookies.contains(name) {
+                    format!("{} ({})", name, t!(service.cookie_optional))
+                } else {
+                    name.to_string()
+                },
+            ))
             .child(Input::new(input).mask_toggle())
     });
     let (note, color) = match &result {
         Some(Err(e)) => (e.clone(), p.danger),
         Some(Ok(())) => (t!(service.signed_in).to_string(), p.ok),
+        None if pl == Platform::GooglePhotos => {
+            (t!(service.google_photos_cookie_steps).into(), p.muted)
+        }
         None => (t!(service.cookie_steps, site = pl.service().site, names = names), p.muted),
     };
     div()
@@ -1159,6 +1327,15 @@ fn cookie_fields(
                 .map(|d| if across { d.gap(px(12.)) } else { d.flex_col().gap(px(8.)) })
                 .children(inputs),
         )
+        .when(pl == Platform::GooglePhotos && result.is_some(), |d| {
+            d.child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(relative(1.5))
+                    .text_color(p.muted)
+                    .child(t!(service.google_photos_cookie_steps)),
+            )
+        })
         .child(div().text_size(px(12.)).line_height(relative(1.5)).text_color(color).child(note))
         .child(div().flex().gap(px(8.)).child(ui::button(
             SharedString::from(format!("cookies-save-{}", pl.as_str())),
@@ -1192,6 +1369,9 @@ mod tests {
             (Platform::X, false, true, vec![Cookies]),
             (Platform::Tumblr, false, true, vec![Api]),
             (Platform::Bluesky, false, true, vec![AppPassword]),
+            (Platform::GooglePhotos, true, false, vec![Window, Cookies]),
+            (Platform::GooglePhotos, false, false, vec![Window, Cookies]),
+            (Platform::GooglePhotos, false, true, vec![Cookies]),
         ];
         for (pl, local, server, want) in cases {
             assert_eq!(ways(pl, local, server), want, "{} {local} {server}", pl.title());

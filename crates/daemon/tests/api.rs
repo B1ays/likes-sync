@@ -65,6 +65,32 @@ async fn api_flow() {
         trusted_proxies: vec![IpNet::parse("127.0.0.0/8").unwrap()],
     };
     let app: Arc<App> = App::new(Mode::Server(cfg), Box::new(|| {}), Box::new(|| {})).unwrap();
+    // A held SQLite mutex must not block lightweight IPC on the same runtime.
+    // This test uses the real handler and a synthetic database, not the user's.
+    {
+        use likes_ipc::{Handler, Request as IpcRequest, Response as IpcResponse};
+        use std::time::{Duration, Instant};
+        let locked = app.clone();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _guard = locked.db.lock().unwrap();
+            ready_tx.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+        });
+        ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let handler = likes_daemon::handler::IpcHandler(app.clone());
+        let started = Instant::now();
+        let (stats, ping) = tokio::join!(handler.handle(IpcRequest::Stats), async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let result = handler.handle(IpcRequest::Ping).await;
+            assert!(started.elapsed() < Duration::from_millis(350), "IPC blocked by database");
+            result
+        });
+        assert!(matches!(stats, IpcResponse::Stats(_)));
+        assert!(started.elapsed() < Duration::from_millis(350), "Stats waited for writer mutex");
+        assert!(matches!(ping, IpcResponse::Pong { .. }));
+        holder.join().unwrap();
+    }
     let c = Client {
         router: web::router(&app, dir.join("web")),
         host: "likes.example.com",
@@ -255,11 +281,47 @@ async fn api_flow() {
     // CSRF: another site's page cannot change anything with the cookie
     let evil = [("cookie", session.as_str()), ("origin", "https://evil.example")];
     assert_eq!(c.send("POST", "/api/v1/sync", &evil, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.send("POST", "/api/v1/sync/cancel", &evil, None).await.0, StatusCode::FORBIDDEN);
     let same = [("cookie", session.as_str()), ("origin", "https://likes.example.com")];
     assert_eq!(
         c.send("POST", "/api/v1/media/retry-failed", &same, None).await.0,
         StatusCode::NO_CONTENT
     );
+
+    // Cancel a queued request before the scheduler consumes it, then request again.
+    assert_eq!(c.send("POST", "/api/v1/sync/cancel", &same, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(c.send("GET", "/api/v1/status", &me, None).await.2["sync_cancelled"], true);
+    assert_eq!(c.send("POST", "/api/v1/sync", &same, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(c.send("POST", "/api/v1/sync", &same, None).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(c.send("POST", "/api/v1/sync/cancel", &same, None).await.0, StatusCode::NO_CONTENT);
+    // The sample uses the same authenticated, cancellable queue in the browser.
+    let sample = "/api/v1/sync/google-photos/sample";
+    assert_eq!(c.send("POST", sample, &[], None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(c.send("POST", sample, &evil, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.send("POST", sample, &same, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(c.send("POST", sample, &same, None).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(c.send("POST", "/api/v1/sync/cancel", &same, None).await.0, StatusCode::NO_CONTENT);
+
+    // The browser can cancel analysis independently of synchronization.
+    let sort_cancel = "/api/v1/library/reclassify/cancel";
+    assert_eq!(c.send("POST", sort_cancel, &[], None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(c.send("POST", sort_cancel, &evil, None).await.0, StatusCode::FORBIDDEN);
+    assert!(likes_daemon::library::spawn(&app, likes_daemon::library::Pass::All));
+    assert!(!likes_daemon::library::spawn(&app, likes_daemon::library::Pass::All));
+    assert!(app.status().sorting_cancellable);
+    assert!(likes_daemon::library::cancel(&app));
+    assert!(app.status().sorting_cancelling);
+    assert_eq!(c.send("POST", sort_cancel, &same, None).await.0, StatusCode::NO_CONTENT);
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while app.status().sorting_active {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(app.status().sorting_result.unwrap().contains("0"));
+    assert!(!app.status().sorting_cancelling);
+    assert!(app.status().sync_cancelled);
 
     // cookie sign-in: checked before anything is stored
     let (s, _, e) = c
@@ -332,6 +394,7 @@ async fn api_flow() {
         StatusCode::OK
     );
     assert_eq!(c.send("POST", "/api/v1/sync", &ro, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.send("POST", "/api/v1/sync/cancel", &ro, None).await.0, StatusCode::FORBIDDEN);
     assert_eq!(c.send("GET", "/api/v1/tokens", &ro, None).await.0, StatusCode::FORBIDDEN);
     let (_, _, list) = c.send("GET", "/api/v1/tokens", &me, None).await;
     assert!(list[0]["last_used"].is_string());

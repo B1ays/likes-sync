@@ -129,6 +129,14 @@ pub(super) const SCHEMA: &[&str] = &[
     r"
     ALTER TABLE media ADD COLUMN untagged INTEGER NOT NULL DEFAULT 0;
     ",
+    // v8: restart incomplete incremental scans without stopping at newly inserted rows.
+    r"
+    ALTER TABLE source_state ADD COLUMN scan_interrupted INTEGER NOT NULL DEFAULT 0;
+    ",
+    // v9: scan compact fingerprints rather than the full media table for each image.
+    r"
+    CREATE INDEX media_done_pdq ON media(pdq) WHERE status = 'done' AND length(pdq) = 32;
+    ",
 ];
 
 /// Brings a database of any earlier version up to date.

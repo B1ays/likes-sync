@@ -9,6 +9,24 @@ use crate::{accounts, autostart, library};
 
 pub struct IpcHandler(pub Arc<App>);
 
+// SQLite queries and waits on the database mutex must not occupy the async
+// executor's four workers. Otherwise a burst of Stats/TopTags requests can
+// prevent the named-pipe accept loop and even CancelSync from being polled.
+async fn read_db(
+    app: &Arc<App>,
+    f: impl FnOnce(&likes_core::db::Db) -> Response + Send + 'static,
+) -> Response {
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || {
+        let tag_min = app.settings().classifier.tag_threshold;
+        let mut db = app.db_reader.lock().unwrap();
+        db.set_tag_threshold(tag_min);
+        db.read_snapshot(f).unwrap_or_else(Response::error)
+    })
+    .await
+    .unwrap_or_else(|e| Response::error(format!("database query task: {e}")))
+}
+
 #[async_trait::async_trait]
 impl Handler for IpcHandler {
     async fn handle(&self, req: Request) -> Response {
@@ -18,12 +36,32 @@ impl Handler for IpcHandler {
             Request::Status => Response::Status(crate::components::status(app)),
             Request::DownloadComponents { component } => crate::components::start(app, component),
             Request::SyncNow => {
-                app.request_sync();
-                Response::Ok
+                if app.request_sync() {
+                    Response::Ok
+                } else {
+                    Response::error(t!(error.sync_busy))
+                }
             }
             Request::SyncPlatform { platform } => {
-                app.request_platform_sync(platform);
+                if app.request_platform_sync(platform) {
+                    Response::Ok
+                } else {
+                    Response::error(t!(error.sync_busy))
+                }
+            }
+            Request::CancelSync => {
+                app.cancel_sync();
                 Response::Ok
+            }
+            Request::SyncGooglePhotosSample => {
+                if !app.idle() {
+                    return Response::error(t!(error.google_sample_busy));
+                }
+                if app.request_google_sample() {
+                    Response::Ok
+                } else {
+                    Response::error(t!(error.google_sample_busy))
+                }
             }
             Request::Accounts => Response::Accounts(app.accounts()),
             Request::StartLogin { platform, link } => {
@@ -61,41 +99,57 @@ impl Handler for IpcHandler {
             }
             Request::Stats => {
                 let root = app.settings().storage_root.to_string_lossy().to_string();
-                match app.db.lock().unwrap().stats(&root) {
+                read_db(app, move |db| match db.stats(&root) {
                     Ok(s) => Response::Stats(s),
                     Err(e) => Response::error(e),
-                }
+                })
+                .await
             }
             Request::RecentMedia { limit } => {
-                match app.db.lock().unwrap().recent_media(limit.min(500)) {
+                read_db(app, move |db| match db.recent_media(limit.min(500)) {
                     Ok(m) => Response::Media(m),
                     Err(e) => Response::error(e),
-                }
+                })
+                .await
             }
             Request::RecentRuns { limit } => {
-                match app.db.lock().unwrap().recent_runs(limit.min(200)) {
+                read_db(app, move |db| match db.recent_runs(limit.min(200)) {
                     Ok(r) => Response::Runs(r),
                     Err(e) => Response::error(e),
-                }
+                })
+                .await
             }
             Request::GetSettings => Response::Settings(app.settings()),
             Request::SetSettings { settings } => set_settings(app, settings).await,
-            Request::RetryFailed => match app.db.lock().unwrap().reset_failed() {
-                Ok(n) => {
-                    app.log(LogLevel::Info, t!(log.retrying, n = n));
-                    app.request_sync();
-                    Response::Ok
+            Request::RetryFailed => {
+                let result = app.db.lock().unwrap().reset_failed();
+                match result {
+                    Ok(n) => {
+                        app.log(LogLevel::Info, t!(log.retrying, n = n));
+                        app.request_sync();
+                        Response::Ok
+                    }
+                    Err(e) => Response::error(e),
                 }
-                Err(e) => Response::error(e),
-            },
+            }
             Request::Reclassify => {
-                library::spawn(app, library::Pass::All);
+                if library::spawn(app, library::Pass::All) {
+                    Response::Ok
+                } else {
+                    Response::error(t!(error.sorting_busy))
+                }
+            }
+            Request::CancelSort => {
+                library::cancel(app);
                 Response::Ok
             }
-            Request::Search { query } => match app.db.lock().unwrap().search(&query) {
-                Ok(r) => Response::Search(r),
-                Err(e) => Response::error(e),
-            },
+            Request::Search { query } => {
+                read_db(app, move |db| match db.search(&query) {
+                    Ok(r) => Response::Search(r),
+                    Err(e) => Response::error(e),
+                })
+                .await
+            }
             Request::ShowCopy { id } => {
                 let db = app.db.lock().unwrap();
                 match db
@@ -113,10 +167,11 @@ impl Handler for IpcHandler {
                 Err(e) => Response::error(e),
             },
             Request::TopTags { kind, limit } => {
-                match app.db.lock().unwrap().top_tags(kind, limit.min(20_000)) {
+                read_db(app, move |db| match db.top_tags(kind, limit.min(20_000)) {
                     Ok(t) => Response::Tags(t),
                     Err(e) => Response::error(e),
-                }
+                })
+                .await
             }
             Request::SetWebPassword { password } => match crate::web::set_password(app, password) {
                 Ok(()) => Response::Ok,

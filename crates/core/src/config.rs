@@ -30,6 +30,9 @@ pub struct Settings {
     pub tumblr: PlatformSettings,
     pub bluesky: PlatformSettings,
     pub pixiv: PlatformSettings,
+    pub google_photos: PlatformSettings,
+    /// Reopen the existing desktop Photos sign-in session after an authentication rejection.
+    pub google_photos_auto_reconnect: bool,
     pub classifier: ClassifierSettings,
     pub theme: ThemeChoice,
     pub language: LanguageChoice,
@@ -66,6 +69,24 @@ pub enum ThemeChoice {
     System,
     Dark,
     Light,
+    /// Ember follows the operating system, just like the original LuCI Ember.
+    Ember,
+    EmberDark,
+    EmberLight,
+}
+
+impl ThemeChoice {
+    pub const fn is_ember(self) -> bool {
+        matches!(self, Self::Ember | Self::EmberDark | Self::EmberLight)
+    }
+
+    pub const fn forced_dark(self) -> Option<bool> {
+        match self {
+            Self::System | Self::Ember => None,
+            Self::Dark | Self::EmberDark => Some(true),
+            Self::Light | Self::EmberLight => Some(false),
+        }
+    }
 }
 
 /// The language of the texts: as in the system (or the browser), or always this one.
@@ -103,6 +124,8 @@ impl Default for Settings {
             tumblr: PlatformSettings { mode: AuthMode::OAuth, ..Default::default() },
             bluesky: PlatformSettings { mode: AuthMode::OAuth, ..Default::default() },
             pixiv: PlatformSettings::default(),
+            google_photos: PlatformSettings { download_nsfw: true, ..Default::default() },
+            google_photos_auto_reconnect: true,
             classifier: ClassifierSettings::default(),
             theme: ThemeChoice::System,
             language: LanguageChoice::System,
@@ -126,6 +149,7 @@ pub struct SourceToggles {
     pub bluesky_bookmarks: bool,
     pub pixiv_bookmarks: bool,
     pub pixiv_private_bookmarks: bool,
+    pub google_photos_library: bool,
 }
 
 impl Default for SourceToggles {
@@ -140,6 +164,7 @@ impl Default for SourceToggles {
             bluesky_bookmarks: true,
             pixiv_bookmarks: true,
             pixiv_private_bookmarks: true,
+            google_photos_library: true,
         }
     }
 }
@@ -156,6 +181,7 @@ impl SourceToggles {
             Source::BlueskyBookmarks => self.bluesky_bookmarks,
             Source::PixivBookmarks => self.pixiv_bookmarks,
             Source::PixivPrivateBookmarks => self.pixiv_private_bookmarks,
+            Source::GooglePhotosLibrary => self.google_photos_library,
         }
     }
 
@@ -170,6 +196,7 @@ impl SourceToggles {
             Source::BlueskyBookmarks => self.bluesky_bookmarks = v,
             Source::PixivBookmarks => self.pixiv_bookmarks = v,
             Source::PixivPrivateBookmarks => self.pixiv_private_bookmarks = v,
+            Source::GooglePhotosLibrary => self.google_photos_library = v,
         }
     }
 }
@@ -307,6 +334,7 @@ impl Settings {
             Platform::Tumblr => &self.tumblr,
             Platform::Bluesky => &self.bluesky,
             Platform::Pixiv => &self.pixiv,
+            Platform::GooglePhotos => &self.google_photos,
         }
     }
 
@@ -317,6 +345,7 @@ impl Settings {
             Platform::Tumblr => &mut self.tumblr,
             Platform::Bluesky => &mut self.bluesky,
             Platform::Pixiv => &mut self.pixiv,
+            Platform::GooglePhotos => &mut self.google_photos,
         }
     }
 
@@ -486,6 +515,9 @@ mod tests {
         let s: Settings = toml::from_str("sync_interval_minutes = 5").unwrap();
         assert_eq!(s.sync_interval_minutes, 5);
         assert!(s.sources.x_likes);
+        assert!(s.google_photos_auto_reconnect);
+        let off: Settings = toml::from_str("google_photos_auto_reconnect = false").unwrap();
+        assert!(!off.google_photos_auto_reconnect);
     }
 
     #[test]
@@ -510,5 +542,27 @@ mod tests {
         assert_eq!(sanitize_component("a/b:c?"), "a_b_c_");
         assert_eq!(sanitize_component("con"), "_con");
         assert_eq!(sanitize_component("x. "), "x");
+    }
+}
+
+#[cfg(test)]
+mod ember_theme_tests {
+    use super::{Settings, ThemeChoice};
+    #[test]
+    fn all_ember_choices_roundtrip_and_old_values_stay_compatible() {
+        for (choice, name) in [
+            (ThemeChoice::Ember, "ember"),
+            (ThemeChoice::EmberDark, "ember_dark"),
+            (ThemeChoice::EmberLight, "ember_light"),
+            (ThemeChoice::Dark, "dark"),
+            (ThemeChoice::Light, "light"),
+            (ThemeChoice::System, "system"),
+        ] {
+            let settings: Settings = toml::from_str(&format!("theme = \"{name}\"\n")).unwrap();
+            assert_eq!(settings.theme, choice);
+            assert_eq!(serde_json::to_value(choice).unwrap(), name);
+            let encoded = toml::to_string(&settings).unwrap();
+            assert_eq!(toml::from_str::<Settings>(&encoded).unwrap().theme, choice);
+        }
     }
 }

@@ -39,7 +39,7 @@ pub struct Client {
 
 impl Client {
     pub fn connect(pipe: &str) -> Result<Self> {
-        Self::connect_timeout(pipe, Duration::from_millis(1500))
+        Self::connect_timeout(pipe, Duration::from_secs(5))
     }
 
     pub fn connect_timeout(pipe: &str, timeout: Duration) -> Result<Self> {

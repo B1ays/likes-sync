@@ -2,6 +2,8 @@
 
 pub mod bluesky;
 mod error;
+pub mod google_photos;
+mod google_traffic;
 mod http;
 pub mod oauth;
 pub mod pixiv;
@@ -34,6 +36,15 @@ pub trait Provider: Send + Sync {
     /// Verifies the credential and returns the account name.
     async fn whoami(&self) -> Result<String>;
     async fn fetch_page(&self, source: Source, cursor: Option<String>) -> Result<Page>;
+    /// A source with short-lived addresses resolves them against its current scan.
+    async fn download_original(&self, _key: &str) -> Result<Vec<u8>> {
+        Err(ProviderError::Other(anyhow::anyhow!("original download unavailable")))
+    }
+    fn scanned_media(&self, _key: &str) -> bool {
+        false
+    }
+    /// A provider may impose an extra service-level pause after repeated failures.
+    fn pause_after_repeated_errors(&self) {}
 }
 
 /// Builds the provider for a platform/mode from a stored credential.
@@ -50,8 +61,11 @@ pub fn build(
         (Platform::Tumblr, AuthMode::OAuth) => Arc::new(tumblr::Tumblr::new(cred)?),
         (Platform::Bluesky, AuthMode::OAuth) => Arc::new(bluesky::Bluesky::new(cred)?),
         (Platform::Pixiv, AuthMode::Cookie) => Arc::new(pixiv::Pixiv::new(cred)?),
+        (Platform::GooglePhotos, AuthMode::Cookie) => {
+            Arc::new(google_photos::GooglePhotos::new(cred)?)
+        }
         (Platform::Tumblr | Platform::Bluesky, AuthMode::Cookie)
-        | (Platform::Pixiv, AuthMode::OAuth) => {
+        | (Platform::Pixiv | Platform::GooglePhotos, AuthMode::OAuth) => {
             anyhow::bail!("{} has no such sign-in", platform.title())
         }
     })
@@ -65,7 +79,11 @@ pub async fn sign_in_with_app_password(
 ) -> anyhow::Result<Credential> {
     match platform {
         Platform::Bluesky => bluesky::sign_in(name, password).await,
-        Platform::Reddit | Platform::X | Platform::Tumblr | Platform::Pixiv => {
+        Platform::Reddit
+        | Platform::X
+        | Platform::Tumblr
+        | Platform::Pixiv
+        | Platform::GooglePhotos => {
             anyhow::bail!(t!(error.no_app_password, platform = platform.title()))
         }
     }
@@ -92,7 +110,9 @@ pub fn file_requests(platform: Platform, url: &str) -> Vec<FileRequest> {
     match platform {
         Platform::Bluesky => bluesky::file_requests(url),
         Platform::Pixiv => pixiv::file_requests(url),
-        Platform::Reddit | Platform::X | Platform::Tumblr => vec![FileRequest::plain(url)],
+        Platform::Reddit | Platform::X | Platform::Tumblr | Platform::GooglePhotos => {
+            vec![FileRequest::plain(url)]
+        }
     }
 }
 
@@ -108,8 +128,11 @@ mod tests {
     fn required_cookies_are_enough() {
         for (p, site) in Platform::ALL.into_iter().filter_map(|p| Some((p, p.site_login()?))) {
             let value = |name: &str| if name == "twid" { "u%3D12345" } else { "12345_value" };
-            let cookies =
-                site.cookies.iter().map(|n| (n.to_string(), value(n).to_string())).collect();
+            let cookies = if p == Platform::GooglePhotos {
+                [("SID".to_string(), "synthetic-session".to_string())].into_iter().collect()
+            } else {
+                site.cookies.iter().map(|n| (n.to_string(), value(n).to_string())).collect()
+            };
             let built = build(p, AuthMode::Cookie, Credential { cookies, ..Default::default() });
             assert!(built.is_ok(), "{}: {:#}", p.title(), built.err().unwrap());
         }

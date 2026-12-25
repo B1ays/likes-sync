@@ -156,6 +156,10 @@ pub async fn call(req: Request) -> Result<Response, String> {
         }
         Request::Status => Response::Status(get("/api/v1/status").await?),
         Request::SyncNow => post_ok("/api/v1/sync", None).await?,
+        Request::SyncGooglePhotosSample => {
+            post_ok("/api/v1/sync/google-photos/sample", None).await?
+        }
+        Request::CancelSync => post_ok("/api/v1/sync/cancel", None).await?,
         Request::SyncPlatform { platform } => {
             post_ok("/api/v1/sync", Some(json!({ "platform": platform }))).await?
         }
@@ -199,6 +203,7 @@ pub async fn call(req: Request) -> Result<Response, String> {
         Request::DownloadComponents { component } => {
             post_ok("/api/v1/components/download", Some(json!({ "component": component }))).await?
         }
+        Request::CancelSort => post_ok("/api/v1/library/reclassify/cancel", None).await?,
         Request::Reclassify => post_ok("/api/v1/library/reclassify", None).await?,
         Request::Search { query } => {
             let body = serde_json::to_string(&query).map_err(|e| e.to_string())?;

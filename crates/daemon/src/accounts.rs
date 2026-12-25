@@ -68,11 +68,13 @@ pub fn start_login(
             SignIn::Site(_) => cookie_login(platform, link).await,
             SignIn::OAuth(_) | SignIn::AppPassword => oauth_login(&app, platform, tumblr).await,
         };
-        *app.login_running.lock().unwrap() = None;
         match result {
             Ok(Some(cred)) => match finish(&app, platform, mode, cred).await {
                 Ok(name) => {
                     app.set_account_error(platform, None);
+                    if platform == Platform::GooglePhotos {
+                        *app.google_reconnect_at.lock().unwrap() = None;
+                    }
                     app.log(
                         LogLevel::Info,
                         t!(log.signed_in, platform = platform.title(), name = name),
@@ -99,8 +101,102 @@ pub fn start_login(
                 );
             }
         }
+        *app.login_running.lock().unwrap() = None;
     });
     Ok(())
+}
+
+/// Only reuse the application's own existing sign-in window. Never inspect another
+/// browser, change the account, or try to bypass a Google authentication challenge.
+pub(crate) async fn reconnect_google(app: &Arc<App>, cancel: &crate::app::SyncCancel) -> bool {
+    let platform = Platform::GooglePhotos;
+    if app.is_server()
+        || cancel.cancelled()
+        || !app.settings().google_photos_auto_reconnect
+        || likes_providers::google_photos::request_cooldown().is_some()
+    {
+        return false;
+    }
+    let Ok(data) = likes_core::paths::data_dir() else { return false };
+    if !data.join("webview").join(platform.as_str()).is_dir() {
+        // A manually entered Cookie may have no corresponding window session.
+        return false;
+    }
+    let Ok(Some(previous)) = app.secrets.get(platform, AuthMode::Cookie) else { return false };
+    let Some(expected) = previous.username.as_deref().filter(|n| !n.is_empty()) else {
+        return false;
+    };
+    {
+        let mut running = app.login_running.lock().unwrap();
+        if running.is_some() {
+            return false;
+        }
+        let mut next = app.google_reconnect_at.lock().unwrap();
+        let now = tokio::time::Instant::now();
+        if next.is_some_and(|at| at > now) {
+            return false;
+        }
+        *next = Some(now + Duration::from_secs(15 * 60));
+        *running = Some(platform);
+    }
+    struct Slot<'a>(&'a std::sync::Mutex<Option<Platform>>);
+    impl Drop for Slot<'_> {
+        fn drop(&mut self) {
+            *self.0.lock().unwrap() = None;
+        }
+    }
+    let _slot = Slot(&app.login_running);
+    app.log(LogLevel::Info, t!(log.google_reconnecting));
+    let attempt = async {
+        let Some(mut cred) = cookie_login(platform, None).await? else {
+            return Ok::<_, anyhow::Error>(false);
+        };
+        let provider = likes_providers::build(platform, AuthMode::Cookie, cred.clone())?;
+        let name = provider.whoami().await?;
+        // Reject accidental account switching and do not overwrite a newer manual sign-in.
+        if name != expected || cancel.cancelled() || !app.settings().google_photos_auto_reconnect {
+            return Ok(false);
+        }
+        cred.username = Some(name);
+        app.secrets.replace_if_current(platform, AuthMode::Cookie, &previous, cred)
+    };
+    let restored = bounded_reconnect(cancel, attempt).await;
+    if restored {
+        app.set_account_error(platform, None);
+        app.log(LogLevel::Info, t!(log.google_reconnected));
+    } else if !cancel.cancelled() {
+        app.log(LogLevel::Warn, t!(log.google_reconnect_failed));
+    }
+    restored
+}
+
+async fn bounded_reconnect(
+    cancel: &crate::app::SyncCancel,
+    attempt: impl std::future::Future<Output = Result<bool>>,
+) -> bool {
+    tokio::select! {
+        biased;
+        _ = cancel.wait() => false,
+        result = tokio::time::timeout(Duration::from_secs(90), attempt) => matches!(result, Ok(Ok(true))),
+    }
+}
+
+#[cfg(test)]
+mod reconnect_tests {
+    use super::*;
+    use crate::app::SyncCancel;
+
+    #[tokio::test(start_paused = true)]
+    async fn attempt_is_bounded_and_cancelled_without_starting_another() {
+        let token = SyncCancel::default();
+        let start = tokio::time::Instant::now();
+        assert!(!bounded_reconnect(&token, std::future::pending()).await);
+        assert_eq!(start.elapsed(), Duration::from_secs(90));
+        assert!(bounded_reconnect(&token, async { Ok(true) }).await);
+        assert!(!bounded_reconnect(&token, async { Ok(false) }).await);
+        token.cancel();
+        assert!(!bounded_reconnect(&token, async { panic!("cancelled before login") }).await);
+    }
 }
 
 /// Verifies the credential with the API and stores it with the account name.
@@ -116,6 +212,7 @@ pub(crate) async fn finish(
     let name = match provider.whoami().await {
         Ok(name) => Some(name),
         Err(e @ likes_providers::ProviderError::Auth(_)) => return Err(e.into()),
+        Err(e) if platform == Platform::GooglePhotos => return Err(e.into()),
         Err(e) => {
             tracing::warn!("{}: signed in, but the user name is unknown: {e}", platform.title());
             None
@@ -263,6 +360,10 @@ async fn oauth_login(
 }
 
 pub fn logout(app: &App, platform: Platform) -> Result<()> {
+    let running = app.login_running.lock().unwrap();
+    if *running == Some(platform) {
+        bail!(t!(error.window_open));
+    }
     for mode in [AuthMode::Cookie, AuthMode::OAuth] {
         app.secrets.remove(platform, mode)?;
     }

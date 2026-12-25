@@ -16,6 +16,9 @@ pub enum Request {
     SyncPlatform {
         platform: Platform,
     },
+    /// Native desktop diagnostic: scan a single Google Photos page and try at most five images.
+    SyncGooglePhotosSample,
+    CancelSync,
     Accounts,
     /// Start interactive login: the daemon opens a browser window (cookie mode)
     /// or the system browser (OAuth mode).
@@ -59,6 +62,8 @@ pub enum Request {
     RetryFailed,
     /// Re-analyze every stored file and sort it again.
     Reclassify,
+    /// Stop the active analysis pass between complete files.
+    CancelSort,
     /// None installs all missing components for the current configuration.
     DownloadComponents {
         component: Option<Component>,
@@ -155,4 +160,52 @@ pub enum LogLevel {
     Info,
     Warn,
     Error,
+    Cancelled,
+}
+
+impl LogLevel {
+    pub fn sync_outcome(cancelled: bool, files: u64, errors: u64) -> Self {
+        if cancelled {
+            Self::Cancelled
+        } else if errors == 0 {
+            Self::Info
+        } else if files == 0 {
+            Self::Error
+        } else {
+            Self::Warn
+        }
+    }
+}
+
+/// Shared log/history wording, so reopening the journal preserves the run type.
+pub fn sync_summary(trigger: &str, cancelled: bool, posts: u64, files: u64, errors: u64) -> String {
+    use crate::t;
+    match (trigger, cancelled) {
+        ("google_sample", true) => {
+            t!(log.google_sample_cancelled, posts = posts, files = files, errors = errors)
+        }
+        ("google_sample", false) => {
+            t!(log.google_sample_done, posts = posts, files = files, errors = errors)
+        }
+        (_, true) => t!(log.sync_cancelled, posts = posts, files = files, errors = errors),
+        ("manual", false) => {
+            t!(log.sync_manual_done, posts = posts, files = files, errors = errors)
+        }
+        ("schedule", false) => {
+            t!(log.sync_scheduled_done, posts = posts, files = files, errors = errors)
+        }
+        _ => t!(log.sync_done, posts = posts, files = files, errors = errors),
+    }
+}
+
+#[cfg(test)]
+mod outcome_tests {
+    use super::LogLevel::*;
+    #[test]
+    fn sync_outcomes_distinguish_partial_and_total_failure() {
+        assert_eq!(super::LogLevel::sync_outcome(false, 0, 0), Info);
+        assert_eq!(super::LogLevel::sync_outcome(false, 1, 2), Warn);
+        assert_eq!(super::LogLevel::sync_outcome(false, 0, 2), Error);
+        assert_eq!(super::LogLevel::sync_outcome(true, 0, 2), Cancelled);
+    }
 }

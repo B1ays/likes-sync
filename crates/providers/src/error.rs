@@ -11,6 +11,12 @@ pub enum ProviderError {
     Http(#[from] reqwest::Error),
     #[error("unexpected response: {0}")]
     Parse(String),
+    /// The server delivered a recognizable original format the application cannot decode.
+    #[error("unsupported image format")]
+    UnsupportedMedia,
+    /// A temporary provider-wide safeguard deferred a file without spending its retries.
+    #[error("{0}")]
+    Deferred(String),
     #[error("{0}")]
     Other(#[from] anyhow::Error),
 }

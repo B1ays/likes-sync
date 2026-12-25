@@ -176,6 +176,25 @@ impl SecretStore {
         })
     }
 
+    /// Compare-and-replace under the vault's existing write lock. A stale renewal
+    /// must not resurrect a logged-out session or overwrite a manual sign-in.
+    pub fn replace_if_current(
+        &self,
+        p: Platform,
+        m: AuthMode,
+        expected: &Credential,
+        replacement: Credential,
+    ) -> Result<bool> {
+        self.update(|v| {
+            let k = key(p, m);
+            if v.entries.get(&k) != Some(expected) {
+                return false;
+            }
+            v.entries.insert(k, replacement);
+            true
+        })
+    }
+
     pub fn remove(&self, p: Platform, m: AuthMode) -> Result<()> {
         self.update(|v| {
             v.entries.remove(&key(p, m));
@@ -449,6 +468,29 @@ mod tests {
         assert!(!String::from_utf8_lossy(&raw).contains("auth_token"));
         s.remove(Platform::X, AuthMode::Cookie).unwrap();
         assert!(s.get(Platform::X, AuthMode::Cookie).unwrap().is_none());
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn stale_reconnect_cannot_overwrite_a_new_login_or_restore_logout() {
+        let path = std::env::temp_dir()
+            .join(format!("likes-secrets-reconnect-{}.bin", std::process::id()));
+        #[cfg(windows)]
+        let store = SecretStore::new(&path);
+        #[cfg(unix)]
+        let store = SecretStore::with_key(&path, Some([7; 32]));
+        let p = Platform::GooglePhotos;
+        let m = AuthMode::Cookie;
+        let previous = Credential { username: Some("fixture".into()), ..Default::default() };
+        let mut replacement = previous.clone();
+        replacement.cookies.insert("fixture".into(), "replacement".into());
+        store.set(p, m, previous.clone()).unwrap();
+        assert!(store.replace_if_current(p, m, &previous, replacement.clone()).unwrap());
+        assert!(!store.replace_if_current(p, m, &previous, previous.clone()).unwrap());
+        assert_eq!(store.get(p, m).unwrap(), Some(replacement.clone()));
+        store.remove(p, m).unwrap();
+        assert!(!store.replace_if_current(p, m, &replacement, previous).unwrap());
+        assert!(store.get(p, m).unwrap().is_none());
         std::fs::remove_file(path).ok();
     }
 

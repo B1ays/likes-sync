@@ -92,10 +92,13 @@ since the program started.
 
 | Method and address | Body | Answer |
 |---|---|---|
-| `POST /api/v1/sync` | empty or `{"platform": "reddit"\|"x"\|"tumblr"\|"bluesky"\|"pixiv"}` | 204, the sync has started |
+| `POST /api/v1/sync` | empty or `{"platform": "reddit"\|"x"\|"tumblr"\|"bluesky"\|"pixiv"\|"google_photos"}` | 204, the sync has started |
+| `POST /api/v1/sync/google-photos/sample` | empty | 204, test at most five pending images; 400 when busy |
+| `POST /api/v1/sync/cancel` | empty | 204, safe cancellation requested (or already idle) |
 | `POST /api/v1/media/retry-failed` | — | 204, retry the failed downloads |
 | `POST /api/v1/components/download` | `{"component":"clip"}` or `{}` | 204, download one component (`clip`, `tagger`, `ocr`, `runtime`, `direct_ml`) or everything the current settings still need. The state is in `components` of `/api/v1/status` and of the `status` events |
-| `POST /api/v1/library/reclassify` | — | 204, analyse and sort all files again |
+| `POST /api/v1/library/reclassify` | — | 204, analyse and sort all files again; 400 when a pass is active |
+| `POST /api/v1/library/reclassify/cancel` | empty | 204, finish the active analysis file and stop before the next |
 | `POST /api/v1/search` | `MediaQuery` | `{"total", "items": [MediaRecord]}` |
 | `GET /api/v1/tags?kind=character&limit=100` | — | `[{"kind", "name", "files"}]`; `kind`: `character`, `fandom`, `general` or none |
 | `GET /api/v1/media/recent?limit=50` | — | `[MediaRecord]` |
@@ -243,3 +246,6 @@ curl -H "$H" -X PUT -H "Content-Type: application/json" \
   -d '{"cookie_header":"auth_token=…; ct0=…; twid=…"}' \
   https://likes.example.com/api/v1/accounts/x/cookies
 ```
+
+
+Google Photos: platform `google_photos`, source `google_photos_library`, cookie authentication via the website. Initial limits do not apply to this library. Google Photos credentials must be submitted only over a trusted local or encrypted connection. No cloud changes are made.

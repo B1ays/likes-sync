@@ -38,6 +38,14 @@ pub type Reply = Task<Result<Response, String>>;
 
 pub trait Backend {
     fn caps(&self) -> Caps;
+    /// Color the native frame without replacing its window controls. Web/Linux
+    /// keep the browser or window manager's own decorations.
+    fn set_window_caption(
+        &self,
+        _window: &Window,
+        _palette: likes_core::window_theme::ChromePalette,
+    ) {
+    }
     fn call(&self, req: Request, cx: &mut App) -> Reply;
     /// Starts delivering the daemon's events (and connection changes) to `tx`.
     fn listen(&self, tx: UnboundedSender<Msg>, cx: &mut App);

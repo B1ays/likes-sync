@@ -51,13 +51,17 @@ async fn ipc_server(app: Arc<App>) {
 
 /// Runs a sync every `sync_interval_minutes` or when requested.
 pub async fn scheduler(app: Arc<App>) {
-    use std::sync::atomic::Ordering;
     // first automatic sync shortly after start
     let mut next = Some(tokio::time::Instant::now() + Duration::from_secs(20));
     loop {
         let settings = app.settings();
         // nothing on schedule until the first-run steps are done
-        let interval = if settings.onboarding { 0 } else { settings.sync_interval_minutes };
+        let manual_only = std::env::var_os("LIKES_SYNC_MANUAL_SYNC_ONLY").is_some_and(|v| v == "1");
+        let interval = if manual_only || settings.onboarding || app.sync_paused() {
+            0
+        } else {
+            settings.sync_interval_minutes
+        };
         if interval == 0 {
             next = None;
         } else if next.is_none() {
@@ -76,15 +80,24 @@ pub async fn scheduler(app: Arc<App>) {
                 true
             }
         };
-        if manual && !app.sync_requested.swap(false, Ordering::SeqCst) {
-            // woken by a settings change: recompute the schedule
+        let Some((platform, sample, cancel)) = app.begin_sync(!manual) else {
             next = None;
             continue;
-        }
-        app.update_status(|s| s.next_sync = None);
-        let only = if manual { app.sync_only.lock().unwrap().take() } else { None };
-        sync::run(&app, if manual { "manual" } else { "schedule" }, only).await;
-        app.sync_requested.store(false, Ordering::SeqCst);
+        };
+        sync::run(
+            &app,
+            if sample {
+                "google_sample"
+            } else if manual {
+                "manual"
+            } else {
+                "schedule"
+            },
+            platform,
+            sample,
+            &cancel,
+        )
+        .await;
         next = None;
     }
 }

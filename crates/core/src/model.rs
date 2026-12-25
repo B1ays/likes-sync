@@ -10,6 +10,7 @@ pub enum Platform {
     Tumblr,
     Bluesky,
     Pixiv,
+    GooglePhotos,
 }
 
 /// A feed of "liked" posts on a platform.
@@ -25,10 +26,11 @@ pub enum Source {
     BlueskyBookmarks,
     PixivBookmarks,
     PixivPrivateBookmarks,
+    GooglePhotosLibrary,
 }
 
 impl Source {
-    pub const ALL: [Source; 9] = [
+    pub const ALL: [Source; 10] = [
         Source::RedditUpvoted,
         Source::RedditSaved,
         Source::XLikes,
@@ -38,6 +40,7 @@ impl Source {
         Source::BlueskyBookmarks,
         Source::PixivBookmarks,
         Source::PixivPrivateBookmarks,
+        Source::GooglePhotosLibrary,
     ];
 
     /// Service, name in the database, settings and API (never change it), title.
@@ -54,6 +57,9 @@ impl Source {
             }
             Source::PixivBookmarks => {
                 (Platform::Pixiv, "pixiv_bookmarks", t!(feeds.pixiv_bookmarks))
+            }
+            Source::GooglePhotosLibrary => {
+                (Platform::GooglePhotos, "google_photos_library", t!(feeds.google_photos_library))
             }
             Source::PixivPrivateBookmarks => {
                 (Platform::Pixiv, "pixiv_private_bookmarks", t!(feeds.pixiv_private_bookmarks))
@@ -211,9 +217,23 @@ pub struct DaemonStatus {
     pub components: Option<ComponentStatus>,
     pub version: String,
     pub phase: SyncPhase,
+    #[serde(default)]
+    pub sync_cancelling: bool,
+    #[serde(default)]
+    pub sync_cancelled: bool,
     pub current_source: Option<Source>,
     pub progress_done: u64,
     pub progress_total: u64,
+    #[serde(default)]
+    pub progress_attempted: u64,
+    #[serde(default)]
+    pub progress_saved: u64,
+    #[serde(default)]
+    pub progress_failed: u64,
+    #[serde(default)]
+    pub progress_skipped: u64,
+    #[serde(default)]
+    pub progress_deferred: u64,
     pub last_sync: Option<DateTime<Utc>>,
     pub next_sync: Option<DateTime<Utc>>,
     pub classifier_ready: bool,
@@ -226,6 +246,15 @@ pub struct DaemonStatus {
     pub sorting_done: u64,
     #[serde(default)]
     pub sorting_total: u64,
+    #[serde(default)]
+    pub sorting_active: bool,
+    #[serde(default)]
+    pub sorting_cancellable: bool,
+    #[serde(default)]
+    pub sorting_cancelling: bool,
+    /// Outcome of the last requested full re-sort, retained until the next request.
+    #[serde(default)]
+    pub sorting_result: Option<String>,
     /// Progress of reading the text of pictures; the total is 0 when nothing is being read.
     #[serde(default)]
     pub reading_done: u64,

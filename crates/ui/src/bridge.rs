@@ -20,7 +20,18 @@ pub fn call(req: Request) -> Result<Response> {
 }
 
 fn daemon_running() -> bool {
-    Client::connect_timeout(&likes_core::paths::ipc_endpoint(), Duration::from_millis(200)).is_ok()
+    match Client::connect_timeout(&likes_core::paths::ipc_endpoint(), Duration::from_millis(200)) {
+        Ok(_) => true,
+        // A busy pipe belongs to a running daemon; don't launch another copy.
+        Err(e) => {
+            cfg!(windows)
+                && e.chain().any(|cause| {
+                    cause
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|io| io.raw_os_error() == Some(231))
+                })
+        }
+    }
 }
 
 /// Starts the background service (this program with --background), detached so it

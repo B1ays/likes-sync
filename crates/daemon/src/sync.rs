@@ -14,7 +14,7 @@ use likes_core::model::*;
 use likes_ipc::{Event, LogLevel};
 use likes_providers::{FileRequest, Provider, ProviderError, oauth};
 
-use crate::app::App;
+use crate::app::{App, SyncCancel};
 use crate::library;
 
 #[derive(Default)]
@@ -25,21 +25,165 @@ struct Counters {
 }
 
 /// Runs a full sync. Errors of individual sources/files are logged and counted.
-pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
+pub async fn run(
+    app: &Arc<App>,
+    trigger: &str,
+    only: Option<Platform>,
+    sample: bool,
+    cancel: &SyncCancel,
+) {
     let settings = app.settings();
     let run_id = app.db.lock().unwrap().start_run(trigger).ok();
     let mut c = Counters::default();
+    app.update_status(|s| reset_download_progress(s, 0));
     app.log(
         LogLevel::Info,
-        if trigger == "manual" {
+        if sample {
+            t!(log.google_sample_start).to_string()
+        } else if trigger == "manual" {
             t!(log.sync_manual).to_string()
         } else {
             t!(log.sync_scheduled).to_string()
         },
     );
 
+    let google_auth_errors = sync_pass(app, &settings, only, sample, false, cancel, &mut c).await;
+    // Retry at most once inside the same cancellable run, not by enqueueing a new
+    // sync. The bounded five-file diagnostic never silently expands into another pass.
+    if reconnect_allowed(
+        &app.settings(),
+        google_auth_errors,
+        sample,
+        cancel.cancelled(),
+        google_cooldown(app).is_some(),
+    ) {
+        app.update_status(|s| {
+            s.phase = SyncPhase::Fetching;
+            s.current_source = Some(Source::GooglePhotosLibrary);
+            reset_download_progress(s, 0);
+        });
+        if crate::accounts::reconnect_google(app, cancel).await && !cancel.cancelled() {
+            let mut retry = Counters::default();
+            // Re-scan with the new session: the provider's media URLs are session-local.
+            let still_auth = sync_pass(
+                app,
+                &app.settings(),
+                Some(Platform::GooglePhotos),
+                false,
+                true,
+                cancel,
+                &mut retry,
+            )
+            .await;
+            c.new_posts += retry.new_posts;
+            c.new_files += retry.new_files;
+            if still_auth == 0 && retry.errors == 0 && !cancel.cancelled() {
+                c.errors = c.errors.saturating_sub(google_auth_errors);
+            }
+            c.errors += retry.errors;
+        }
+    }
+
+    app.finish_sync(|cancelled| {
+        let now = chrono::Utc::now();
+        if let Some(id) = run_id {
+            let db = app.db.lock().unwrap();
+            let _ = db.finish_run(
+                id,
+                c.new_posts,
+                c.new_files,
+                c.errors,
+                cancelled.then_some("cancelled"),
+            );
+            if let Ok(runs) = db.recent_runs(1)
+                && let Some(r) = runs.into_iter().next()
+            {
+                app.emit(Event::SyncFinished(r));
+            }
+        }
+        app.update_status(|s| {
+            s.phase = SyncPhase::Idle;
+            s.current_source = None;
+            s.progress_done = 0;
+            s.progress_total = 0;
+            s.sync_cancelling = false;
+            s.sync_cancelled = cancelled;
+            if !cancelled {
+                s.last_sync = Some(now);
+            }
+        });
+        app.log(
+            LogLevel::sync_outcome(cancelled, c.new_files, c.errors),
+            likes_core::protocol::sync_summary(
+                trigger,
+                cancelled,
+                c.new_posts,
+                c.new_files,
+                c.errors,
+            ),
+        );
+        if !sample && !cancelled {
+            library::spawn(app, library::Pass::Missing);
+            crate::reading::spawn(app);
+        }
+    });
+}
+
+fn reconnect_allowed(
+    settings: &Settings,
+    auth_errors: u64,
+    sample: bool,
+    cancelled: bool,
+    rate_limited: bool,
+) -> bool {
+    settings.google_photos_auto_reconnect
+        && settings.sources.enabled(Source::GooglePhotosLibrary)
+        && auth_errors > 0
+        && !sample
+        && !cancelled
+        && !rate_limited
+}
+
+#[cfg(test)]
+#[test]
+fn reconnect_only_on_real_rejection_during_enabled_full_sync() {
+    let mut settings = Settings::default();
+    assert!(reconnect_allowed(&settings, 1, false, false, false));
+    assert!(!reconnect_allowed(&settings, 0, false, false, false));
+    assert!(!reconnect_allowed(&settings, 1, true, false, false));
+    assert!(!reconnect_allowed(&settings, 1, false, true, false));
+    assert!(!reconnect_allowed(&settings, 1, false, false, true));
+    settings.google_photos_auto_reconnect = false;
+    assert!(!reconnect_allowed(&settings, 1, false, false, false));
+    settings.google_photos_auto_reconnect = true;
+    settings.sources.set(Source::GooglePhotosLibrary, false);
+    assert!(!reconnect_allowed(&settings, 1, false, false, false));
+}
+
+/// One pass over the requested sources plus their pending media. Returns the
+/// number of Google authentication failures (not rate limits or transient errors).
+async fn sync_pass(
+    app: &Arc<App>,
+    settings: &Settings,
+    only: Option<Platform>,
+    sample: bool,
+    retry_google_only: bool,
+    cancel: &SyncCancel,
+    c: &mut Counters,
+) -> u64 {
+    let mut google_photos = None;
+    let mut google_auth_errors = 0u64;
     for platform in Platform::ALL {
+        if cancel.cancelled() {
+            break;
+        }
         if only.is_some_and(|o| o != platform) {
+            continue;
+        }
+        if platform == Platform::GooglePhotos
+            && let Some(wait) = google_cooldown(app)
+        {
+            app.log(LogLevel::Warn, t!(log.google_cooldown, secs = wait.as_secs().max(1)));
             continue;
         }
         let sources: Vec<Source> =
@@ -53,6 +197,9 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
             Err(e) => {
                 c.errors += 1;
                 if is_auth_error(&e) {
+                    if platform == Platform::GooglePhotos {
+                        google_auth_errors += 1;
+                    }
                     app.set_account_error(platform, Some(t!(error.session_expired).into()));
                 }
                 app.log(LogLevel::Error, format!("{}: {e:#}", platform.title()));
@@ -61,24 +208,47 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
         };
         let mut platform_ok = true;
         for source in sources {
+            if cancel.cancelled() {
+                platform_ok = false;
+                break;
+            }
             app.update_status(|s| {
                 s.phase = SyncPhase::Fetching;
                 s.current_source = Some(source);
                 s.progress_done = 0;
                 s.progress_total = 0;
             });
-            match fetch_source(app, &settings, provider.as_ref(), source).await {
+            match fetch_source(app, &settings, provider.as_ref(), source, sample, cancel).await {
                 Ok(n) => {
                     c.new_posts += n;
+                    if cancel.cancelled() {
+                        platform_ok = false;
+                        break;
+                    }
                     app.log(
                         LogLevel::Info,
-                        t!(log.feed_new, platform = platform.title(), feed = source.title(), n = n),
+                        if platform == Platform::GooglePhotos {
+                            t!(log.google_feed_new, n = n)
+                        } else {
+                            t!(
+                                log.feed_new,
+                                platform = platform.title(),
+                                feed = source.title(),
+                                n = n
+                            )
+                        },
                     );
                 }
                 Err(e) => {
                     platform_ok = false;
                     c.errors += 1;
+                    if platform == Platform::GooglePhotos {
+                        set_google_cooldown(app, &e);
+                    }
                     if is_auth_error(&e) {
+                        if platform == Platform::GooglePhotos {
+                            google_auth_errors += 1;
+                        }
                         app.set_account_error(platform, Some(t!(error.session_expired).into()));
                     }
                     app.log(
@@ -90,44 +260,35 @@ pub async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>) {
         }
         if platform_ok {
             app.set_account_error(platform, None);
+            if platform == Platform::GooglePhotos {
+                google_photos = Some(provider);
+            }
         }
     }
 
-    match download_pending(app, &settings).await {
-        Ok((files, errs)) => {
-            c.new_files += files;
-            c.errors += errs;
-        }
-        Err(e) => {
-            c.errors += 1;
-            app.log(LogLevel::Error, t!(log.downloads_failed, e = format_args!("{e:#}")));
-        }
-    }
-
-    library::spawn(app, library::Pass::Missing);
-
-    let now = chrono::Utc::now();
-    if let Some(id) = run_id {
-        let db = app.db.lock().unwrap();
-        let _ = db.finish_run(id, c.new_posts, c.new_files, c.errors, None);
-        if let Ok(runs) = db.recent_runs(1)
-            && let Some(r) = runs.into_iter().next()
+    if !cancel.cancelled() {
+        match download_pending_inner(
+            app,
+            settings,
+            google_photos,
+            sample,
+            retry_google_only,
+            cancel,
+        )
+        .await
         {
-            app.emit(Event::SyncFinished(r));
+            Ok((files, errs, auth)) => {
+                google_auth_errors += auth;
+                c.new_files += files;
+                c.errors += errs;
+            }
+            Err(e) => {
+                c.errors += 1;
+                app.log(LogLevel::Error, t!(log.downloads_failed, e = format_args!("{e:#}")));
+            }
         }
     }
-    app.update_status(|s| {
-        s.phase = SyncPhase::Idle;
-        s.current_source = None;
-        s.progress_done = 0;
-        s.progress_total = 0;
-        s.last_sync = Some(now);
-    });
-    app.log(
-        LogLevel::Info,
-        t!(log.sync_done, posts = c.new_posts, files = c.new_files, errors = c.errors),
-    );
-    crate::reading::spawn(app);
+    google_auth_errors
 }
 
 /// Builds a provider from the stored credential, refreshing OAuth tokens when needed.
@@ -155,25 +316,37 @@ async fn provider_for(
 }
 
 /// Pages through a feed until it reaches already known posts. Returns the number of new posts.
-async fn fetch_source(
+pub async fn fetch_source(
     app: &App,
     settings: &Settings,
     provider: &dyn Provider,
     source: Source,
+    sample: bool,
+    cancel: &SyncCancel,
 ) -> Result<u64> {
-    let initial = !app.db.lock().unwrap().initial_done(source)?;
-    let limit = if initial && settings.initial_limit > 0 {
+    let (initial, interrupted) = {
+        let db = app.db.lock().unwrap();
+        (!db.initial_done(source)?, !sample && db.begin_source_scan(source)?)
+    };
+    // Google Photos is an archive, not a likes feed: scan the whole timeline,
+    // including media newly uploaded with an old capture date.
+    let full_library = source == Source::GooglePhotosLibrary;
+    let limit = if !full_library && initial && settings.initial_limit > 0 {
         settings.initial_limit as u64
     } else {
         u64::MAX
     };
     let started = chrono::Utc::now().timestamp_micros();
     let mut cursor = None;
+    let mut used_cursors = std::collections::HashSet::new();
     let mut new_posts = 0u64;
     let mut seen = 0u64;
     loop {
-        let page = match provider.fetch_page(source, cursor.clone()).await {
-            Err(ProviderError::RateLimited(wait)) if wait <= Duration::from_secs(900) => {
+        let response = tokio::select! { biased; _ = cancel.wait() => return Ok(new_posts), result = provider.fetch_page(source, cursor.clone()) => result };
+        let page = match response {
+            Err(ProviderError::RateLimited(wait))
+                if !full_library && wait <= Duration::from_secs(900) =>
+            {
                 app.log(
                     LogLevel::Warn,
                     t!(
@@ -183,7 +356,7 @@ async fn fetch_source(
                         secs = wait.as_secs()
                     ),
                 );
-                tokio::time::sleep(wait).await;
+                tokio::select! { biased; _ = cancel.wait() => return Ok(new_posts), _ = tokio::time::sleep(wait) => {} }
                 continue;
             }
             other => other?,
@@ -191,11 +364,26 @@ async fn fetch_source(
         let mut new_on_page = 0u64;
         {
             let mut db = app.db.lock().unwrap();
-            for (post, i) in page.posts.iter().zip(seen as i64..) {
-                // 18+ media is stored too; download_pending skips or requeues it per setting.
-                if db.upsert_post(post, source, started - i, initial)? {
-                    new_on_page += 1;
+            if full_library {
+                new_on_page = db.upsert_google_page(
+                    &page.posts,
+                    started - seen as i64,
+                    initial && !sample,
+                    || cancel.cancelled(),
+                )?;
+            } else {
+                for (post, i) in page.posts.iter().zip(seen as i64..) {
+                    if cancel.cancelled() {
+                        return Ok(new_posts + new_on_page);
+                    }
+                    // 18+ media is stored too; download_pending skips or requeues it per setting.
+                    if db.upsert_post(post, source, started - i, initial && !sample)? {
+                        new_on_page += 1;
+                    }
                 }
+            }
+            if cancel.cancelled() {
+                return Ok(new_posts + new_on_page);
             }
         }
         new_posts += new_on_page;
@@ -203,13 +391,24 @@ async fn fetch_source(
         app.update_status(|s| s.progress_done = seen);
 
         // Feeds are newest-first: a page without anything new means we caught up.
-        let caught_up = !initial && !page.posts.is_empty() && new_on_page == 0;
-        if caught_up || page.next.is_none() || page.posts.is_empty() || seen >= limit {
+        let caught_up =
+            !full_library && !initial && !interrupted && !page.posts.is_empty() && new_on_page == 0;
+        if (full_library && sample)
+            || caught_up
+            || page.next.is_none()
+            || page.posts.is_empty()
+            || seen >= limit
+        {
             break;
+        }
+        if full_library && !used_cursors.insert(page.next.clone().unwrap_or_default()) {
+            anyhow::bail!("Google Photos repeated a pagination cursor");
         }
         cursor = page.next;
     }
-    app.db.lock().unwrap().set_source_synced(source)?;
+    if !sample && !cancel.cancelled() {
+        app.db.lock().unwrap().set_source_synced(source)?;
+    }
     Ok(new_posts)
 }
 
@@ -241,30 +440,155 @@ fn is_auth_error(e: &anyhow::Error) -> bool {
     e.chain().any(|c| matches!(c.downcast_ref::<ProviderError>(), Some(ProviderError::Auth(_))))
 }
 
-/// Downloads every pending media item. Returns (stored files, errors).
-pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u64, u64)> {
-    let pending = {
+const GOOGLE_FAIL_LIMIT: u32 = 5;
+const GOOGLE_SAMPLE_LIMIT: usize = 5;
+
+fn rate_limit(e: &anyhow::Error) -> Option<Duration> {
+    e.chain().find_map(|cause| match cause.downcast_ref::<ProviderError>() {
+        Some(ProviderError::RateLimited(wait)) => Some(*wait),
+        _ => None,
+    })
+}
+
+fn set_google_cooldown(app: &App, e: &anyhow::Error) {
+    if let Some(wait) = rate_limit(e) {
+        let mut deadline = app.google_retry_at.lock().unwrap();
+        let next = tokio::time::Instant::now() + wait;
+        *deadline = Some(deadline.map_or(next, |old| old.max(next)));
+    }
+}
+
+fn google_cooldown(app: &App) -> Option<Duration> {
+    app.google_retry_at
+        .lock()
+        .unwrap()
+        .and_then(|at| at.checked_duration_since(tokio::time::Instant::now()))
+        .max(likes_providers::google_photos::request_cooldown())
+}
+
+#[derive(Default)]
+struct GoogleGate {
+    consecutive_failures: u32,
+    succeeded: bool,
+    blocked: bool,
+}
+
+impl GoogleGate {
+    fn success(&mut self) {
+        self.succeeded = true;
+        self.consecutive_failures = 0;
+    }
+    /// Returns (opened circuit now, spend an individual retry). Before the route
+    /// is proven to work, preserve every pending item's existing retry budget.
+    fn failure(&mut self, immediate: bool) -> (bool, bool) {
+        self.consecutive_failures += 1;
+        let opened = !self.blocked && (immediate || self.consecutive_failures >= GOOGLE_FAIL_LIMIT);
+        self.blocked |= opened;
+        (opened, self.succeeded && !self.blocked && !immediate)
+    }
+}
+
+/// Limit actual Google network transfers separately from the bounded local
+/// processing pipeline. Retain the permit on a network failure until the
+/// caller has updated the provider circuit; the diagnostic remains sequential.
+struct GoogleTransfer<'a> {
+    permit: Option<tokio::sync::SemaphorePermit<'a>>,
+    gate: &'a std::sync::Mutex<GoogleGate>,
+    sequential: bool,
+    completed: bool,
+}
+
+impl GoogleTransfer<'_> {
+    fn downloaded(&mut self) {
+        self.completed = true;
+        self.gate.lock().unwrap().success();
+        if !self.sequential {
+            self.permit.take();
+        }
+    }
+}
+
+fn reset_download_progress(s: &mut DaemonStatus, total: u64) {
+    s.progress_done = 0;
+    s.progress_total = total;
+    s.progress_attempted = 0;
+    s.progress_saved = 0;
+    s.progress_failed = 0;
+    s.progress_skipped = 0;
+    s.progress_deferred = 0;
+}
+
+fn unsupported_video(m: &PendingMedia) -> bool {
+    m.kind == MediaKind::Video || (m.kind == MediaKind::Gif && m.url.contains(".mp4"))
+}
+
+/// Download against the very same Google provider that scanned the timeline.
+/// No login or per-item fallback on a disabled, unscanned, or failed Google feed.
+pub async fn download_pending(
+    app: &Arc<App>,
+    settings: &Settings,
+    google_photos: Option<Arc<dyn Provider>>,
+    sample: bool,
+    cancel: &SyncCancel,
+) -> Result<(u64, u64)> {
+    download_pending_inner(app, settings, google_photos, sample, false, cancel)
+        .await
+        .map(|(saved, failed, _)| (saved, failed))
+}
+
+async fn download_pending_inner(
+    app: &Arc<App>,
+    settings: &Settings,
+    google_photos: Option<Arc<dyn Provider>>,
+    sample: bool,
+    only_google: bool,
+    cancel: &SyncCancel,
+) -> Result<(u64, u64, u64)> {
+    if cancel.cancelled() {
+        return Ok((0, 0, 0));
+    }
+    let mut pending = {
         let db = app.db.lock().unwrap();
         for p in Platform::ALL {
-            db.set_nsfw_allowed(
-                p,
-                settings.platform(p).download_nsfw,
-                settings.classifier.nsfw_from_image,
-            )?;
+            if !(sample || only_google) || p == Platform::GooglePhotos {
+                db.set_nsfw_allowed(
+                    p,
+                    settings.platform(p).download_nsfw,
+                    settings.classifier.nsfw_from_image,
+                )?;
+            }
         }
         db.pending_media(100_000)?
     };
-    if pending.is_empty() {
-        return Ok((0, 0));
+    if only_google {
+        pending.retain(|m| m.platform == Platform::GooglePhotos);
     }
-    // the models are loaded only when there is something to analyze
+    if google_photos.is_none() {
+        pending.retain(|m| m.platform != Platform::GooglePhotos);
+    }
+    if sample {
+        pending.retain(|m| {
+            m.platform == Platform::GooglePhotos
+                && !unsupported_video(m)
+                && google_photos.as_ref().is_some_and(|g| g.scanned_media(&m.post_id))
+        });
+        pending.truncate(GOOGLE_SAMPLE_LIMIT);
+    }
+    if pending.is_empty() {
+        if sample {
+            app.log(LogLevel::Info, t!(log.google_sample_empty));
+        }
+        return Ok((0, 0, 0));
+    }
     ensure_classifier_ready(app, settings).await;
+    if cancel.cancelled() {
+        return Ok((0, 0, 0));
+    }
     let total = pending.len() as u64;
     app.update_status(|s| {
         s.phase = SyncPhase::Downloading;
         s.current_source = None;
-        s.progress_done = 0;
-        s.progress_total = total;
+        reset_download_progress(s, total);
     });
     let http = reqwest::Client::builder()
         .user_agent(likes_providers::BROWSER_UA)
@@ -272,29 +596,135 @@ pub async fn download_pending(app: &Arc<App>, settings: &Settings) -> Result<(u6
         .build()?;
     let parallel = settings.max_parallel_downloads.max(1) as usize;
     let pacer = Arc::new(Pacer::new(Duration::from_millis(settings.download_delay_ms as u64)));
+    let gate = Arc::new(std::sync::Mutex::new(GoogleGate::default()));
+    let deferred = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let auth_errors = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    // Bound active Google transfers separately from local classification.
+    // buffer_unordered still bounds the combined network + local pipeline.
+    let google_limit = Arc::new(tokio::sync::Semaphore::new(if sample { 1 } else { 8 }));
 
-    let results: Vec<Result<bool>> = futures::stream::iter(pending)
+    futures::stream::iter(pending)
+        .take_while(|_| futures::future::ready(!cancel.cancelled()))
         .map(|m| {
             let (app, http, settings, pacer) =
                 (app.clone(), http.clone(), settings.clone(), pacer.clone());
+            let (google_photos, gate, google_limit, deferred) =
+                (google_photos.clone(), gate.clone(), google_limit.clone(), deferred.clone());
+            let auth_errors = auth_errors.clone();
+            let cancel = cancel.clone();
             async move {
-                let id = m.id;
-                let r = process_media(&app, &http, &settings, &pacer, m).await;
-                if let Err(e) = &r {
-                    let _ = app.db.lock().unwrap().mark_attempt_failed(id, &format!("{e:#}"));
-                    tracing::warn!("media {id}: {e:#}");
+                if cancel.cancelled() { return; }
+                let google = m.platform == Platform::GooglePhotos;
+                let video = unsupported_video(&m);
+                let mut transfer = if google && !video {
+                    Some(GoogleTransfer {
+                        permit: Some(tokio::select! { biased; _ = cancel.wait() => return, permit = google_limit.acquire() => permit.expect("open semaphore") }),
+                        gate: &gate,
+                        sequential: sample,
+                        completed: false,
+                    })
+                } else {
+                    None
+                };
+                if cancel.cancelled() { return; }
+                if google && !video && gate.lock().unwrap().blocked {
+                    // Deferred, not failed: no HTTP request or database mutation.
+                    // Count it separately from completed/attempted files.
+                    deferred.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    return;
                 }
-                app.update_status(|s| s.progress_done += 1);
-                r
+                let id = m.id;
+                if !video {
+                    app.update_status(|s| s.progress_attempted += 1);
+                }
+                let result =
+                    process_media(&app, &http, &settings, &pacer, google_photos.as_deref(), m, &cancel, transfer.as_mut())
+                        .await;
+                if result.is_err() && cancel.cancelled() { return; }
+                match &result {
+                    Ok(_) if google && !video && transfer.as_ref().is_some_and(|t| !t.completed) => gate.lock().unwrap().success(),
+                    Err(e) if google && transfer.as_ref().is_none_or(|t| !t.completed) => {
+                        let auth = is_auth_error(e);
+                        let rate = rate_limit(e).is_some();
+                        set_google_cooldown(&app, e);
+                        let (opened, consume) = gate.lock().unwrap().failure(auth || rate);
+                        if auth {
+                            auth_errors.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            app.set_account_error(
+                                Platform::GooglePhotos,
+                                Some(t!(error.session_expired).into()),
+                            );
+                        }
+                        let deferred_error = e.chain().any(|cause| {
+                            matches!(
+                                cause.downcast_ref::<ProviderError>(),
+                                Some(ProviderError::Deferred(_))
+                            )
+                        });
+                        if consume && !sample && !deferred_error {
+                            let error = format!("{e:#}");
+                            let _ = media_db(&app, move |db| db.mark_attempt_failed(id, &error).map(|_| ())).await;
+                        }
+                        if opened {
+                            if !auth && !rate && let Some(provider) = google_photos.as_ref() {
+                                provider.pause_after_repeated_errors();
+                            }
+                            app.log(
+                                LogLevel::Error,
+                                t!(log.google_paused, e = format_args!("{e:#}")),
+                            );
+                        } else {
+                            tracing::warn!("Google Photos media {id}: {e:#}");
+                        }
+                    }
+                    Err(e) => {
+                        // A local failure after a successful download should
+                        // not trip Google's network circuit.
+                        if !sample {
+                            let error = format!("{e:#}");
+                            let _ = media_db(&app, move |db| db.mark_attempt_failed(id, &error).map(|_| ())).await;
+                        }
+                        tracing::warn!("media {id}: {e:#}");
+                    }
+                    _ => {}
+                }
+                app.update_status(|s| {
+                    s.progress_done += 1;
+                    match result {
+                        Ok(true) => s.progress_saved += 1,
+                        Ok(false) => s.progress_skipped += 1,
+                        Err(_) => s.progress_failed += 1,
+                    }
+                });
             }
         })
         .buffer_unordered(parallel)
-        .collect()
+        .for_each(|_| async {})
         .await;
-
-    let files = results.iter().filter(|r| matches!(r, Ok(true))).count() as u64;
-    let errors = results.iter().filter(|r| r.is_err()).count() as u64;
-    Ok((files, errors))
+    app.update_status(|s| {
+        s.progress_deferred = if cancel.cancelled() {
+            total.saturating_sub(s.progress_done)
+        } else {
+            deferred.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    });
+    let st = app.status();
+    app.log(
+        LogLevel::sync_outcome(cancel.cancelled(), st.progress_saved, st.progress_failed),
+        t!(
+            log.download_summary,
+            attempted = st.progress_attempted,
+            saved = st.progress_saved,
+            failed = st.progress_failed,
+            skipped = st.progress_skipped,
+            deferred = st.progress_deferred
+        ),
+    );
+    Ok((
+        st.progress_saved,
+        st.progress_failed,
+        auth_errors.load(std::sync::atomic::Ordering::Relaxed),
+    ))
 }
 
 /// Returns true when a new file was stored.
@@ -320,30 +750,79 @@ impl Pacer {
     }
 }
 
+/// SQLite work (including waiting for its mutex) must not block polling other
+/// futures in the single download stream. Writes still use the same serialized
+/// connection and are awaited before reporting progress or finishing a run.
+async fn media_db<T: Send + 'static>(
+    app: &Arc<App>,
+    f: impl FnOnce(&likes_core::db::Db) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || f(&app.db.lock().unwrap())).await?
+}
+
 async fn process_media(
     app: &Arc<App>,
     http: &reqwest::Client,
     settings: &Settings,
     pacer: &Pacer,
+    google_photos: Option<&dyn Provider>,
     m: PendingMedia,
+    cancel: &SyncCancel,
+    google_transfer: Option<&mut GoogleTransfer<'_>>,
 ) -> Result<bool> {
-    if m.kind == MediaKind::Video || (m.kind == MediaKind::Gif && m.url.contains(".mp4")) {
-        app.db.lock().unwrap().mark_skipped(m.id, "video is not supported yet")?;
+    anyhow::ensure!(!cancel.cancelled(), "cancelled");
+    if unsupported_video(&m) {
+        let id = m.id;
+        media_db(app, move |db| db.mark_skipped(id, "video is not supported yet")).await?;
         return Ok(false);
     }
-    pacer.wait().await;
-    let bytes =
-        download(http, likes_providers::file_requests(m.platform, &m.url), OPTIONAL_WAIT).await?;
-    let hash = blake3::hash(&bytes).to_hex().to_string();
-    {
-        let db = app.db.lock().unwrap();
-        // a stored file that is gone from the disk is stored again below
-        if let Some((original, path)) = db.find_by_hash(&hash)?
-            && std::path::Path::new(&path).is_file()
+    tokio::select! { biased; _ = cancel.wait() => anyhow::bail!("cancelled"), _ = pacer.wait() => {} };
+    let bytes = tokio::select! { biased; _ = cancel.wait() => anyhow::bail!("cancelled"), bytes = async { let bytes = if m.platform == Platform::GooglePhotos {
+        let google = google_photos.context("connect Google Photos to download the library")?;
+        match google.download_original(&m.post_id).await {
+            Ok(bytes) => axum::body::Bytes::from(bytes),
+            Err(e) => return Err(e.into()),
+        }
+    } else {
+        download(http, likes_providers::file_requests(m.platform, &m.url), OPTIONAL_WAIT).await?
+    }; Ok::<_, anyhow::Error>(bytes) } => bytes };
+    anyhow::ensure!(!cancel.cancelled(), "cancelled");
+    let bytes = match bytes {
+        Err(e)
+            if matches!(
+                e.downcast_ref::<ProviderError>(),
+                Some(ProviderError::UnsupportedMedia)
+            ) =>
         {
-            db.mark_duplicate(m.id, &hash, original)?;
+            let id = m.id;
+            media_db(app, move |db| db.mark_skipped(id, "unsupported image format")).await?;
             return Ok(false);
         }
+        other => other?,
+    };
+    // Validated bytes are in memory. Give the network slot to another image
+    // while this file hashes, classifies, fingerprints and saves locally.
+    if let Some(transfer) = google_transfer {
+        transfer.downloaded();
+    }
+    // From here, finish the classification and atomic save; never drop a file writer.
+    let hash = blake3::hash(&bytes).to_hex().to_string();
+    let id = m.id;
+    let check_hash = hash.clone();
+    if media_db(app, move |db| {
+        // a stored file that is gone from the disk is stored again below
+        if let Some((original, path)) = db.find_by_hash(&check_hash)?
+            && std::path::Path::new(&path).is_file()
+        {
+            db.mark_duplicate(id, &check_hash, original)?;
+            return Ok(true);
+        }
+        Ok(false)
+    })
+    .await?
+    {
+        return Ok(false);
     }
     let ext = sniff_ext(&bytes).context("not an image")?;
 
@@ -376,7 +855,8 @@ async fn process_media(
         && settings.classifier.nsfw_from_image
         && !settings.platform(m.platform).download_nsfw
     {
-        app.db.lock().unwrap().mark_skipped(m.id, likes_core::db::NSFW_IMAGE_SKIP)?;
+        let id = m.id;
+        media_db(app, move |db| db.mark_skipped(id, likes_core::db::NSFW_IMAGE_SKIP)).await?;
         return Ok(false);
     }
     let fingerprint = {
@@ -413,35 +893,36 @@ async fn process_media(
     tokio::fs::rename(&tmp, &path).await?;
 
     let path_str = path.to_string_lossy().to_string();
-    let record = {
-        let db = app.db.lock().unwrap();
+    let size = data.len() as u64;
+    let (saved, record) = media_db(app, move |db| {
         let mut id = m.id;
         match db.find_by_hash(&hash)? {
             // the same file came from another post while this one was being analyzed
             Some((original, stored)) if std::path::Path::new(&stored).is_file() => {
                 let _ = std::fs::remove_file(&path);
                 db.mark_duplicate(m.id, &hash, original)?;
-                return Ok(false);
+                return Ok((false, None));
             }
             // its file was gone: this one takes its place
             Some((original, _)) => {
                 db.update_file(original, &path_str, folder.key())?;
-                db.update_size(original, data.len() as u64)?;
+                db.update_size(original, size)?;
                 db.mark_duplicate(m.id, &hash, original)?;
                 id = original;
             }
-            None => db.mark_done(m.id, &hash, &path_str, data.len() as u64, category, None)?,
+            None => db.mark_done(m.id, &hash, &path_str, size, category, None)?,
         }
         if let Some(a) = &analysis {
-            library::store_analysis(&db, id, a)?;
+            library::store_analysis(db, id, a)?;
         }
         db.set_fingerprint(id, fingerprint.as_ref().ok())?;
-        db.media_by_id(id)?
-    };
+        Ok((true, db.media_by_id(id)?))
+    })
+    .await?;
     if let Some(r) = record {
         app.emit(Event::MediaSaved(r));
     }
-    Ok(true)
+    Ok(saved)
 }
 
 /// How long an optional address may take to start answering.
@@ -657,6 +1138,60 @@ pub async fn reload_classifier(app: &Arc<App>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn google_circuit_preserves_unproven_retry_budget_and_blocks_after_five() {
+        let mut gate = GoogleGate::default();
+        for _ in 0..4 {
+            assert_eq!(gate.failure(false), (false, false));
+        }
+        assert_eq!(gate.failure(false), (true, false));
+        assert!(gate.blocked);
+        gate.success();
+        assert!(gate.blocked, "late in-flight success cannot reopen circuit");
+        let mut gate = GoogleGate::default();
+        gate.success();
+        assert_eq!(gate.failure(false), (false, true));
+        gate.success();
+        assert_eq!(gate.consecutive_failures, 0);
+        assert_eq!(gate.failure(true), (true, false));
+    }
+
+    #[tokio::test]
+    async fn network_slot_is_released_before_local_processing_but_sample_stays_sequential() {
+        let gate = std::sync::Mutex::new(GoogleGate::default());
+        let slots = tokio::sync::Semaphore::new(8);
+        let mut transfers = Vec::new();
+        for _ in 0..8 {
+            transfers.push(GoogleTransfer {
+                permit: Some(slots.acquire().await.unwrap()),
+                gate: &gate,
+                sequential: false,
+                completed: false,
+            });
+        }
+        assert!(slots.try_acquire().is_err());
+        // The first file is still in the local pipeline, but another download
+        // may start immediately. No ninth simultaneous network transfer.
+        transfers[0].downloaded();
+        let replacement = slots.try_acquire().unwrap();
+        assert!(transfers[0].completed);
+        assert!(slots.try_acquire().is_err());
+        drop(replacement);
+        drop(transfers);
+        assert_eq!(slots.available_permits(), 8);
+        let one = tokio::sync::Semaphore::new(1);
+        let mut sample = GoogleTransfer {
+            permit: Some(one.acquire().await.unwrap()),
+            gate: &gate,
+            sequential: true,
+            completed: false,
+        };
+        sample.downloaded();
+        assert!(one.try_acquire().is_err());
+        drop(sample);
+        assert!(one.try_acquire().is_ok());
+    }
 
     #[test]
     fn sniffs_formats() {
