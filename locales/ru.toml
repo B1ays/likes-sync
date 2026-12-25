@@ -595,7 +595,6 @@ language_ru = "Русский"
 language_en = "English"
 
 [sidebar]
-cancel_sync_short = "Отменить"
 expand = "Развернуть панель"
 in_background = "Работает в фоне"
 by_hand = "Синхронизация вручную"

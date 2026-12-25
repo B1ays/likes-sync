@@ -30,7 +30,6 @@ pub(crate) enum Spot {
     Logo,
     Nav(usize),
     Status,
-    CancelSync,
     SignOut,
 }
 
@@ -175,33 +174,6 @@ impl Shell {
                 .child(ui::icon(IconName::ArrowLeft, 16., p.muted).flex_none())
         });
 
-        let cancel = self.is_busy().then(|| {
-            let cancelling = self.status.as_ref().is_some_and(|s| s.sync_cancelling);
-            let title =
-                if cancelling { t!(overview.cancelling) } else { t!(sidebar.cancel_sync_short) };
-            (
-                div()
-                    .id("sidebar-cancel-sync")
-                    .flex_none()
-                    .h(px(ITEM))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .overflow_hidden()
-                    .px(px(10.))
-                    .rounded(px(7.))
-                    .text_color(p.danger)
-                    .cursor_pointer()
-                    .on_hover(Self::hover(cx, Spot::CancelSync))
-                    .on_click(Self::on(cx, |s, _, cx| {
-                        if s.is_busy() && !s.status.as_ref().is_some_and(|st| st.sync_cancelling) {
-                            s.send(likes_core::protocol::Request::CancelSync, cx);
-                        }
-                    }))
-                    .child(div().w(px(20.)).flex_none().child("■")),
-                title,
-            )
-        });
         // one spring moves everything; the icons stay where they are
         div().flex_none().h_full().with_spring(
             "sidebar-width",
@@ -242,7 +214,6 @@ impl Shell {
                     )
                     .children(nav.into_iter().map(|(row, text)| row.child(label(text.get()))))
                     .child(div().flex_1())
-                    .children(cancel.map(|(d, title)| d.child(label(title))))
                     .child(
                         ui::card(&p)
                             .id("sidebar-status")
@@ -301,7 +272,6 @@ impl Shell {
                 let (_, title, note) = self.service_state(p);
                 vec![title.into(), note.into()]
             }
-            Spot::CancelSync => vec![t!(overview.cancel_sync).into()],
             Spot::SignOut => vec![t!(common.sign_out).into()],
         };
         let sign_out = if self.caps.local { 0. } else { SIGN_OUT + 2. * GAP };
@@ -310,7 +280,6 @@ impl Shell {
             Spot::Logo => row.top(px(PAD_Y + 2.)).h(px(LOGO)),
             Spot::Nav(i) => row.top(px(PAD_Y + HEAD + GAP + i as f32 * (ITEM + GAP))).h(px(ITEM)),
             Spot::Status => row.bottom(px(PAD_Y + sign_out)).h(px(ITEM)),
-            Spot::CancelSync => row.bottom(px(PAD_Y + sign_out + ITEM + GAP)).h(px(ITEM)),
             Spot::SignOut => row.bottom(px(PAD_Y)).h(px(SIGN_OUT)),
         };
         let tip = div()
