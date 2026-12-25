@@ -36,6 +36,9 @@ pub struct ServiceInputs {
     cookies: Vec<(Platform, &'static str, Entity<InputState>)>,
     /// The cookie form is open (always on a server).
     cookies_open: bool,
+    // Google Photos uses the same session authentication for both sign-in methods.
+    // This is a presentation choice, never a setting or sign-out action.
+    google_cookie_tab: bool,
     /// Result of the last cookie sign-in: Ok or the message to show.
     cookie_result: Option<(Platform, Result<(), String>)>,
     _subs: Vec<Subscription>,
@@ -156,6 +159,7 @@ impl ServiceInputs {
             link_error: None,
             cookies,
             cookies_open: false,
+            google_cookie_tab: false,
             cookie_result: None,
             _subs: subs,
         }
@@ -507,7 +511,11 @@ pub fn render(
     // the sign-in window opens on the computer that runs the program: only from its own window
     let window_login = s.caps.local;
     // an app password is typed into the form below, here and in a browser alike
-    let login_button = window_login && !matches!(way, SignIn::AppPassword);
+    let google_site_tabs = pl == Platform::GooglePhotos && window_login;
+    let google_cookie_tab =
+        pl == Platform::GooglePhotos && (!window_login || s.service_inputs.google_cookie_tab);
+    // Google Photos puts its login controls inside the connection card.
+    let login_button = window_login && !matches!(way, SignIn::AppPassword) && !google_site_tabs;
 
     let mut actions: Vec<AnyElement> = match conn {
         Conn::Disconnected if !login_button => vec![],
@@ -618,6 +626,24 @@ pub fn render(
     };
     let mut conn_card = section(p, t!(service.connection))
         .gap(px(12.))
+        .when(google_site_tabs, |d| {
+            d.child(div().w_full().max_w(px(320.)).child(ui::segmented(
+                p,
+                "google-photos-login-method",
+                vec![
+                    (
+                        t!(service.way_site).into(),
+                        !google_cookie_tab,
+                        Shell::on(cx, |s, _, _| s.service_inputs.google_cookie_tab = false),
+                    ),
+                    (
+                        t!(service.google_cookie_tab).into(),
+                        google_cookie_tab,
+                        Shell::on(cx, |s, _, _| s.service_inputs.google_cookie_tab = true),
+                    ),
+                ],
+            )))
+        })
         .when(ways.len() > 1, |d| {
             d.child(
                 div().w_full().max_w(px(320.)).child(ui::segmented(
@@ -636,18 +662,36 @@ pub fn render(
                 )),
             )
         })
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(p.muted)
-                .line_height(relative(1.5))
-                .child(connection_note(pl, way, connected, window_login, s.caps.server)),
-        );
+        .child(div().text_size(px(12.)).text_color(p.muted).line_height(relative(1.5)).child(
+            if pl == Platform::GooglePhotos {
+                if google_cookie_tab {
+                    t!(service.google_cookie_tab_note).into()
+                } else {
+                    t!(service.google_site_tab_note).into()
+                }
+            } else {
+                connection_note(pl, way, connected, window_login, s.caps.server)
+            },
+        ));
     match way {
         SignIn::AppPassword if !connected => {
             conn_card = conn_card.child(bluesky_form(s, p, false, cx))
         }
         SignIn::AppPassword => {}
+        SignIn::Site(site) if pl == Platform::GooglePhotos => {
+            if google_cookie_tab {
+                conn_card = conn_card.child(cookie_fields(s, pl, site, false, p, cx));
+            } else {
+                conn_card = conn_card.child(div().flex().child(ui::button(
+                    "google-photos-site-login",
+                    p,
+                    Kind::Primary,
+                    None,
+                    if connected { t!(service.sign_in_again) } else { t!(common.sign_in) },
+                    login(cx),
+                )));
+            }
+        }
         SignIn::Site(site) => {
             conn_card = conn_card.child(cookie_form(s, pl, site, p, cx));
             if site.mail_link.is_some() && window_login {
