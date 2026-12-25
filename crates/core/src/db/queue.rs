@@ -40,10 +40,13 @@ impl Db {
     ) -> Result<(u64, bool)> {
         let (mut new, mut all_known) = (0, true);
         for (post, i) in posts.iter().zip(0..) {
-            if self.upsert_post(post, source, top - i, scan.initial || scan.resumed)? {
+            // a scan that goes on puts the posts of the broken one in line with the new
+            // ones; those known before both keep their places
+            let known = self.known_before(post, source, scan)?;
+            if self.upsert_post(post, source, top - i, scan.initial || !known)? {
                 new += 1;
             }
-            all_known &= self.known_before(post, source, scan)?;
+            all_known &= known;
         }
         Ok((new, all_known && !posts.is_empty() && !scan.initial))
     }
@@ -59,7 +62,7 @@ impl Db {
 
     /// Records the post and its media. Returns true when the post is new for this source.
     /// `feed_order`: place in the library, larger is newer. `reorder` also moves files
-    /// this source already has: a first sync that was cut short starts over from the top.
+    /// this source already has: a sync that was cut short starts over from the top.
     pub fn upsert_post(
         &mut self,
         post: &Post,

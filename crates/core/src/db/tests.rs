@@ -426,6 +426,9 @@ fn a_scan_that_broke_off_is_made_up_for() {
     assert!(scan.initial && !scan.resumed);
     assert_eq!(db.record_page(&page(&["2", "1"]), SOURCE, &scan, 1000).unwrap(), (2, false));
     db.set_source_synced(SOURCE).unwrap();
+    // a like of another feed in between
+    let other = db.begin_scan(Source::RedditUpvoted).unwrap();
+    db.record_page(&page(&["other"]), Source::RedditUpvoted, &other, 1500).unwrap();
 
     // five new likes, but the scan breaks off after the first page, twice
     for (top, new) in [(2000, 2), (3000, 0)] {
@@ -441,7 +444,8 @@ fn a_scan_that_broke_off_is_made_up_for() {
     assert_eq!(db.record_page(&page(&["3", "2"]), SOURCE, &scan, 3996).unwrap(), (1, false));
     assert_eq!(db.record_page(&page(&["1"]), SOURCE, &scan, 3994).unwrap(), (0, true));
     db.set_source_synced(SOURCE).unwrap();
-    assert_eq!(order(&db), ["7", "6", "5", "4", "3", "2", "1"]);
+    // the old posts it went over stay where they were
+    assert_eq!(order(&db), ["7", "6", "5", "4", "3", "other", "2", "1"]);
 
     // an ordinary sync again: stops at the first page of known posts
     let scan = db.begin_scan(SOURCE).unwrap();
