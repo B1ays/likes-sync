@@ -1,5 +1,5 @@
-//! A single traffic budget for every Google Photos HTTP request in the process.
-//! It covers scans, account validation, redirects, original downloads and fallbacks.
+//! Separate bounded Google Photos metadata and image request budgets.
+//! Both share one provider-wide circuit breaker and persistent cooldown.
 use crate::{ProviderError, Result};
 use std::{
     path::PathBuf,
@@ -8,11 +8,28 @@ use std::{
 };
 use tokio::time::Instant;
 
-const GAP: Duration = Duration::from_millis(500);
+const METADATA_GAP: Duration = Duration::from_millis(500);
+const IMAGE_GAP: Duration = Duration::from_millis(125);
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum RequestClass {
+    Metadata,
+    Image,
+}
+
+impl RequestClass {
+    fn gap(self) -> Duration {
+        match self {
+            Self::Metadata => METADATA_GAP,
+            Self::Image => IMAGE_GAP,
+        }
+    }
+}
 const MAX_BACKOFF: u64 = 3600;
 
 struct State {
-    next: Instant,
+    next_metadata: Instant,
+    next_image: Instant,
     paused_until: Option<Instant>,
     strikes: u32,
     epoch: u64,
@@ -37,7 +54,8 @@ impl Traffic {
             .and_then(|wait| now.checked_add(wait));
         Self {
             state: Mutex::new(State {
-                next: now,
+                next_metadata: now,
+                next_image: now,
                 paused_until,
                 strikes: u32::from(paused_until.is_some()),
                 epoch: 0,
@@ -57,7 +75,7 @@ impl Traffic {
 
     /// Only actual request starts consume a slot; no burst or token accumulation.
     /// A cooldown supersedes already-waiting work and returns without sending.
-    pub(crate) async fn admit(&self) -> Result<u64> {
+    pub(crate) async fn admit(&self, class: RequestClass) -> Result<u64> {
         loop {
             let next = {
                 let mut s = self.state.lock().unwrap();
@@ -69,11 +87,16 @@ impl Traffic {
                 {
                     return Err(ProviderError::RateLimited(wait));
                 }
-                if now >= s.next {
-                    s.next = now + GAP;
-                    return Ok(s.epoch);
+                let epoch = s.epoch;
+                let slot = match class {
+                    RequestClass::Metadata => &mut s.next_metadata,
+                    RequestClass::Image => &mut s.next_image,
+                };
+                if now >= *slot {
+                    *slot = now + class.gap();
+                    return Ok(epoch);
                 }
-                s.next
+                *slot
             };
             tokio::time::sleep_until(next).await;
         }
@@ -159,35 +182,38 @@ mod tests {
         let start = Instant::now();
         let (a, b, c) = tokio::join!(
             async {
-                limiter.admit().await.unwrap();
+                limiter.admit(RequestClass::Metadata).await.unwrap();
                 start.elapsed()
             },
             async {
-                limiter.admit().await.unwrap();
+                limiter.admit(RequestClass::Metadata).await.unwrap();
                 start.elapsed()
             },
             async {
-                limiter.admit().await.unwrap();
+                limiter.admit(RequestClass::Metadata).await.unwrap();
                 start.elapsed()
             },
         );
         let mut starts = [a, b, c];
         starts.sort();
-        assert_eq!(starts, [Duration::ZERO, GAP, GAP * 2]);
-        let old = limiter.admit().await.unwrap();
+        assert_eq!(starts, [Duration::ZERO, METADATA_GAP, METADATA_GAP * 2]);
+        let old = limiter.admit(RequestClass::Metadata).await.unwrap();
         assert_eq!(limiter.reject(None, Duration::ZERO), Duration::from_secs(60));
         limiter.success(old);
-        assert!(matches!(limiter.admit().await, Err(ProviderError::RateLimited(_))));
+        assert!(matches!(
+            limiter.admit(RequestClass::Metadata).await,
+            Err(ProviderError::RateLimited(_))
+        ));
         assert_eq!(limiter.reject(None, Duration::ZERO), Duration::from_secs(60));
         tokio::time::advance(Duration::from_secs(60)).await;
-        limiter.admit().await.unwrap();
+        limiter.admit(RequestClass::Metadata).await.unwrap();
         assert_eq!(limiter.reject(None, Duration::ZERO), Duration::from_secs(120));
         assert_eq!(
             limiter.reject(Some(Duration::from_secs(7200)), Duration::ZERO),
             Duration::from_secs(7200)
         );
         tokio::time::advance(Duration::from_secs(7200)).await;
-        let epoch = limiter.admit().await.unwrap();
+        let epoch = limiter.admit(RequestClass::Metadata).await.unwrap();
         limiter.success(epoch);
         assert_eq!(limiter.reject(None, Duration::ZERO), Duration::from_secs(60));
     }
@@ -200,7 +226,7 @@ mod tests {
         for _ in 0..8 {
             let limiter = limiter.clone();
             tasks.spawn(async move {
-                limiter.admit().await.unwrap();
+                limiter.admit(RequestClass::Image).await.unwrap();
                 start.elapsed()
             });
         }
@@ -209,15 +235,47 @@ mod tests {
             starts.push(result.unwrap());
         }
         starts.sort();
-        assert_eq!(starts, (0..8).map(|i| GAP * i).collect::<Vec<_>>());
+        assert_eq!(starts, (0..8).map(|i| IMAGE_GAP * i).collect::<Vec<_>>());
         let next = {
             let limiter = limiter.clone();
-            tokio::spawn(async move { limiter.admit().await })
+            tokio::spawn(async move { limiter.admit(RequestClass::Image).await })
         };
         tokio::task::yield_now().await;
         limiter.reject(None, Duration::ZERO);
-        tokio::time::advance(GAP).await;
+        tokio::time::advance(IMAGE_GAP).await;
         assert!(matches!(next.await.unwrap(), Err(ProviderError::RateLimited(_))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn separate_clocks_share_the_same_overload_pause() {
+        let t = Traffic::new(None);
+        let start = Instant::now();
+        let (metadata, images) = tokio::join!(
+            async {
+                let mut times = Vec::new();
+                for _ in 0..3 {
+                    t.admit(RequestClass::Metadata).await.unwrap();
+                    times.push(start.elapsed());
+                }
+                times
+            },
+            async {
+                let mut times = Vec::new();
+                for _ in 0..8 {
+                    t.admit(RequestClass::Image).await.unwrap();
+                    times.push(start.elapsed());
+                }
+                times
+            },
+        );
+        assert_eq!(metadata, [Duration::ZERO, METADATA_GAP, METADATA_GAP * 2]);
+        assert_eq!(images, (0..8).map(|i| IMAGE_GAP * i).collect::<Vec<_>>());
+        t.reject(Some(Duration::from_secs(120)), Duration::ZERO);
+        assert!(matches!(
+            t.admit(RequestClass::Metadata).await,
+            Err(ProviderError::RateLimited(_))
+        ));
+        assert!(matches!(t.admit(RequestClass::Image).await, Err(ProviderError::RateLimited(_))));
     }
 
     #[test]
@@ -241,7 +299,10 @@ mod tests {
         limiter.reject(Some(Duration::from_secs(7200)), Duration::ZERO);
         let second = Traffic::new(Some(file.clone()));
         assert!(second.remaining().is_some_and(|d| d > Duration::from_secs(7190)));
-        assert!(matches!(second.admit().await, Err(ProviderError::RateLimited(_))));
+        assert!(matches!(
+            second.admit(RequestClass::Image).await,
+            Err(ProviderError::RateLimited(_))
+        ));
         std::fs::remove_file(file).ok();
     }
 }

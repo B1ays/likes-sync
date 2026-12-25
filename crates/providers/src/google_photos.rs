@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::OnceCell;
 use url::Url;
 
+use crate::google_traffic::RequestClass;
 use crate::{Page, Provider, ProviderError, Result};
 
 const SITE: &str = "https://photos.google.com";
@@ -251,9 +252,10 @@ impl GooglePhotos {
         &self,
         request: reqwest::RequestBuilder,
         authenticated: bool,
+        class: RequestClass,
     ) -> Result<reqwest::Response> {
         let traffic = crate::google_traffic::shared();
-        let epoch = traffic.admit().await?;
+        let epoch = traffic.admit(class).await?;
         let response = request.send().await.map_err(|e| e.without_url())?;
         let (status, retry) = (
             response.status(),
@@ -281,7 +283,11 @@ impl GooglePhotos {
                 let mut url = Url::parse("https://photos.google.com/u/0/").unwrap();
                 for _ in 0..5 {
                     let resp = self
-                        .send(self.photo_request(self.http.get(url.clone()), &url), true)
+                        .send(
+                            self.photo_request(self.http.get(url.clone()), &url),
+                            true,
+                            RequestClass::Metadata,
+                        )
                         .await?;
                     if resp.status().is_redirection() {
                         let location = resp
@@ -332,7 +338,7 @@ impl GooglePhotos {
                 ("rt", "c"),
             ])
             .form(&[("f.req", &payload), ("at", &c.csrf)]);
-        let response = self.send(request, true).await?;
+        let response = self.send(request, true, RequestClass::Metadata).await?;
         if response.status().is_redirection()
             && response
                 .headers()
@@ -397,7 +403,11 @@ impl GooglePhotos {
                 self.public_http.get(url.clone())
             }
             .header(REFERER, format!("{SITE}/"));
-            let resp = self.send(req, authenticated).await?;
+            // The account site and its RPCs always use the metadata budget. Only
+            // validated image/CDN requests use the download budget; redirects are
+            // classified again at each new destination.
+            let class = if page_host { RequestClass::Metadata } else { RequestClass::Image };
+            let resp = self.send(req, authenticated, class).await?;
             if resp.status().is_redirection() {
                 let next = resp
                     .headers()
