@@ -8,7 +8,7 @@ A plugin adds a service to Likes Sync. It is a `.zip` with three files:
 |---|---|
 | `plugin.toml` | the description: name, feeds, hosts, ways to sign in, texts |
 | `plugin.wasm` | the code: a WebAssembly component |
-| `logo.svg` | the logo, white on transparent |
+| `logo.svg` | the logo: a square SVG up to 64 KB, white on transparent |
 
 The contract is version 0.1. Until 1.0 it may change, and then plugins have to be rebuilt.
 
@@ -66,6 +66,10 @@ app passwords, how to sign in and renew the session.
 - Every call starts with empty memory. Keep what you need later in `data` of the session.
 - Files that are not public: `file-requests` gets the session and may add headers, such as
   cookies. A cookie of a second host is named `"host/NAME"` in `plugin.toml`.
+- The logo is drawn on a badge of `look.color`; `look.scale` is its share of the badge. On
+  the cards of the library only its shape is seen, in one quiet color, so it has to read
+  without colors or a background of its own. Any size and way to write the white will do.
+  Links, `href` and `<!DOCTYPE>` are refused.
 - `host.log` writes to the program's log. Never log sessions.
 - Not possible yet: servers that differ from user to user (Mastodon), sign-in links from
   email, videos.
