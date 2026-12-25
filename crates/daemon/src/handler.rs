@@ -9,6 +9,19 @@ use crate::{accounts, autostart, library};
 
 pub struct IpcHandler(pub Arc<App>);
 
+// SQLite queries and waits on the database mutex must not occupy the async
+// executor's four workers. Otherwise a burst of Stats/TopTags requests can
+// prevent the named-pipe accept loop and even CancelSync from being polled.
+async fn read_db(
+    app: &Arc<App>,
+    f: impl FnOnce(&likes_core::db::Db) -> Response + Send + 'static,
+) -> Response {
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || f(&app.db.lock().unwrap()))
+        .await
+        .unwrap_or_else(|e| Response::error(format!("database query task: {e}")))
+}
+
 #[async_trait::async_trait]
 impl Handler for IpcHandler {
     async fn handle(&self, req: Request) -> Response {
@@ -81,22 +94,25 @@ impl Handler for IpcHandler {
             }
             Request::Stats => {
                 let root = app.settings().storage_root.to_string_lossy().to_string();
-                match app.db.lock().unwrap().stats(&root) {
+                read_db(app, move |db| match db.stats(&root) {
                     Ok(s) => Response::Stats(s),
                     Err(e) => Response::error(e),
-                }
+                })
+                .await
             }
             Request::RecentMedia { limit } => {
-                match app.db.lock().unwrap().recent_media(limit.min(500)) {
+                read_db(app, move |db| match db.recent_media(limit.min(500)) {
                     Ok(m) => Response::Media(m),
                     Err(e) => Response::error(e),
-                }
+                })
+                .await
             }
             Request::RecentRuns { limit } => {
-                match app.db.lock().unwrap().recent_runs(limit.min(200)) {
+                read_db(app, move |db| match db.recent_runs(limit.min(200)) {
                     Ok(r) => Response::Runs(r),
                     Err(e) => Response::error(e),
-                }
+                })
+                .await
             }
             Request::GetSettings => Response::Settings(app.settings()),
             Request::SetSettings { settings } => set_settings(app, settings).await,
@@ -122,10 +138,13 @@ impl Handler for IpcHandler {
                 library::cancel(app);
                 Response::Ok
             }
-            Request::Search { query } => match app.db.lock().unwrap().search(&query) {
-                Ok(r) => Response::Search(r),
-                Err(e) => Response::error(e),
-            },
+            Request::Search { query } => {
+                read_db(app, move |db| match db.search(&query) {
+                    Ok(r) => Response::Search(r),
+                    Err(e) => Response::error(e),
+                })
+                .await
+            }
             Request::ShowCopy { id } => {
                 let db = app.db.lock().unwrap();
                 match db
@@ -143,10 +162,11 @@ impl Handler for IpcHandler {
                 Err(e) => Response::error(e),
             },
             Request::TopTags { kind, limit } => {
-                match app.db.lock().unwrap().top_tags(kind, limit.min(20_000)) {
+                read_db(app, move |db| match db.top_tags(kind, limit.min(20_000)) {
                     Ok(t) => Response::Tags(t),
                     Err(e) => Response::error(e),
-                }
+                })
+                .await
             }
             Request::SetWebPassword { password } => match crate::web::set_password(app, password) {
                 Ok(()) => Response::Ok,

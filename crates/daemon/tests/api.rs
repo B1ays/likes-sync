@@ -65,6 +65,31 @@ async fn api_flow() {
         trusted_proxies: vec![IpNet::parse("127.0.0.0/8").unwrap()],
     };
     let app: Arc<App> = App::new(Mode::Server(cfg), Box::new(|| {}), Box::new(|| {})).unwrap();
+    // A held SQLite mutex must not block lightweight IPC on the same runtime.
+    // This test uses the real handler and a synthetic database, not the user's.
+    {
+        use likes_ipc::{Handler, Request as IpcRequest, Response as IpcResponse};
+        use std::time::{Duration, Instant};
+        let locked = app.clone();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _guard = locked.db.lock().unwrap();
+            ready_tx.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+        });
+        ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let handler = likes_daemon::handler::IpcHandler(app.clone());
+        let started = Instant::now();
+        let (stats, ping) = tokio::join!(handler.handle(IpcRequest::Stats), async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let result = handler.handle(IpcRequest::Ping).await;
+            assert!(started.elapsed() < Duration::from_millis(350), "IPC blocked by database");
+            result
+        });
+        assert!(matches!(stats, IpcResponse::Stats(_)));
+        assert!(matches!(ping, IpcResponse::Pong { .. }));
+        holder.join().unwrap();
+    }
     let c = Client {
         router: web::router(&app, dir.join("web")),
         host: "likes.example.com",
