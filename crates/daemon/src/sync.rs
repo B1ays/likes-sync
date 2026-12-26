@@ -17,6 +17,7 @@ use likes_providers::{FileRequest, Provider, ProviderError, oauth};
 use crate::app::App;
 use crate::cancel::Cancel;
 use crate::library;
+use crate::limits::{Asked, LONGEST_WAIT, Limits};
 
 #[derive(Default)]
 struct Counters {
@@ -202,7 +203,7 @@ async fn fetch_source(
         let answer = cancel.unless(provider.fetch_page(source, cursor.clone())).await;
         let Some(answer) = answer else { return Ok(new_posts) };
         let page = match answer {
-            Err(ProviderError::RateLimited(wait)) if wait <= Duration::from_secs(900) => {
+            Err(ProviderError::RateLimited(wait)) if wait <= LONGEST_WAIT => {
                 app.log(
                     LogLevel::Warn,
                     t!(
@@ -220,17 +221,15 @@ async fn fetch_source(
         };
         // 18+ media is stored too; download_pending skips or requeues it per setting.
         // Feeds are newest-first: a page of posts known before means we caught up.
-        let (new_on_page, caught_up) = app.db.lock().unwrap().record_page(
-            &page.posts,
-            source,
-            &scan,
-            started - seen as i64,
-        )?;
+        let (posts, scan, top) = (page.posts, scan.clone(), started - seen as i64);
+        let on_page = posts.len() as u64;
+        let (new_on_page, caught_up) =
+            app.with_db(move |db| db.record_page(&posts, source, &scan, top)).await?;
         new_posts += new_on_page;
-        seen += page.posts.len() as u64;
+        seen += on_page;
         app.update_status(|s| s.progress_done = seen);
 
-        if caught_up || page.next.is_none() || page.posts.is_empty() || seen >= limit {
+        if caught_up || page.next.is_none() || on_page == 0 || seen >= limit {
             break;
         }
         cursor = page.next;
@@ -309,32 +308,100 @@ async fn download_pending(
     let parallel = settings.max_parallel_downloads.max(1) as usize;
     let pacer = Arc::new(Pacer::new(Duration::from_millis(settings.download_delay_ms as u64)));
 
-    let results: Vec<Result<bool>> = futures::stream::iter(pending)
-        .take_while(|_| std::future::ready(!cancel.is_cancelled()))
-        .map(|m| {
-            let (app, http, settings, pacer) =
-                (app.clone(), http.clone(), settings.clone(), pacer.clone());
-            async move {
-                let id = m.id;
-                let r = process_media(&app, &http, &settings, &pacer, cancel, m).await;
-                if let Err(e) = &r {
-                    let _ = app.db.lock().unwrap().mark_attempt_failed(id, &format!("{e:#}"));
-                    tracing::warn!("media {id}: {e:#}");
-                }
-                app.update_status(|s| s.progress_done += 1);
-                r
+    let limits = Arc::new(Limits::default());
+    let (mut files, mut errors) = (0, 0);
+    let mut queue = pending;
+    loop {
+        let done: Vec<Done> = futures::stream::iter(queue)
+            .take_while(|_| std::future::ready(!cancel.is_cancelled()))
+            .map(|m| {
+                let (app, http, settings) = (app.clone(), http.clone(), settings.clone());
+                let (pacer, limits) = (pacer.clone(), limits.clone());
+                async move { one_file(&app, &http, &settings, &pacer, &limits, cancel, m).await }
+            })
+            .buffer_unordered(parallel)
+            .collect()
+            .await;
+        queue = Vec::new();
+        for d in done {
+            match d {
+                Done::Stored => files += 1,
+                Done::Nothing => {}
+                Done::Failed => errors += 1,
+                Done::Later(m) => queue.push(*m),
             }
-        })
-        .buffer_unordered(parallel)
-        .collect()
-        .await;
-
-    let files = results.iter().filter(|r| matches!(r, Ok(true))).count() as u64;
-    let errors = results.iter().filter(|r| r.is_err()).count() as u64;
+        }
+        // the other services are finished: now the pauses are waited for
+        queue.retain(|m| limits.pause(m.platform).is_some());
+        let Some(wait) = queue.iter().filter_map(|m| limits.pause(m.platform)).min() else {
+            break;
+        };
+        if cancel.unless(tokio::time::sleep(wait)).await.is_none() {
+            break;
+        }
+    }
     Ok((files, errors))
 }
 
-/// Returns true when a new file was stored.
+enum Done {
+    Stored,
+    /// A copy, a skipped or a cancelled one.
+    Nothing,
+    Failed,
+    /// Its service asked to wait.
+    Later(Box<PendingMedia>),
+}
+
+async fn one_file(
+    app: &Arc<App>,
+    http: &reqwest::Client,
+    settings: &Settings,
+    pacer: &Pacer,
+    limits: &Limits,
+    cancel: &Cancel,
+    m: PendingMedia,
+) -> Done {
+    if limits.pause(m.platform) != Some(Duration::ZERO) {
+        return Done::Later(Box::new(m));
+    }
+    let done = match process_media(app, http, settings, pacer, cancel, &m).await {
+        Ok(stored) => {
+            limits.answered(m.platform);
+            if stored { Done::Stored } else { Done::Nothing }
+        }
+        Err(e) => {
+            if let Some(wait) = asked_to_wait(&e) {
+                // the file is not to blame: it keeps its attempts
+                let platform = m.platform.title();
+                match limits.asked(m.platform, wait) {
+                    Asked::Pause => app.log(
+                        LogLevel::Warn,
+                        t!(log.files_paused, platform = platform, secs = wait.as_secs()),
+                    ),
+                    Asked::Over => {
+                        app.log(LogLevel::Warn, t!(log.files_put_off, platform = platform))
+                    }
+                    Asked::Again => {}
+                }
+                return Done::Later(Box::new(m));
+            }
+            tracing::warn!("media {}: {e:#}", m.id);
+            let (id, error) = (m.id, format!("{e:#}"));
+            let _ = app.with_db(move |db| db.mark_attempt_failed(id, &error)).await;
+            Done::Failed
+        }
+    };
+    app.update_status(|s| s.progress_done += 1);
+    done
+}
+
+fn asked_to_wait(e: &anyhow::Error) -> Option<Duration> {
+    e.chain().find_map(|c| match c.downcast_ref() {
+        Some(ProviderError::RateLimited(wait)) => Some(*wait),
+        _ => None,
+    })
+}
+
 /// Spaces out the starts of downloads, shared by all parallel workers.
 pub struct Pacer {
     gap: Duration,
@@ -357,16 +424,18 @@ impl Pacer {
     }
 }
 
+/// Returns true when a new file was stored.
 async fn process_media(
     app: &Arc<App>,
     http: &reqwest::Client,
     settings: &Settings,
     pacer: &Pacer,
     cancel: &Cancel,
-    m: PendingMedia,
+    m: &PendingMedia,
 ) -> Result<bool> {
+    let id = m.id;
     if m.kind == MediaKind::Video || (m.kind == MediaKind::Gif && m.url.contains(".mp4")) {
-        app.db.lock().unwrap().mark_skipped(m.id, "video is not supported yet")?;
+        app.with_db(move |db| db.mark_skipped(id, "video is not supported yet")).await?;
         return Ok(false);
     }
     // nothing is on the disk yet, so a cancelled download is simply dropped
@@ -381,15 +450,18 @@ async fn process_media(
     let Some(bytes) = cancel.unless(bytes).await else { return Ok(false) };
     let bytes = bytes?;
     let hash = blake3::hash(&bytes).to_hex().to_string();
-    {
-        let db = app.db.lock().unwrap();
+    let same = hash.clone();
+    let known = app.with_db(move |db| {
         // a stored file that is gone from the disk is stored again below
-        if let Some((original, path)) = db.find_by_hash(&hash)?
-            && std::path::Path::new(&path).is_file()
-        {
-            db.mark_duplicate(m.id, &hash, original)?;
-            return Ok(false);
+        let Some((original, path)) = db.find_by_hash(&same)? else { return Ok(false) };
+        let there = std::path::Path::new(&path).is_file();
+        if there {
+            db.mark_duplicate(id, &same, original)?;
         }
+        Ok(there)
+    });
+    if known.await? {
+        return Ok(false);
     }
     let ext = sniff_ext(&bytes).context("not an image")?;
 
@@ -422,7 +494,7 @@ async fn process_media(
         && settings.classifier.nsfw_from_image
         && !settings.platform(m.platform).download_nsfw
     {
-        app.db.lock().unwrap().mark_skipped(m.id, likes_core::db::NSFW_IMAGE_SKIP)?;
+        app.with_db(move |db| db.mark_skipped(id, likes_core::db::NSFW_IMAGE_SKIP)).await?;
         return Ok(false);
     }
     let fingerprint = {
@@ -458,32 +530,33 @@ async fn process_media(
     tokio::fs::write(&tmp, &data).await?;
     tokio::fs::rename(&tmp, &path).await?;
 
-    let path_str = path.to_string_lossy().to_string();
-    let record = {
-        let db = app.db.lock().unwrap();
-        let mut id = m.id;
+    let size = data.len() as u64;
+    let record = app.with_db(move |db| {
+        let path_str = path.to_string_lossy();
+        let mut id = id;
         match db.find_by_hash(&hash)? {
             // the same file came from another post while this one was being analyzed
             Some((original, stored)) if std::path::Path::new(&stored).is_file() => {
                 let _ = std::fs::remove_file(&path);
-                db.mark_duplicate(m.id, &hash, original)?;
-                return Ok(false);
+                db.mark_duplicate(id, &hash, original)?;
+                return Ok(None);
             }
             // its file was gone: this one takes its place
             Some((original, _)) => {
                 db.update_file(original, &path_str, folder.key())?;
-                db.update_size(original, data.len() as u64)?;
-                db.mark_duplicate(m.id, &hash, original)?;
+                db.update_size(original, size)?;
+                db.mark_duplicate(id, &hash, original)?;
                 id = original;
             }
-            None => db.mark_done(m.id, &hash, &path_str, data.len() as u64, category, None)?,
+            None => db.mark_done(id, &hash, &path_str, size, category, None)?,
         }
         if let Some(a) = &analysis {
-            library::store_analysis(&db, id, a)?;
+            library::store_analysis(db, id, a)?;
         }
         db.set_fingerprint(id, fingerprint.as_ref().ok())?;
-        db.media_by_id(id)?
-    };
+        Ok(Some(db.media_by_id(id)?))
+    });
+    let Some(record) = record.await? else { return Ok(false) };
     if let Some(r) = record {
         app.emit(Event::MediaSaved(r));
     }
@@ -514,6 +587,9 @@ async fn download(
             } else {
                 req.send().await?
             };
+            if let Some(wait) = likes_providers::http::asked_to_wait(&resp) {
+                return Err(ProviderError::RateLimited(wait).into());
+            }
             read_file(resp.error_for_status()?).await
         };
         let error = match get.await {
@@ -986,6 +1062,44 @@ mod cancel_tests {
             .map(|f| f.unwrap().path().extension().unwrap().to_owned())
             .collect();
         assert_eq!(stored, ["png"; 4], "no unfinished files");
+
+        // a service that asks to wait: its files keep their attempts and come after the pause
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        let limited = axum::Router::new().route(
+            "/{wait}/{id}",
+            axum::routing::get(move |Path((wait, id)): Path<(String, u32)>| {
+                let n = count.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    use axum::http::{StatusCode, header::RETRY_AFTER};
+                    if n < 2 || wait == "1000" {
+                        return Err((StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, wait)]));
+                    }
+                    Ok([b"\x89PNG\r\n".as_slice(), &id.to_le_bytes()].concat())
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, limited).await.unwrap() });
+        let add = |ids, wait: &str| {
+            let mut db = app.db.lock().unwrap();
+            for p in posts(ids, &format!("{base}/{wait}")) {
+                db.upsert_post(&p, SOURCE, 0, false).unwrap();
+            }
+        };
+        add(101..=104, "1");
+        let started = Instant::now();
+        let r = download_pending(&app, &settings, &Cancel::default()).await;
+        assert_eq!(r.unwrap(), (4, 0));
+        assert!(started.elapsed() >= Duration::from_secs(1));
+        assert_eq!(asked.load(Ordering::SeqCst), 6);
+        // too long: left to the next sync, untouched
+        add(105..=109, "1000");
+        let r = download_pending(&app, &settings, &Cancel::default()).await;
+        assert_eq!(r.unwrap(), (0, 0));
+        assert!(asked.load(Ordering::SeqCst) <= 8, "the rest is not asked for");
+        assert_eq!(app.db.lock().unwrap().pending_count().unwrap(), 5);
 
         // requests: one taken back before its start, then a whole cancelled run
         app.request_sync();

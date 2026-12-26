@@ -3,7 +3,7 @@
 pub mod bluesky;
 pub mod connector;
 mod error;
-mod http;
+pub mod http;
 pub mod oauth;
 pub mod pixiv;
 pub mod reddit;
