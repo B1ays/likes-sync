@@ -18,7 +18,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 
 pub use queue::{MAX_ATTEMPTS, NSFW_IMAGE_SKIP, NSFW_SKIP, PendingMedia};
 pub use runs::Scan;
@@ -42,6 +42,22 @@ impl Db {
         Self::init(Connection::open(path)?)
     }
 
+    /// A second connection to a database that is open already, only for reading: it does
+    /// not wait for a write in progress. Similar pictures are not for it: what is kept in
+    /// memory for them follows the changes made through the main one.
+    pub fn open_reader(path: &Path) -> Result<Self> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(path, flags)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Self::with(conn))
+    }
+
+    /// Runs several queries on one state of the database, whatever is written meanwhile.
+    pub fn snapshot<T>(&self, read: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        let _tx = self.conn.unchecked_transaction()?;
+        read(self)
+    }
+
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
     }
@@ -51,7 +67,11 @@ impl Db {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         schema::migrate(&conn)?;
-        Ok(Self { conn, tag_min: 0.5, prints: RefCell::default(), looks: RefCell::default() })
+        Ok(Self::with(conn))
+    }
+
+    fn with(conn: Connection) -> Self {
+        Self { conn, tag_min: 0.5, prints: RefCell::default(), looks: RefCell::default() }
     }
 }
 

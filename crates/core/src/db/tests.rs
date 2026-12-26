@@ -525,3 +525,29 @@ fn a_scan_that_broke_off_is_made_up_for() {
     assert!(!scan.resumed);
     assert_eq!(db.record_page(&page(&["7", "6"]), SOURCE, &scan, 5000).unwrap(), (0, true));
 }
+
+#[test]
+fn a_reader_does_not_wait_for_a_write() {
+    let dir = std::env::temp_dir().join(format!("likes-reader-test-{}", std::process::id()));
+    let path = dir.join("likes.sqlite3");
+    let mut db = Db::open(&path).unwrap();
+    db.upsert_post(&post("a", &["u1"]), Source::REDDIT_SAVED, 0, false).unwrap();
+    let reader = Db::open_reader(&path).unwrap();
+    let pending = |r: &Db| r.stats("").unwrap().pending;
+    assert_eq!(pending(&reader), 1);
+
+    let started = std::time::Instant::now();
+    db.conn.execute_batch("BEGIN IMMEDIATE; UPDATE media SET status = 'failed'").unwrap();
+    assert_eq!(pending(&reader), 1, "what is not finished is not seen");
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    let counts = reader.snapshot(|r| {
+        let before = pending(r);
+        db.conn.execute_batch("COMMIT")?;
+        Ok((before, pending(r)))
+    });
+    assert_eq!(counts.unwrap(), (1, 1), "one state for the whole snapshot");
+    assert_eq!(pending(&reader), 0);
+    assert!(reader.set_source_synced(Source::REDDIT_SAVED).is_err());
+    drop((db, reader));
+    std::fs::remove_dir_all(&dir).ok();
+}

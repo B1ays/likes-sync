@@ -22,7 +22,9 @@ pub enum Mode {
 pub struct App {
     pub mode: Mode,
     pub settings: Mutex<Settings>,
-    pub db: Mutex<Db>,
+    pub db: Arc<Mutex<Db>>,
+    /// For `read_db`.
+    db_reader: Arc<Mutex<Db>>,
     pub secrets: SecretStore,
     pub events: broadcast::Sender<Event>,
     pub status: Mutex<DaemonStatus>,
@@ -71,8 +73,11 @@ impl App {
             Settings::default()
         });
         likes_core::i18n::apply(settings.language);
-        let mut db = Db::open(&likes_core::paths::db_file()?)?;
+        let db_file = likes_core::paths::db_file()?;
+        let mut db = Db::open(&db_file)?;
         db.set_tag_threshold(settings.classifier.tag_threshold);
+        let mut db_reader = Db::open_reader(&db_file)?;
+        db_reader.set_tag_threshold(settings.classifier.tag_threshold);
         let secrets = SecretStore::default_location()?;
         if settings.onboarding && !likes_core::paths::config_file()?.exists() {
             // no settings were ever saved: a new installation, or one used as it was
@@ -91,7 +96,8 @@ impl App {
         Ok(Arc::new(Self {
             mode,
             settings: Mutex::new(settings),
-            db: Mutex::new(db),
+            db: Arc::new(Mutex::new(db)),
+            db_reader: Arc::new(Mutex::new(db_reader)),
             secrets,
             events,
             status: Mutex::new(DaemonStatus {
@@ -137,6 +143,29 @@ impl App {
             quit,
             restart,
         }))
+    }
+
+    /// Works with the database on a thread that may wait: for the lock and for the disk.
+    pub async fn with_db<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Db) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let db = self.db.clone();
+        tokio::task::spawn_blocking(move || work(&mut db.lock().unwrap())).await?
+    }
+
+    /// Reads for the interface, without waiting for what is being written.
+    pub async fn read_db<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Db) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let db = self.db_reader.clone();
+        tokio::task::spawn_blocking(move || db.lock().unwrap().snapshot(read)).await?
+    }
+
+    pub(crate) fn set_tag_threshold(&self, min: f32) {
+        self.db.lock().unwrap().set_tag_threshold(min);
+        self.db_reader.lock().unwrap().set_tag_threshold(min);
     }
 
     /// The models are in use: keeps them loaded a while longer.

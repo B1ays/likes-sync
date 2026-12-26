@@ -1,6 +1,7 @@
 use likes_core::t;
 use std::sync::Arc;
 
+use likes_core::db::Db;
 use likes_core::model::AiLevel;
 use likes_ipc::{Event, Handler, LogLevel, Request, Response};
 
@@ -73,26 +74,26 @@ impl Handler for IpcHandler {
             }
             Request::Stats => {
                 let root = app.settings().storage_root.to_string_lossy().to_string();
-                match app.db.lock().unwrap().stats(&root) {
+                match app.read_db(move |db| db.stats(&root)).await {
                     Ok(s) => Response::Stats(s),
                     Err(e) => Response::error(e),
                 }
             }
             Request::RecentMedia { limit } => {
-                match app.db.lock().unwrap().recent_media(limit.min(500)) {
+                match app.read_db(move |db| db.recent_media(limit.min(500))).await {
                     Ok(m) => Response::Media(m),
                     Err(e) => Response::error(e),
                 }
             }
             Request::RecentRuns { limit } => {
-                match app.db.lock().unwrap().recent_runs(limit.min(200)) {
+                match app.read_db(move |db| db.recent_runs(limit.min(200))).await {
                     Ok(r) => Response::Runs(r),
                     Err(e) => Response::error(e),
                 }
             }
             Request::GetSettings => Response::Settings(app.settings()),
             Request::SetSettings { settings } => set_settings(app, settings).await,
-            Request::RetryFailed => match app.db.lock().unwrap().reset_failed() {
+            Request::RetryFailed => match app.with_db(|db| db.reset_failed()).await {
                 Ok(n) => {
                     app.log(LogLevel::Info, t!(log.retrying, n = n));
                     app.request_sync();
@@ -109,32 +110,36 @@ impl Handler for IpcHandler {
                 Response::Ok
             }
             Request::Search { query } => {
-                if let Some(id) = query.similar_to {
+                let found = if let Some(id) = query.similar_to {
                     crate::looking::wanted_first(app, id);
-                }
-                match app.db.lock().unwrap().search(&query) {
+                    app.with_db(move |db| db.search(&query)).await
+                } else {
+                    app.read_db(move |db| db.search(&query)).await
+                };
+                match found {
                     Ok(r) => Response::Search(r),
                     Err(e) => Response::error(e),
                 }
             }
             Request::ShowCopy { id } => {
-                let db = app.db.lock().unwrap();
-                match db
-                    .show_copy(id)
-                    .and_then(|found| if found { db.media_by_id(id) } else { Ok(None) })
-                {
+                let copy = move |db: &mut Db| {
+                    if db.show_copy(id)? { db.media_by_id(id) } else { Ok(None) }
+                };
+                match app.with_db(copy).await {
                     Ok(Some(m)) => Response::Media(vec![m]),
                     Ok(None) => Response::error(t!(error.no_such_file)),
                     Err(e) => Response::error(e),
                 }
             }
-            Request::SeparateCopies { id } => match app.db.lock().unwrap().separate_copies(id) {
-                Ok(true) => Response::Ok,
-                Ok(false) => Response::error(t!(error.no_such_file)),
-                Err(e) => Response::error(e),
-            },
+            Request::SeparateCopies { id } => {
+                match app.with_db(move |db| db.separate_copies(id)).await {
+                    Ok(true) => Response::Ok,
+                    Ok(false) => Response::error(t!(error.no_such_file)),
+                    Err(e) => Response::error(e),
+                }
+            }
             Request::TopTags { kind, limit } => {
-                match app.db.lock().unwrap().top_tags(kind, limit.min(20_000)) {
+                match app.read_db(move |db| db.top_tags(kind, limit.min(20_000))).await {
                     Ok(t) => Response::Tags(t),
                     Err(e) => Response::error(e),
                 }
@@ -204,7 +209,7 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
     }
     let (nc, oc) = (&new.classifier, &old.classifier);
     if nc.tag_threshold != oc.tag_threshold {
-        app.db.lock().unwrap().set_tag_threshold(nc.tag_threshold);
+        app.set_tag_threshold(nc.tag_threshold);
     }
     if nc.nsfw_from_image != oc.nsfw_from_image {
         let db = app.db.lock().unwrap();

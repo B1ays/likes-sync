@@ -12,8 +12,8 @@ use likes_core::preview;
 
 use super::{Ctx, error};
 
-fn stored_path(ctx: &Ctx, id: i64) -> Option<PathBuf> {
-    let m = ctx.app.db.lock().unwrap().media_by_id(id).ok().flatten()?;
+async fn stored_path(ctx: &Ctx, id: i64) -> Option<PathBuf> {
+    let m = ctx.app.read_db(move |db| db.media_by_id(id)).await.ok().flatten()?;
     let p = PathBuf::from(m.path?);
     p.is_file().then_some(p)
 }
@@ -22,7 +22,7 @@ pub(super) async fn preview_file(
     State(ctx): State<Ctx>,
     Path((id, size)): Path<(i64, String)>,
 ) -> Response {
-    let (Some(src), Some(size)) = (stored_path(&ctx, id), preview::Size::parse(&size)) else {
+    let (Some(src), Some(size)) = (stored_path(&ctx, id).await, preview::Size::parse(&size)) else {
         return error(StatusCode::NOT_FOUND, t!(error.no_such_file));
     };
     let made = tokio::task::spawn_blocking(move || {
@@ -36,7 +36,7 @@ pub(super) async fn preview_file(
 }
 
 pub(super) async fn original_file(State(ctx): State<Ctx>, Path(id): Path<i64>) -> Response {
-    match stored_path(&ctx, id) {
+    match stored_path(&ctx, id).await {
         Some(p) => send_file(p, false).await,
         None => error(StatusCode::NOT_FOUND, t!(error.no_such_file)),
     }

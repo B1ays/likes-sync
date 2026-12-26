@@ -29,8 +29,7 @@ pub(super) async fn tags(State(ctx): State<Ctx>, Query(q): Query<TagsQuery>) -> 
 }
 
 pub(super) async fn media_one(State(ctx): State<Ctx>, Path(id): Path<i64>) -> Response {
-    let m = ctx.app.db.lock().unwrap().media_by_id(id);
-    match m {
+    match ctx.app.read_db(move |db| db.media_by_id(id)).await {
         Ok(Some(m)) => Json(for_client(m)).into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, t!(error.no_such_file)),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
