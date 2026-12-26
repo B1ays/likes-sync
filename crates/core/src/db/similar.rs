@@ -1,6 +1,7 @@
-//! Pictures alike in content: the nearest by what the tagger sees in them.
+//! Pictures alike in content: the nearest by what the tagger and CLIP see in them.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::f32::consts::FRAC_1_SQRT_2;
 
 use anyhow::Result;
 use rusqlite::{Connection, params};
@@ -10,8 +11,10 @@ use super::library::{MEDIA_SELECT, media_row};
 use crate::fingerprint::{self, Hash};
 use crate::model::*;
 
-/// Numbers that describe one picture.
-const DIM: usize = 768;
+/// How many numbers of each model describe one picture: the tagger's, then CLIP's. The
+/// tagger knows drawn characters, CLIP knows everything else; both count the same.
+const PARTS: [usize; 2] = [768, 512];
+const DIM: usize = PARTS[0] + PARTS[1];
 /// Pictures at least this close are shown as similar (1 is the same, 0 is unrelated).
 /// Lower ones have only the kind of picture in common.
 const CLOSE: f32 = 0.3;
@@ -20,7 +23,7 @@ const MAX_CARDS: usize = 100;
 /// The most pictures looked at to fill the cards; the rest are variants of the same few.
 const MAX_FILES: usize = 1000;
 /// Two pictures are versions of one drawing when they are this close in content.
-const VARIANT_CLOSE: f32 = 0.9;
+const VARIANT_CLOSE: f32 = 0.88;
 /// Or less close, but with fingerprints that differ in no more bits than this: another
 /// expression or other clothes in the same drawing.
 const VARIANT_BITS: u32 = 60;
@@ -28,23 +31,55 @@ const VARIANT_BITS_CLOSE: f32 = 0.5;
 /// Counts as this many pictures with nothing in common when the average is taken: in a
 /// library of a few files the average alone would say more about them than about pictures.
 const PRIOR: f32 = 20.;
+/// The average photo, as little-endian `f32`: from the 10 000 pictures of COCO that
+/// Crisscrossed Captions rates. Among drawings all photos are far from the average of the
+/// library in the same direction, and would all be similar.
+static PHOTO_MEAN: &[u8; DIM * 4] = include_bytes!("photo_mean.f32");
+/// Counts as this many photos of the library.
+const PHOTO_PRIOR: f32 = 200.;
+/// A picture this close to the average photo is compared as one (the mean of both parts).
+const PHOTO_CLOSE: f32 = 0.6;
 
-/// What the tagger saw in every stored picture, kept in memory once somebody asks.
-#[derive(Default)]
+/// The numbers of each model.
+fn parts<T>(v: &[T]) -> [&[T]; 2] {
+    let (tagger, clip) = v.split_at(PARTS[0]);
+    [tagger, clip]
+}
+
+/// What the models saw in every stored picture, kept in memory once somebody asks.
 pub(super) struct Looks {
     ids: Vec<i64>,
     place: HashMap<i64, usize>,
     /// `DIM` for each picture.
     values: Vec<i8>,
-    /// Brings the values of a picture to the length of 1.
-    scale: Vec<f32>,
-    /// Of all pictures brought to the length of 1.
-    sum: Vec<f32>,
+    /// Brings each part of a picture to the length of 1.
+    scale: Vec<[f32; 2]>,
+    photo: Vec<bool>,
+    /// Of the pictures with both parts brought to the length of 1: drawings, then photos.
+    sums: [Vec<f32>; 2],
+    counts: [f32; 2],
+    photo_mean: Vec<f32>,
+}
+
+impl Default for Looks {
+    fn default() -> Self {
+        let photo_mean = PHOTO_MEAN.as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+        Self {
+            ids: Vec::new(),
+            place: HashMap::new(),
+            values: Vec::new(),
+            scale: Vec::new(),
+            photo: Vec::new(),
+            sums: [vec![0.; DIM], vec![0.; DIM]],
+            counts: [0.; 2],
+            photo_mean,
+        }
+    }
 }
 
 impl Looks {
     fn load(conn: &Connection) -> Result<Self> {
-        let mut out = Self { sum: vec![0.; DIM], ..Self::default() };
+        let mut out = Self::default();
         let mut st =
             conn.prepare("SELECT media_id, look FROM media_looks WHERE length(look) = ?1")?;
         let mut rows = st.query([DIM as i64])?;
@@ -63,67 +98,120 @@ impl Looks {
         } else {
             self.ids.push(id);
             self.values.extend(look);
-            self.scale.push(0.);
+            self.scale.push([0.; 2]);
+            self.photo.push(false);
         }
-        let length = look.iter().map(|v| (*v as f32).powi(2)).sum::<f32>().sqrt();
-        self.scale[i] = if length > 0. { 1. / length } else { 0. };
+        self.scale[i] = parts(look).map(|part| {
+            let length = part.iter().map(|v| (*v as f32).powi(2)).sum::<f32>().sqrt();
+            if length > 0. { 1. / length } else { 0. }
+        });
+        self.photo[i] = self.like_a_photo(i);
         self.add_to_sum(i, 1.);
     }
 
-    fn add_to_sum(&mut self, i: usize, sign: f32) {
-        let k = self.scale[i] * sign;
-        for (s, v) in self.sum.iter_mut().zip(&self.values[i * DIM..][..DIM]) {
-            *s += *v as f32 * k;
-        }
+    fn like_a_photo(&self, i: usize) -> bool {
+        let close: f32 = parts(&self.unit(i))
+            .into_iter()
+            .zip(parts(&self.photo_mean))
+            .map(|(v, mean)| dot(v, mean) / dot(mean, mean).sqrt())
+            .sum();
+        close / 2. >= PHOTO_CLOSE
     }
 
-    fn mean(&self) -> Vec<f32> {
-        let n = self.ids.len() as f32 + PRIOR;
-        self.sum.iter().map(|v| v / n).collect()
-    }
-
-    /// How a picture differs from the average one, with the length of 1.
-    fn centered(&self, i: usize, mean: &[f32]) -> Vec<f32> {
-        let mut out: Vec<f32> = self.values[i * DIM..][..DIM]
+    /// A picture with both parts brought to the length of 1.
+    fn unit(&self, i: usize) -> Vec<f32> {
+        let scale = self.scale[i];
+        self.values[i * DIM..][..DIM]
             .iter()
-            .zip(mean)
-            .map(|(v, m)| *v as f32 * self.scale[i] - m)
-            .collect();
-        let length = dot(&out, &out).sqrt();
-        out.iter_mut().for_each(|v| *v /= length.max(f32::MIN_POSITIVE));
+            .enumerate()
+            .map(|(at, v)| *v as f32 * scale[usize::from(at >= PARTS[0])])
+            .collect()
+    }
+
+    fn add_to_sum(&mut self, i: usize, sign: f32) {
+        let kind = usize::from(self.photo[i]);
+        let unit = self.unit(i);
+        self.sums[kind].iter_mut().zip(unit).for_each(|(s, v)| *s += v * sign);
+        self.counts[kind] += sign;
+    }
+
+    /// The average drawing and the average photo.
+    fn means(&self) -> [Vec<f32>; 2] {
+        let [drawings, photos] = &self.sums;
+        let n = self.counts[0] + PRIOR;
+        let n_photos = self.counts[1] + PHOTO_PRIOR;
+        [
+            drawings.iter().map(|v| v / n).collect(),
+            photos
+                .iter()
+                .zip(&self.photo_mean)
+                .map(|(v, known)| (v + known * PHOTO_PRIOR) / n_photos)
+                .collect(),
+        ]
+    }
+
+    /// How a picture differs from the average one of its kind, with the length of 1, half
+    /// of it (squared) from each part.
+    fn centered(&self, i: usize, means: &[Vec<f32>; 2]) -> Vec<f32> {
+        let mut out = self.unit(i);
+        out.iter_mut().zip(&means[usize::from(self.photo[i])]).for_each(|(v, m)| *v -= m);
+        let (tagger, clip) = out.split_at_mut(PARTS[0]);
+        for part in [tagger, clip] {
+            let length = dot(part, part).sqrt().max(f32::MIN_POSITIVE);
+            part.iter_mut().for_each(|v| *v *= FRAC_1_SQRT_2 / length);
+        }
         out
     }
 
     /// The other pictures close to this one, the closest first.
     fn near(&self, id: i64) -> Vec<(i64, f32)> {
         let Some(&at) = self.place.get(&id) else { return Vec::new() };
-        let mean = self.mean();
-        let wanted = self.centered(at, &mean);
-        let mean_wanted = dot(&mean, &wanted);
-        let mean_length = dot(&mean, &mean);
+        let means = self.means();
+        let wanted = self.centered(at, &means);
+        let wanted = parts(&wanted);
+        // for each kind and part: the average, its product with the wanted one and itself
+        let means = means.each_ref().map(|mean| {
+            let mean = parts(mean);
+            [0, 1].map(|p| (mean[p], dot(mean[p], wanted[p]), dot(mean[p], mean[p])))
+        });
         let mut out: Vec<(i64, f32)> = self
             .values
             .as_chunks::<DIM>()
             .0
             .iter()
-            .zip(&self.scale)
-            .zip(&self.ids)
-            .filter(|(_, other)| **other != id)
-            .filter_map(|((values, scale), other)| {
+            .enumerate()
+            .filter(|(i, _)| *i != at)
+            .filter_map(|(i, values)| {
                 // the same as centering both, without a copy of every picture
-                let (mut to_wanted, mut to_mean) = (0f32, 0f32);
-                for ((v, w), m) in values.iter().zip(&wanted).zip(&mean) {
-                    to_wanted += *v as f32 * w;
-                    to_mean += *v as f32 * m;
-                }
-                let length = (1. - 2. * to_mean * scale + mean_length).max(f32::MIN_POSITIVE);
-                let close = (to_wanted * scale - mean_wanted) / length.sqrt();
-                (close >= CLOSE).then_some((*other, close))
+                let values = parts(values);
+                let close: f32 = [0, 1]
+                    .map(|p| {
+                        let (mean, mean_wanted, mean_length) = means[usize::from(self.photo[i])][p];
+                        let scale = self.scale[i][p];
+                        let (mut to_wanted, mut to_mean) = (0f32, 0f32);
+                        for ((v, w), m) in values[p].iter().zip(wanted[p]).zip(mean) {
+                            to_wanted += *v as f32 * w;
+                            to_mean += *v as f32 * m;
+                        }
+                        let length =
+                            (1. - 2. * to_mean * scale + mean_length).max(f32::MIN_POSITIVE);
+                        (to_wanted * scale - mean_wanted) / length.sqrt() * FRAC_1_SQRT_2
+                    })
+                    .iter()
+                    .sum();
+                (close >= CLOSE).then_some((self.ids[i], close))
             })
             .collect();
         out.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         out
     }
+}
+
+/// A byte for each number: only the direction matters, so the largest takes the whole range.
+fn quantize(part: &[f32]) -> Option<Vec<i8>> {
+    let max = part.iter().fold(0f32, |m, v| m.max(v.abs()));
+    (max.is_finite() && max > 0.)
+        .then(|| part.iter().map(|v| (v / max * 127.).round() as i8).collect())
 }
 
 fn dot(a: &[f32], b: &[f32]) -> f32 {
@@ -149,7 +237,7 @@ impl Candidate {
 }
 
 impl Db {
-    /// Stored files the tagger has not described yet, the newest in the feeds first.
+    /// Stored files the models have not described yet, the newest in the feeds first.
     pub fn without_look(&self) -> Result<Vec<i64>> {
         let mut st = self.conn.prepare(
             "SELECT id FROM media WHERE status = 'done' AND path IS NOT NULL
@@ -159,7 +247,7 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Stored files the tagger has described.
+    /// Stored files the models have described.
     pub fn with_look(&self) -> Result<u64> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*) FROM media_looks l JOIN media m ON m.id = l.media_id WHERE m.status = 'done'",
@@ -168,12 +256,11 @@ impl Db {
         )? as u64)
     }
 
-    /// Keeps what the tagger saw in a picture; empty when the file cannot be decoded.
+    /// Keeps what the models saw in a picture; empty when the file cannot be decoded.
     pub fn set_look(&self, id: i64, features: &[f32]) -> Result<()> {
-        // only the direction matters, so the largest value takes the whole range
-        let max = features.iter().fold(0f32, |m, v| m.max(v.abs()));
-        let look: Vec<i8> = if features.len() == DIM && max.is_finite() && max > 0. {
-            features.iter().map(|v| (v / max * 127.).round() as i8).collect()
+        let look: Vec<i8> = if features.len() == DIM {
+            let [tagger, clip] = parts(features).map(quantize);
+            tagger.zip(clip).map(|(a, b)| [a, b].concat()).unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -198,7 +285,7 @@ impl Db {
             Some(l) => l,
             none => none.insert(Looks::load(&self.conn)?),
         };
-        let mean = looks.mean();
+        let means = looks.means();
         let mut st = self.conn.prepare_cached(
             "SELECT group_id, pdq FROM media WHERE id = ?1 AND status = 'done' AND hidden = 0
                AND group_id IS NOT (SELECT group_id FROM media WHERE id = ?2)",
@@ -212,7 +299,7 @@ impl Db {
                 id: other,
                 group: r.get(0)?,
                 print: r.get::<_, Option<Vec<u8>>>(1)?.and_then(|b| b.try_into().ok()),
-                look: looks.centered(looks.place[&other], &mean),
+                look: looks.centered(looks.place[&other], &means),
             };
             match cards.iter().position(|c| new.variant_of(&c[0])) {
                 Some(i) => cards[i].push(new),
@@ -344,12 +431,12 @@ mod tests {
     }
 
     fn quantized(v: &[f32]) -> Vec<i8> {
-        v.iter().map(|v| (v * 60.).round() as i8).collect()
+        parts(v).into_iter().flat_map(|part| quantize(part).unwrap()).collect()
     }
 
     #[::std::prelude::v1::test]
     fn the_closest_come_first() {
-        let mut looks = Looks { sum: vec![0.; DIM], ..Default::default() };
+        let mut looks = Looks::default();
         // all pictures share something: it must not make them similar
         let common = look(1);
         for id in 10..60 {
@@ -366,17 +453,49 @@ mod tests {
         assert!(looks.near(999).is_empty());
 
         // the shortcut gives what centering both does
-        let mean = looks.mean();
+        let means = looks.means();
         let (a, b) =
-            (looks.centered(looks.place[&1], &mean), looks.centered(looks.place[&3], &mean));
+            (looks.centered(looks.place[&1], &means), looks.centered(looks.place[&3], &means));
+        assert!((dot(&a, &a) - 1.).abs() < 1e-4);
         assert!((looks.near(1)[0].1 - dot(&a, &b)).abs() < 1e-4);
 
         // a picture described anew leaves nothing of the old description
-        let before = looks.sum.clone();
+        let before = looks.sums.clone();
         let old = looks.values[looks.place[&3] * DIM..][..DIM].to_vec();
         looks.set(3, &quantized(&look(500)));
         looks.set(3, &old);
-        assert!(before.iter().zip(&looks.sum).all(|(a, b)| (a - b).abs() < 1e-4));
-        assert_eq!(looks.ids.len(), 53);
+        assert!(
+            before
+                .iter()
+                .flatten()
+                .zip(looks.sums.iter().flatten())
+                .all(|(a, b)| (a - b).abs() < 1e-4)
+        );
+        assert_eq!((looks.ids.len(), looks.counts), (53, [53., 0.]));
+    }
+
+    #[::std::prelude::v1::test]
+    fn photos_among_drawings_are_not_all_alike() {
+        let mut looks = Looks::default();
+        for id in 100..200 {
+            looks.set(id, &quantized(&mix(&look(1), &look(id as u64), 0.5)));
+        }
+        // much of the average photo, with something of its own in each
+        let photo = |seed| {
+            let own = look(seed);
+            let own = parts(&own).map(|v| (v.to_vec(), dot(v, v).sqrt()));
+            let own = own.iter().flat_map(|(v, length)| v.iter().map(move |v| v / length * 0.6));
+            let v: Vec<f32> = own.zip(&looks.photo_mean).map(|(o, m)| o + m).collect();
+            quantized(&v)
+        };
+        let photos: Vec<_> = (1..=5).map(|id| (id, photo(1000 + id as u64))).collect();
+        // almost the first one
+        let again = photos[0].1.iter().map(|v| v.saturating_add((v % 2) * 2)).collect();
+        for (id, look) in photos.into_iter().chain([(6, again)]) {
+            looks.set(id, &look);
+        }
+        assert_eq!(looks.counts, [100., 6.]);
+        assert_eq!(looks.near(1).iter().map(|(id, _)| *id).collect::<Vec<_>>(), [6]);
+        assert!(looks.near(2).is_empty());
     }
 }

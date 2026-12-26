@@ -7,3 +7,4 @@ Dockerfile eol=lf
 Caddyfile eol=lf
 *.yml eol=lf
 *.env.example eol=lf
+*.f32 binary

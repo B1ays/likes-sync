@@ -213,8 +213,10 @@ fn similar_pictures_are_searched_like_the_library() {
     let mut db = Db::open_in_memory().unwrap();
     // a direction of its own for every kind of picture, and a little of another one
     let look = |kind: usize, own: usize, part: f32| -> Vec<f32> {
-        let mut v = vec![0.; 768];
-        (v[kind], v[own]) = (1., part);
+        let mut v = vec![0.; 768 + 512];
+        for model in [0, 768] {
+            (v[model + kind], v[model + own]) = (1., part);
+        }
         v
     };
     let mut add = |platform, name: &str, order, hash: u8, look: &[f32]| {

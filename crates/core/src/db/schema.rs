@@ -141,6 +141,10 @@ pub(super) const SCHEMA: &[&str] = &[
         look BLOB NOT NULL
     );
     ",
+    // v10: CLIP's numbers follow the tagger's: every picture is described again.
+    r"
+    DELETE FROM media_looks;
+    ",
 ];
 
 /// Brings a database of any earlier version up to date.

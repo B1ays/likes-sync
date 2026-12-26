@@ -188,7 +188,7 @@ fn model_character(tags: &[NewTag]) -> bool {
     })
 }
 
-/// The tagger saw drawn characters or a drawn scene: CLIP is not needed.
+/// The tagger saw drawn characters or a drawn scene: what CLIP thinks does not matter.
 fn image_is_drawn(tags: &[NewTag]) -> bool {
     model_character(tags)
         || DRAWN
@@ -217,7 +217,8 @@ pub struct Analysis {
     /// folder was determined (no tagger).
     pub rating: Option<String>,
     pub folder: FolderKind,
-    /// What the picture looks like to the tagger, to find similar ones by. Empty without it.
+    /// What the picture looks like to the tagger and then to CLIP, to find similar ones by.
+    /// Empty without the tagger.
     pub features: Vec<f32>,
 }
 
@@ -374,7 +375,8 @@ impl Analyzer {
     pub fn analyze(&mut self, bytes: &[u8], post: &PostText) -> Result<Analysis> {
         let img = decode(bytes)?;
         let Some(tagger) = &mut self.tagger else {
-            let look = self.look(&img)?;
+            let clip = self.clip.embed_image(&img)?;
+            let look = self.look(&clip);
             return Ok(Analysis {
                 tags: Vec::new(),
                 rating: None,
@@ -382,7 +384,9 @@ impl Analyzer {
                 features: Vec::new(),
             });
         };
-        let (scores, features) = tagger.scores(&img)?;
+        let (scores, mut features) = tagger.scores(&img)?;
+        let clip = self.clip.embed_image(&img)?;
+        features.extend(&clip);
         let mut tags: Vec<NewTag> = Vec::new();
         let mut rating = ("general", 0f32);
         let mut fandoms: HashSet<String> = HashSet::new();
@@ -419,7 +423,7 @@ impl Analyzer {
         }
 
         // the folder depends only on what the model saw in the image, not on names in the post
-        let look = if image_is_drawn(&tags) { None } else { Some(self.look(&img)?) };
+        let look = if image_is_drawn(&tags) { None } else { Some(self.look(&clip)) };
         let folder = image_folder(&tags, look);
 
         let model_fandoms = fandoms.clone();
@@ -440,10 +444,10 @@ impl Analyzer {
 
     /// Only what the picture looks like (see `Analysis::features`); empty without the tagger.
     pub fn features(&mut self, img: &DynamicImage) -> Result<Vec<f32>> {
-        match &mut self.tagger {
-            Some(tagger) => Ok(tagger.scores(img)?.1),
-            None => Ok(Vec::new()),
-        }
+        let Some(tagger) = &mut self.tagger else { return Ok(Vec::new()) };
+        let mut features = tagger.scores(img)?.1;
+        features.extend(self.clip.embed_image(img)?);
+        Ok(features)
     }
 
     fn fandom_tag(&self, key: &str, source: TagSource) -> NewTag {
@@ -490,12 +494,12 @@ impl Analyzer {
         out
     }
 
-    fn look(&mut self, img: &DynamicImage) -> Result<(Look, f32)> {
-        let emb = self.clip.embed_image(img)?;
+    /// What an image is, by its CLIP numbers.
+    fn look(&self, emb: &[f32]) -> (Look, f32) {
         let logits: Vec<f32> = self
             .looks
             .iter()
-            .map(|(_, l)| 100.0 * l.iter().zip(&emb).map(|(a, b)| a * b).sum::<f32>())
+            .map(|(_, l)| 100.0 * l.iter().zip(emb).map(|(a, b)| a * b).sum::<f32>())
             .collect();
         let max = logits.iter().cloned().fold(f32::MIN, f32::max);
         let exp: Vec<f32> = logits.iter().map(|l| (l - max).exp()).collect();
@@ -505,7 +509,7 @@ impl Analyzer {
             .enumerate()
             .map(|(i, e)| (i, e / sum))
             .fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
-        Ok((self.looks[i].0, p))
+        (self.looks[i].0, p)
     }
 }
 
