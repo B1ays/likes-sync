@@ -3,7 +3,7 @@
 use gpui_kit::*;
 use likes_core::config::FolderNames;
 use likes_core::model::{
-    MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind, TagRef,
+    AiLevel, MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind, TagRef,
 };
 use likes_core::protocol::{Request, Response};
 use likes_core::t;
@@ -125,6 +125,15 @@ impl Host for Shell {
         self.caps.touch
     }
 
+    fn finds_similar(&self) -> bool {
+        self.settings.ai() == AiLevel::Full
+    }
+
+    fn preparing(&self) -> Option<(u64, u64)> {
+        let st = self.status.as_ref().filter(|st| st.looking_total > 0)?;
+        Some((st.looking_done, st.looking_total))
+    }
+
     fn builtin_viewer(&self) -> bool {
         self.settings.viewer == likes_core::config::ViewerChoice::Builtin
     }
@@ -162,6 +171,7 @@ pub(crate) fn preload_viewer(s: &Shell, window: &mut Window, cx: &mut Context<Sh
 
 /// Shows files with exactly this tag (from Storage or a chip elsewhere).
 pub fn show_tag(s: &mut Shell, kind: TagKind, name: String, cx: &mut Context<Shell>) {
+    s.lib.forget_similar();
     s.lib.filters = vec![TagRef { kind, name }];
     s.lib.platforms.clear();
     s.lib.folder = None;

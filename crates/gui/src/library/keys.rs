@@ -5,10 +5,12 @@ use gpui_kit::*;
 use super::Host;
 use super::grid::reveal;
 use super::search::search;
+use super::similar::leave_similar;
 
 /// Arrows move the selection, Enter opens the selected file, Ctrl+C copies it and
 /// Ctrl+Shift+C the link to its post. Only while the page or the viewer has the
-/// focus: in the search field the same keys work on the text, and Escape leaves it.
+/// focus: in the search field the same keys work on the text, and Escape leaves it. Escape
+/// on the page goes back from similar pictures to the library.
 pub(crate) fn keys<H: Host, E: InteractiveElement>(s: &H, el: E, cx: &mut Context<H>) -> E {
     let page = s.lib().focus.clone();
     let grid = s.lib().grid_focus.clone();
@@ -43,7 +45,7 @@ pub(crate) fn keys<H: Host, E: InteractiveElement>(s: &H, el: E, cx: &mut Contex
         if matches!(key, "c" | "с") && mods.secondary(cx) && !mods.alt {
             let lib = s.lib();
             let id = lib.viewer.as_ref().map(|v| v.id).or(lib.selected);
-            let Some(m) = lib.items.iter().find(|m| Some(m.id) == id).cloned() else { return };
+            let Some(m) = id.and_then(|id| lib.file(id)).cloned() else { return };
             if !e.is_held {
                 if mods.shift { s.copy_link(&m, cx) } else { s.copy_picture(&m, cx) }
             }
@@ -74,10 +76,12 @@ pub(crate) fn keys<H: Host, E: InteractiveElement>(s: &H, el: E, cx: &mut Contex
         }
         if key == "enter" {
             let lib = s.lib();
-            let Some(id) = lib.selected.filter(|id| lib.items.iter().any(|m| m.id == *id)) else {
+            let Some(id) = lib.selected.filter(|id| lib.file(*id).is_some()) else {
                 return;
             };
             crate::viewer::open(s, id, window, cx);
+        } else if key == "escape" && s.lib().similar.is_some() {
+            leave_similar(s);
         } else if !step(s, key, cx) {
             return;
         }

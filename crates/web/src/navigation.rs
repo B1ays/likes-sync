@@ -36,8 +36,13 @@ fn route(page: &Page) -> &str {
     }
 }
 
+/// Similar pictures are a page of their own for the browser: Back leaves them.
+const SIMILAR: &str = "similar-";
+
 fn publish(s: &Shell, y: f32, max: f32) {
-    let page = route(&s.page);
+    let similar = s.lib.similar_to().filter(|_| s.page == Page::Library);
+    let similar = similar.map(|id| format!("{SIMILAR}{id}"));
+    let page = similar.as_deref().unwrap_or(route(&s.page));
     if s.component_dialog {
         return frame(page, "components", "", y, max);
     }
@@ -128,7 +133,14 @@ fn restore(s: &mut Shell, page: &str, layer: &str, value: &str) {
     if layer != "plugin" {
         s.plugins.close();
     }
+    let similar = page.strip_prefix(SIMILAR).and_then(|id| id.parse().ok());
+    match similar {
+        Some(id) => likes_gui::library::show_similar(s, id),
+        None if page == "library" => likes_gui::library::leave_similar(s),
+        None => {}
+    }
     s.page = match page {
+        _ if similar.is_some() => Page::Library,
         "library" => Page::Library,
         "accounts" => Page::Accounts,
         "plugins" => Page::Plugins,
@@ -146,7 +158,7 @@ fn restore(s: &mut Shell, page: &str, layer: &str, value: &str) {
         }
         if matches!(layer, "viewer" | "info")
             && let Ok(id) = value.parse()
-            && s.lib.items.iter().any(|m| m.id == id)
+            && s.lib.file(id).is_some()
         {
             s.lib.selected = Some(id);
             if s.lib.viewer.as_ref().is_none_or(|v| v.id != id) {

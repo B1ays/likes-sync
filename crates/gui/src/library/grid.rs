@@ -7,6 +7,7 @@ use likes_core::model::{MediaRecord, TagKind};
 use likes_core::t;
 
 use super::search::search;
+use super::similar;
 use super::{Host, Thumb};
 use crate::fmt;
 use crate::palette::Palette;
@@ -30,23 +31,36 @@ pub(super) fn grid<H: Host>(
     cx: &mut Context<H>,
 ) -> Div {
     let lib = s.lib();
-    let found = fmt::files(lib.total);
+    if lib.none_similar() && s.preparing().is_none() {
+        return div().flex_1().min_w_0().child(similar::none_found(p, cx));
+    }
     div()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
         .gap(px(10.))
-        .child(
-            div()
-                .flex()
-                .gap(px(4.))
-                .text_size(px(13.))
-                .text_color(p.muted)
-                .child(t!(library.found))
-                .child(div().font_weight(FontWeight::BOLD).text_color(p.text).child(found)),
-        )
-        .when(lib.items.is_empty() && !lib.loading, |d| {
+        .map(|d| {
+            if lib.similar.is_some() {
+                return d.child(similar::heading(s, p, cx));
+            }
+            d.child(
+                div()
+                    .flex()
+                    .gap(px(4.))
+                    .text_size(px(13.))
+                    .text_color(p.muted)
+                    .child(t!(library.found))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.text)
+                            .child(fmt::files(lib.total)),
+                    ),
+            )
+        })
+        .children(similar::preparing(s, p))
+        .when(lib.items.is_empty() && !lib.loading && !lib.none_similar(), |d| {
             d.child(ui::sub(p, t!(library.nothing_found)))
         })
         .child({
@@ -204,7 +218,8 @@ fn card<H: Host>(
                             .child(folder.clone()),
                     )
                 })
-                .child(services(p, m)),
+                .child(services(p, m))
+                .children(similar::versions(s, p, m, cx)),
         )
         .when(compact, |d| {
             d.child(

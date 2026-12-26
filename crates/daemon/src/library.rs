@@ -204,7 +204,10 @@ pub(crate) fn store_analysis(
     a: &likes_classifier::Analysis,
 ) -> Result<()> {
     match &a.rating {
-        Some(rating) => db.set_analysis(id, &a.tags, Some(rating)),
+        Some(rating) => {
+            db.set_analysis(id, &a.tags, Some(rating))?;
+            db.set_look(id, &a.features)
+        }
         None => db.set_sorted(id),
     }
 }

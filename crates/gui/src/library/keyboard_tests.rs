@@ -121,6 +121,42 @@ fn tab_stays_in_the_viewer(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn escape_goes_back_from_similar_pictures(cx: &mut TestAppContext) {
+    let (shell, cx) = library(cx);
+    shell.update(cx, |s, cx| {
+        s.lib.texts = vec!["hello".into()];
+        s.lib.selected = Some(2);
+        super::show_similar(s, 2);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    shell.update(cx, |s, cx| {
+        assert_eq!(s.lib.similar_to(), Some(2));
+        assert!(s.lib.texts.is_empty() && s.lib.items.is_empty());
+        // the picture itself stays in the panel
+        assert_eq!(s.lib.selected, Some(2));
+        s.lib.items = vec![MediaRecord { variants: vec![file(6), file(7)], ..file(5) }, file(8)];
+        s.lib.total = 2;
+        super::similar::toggle_versions(&mut s.lib, 5);
+        cx.notify();
+    });
+    let ids = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| s.lib.items.iter().map(|m| m.id).collect::<Vec<_>>())
+    };
+    assert_eq!(ids(cx), [5, 6, 7, 8]);
+    cx.simulate_keystrokes("right right");
+    assert_eq!(selected(&shell, cx), Some(6));
+    shell.update(cx, |s, _| super::similar::toggle_versions(&mut s.lib, 5));
+    assert_eq!((ids(cx), selected(&shell, cx)), (vec![5, 8], Some(5)));
+
+    // pictures like one of these, then straight back to the library as it was
+    shell.update(cx, |s, _| super::show_similar(s, 8));
+    cx.simulate_keystrokes("escape");
+    assert_eq!((ids(cx), selected(&shell, cx)), (vec![1, 2], Some(2)));
+    shell.read_with(cx, |s, _| assert_eq!((s.lib.similar_to(), s.lib.texts.len()), (None, 1)));
+}
+
+#[gpui_kit::test]
 fn escape_leaves_the_search_field(cx: &mut TestAppContext) {
     let (shell, cx) = library(cx);
     cx.update(|window, cx| {

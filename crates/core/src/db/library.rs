@@ -6,11 +6,11 @@ use rusqlite::{OptionalExtension, params};
 use super::{Db, parse_ts};
 use crate::model::*;
 
-const MEDIA_SELECT: &str = "SELECT m.id, m.platform, m.source, m.post_id, p.author, p.title, m.url, m.path,
+pub(super) const MEDIA_SELECT: &str = "SELECT m.id, m.platform, m.source, m.post_id, p.author, p.title, m.url, m.path,
     m.category, m.score, m.size, m.status, m.error, m.downloaded_at, p.community, p.permalink, m.width, m.height, m.text
     FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id";
 
-fn media_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaRecord> {
+pub(super) fn media_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaRecord> {
     Ok(MediaRecord {
         id: r.get(0)?,
         platform: r.get(1)?,
@@ -33,13 +33,17 @@ fn media_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaRecord> {
         height: r.get(17)?,
         copies: Vec::new(),
         text: r.get::<_, Option<String>>(18)?.filter(|t| !t.is_empty()),
+        variants: Vec::new(),
     })
 }
 
 impl Db {
-    /// Stored files matching every tag and phrase of the query, copies of a picture as one: it is
-    /// found by the tags, folder and service of any copy and stands where the newest is.
-    pub fn search(&self, q: &MediaQuery) -> Result<SearchResult> {
+    /// SQL condition on a media row `m`: a stored file matching every tag and phrase of the
+    /// query, copies of a picture as one. It is found by the tags, folder and service of any copy.
+    pub(super) fn conditions(
+        &self,
+        q: &MediaQuery,
+    ) -> Result<(String, Vec<rusqlite::types::Value>)> {
         let mut cond = String::from("m.status = 'done' AND m.hidden = 0");
         let mut args: Vec<rusqlite::types::Value> = Vec::new();
         for t in &q.tags {
@@ -77,6 +81,15 @@ impl Db {
                 platforms.iter().map(|p| rusqlite::types::Value::from(p.as_str().to_owned())),
             );
         }
+        Ok((cond, args))
+    }
+
+    /// Stored files the query finds, copies of a picture where the newest of them is.
+    pub fn search(&self, q: &MediaQuery) -> Result<SearchResult> {
+        if let Some(id) = q.similar_to {
+            return self.search_similar(q, id);
+        }
+        let (cond, mut args) = self.conditions(q)?;
         let total: i64 = self.conn.query_row(
             &format!("SELECT COUNT(*) FROM media m WHERE {cond}"),
             rusqlite::params_from_iter(args.iter()),
@@ -92,7 +105,7 @@ impl Db {
         ))?;
         let rows = st.query_map(rusqlite::params_from_iter(args.iter()), media_row)?;
         let items = self.with_details(rows.collect::<Result<_, _>>()?)?;
-        Ok(SearchResult { total: total as u64, items })
+        Ok(SearchResult { total: total as u64, items, similar: None })
     }
 
     pub fn recent_media(&self, limit: usize) -> Result<Vec<MediaRecord>> {
@@ -115,7 +128,7 @@ impl Db {
         })
     }
 
-    fn with_details(&self, mut items: Vec<MediaRecord>) -> Result<Vec<MediaRecord>> {
+    pub(super) fn with_details(&self, mut items: Vec<MediaRecord>) -> Result<Vec<MediaRecord>> {
         for m in &mut items {
             m.tags = self.media_tags(m.id)?;
             m.copies = self.copies(m.id)?;

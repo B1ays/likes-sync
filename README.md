@@ -40,6 +40,8 @@ icon, or on a headless server with a web interface.
   built-in viewer with zoom. It follows the order of your likes, newest or oldest first.
 - **Copies on one card:** the same picture from several posts, even resized or
   recompressed, is one card that lists every source.
+- **Similar pictures:** the **Similar** button finds pictures alike in content, with the same
+  characters, scene or look. Needs the full set of AI features.
 - **Account sign-in**, either:
   - through the site (a browser window, a Reddit one-time link, or pasted cookies);
   - through the official API (OAuth, with your own app).

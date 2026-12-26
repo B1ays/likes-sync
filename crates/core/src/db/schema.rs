@@ -133,6 +133,14 @@ pub(super) const SCHEMA: &[&str] = &[
     r"
     ALTER TABLE source_state ADD COLUMN scan_since TEXT;
     ",
+    // v9: what the tagger sees in a picture, to find similar ones: a signed byte for each
+    // number, empty when the file cannot be decoded.
+    r"
+    CREATE TABLE media_looks (
+        media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+        look BLOB NOT NULL
+    );
+    ",
 ];
 
 /// Brings a database of any earlier version up to date.

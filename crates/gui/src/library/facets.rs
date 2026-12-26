@@ -3,7 +3,7 @@
 use crate::ui::TabStop as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::model::TagRef;
+use likes_core::model::{Platform, TagRef};
 use likes_core::t;
 
 use super::search::{search, toggle};
@@ -21,7 +21,7 @@ pub(super) fn facets<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
         .child(ui::lbl(p, FACET_TITLES[0].get()).mb(px(4.)))
         .when(rows.is_empty(), |d| d.child(ui::sub(p, t!(library.none_yet)).text_size(px(12.))))
         .children(rows);
-    let tags = s.lib().facets.iter().enumerate().map(|(i, list)| {
+    let tags = s.lib().tags().iter().enumerate().map(|(i, list)| {
         let lib = s.lib();
         let shown = if lib.expanded[i] { 50 } else { 6 };
         div()
@@ -101,6 +101,13 @@ fn facet_row(
         .on_click(click)
 }
 
+fn files_of<H: Host>(s: &H, platform: Platform) -> Option<u64> {
+    match &s.lib().similar {
+        Some(similar) => Some(similar.platform_files(platform)),
+        None => s.platform_files(platform),
+    }
+}
+
 pub(super) fn platform_rows<H: Host>(
     s: &H,
     p: &Palette,
@@ -111,7 +118,7 @@ pub(super) fn platform_rows<H: Host>(
     s.platforms()
         .into_iter()
         .filter(|&platform| {
-            s.lib().platforms.contains(&platform) || s.platform_files(platform) != Some(0)
+            s.lib().platforms.contains(&platform) || files_of(s, platform) != Some(0)
         })
         .map(|platform| {
             let checked = s.lib().platforms.contains(&platform);
@@ -130,7 +137,7 @@ pub(super) fn platform_rows<H: Host>(
                 format!("facet-platform-{}", platform.as_str()),
                 platform.title().into(),
                 checked,
-                s.platform_files(platform),
+                files_of(s, platform),
                 click,
             )
         })
@@ -146,7 +153,7 @@ pub(super) fn tag_rows<H: Host>(
     cx: &mut Context<H>,
 ) -> Vec<Stateful<Div>> {
     let kind = KINDS[i];
-    s.lib().facets[i]
+    s.lib().tags()[i]
         .iter()
         .take(limit)
         .map(|t| {

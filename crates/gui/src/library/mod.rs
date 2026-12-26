@@ -7,6 +7,7 @@ mod facets;
 mod grid;
 mod keys;
 mod search;
+mod similar;
 
 use crate::ui::TabStop as _;
 use std::cell::Cell;
@@ -41,9 +42,11 @@ use search::{
 
 pub use compact::overlay;
 pub use detail::post_url;
-pub(crate) use detail::{copies, origin, picture_text, place_of};
+pub(crate) use detail::{copies, file_name, origin, picture_text, place_of};
 pub(crate) use grid::reveal;
 pub use search::{refresh_facets, search, show_service, toggle};
+pub(crate) use similar::similar_button;
+pub use similar::{leave_similar, show_similar};
 
 /// Preview sizes a host is asked for.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -112,6 +115,14 @@ pub trait Host: Sized + 'static {
     fn touch(&self) -> bool {
         false
     }
+    /// Pictures like a given one can be looked for.
+    fn finds_similar(&self) -> bool {
+        false
+    }
+    /// Pictures that can be found as similar and all of them, while the rest are prepared.
+    fn preparing(&self) -> Option<(u64, u64)> {
+        None
+    }
 }
 
 /// A button under a file (open it, show the post…), laid out by the view.
@@ -145,7 +156,9 @@ const KINDS: [TagKind; 3] = [TagKind::Character, TagKind::Fandom, TagKind::Gener
 const FACET_TITLES: [Msg; 4] =
     [msg!(library.services), msg!(library.characters), msg!(library.fandoms), msg!(library.tags)];
 
-const SORTS: [Msg; 2] = [msg!(library.newest_first), msg!(library.oldest_first)];
+/// The first is for similar pictures only.
+const SORTS: [Msg; 3] =
+    [msg!(library.similar_first), msg!(library.newest_first), msg!(library.oldest_first)];
 
 /// The block with the text of the selected picture.
 #[derive(Default)]
@@ -169,6 +182,10 @@ pub struct Library {
     text_hits: Option<(String, u64)>,
     pub folder: Option<FolderKind>,
     pub oldest_first: bool,
+    /// Similar pictures by date, not by likeness.
+    by_date: bool,
+    /// Pictures like one of them are shown, not the whole library.
+    pub(crate) similar: Option<similar::Similar>,
     pub(crate) platforms: Vec<Platform>,
     pub items: Vec<MediaRecord>,
     pub total: u64,
@@ -178,6 +195,8 @@ pub struct Library {
     pub expanded: [bool; 3],
     /// Search results and facets need reloading.
     pub stale: bool,
+    /// Only the results need reloading, with the place in the list kept.
+    search_again: bool,
     /// Phone layout: the filters sheet is open on this tab.
     pub sheet: Option<usize>,
     /// Tags recognised in the search field after Enter, and the text left over;
@@ -218,26 +237,51 @@ pub struct Library {
     pub(crate) viewer_focus: FocusHandle,
     input: Entity<InputState>,
     sort: Entity<SelectState<SearchableVec<SharedString>>>,
+    /// The list of orders has the one for similar pictures.
+    sorts_similar: bool,
     _subs: Vec<Subscription>,
 }
 
-fn sort_labels() -> Vec<SharedString> {
-    SORTS.iter().map(|s| s.get().into()).collect()
+fn sort_labels(similar: bool) -> Vec<SharedString> {
+    SORTS[usize::from(!similar)..].iter().map(|s| s.get().into()).collect()
 }
 
 impl Library {
     /// After the language has changed: the texts kept in the search field and the list.
     pub(crate) fn relabel<H: Host>(&mut self, window: &mut Window, cx: &mut Context<H>) {
         let Self { input, sort, _subs, .. } = Self::new(window, cx);
-        let selected = IndexPath::new(usize::from(self.oldest_first));
-        sort.update(cx, |s, cx| s.set_selected_index(Some(selected), window, cx));
         (self.input, self.sort, self._subs) = (input, sort, _subs);
+        self.show_order(window, cx);
+    }
+
+    /// The hint in the search field and the list of orders for what is shown.
+    fn show_order(&mut self, window: &mut Window, cx: &mut App) {
+        self.sorts_similar = self.similar.is_some();
+        // beside the sign of similar pictures there is no room for the hint
+        let hint = if self.sorts_similar { "" } else { t!(library.search_hint) };
+        self.input.update(cx, |i, cx| i.set_placeholder(hint, window, cx));
+        let labels = sort_labels(self.sorts_similar);
+        let order = match (self.oldest_first, self.by_date || !self.sorts_similar) {
+            (true, _) => SORTS[2],
+            (false, true) => SORTS[1],
+            (false, false) => SORTS[0],
+        };
+        let i = labels.iter().position(|l| l.as_ref() == order.get()).unwrap_or(0);
+        self.sort.update(cx, |s, cx| {
+            s.set_items(SearchableVec::new(labels), window, cx);
+            s.set_selected_index(Some(IndexPath::new(i)), window, cx);
+        });
     }
 
     pub fn new<H: Host>(window: &mut Window, cx: &mut Context<H>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!(library.search_hint)));
         let sort = cx.new(|cx| {
-            SelectState::new(SearchableVec::new(sort_labels()), Some(IndexPath::new(0)), window, cx)
+            SelectState::new(
+                SearchableVec::new(sort_labels(false)),
+                Some(IndexPath::new(0)),
+                window,
+                cx,
+            )
         });
         let subs = vec![
             cx.subscribe(&input, |s: &mut H, _, ev: &InputEvent, cx| match ev {
@@ -256,7 +300,9 @@ impl Library {
                 &sort,
                 |s: &mut H, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
                     let SelectEvent::Confirm(Some(v)) = ev else { return };
-                    s.lib_mut().oldest_first = v.as_ref() == SORTS[1].get();
+                    let lib = s.lib_mut();
+                    lib.oldest_first = v.as_ref() == SORTS[2].get();
+                    lib.by_date = lib.similar.is_some() && v.as_ref() != SORTS[0].get();
                     search(s, false, cx);
                 },
             ),
@@ -267,6 +313,8 @@ impl Library {
             text_hits: None,
             folder: None,
             oldest_first: false,
+            by_date: false,
+            similar: None,
             platforms: Vec::new(),
             items: Vec::new(),
             total: 0,
@@ -274,6 +322,7 @@ impl Library {
             facets: Default::default(),
             expanded: [false; 3],
             stale: true,
+            search_again: false,
             sheet: None,
             pending: None,
             pick: None,
@@ -295,6 +344,7 @@ impl Library {
             grid_had_focus: Cell::new(false),
             input,
             sort,
+            sorts_similar: false,
             _subs: subs,
         }
     }
@@ -326,8 +376,27 @@ pub fn render<H: Host>(
         add_tags(s, tags, rest, window, cx);
     }
     if s.lib().stale && !s.lib().loading {
+        if let Some(similar) = &mut s.lib_mut().similar {
+            similar.library_changed();
+        }
         search(s, false, cx);
         refresh_facets(s, cx);
+    }
+    // more pictures can be found by now; not while one of them is open, for it may go
+    let lib = s.lib();
+    if let Some(similar) = &lib.similar
+        && let Some((ready, _)) = s.preparing()
+        && ready >= similar.searched_at + if lib.items.is_empty() { 1 } else { 50 }
+        && lib.viewer.is_none()
+        && !lib.loading
+    {
+        s.lib_mut().search_again = true;
+    }
+    if std::mem::take(&mut s.lib_mut().search_again) {
+        search::reload(s, cx);
+    }
+    if s.lib().sorts_similar != s.lib().similar.is_some() {
+        s.lib_mut().show_order(window, cx);
     }
     // the list is drawn over everything, the open picture included
     let (sugg, text_sugg) = if s.lib().viewer.is_some() {
@@ -395,12 +464,19 @@ pub fn render<H: Host>(
                 .items_center()
                 .gap(px(6.))
                 .child(ui::icon(IconName::Search, 15., p.muted))
+                .children(similar::token(s, p, cx))
                 .children(chips)
                 .children(texts)
                 .child(
                     div()
                         .flex_1()
-                        .min_w(px(if compact { 80. } else { 120. }))
+                        .min_w(px(if s.lib().similar.is_some() {
+                            40.
+                        } else if compact {
+                            80.
+                        } else {
+                            120.
+                        }))
                         .child(Input::new(&s.lib().input).appearance(false)),
                 ),
         )
@@ -539,7 +615,12 @@ pub fn render<H: Host>(
                 .gap(px(12.))
                 .items_center()
                 .child(div().min_w_0().child(ui::segmented_wrap(p, "lib-folder", folder_items)))
-                .child(div().w(px(160.)).flex_none().child(Select::new(&s.lib().sort))),
+                .child(
+                    div()
+                        .w(px(if s.lib().similar.is_some() { 180. } else { 160. }))
+                        .flex_none()
+                        .child(Select::new(&s.lib().sort)),
+                ),
         );
 
     // Both panels pin at the same top edge but reach the row bottom independently.
@@ -601,7 +682,9 @@ pub fn render<H: Host>(
         .gap(px(14.))
         .items_start()
         .child(measure_row)
-        .child(sticky_panel(facets, shift, row_h, s.lib().facets_height.clone()))
+        .when(!s.lib().none_similar(), |d| {
+            d.child(sticky_panel(facets, shift, row_h, s.lib().facets_height.clone()))
+        })
         .child(grid(s, p, columns(window, s.reserved_width()), false, cx))
         .child(sticky_panel(detail(s, p, cx), shift, row_h, s.lib().detail_height.clone()));
 

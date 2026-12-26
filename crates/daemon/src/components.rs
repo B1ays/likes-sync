@@ -8,7 +8,7 @@ use likes_core::config::Settings;
 use likes_core::model::{Component, ComponentDownload, ComponentStatus, DaemonStatus};
 use likes_ipc::{LogLevel, Response};
 
-use crate::{App, library, reading, sync};
+use crate::{App, library, looking, reading, sync};
 
 pub fn inventory(settings: &Settings) -> ComponentStatus {
     let required = settings.ai().components(cfg!(windows) && settings.classifier.gpu);
@@ -84,6 +84,7 @@ pub fn initialize(app: &Arc<App>) {
         app.update_status(|s| s.classifier_ready = true);
         library::spawn(app, library::Pass::Missing);
     }
+    looking::spawn(app);
     reading::spawn(app);
 }
 
@@ -197,6 +198,7 @@ async fn install(app: &Arc<App>, queue: Vec<Component>, everything: bool) {
         }
         library::spawn(app, library::Pass::Missing);
     }
+    looking::spawn(app);
     reading::spawn(app);
     if app.install_more.swap(false, Ordering::SeqCst) && !failed {
         start(app, None);

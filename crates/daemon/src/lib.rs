@@ -10,6 +10,7 @@ mod cancel;
 mod components;
 pub mod handler;
 pub mod library;
+mod looking;
 mod plugins;
 mod reading;
 pub mod sync;

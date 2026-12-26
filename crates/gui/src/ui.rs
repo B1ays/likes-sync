@@ -118,6 +118,7 @@ pub enum Extra {
     Shield,
     Key,
     Picture,
+    Pictures,
 }
 
 pub fn extra_icon(name: Extra, size: f32, color: Hsla) -> Icon {
@@ -126,6 +127,7 @@ pub fn extra_icon(name: Extra, size: f32, color: Hsla) -> Icon {
         Extra::Shield => include_bytes!("../assets/icons/shield.svg"),
         Extra::Key => include_bytes!("../assets/icons/key.svg"),
         Extra::Picture => include_bytes!("../assets/icons/image.svg"),
+        Extra::Pictures => include_bytes!("../assets/icons/images.svg"),
     };
     Icon::default().data(svg).size(px(size)).text_color(color)
 }

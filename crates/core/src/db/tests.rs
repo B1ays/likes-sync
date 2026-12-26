@@ -209,6 +209,62 @@ fn tag(kind: TagKind, key: &str, name: &str, score: f32) -> NewTag {
 }
 
 #[test]
+fn similar_pictures_are_searched_like_the_library() {
+    let mut db = Db::open_in_memory().unwrap();
+    // a direction of its own for every kind of picture, and a little of another one
+    let look = |kind: usize, own: usize, part: f32| -> Vec<f32> {
+        let mut v = vec![0.; 768];
+        (v[kind], v[own]) = (1., part);
+        v
+    };
+    let mut add = |platform, name: &str, order, hash: u8, look: &[f32]| {
+        let id = stored(&mut db, platform, name, order, 500, [hash; 32]);
+        db.set_look(id, look).unwrap();
+        id
+    };
+    let source = add(Platform::REDDIT, "source", 10, 0b0000_0001, &look(0, 10, 0.));
+    let far = add(Platform::X, "far", 20, 0b0001_1111, &look(0, 11, 0.9));
+    let close = add(Platform::REDDIT, "close", 30, 0b1110_0011, &look(0, 12, 0.5));
+    // a version of the same drawing: one bit in every byte
+    let version = add(Platform::X, "version", 40, 0b1110_0010, &look(0, 13, 0.6));
+    let other = add(Platform::X, "other", 50, 0b1111_1111, &look(1, 14, 0.5));
+    db.set_analysis(close, &[tag(TagKind::General, "rain", "rain", 0.9)], None).unwrap();
+    db.set_analysis(version, &[tag(TagKind::General, "rain", "rain", 0.9)], None).unwrap();
+
+    let like = MediaQuery { similar_to: Some(source), ..Default::default() };
+    assert_eq!(found(&db, like.clone()), [close, far]);
+    let r = db.search(&like).unwrap();
+    assert_eq!(r.items[0].variants.iter().map(|m| m.id).collect::<Vec<_>>(), [version]);
+    assert!(r.items[1].variants.is_empty());
+    let facets = r.similar.unwrap();
+    assert_eq!(facets.tags.iter().map(|t| t.files).collect::<Vec<_>>(), [1]);
+    assert_eq!(
+        facets.platforms.iter().map(|p| (p.platform, p.files)).collect::<Vec<_>>(),
+        [(Platform::X, 2), (Platform::REDDIT, 1)]
+    );
+
+    // filters and dates work among them; the counts stay
+    let on_x = MediaQuery { platforms: vec![Platform::X], ..like.clone() };
+    assert_eq!(found(&db, on_x.clone()), [version, far]);
+    assert_eq!(db.search(&on_x).unwrap().similar.unwrap(), facets);
+    assert_eq!(found(&db, MediaQuery { by_date: true, ..on_x.clone() }), [version, far]);
+    assert_eq!(found(&db, MediaQuery { oldest_first: true, ..on_x }), [far, version]);
+
+    // a picture described after the first search is found too
+    let new = stored(&mut db, Platform::REDDIT, "new", 60, 500, [0b0101_0101; 32]);
+    assert_eq!(db.without_look().unwrap(), [new]);
+    assert_eq!(
+        found(&db, MediaQuery { similar_to: Some(new), ..Default::default() }),
+        Vec::<i64>::new()
+    );
+    db.set_look(new, &look(1, 15, 0.5)).unwrap();
+    assert_eq!(found(&db, MediaQuery { similar_to: Some(new), ..Default::default() }), [other]);
+    // a file that cannot be decoded is not tried again
+    db.set_look(new, &[]).unwrap();
+    assert!(db.without_look().unwrap().is_empty());
+}
+
+#[test]
 fn library_follows_the_feed() {
     let mut db = Db::open_in_memory().unwrap();
     let order = |db: &Db| -> Vec<String> {

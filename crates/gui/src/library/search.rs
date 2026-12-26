@@ -22,6 +22,7 @@ pub fn toggle<H: Host>(s: &mut H, t: TagRef, cx: &mut Context<H>) {
 /// Shows the files of one service and nothing else.
 pub fn show_service<H: Host>(s: &mut H, platform: Platform, cx: &mut Context<H>) {
     let lib = s.lib_mut();
+    lib.forget_similar();
     lib.filters.clear();
     lib.texts.clear();
     lib.folder = None;
@@ -45,8 +46,14 @@ pub(super) fn reload<H: Host>(s: &mut H, cx: &mut Context<H>) {
 }
 
 fn load<H: Host>(s: &mut H, offset: usize, limit: usize, cx: &mut Context<H>) {
+    // there are at most a hundred similar ones: they come all at once
+    let (offset, limit) = if s.lib().similar.is_some() { (0, 200) } else { (offset, limit) };
     let more = offset > 0;
+    let ready = s.preparing().map_or(0, |(ready, _)| ready);
     let lib = s.lib_mut();
+    if let Some(similar) = &mut lib.similar {
+        similar.searched_at = ready;
+    }
     lib.stale = false;
     lib.loading = true;
     lib.generation += 1;
@@ -62,6 +69,8 @@ fn load<H: Host>(s: &mut H, offset: usize, limit: usize, cx: &mut Context<H>) {
             _ => None,
         },
         platforms: lib.platforms.clone(),
+        similar_to: lib.similar_to(),
+        by_date: lib.by_date,
         limit,
         offset,
     };
@@ -82,12 +91,16 @@ fn load<H: Host>(s: &mut H, offset: usize, limit: usize, cx: &mut Context<H>) {
                     v.requested_page = false;
                 }
                 lib.total = res.total;
-                if more {
+                if let Some(similar) = &mut lib.similar {
+                    similar.found(res.similar.unwrap_or_default());
+                    lib.items = similar.unfold(res.items);
+                    lib.total = lib.items.len() as u64;
+                } else if more {
                     lib.items.extend(res.items);
                 } else {
                     lib.items = res.items;
                 }
-                if !lib.items.iter().any(|m| Some(m.id) == lib.selected) {
+                if lib.selected.is_none_or(|id| lib.file(id).is_none()) {
                     lib.selected = lib.items.first().map(|m| m.id);
                 }
                 if advance && added {
@@ -142,7 +155,12 @@ pub(super) fn count_text<H: Host>(s: &mut H, cx: &mut Context<H>) {
         s.lib_mut().text_hits = None;
         return;
     }
-    let query = MediaQuery { text: vec![q.clone()], limit: 1, ..Default::default() };
+    let query = MediaQuery {
+        text: vec![q.clone()],
+        similar_to: s.lib().similar_to(),
+        limit: 1,
+        ..Default::default()
+    };
     s.search(
         query,
         cx,
@@ -210,7 +228,7 @@ fn matches<H: Host>(s: &H, q: &str, limit: usize) -> Vec<TagRef> {
         return Vec::new();
     }
     let mut out: Vec<(u8, u64, TagRef)> = Vec::new();
-    for (i, list) in s.lib().facets.iter().enumerate() {
+    for (i, list) in s.lib().tags().iter().enumerate() {
         for t in list {
             let name = t.name.to_lowercase();
             let rank = if name == q {
@@ -240,7 +258,7 @@ fn matches<H: Host>(s: &H, q: &str, limit: usize) -> Vec<TagRef> {
 /// match that starts with it; words matching nothing are returned as text.
 pub(super) fn parse_query<H: Host>(s: &H, text: &str) -> (Vec<TagRef>, String) {
     let mut exact: HashMap<String, TagRef> = HashMap::new();
-    for (i, list) in s.lib().facets.iter().enumerate() {
+    for (i, list) in s.lib().tags().iter().enumerate() {
         for t in list {
             exact
                 .entry(norm(&t.name))

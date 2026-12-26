@@ -17,10 +17,12 @@ pub use clip::Clip;
 pub use ocr::TextReader;
 
 use anyhow::{Result, anyhow};
+use image::DynamicImage;
 use likes_core::config::CustomCharacter;
 use likes_core::model::{AiLevel, FolderKind, NewTag, TagKind, TagSource};
 use ort::environment::Environment;
 use ort::session::Session;
+use ort::session::builder::SessionBuilder;
 
 use names::NameIndex;
 use tagger::{CATEGORY_CHARACTER, CATEGORY_GENERAL, CATEGORY_RATING, Tagger};
@@ -33,7 +35,7 @@ const FANDOM_FROM_CHARACTER: f32 = likes_core::db::CHARACTER_MIN_SCORE;
 /// Score given to names found in the post text.
 const TEXT_SCORE: f32 = 0.9;
 
-pub(crate) fn session(env: &Environment, path: &Path, gpu: bool) -> Result<Session> {
+pub(crate) fn session_builder(env: &Environment, gpu: bool) -> Result<SessionBuilder> {
     let mut b = Session::builder(env).map_err(|e| anyhow!("{e}"))?;
     if gpu {
         b = b
@@ -44,7 +46,13 @@ pub(crate) fn session(env: &Environment, path: &Path, gpu: bool) -> Result<Sessi
     } else {
         b = b.with_intra_threads(2).map_err(|e| anyhow!("{e}"))?;
     }
-    b.commit_from_file(path).map_err(|e| anyhow!("load {}: {e}", path.display()))
+    Ok(b)
+}
+
+pub(crate) fn session(env: &Environment, path: &Path, gpu: bool) -> Result<Session> {
+    session_builder(env, gpu)?
+        .commit_from_file(path)
+        .map_err(|e| anyhow!("load {}: {e}", path.display()))
 }
 
 fn dml_ep() -> ort::ep::DirectML {
@@ -209,6 +217,8 @@ pub struct Analysis {
     /// folder was determined (no tagger).
     pub rating: Option<String>,
     pub folder: FolderKind,
+    /// What the picture looks like to the tagger, to find similar ones by. Empty without it.
+    pub features: Vec<f32>,
 }
 
 /// Keywords shown to the user and written into files: characters, fandoms,
@@ -362,16 +372,17 @@ impl Analyzer {
     }
 
     pub fn analyze(&mut self, bytes: &[u8], post: &PostText) -> Result<Analysis> {
-        let img = image::load_from_memory(bytes)?;
+        let img = decode(bytes)?;
         let Some(tagger) = &mut self.tagger else {
             let look = self.look(&img)?;
             return Ok(Analysis {
                 tags: Vec::new(),
                 rating: None,
                 folder: image_folder(&[], Some(look)),
+                features: Vec::new(),
             });
         };
-        let scores = tagger.scores(&img)?;
+        let (scores, features) = tagger.scores(&img)?;
         let mut tags: Vec<NewTag> = Vec::new();
         let mut rating = ("general", 0f32);
         let mut fandoms: HashSet<String> = HashSet::new();
@@ -424,7 +435,15 @@ impl Analyzer {
             }
         }
 
-        Ok(Analysis { tags, rating: Some(rating.0.to_string()), folder })
+        Ok(Analysis { tags, rating: Some(rating.0.to_string()), folder, features })
+    }
+
+    /// Only what the picture looks like (see `Analysis::features`); empty without the tagger.
+    pub fn features(&mut self, img: &DynamicImage) -> Result<Vec<f32>> {
+        match &mut self.tagger {
+            Some(tagger) => Ok(tagger.scores(img)?.1),
+            None => Ok(Vec::new()),
+        }
     }
 
     fn fandom_tag(&self, key: &str, source: TagSource) -> NewTag {
@@ -471,7 +490,7 @@ impl Analyzer {
         out
     }
 
-    fn look(&mut self, img: &image::DynamicImage) -> Result<(Look, f32)> {
+    fn look(&mut self, img: &DynamicImage) -> Result<(Look, f32)> {
         let emb = self.clip.embed_image(img)?;
         let logits: Vec<f32> = self
             .looks
@@ -488,6 +507,10 @@ impl Analyzer {
             .fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
         Ok((self.looks[i].0, p))
     }
+}
+
+pub fn decode(bytes: &[u8]) -> Result<DynamicImage> {
+    Ok(image::load_from_memory(bytes)?)
 }
 
 fn rating_name(s: &str) -> &'static str {

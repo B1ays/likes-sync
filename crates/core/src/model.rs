@@ -253,6 +253,12 @@ pub struct DaemonStatus {
     pub reading_done: u64,
     #[serde(default)]
     pub reading_total: u64,
+    /// Pictures that can be found as similar, while the others are being prepared for it;
+    /// the total is 0 when nothing is.
+    #[serde(default)]
+    pub looking_done: u64,
+    #[serde(default)]
+    pub looking_total: u64,
     /// The library in a browser (experimental).
     #[serde(default)]
     pub web: WebStatus,
@@ -315,6 +321,9 @@ pub struct MediaRecord {
     /// not been read yet.
     #[serde(default)]
     pub text: Option<String>,
+    /// Among similar pictures: other versions of this one, almost the same.
+    #[serde(default)]
+    pub variants: Vec<MediaRecord>,
 }
 
 /// One of several copies of a picture shown as one card.
@@ -554,6 +563,10 @@ pub struct MediaQuery {
     /// Match any selected service. An empty list leaves the service unrestricted.
     pub platforms: Vec<Platform>,
     pub oldest_first: bool,
+    /// Only pictures like this file, the closest first.
+    pub similar_to: Option<i64>,
+    /// Similar pictures by date, as the others.
+    pub by_date: bool,
     pub limit: usize,
     pub offset: usize,
 }
@@ -567,6 +580,8 @@ impl Default for MediaQuery {
             platform: None,
             platforms: Vec::new(),
             oldest_first: false,
+            similar_to: None,
+            by_date: false,
             limit: 60,
             offset: 0,
         }
@@ -577,4 +592,21 @@ impl Default for MediaQuery {
 pub struct SearchResult {
     pub total: u64,
     pub items: Vec<MediaRecord>,
+    /// Given when similar pictures were asked for.
+    #[serde(default)]
+    pub similar: Option<SimilarFacets>,
+}
+
+/// What all the similar pictures have, whatever filters are chosen among them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SimilarFacets {
+    /// Most used first.
+    pub tags: Vec<TagCount>,
+    pub platforms: Vec<PlatformCount>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlatformCount {
+    pub platform: Platform,
+    pub files: u64,
 }

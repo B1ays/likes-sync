@@ -151,6 +151,7 @@ pub(crate) async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>, c
             t!(log.sync_done, posts = c.new_posts, files = c.new_files, errors = c.errors)
         },
     );
+    crate::looking::spawn(app);
     crate::reading::spawn(app);
 }
 

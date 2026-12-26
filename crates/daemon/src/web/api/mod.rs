@@ -126,6 +126,7 @@ fn reply(r: IpcResponse) -> Response {
         IpcResponse::Search(r) => Json(SearchResult {
             total: r.total,
             items: r.items.into_iter().map(for_client).collect(),
+            similar: r.similar,
         })
         .into_response(),
         IpcResponse::Tags(t) => Json(t).into_response(),
@@ -142,6 +143,7 @@ fn reply(r: IpcResponse) -> Response {
 /// What a client sees of a file: its name, not where it is on this computer.
 pub(super) fn for_client(mut m: MediaRecord) -> MediaRecord {
     m.path = m.path.as_deref().map(|p| p.rsplit(['/', '\\']).next().unwrap_or("").to_string());
+    m.variants = m.variants.into_iter().map(for_client).collect();
     m
 }
 

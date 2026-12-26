@@ -18,8 +18,11 @@ window.libraryAreas = numbers => {
     }
 };
 
+// Pictures like a given one are shown in the library, as a page after it.
+const isSimilar = page => page.startsWith("similar-");
+
 function areaUnder({ clientX: x, clientY: y }) {
-    if (current?.page !== "library" || current.layer) return undefined;
+    if (!current || current.layer || !(current.page === "library" || isSimilar(current.page))) return undefined;
     return areas.find(a => x >= a.x && x < a.x + a.width && y >= a.y && y < a.y + a.height);
 }
 
@@ -146,7 +149,7 @@ window.navigationFrame = (page, layer, value, y, max) => {
     } else {
         current.y = lastY;
         history.replaceState(current, "");
-        const parent = layer || (current.page === "accounts" && !["overview", "library", "storage", "settings"].includes(page))
+        const parent = layer || isSimilar(page) || (current.page === "accounts" && !["overview", "library", "storage", "settings"].includes(page))
             ? current.page + "/" + current.layer : null;
         current = entry(page, layer, value, y, parent);
         history.pushState(current, "");

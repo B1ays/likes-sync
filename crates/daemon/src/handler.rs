@@ -108,10 +108,15 @@ impl Handler for IpcHandler {
                 app.cancel_sorting();
                 Response::Ok
             }
-            Request::Search { query } => match app.db.lock().unwrap().search(&query) {
-                Ok(r) => Response::Search(r),
-                Err(e) => Response::error(e),
-            },
+            Request::Search { query } => {
+                if let Some(id) = query.similar_to {
+                    crate::looking::wanted_first(app, id);
+                }
+                match app.db.lock().unwrap().search(&query) {
+                    Ok(r) => Response::Search(r),
+                    Err(e) => Response::error(e),
+                }
+            }
             Request::ShowCopy { id } => {
                 let db = app.db.lock().unwrap();
                 match db
@@ -222,6 +227,7 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
                 crate::sync::reload_classifier(&app).await;
                 // files that missed it, or have only a folder so far
                 library::spawn(&app, library::Pass::Missing);
+                crate::looking::spawn(&app);
             });
         }
     }

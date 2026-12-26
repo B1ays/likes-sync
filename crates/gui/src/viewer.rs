@@ -155,7 +155,7 @@ fn geo<H: Host>(
 
 fn current<H: Host>(s: &mut H, window: &Window, cx: &mut Context<H>) -> Option<Geo> {
     let id = s.lib().viewer.as_ref()?.id;
-    let m = s.lib().items.iter().find(|m| m.id == id)?.clone();
+    let m = s.lib().file(id)?.clone();
     let compact = crate::library::is_compact(s, window);
     let src = s.preview(&m, Thumb::Original, cx);
     let bare = s.lib().viewer.as_ref().is_some_and(|v| v.bare);
@@ -171,7 +171,7 @@ pub fn open<H: Host>(s: &mut H, id: i64, window: &mut Window, cx: &mut Context<H
         cx.notify();
         return;
     }
-    let Some(m) = s.lib().items.iter().find(|m| m.id == id).cloned() else { return };
+    let Some(m) = s.lib().file(id).cloned() else { return };
     if let Some(a) = s.actions(&m).into_iter().find(|a| a.id == "lib-open") {
         (a.run)(&ClickEvent::default(), window, cx);
     }
@@ -385,16 +385,19 @@ pub fn render<H: Host>(
     cx: &mut Context<H>,
 ) -> Option<AnyElement> {
     let id = s.lib().viewer.as_ref()?.id;
-    let Some(i) = s.lib().items.iter().position(|m| m.id == id) else {
+    let Some(m) = s.lib().file(id).cloned() else {
         close(s);
         return None;
     };
-    let m = s.lib().items[i].clone();
+    // the picture that similar ones are shown for is not among them: nothing to go to
+    let place = s.lib().items.iter().position(|m| m.id == id);
+    let i = place.unwrap_or(0);
     let compact = crate::library::is_compact(s, window);
     // Fetch the next page of metadata before the last swipe. Do not retry
     // a failed speculative request on every render.
     let lib = s.lib();
     if compact
+        && place.is_some()
         && i + 2 >= lib.items.len()
         && (lib.items.len() as u64) < lib.total
         && !lib.loading
@@ -419,7 +422,7 @@ pub fn render<H: Host>(
     let zoomed = zoom.is_some();
     let n = lib.items.len();
     let has_prev = i > 0;
-    let has_next = i + 1 < n || (n as u64) < lib.total;
+    let has_next = place.is_some() && (i + 1 < n || (n as u64) < lib.total);
     let total = lib.total;
     let dark = p.text.l > 0.5;
     let backdrop: Hsla = if dark { rgb(0x0C0D10).into() } else { rgb(0xE6E8EC).into() };
@@ -429,7 +432,8 @@ pub fn render<H: Host>(
     let mut layers = picture(s, &m, src, &g, z, pan, offset, cx);
     if offset != 0. {
         let step = if offset < 0. { 1 } else { -1 };
-        if let Some(other) = i.checked_add_signed(step).and_then(|j| s.lib().items.get(j)) {
+        let next = place.and_then(|i| i.checked_add_signed(step));
+        if let Some(other) = next.and_then(|j| s.lib().items.get(j)) {
             let source = s.preview(other, Thumb::Original, cx);
             let bounds = geo(s, source.as_ref(), compact, bare, window, cx);
             let x = offset + step as f32 * g.w;
@@ -553,12 +557,8 @@ pub fn render<H: Host>(
         })
         .when_some(minimap(s, p, &m, &g, z, pan, bar, compact, cx), |d, mm| d.child(mm));
 
-    let name = m
-        .path
-        .as_deref()
-        .map(|x| x.rsplit(['/', '\\']).next().unwrap_or(x).to_string())
-        .unwrap_or_default();
-    let counter = t!(viewer.position, i = i + 1, total = fmt::num(total));
+    let name = crate::library::file_name(&m);
+    let counter = place.map(|i| t!(viewer.position, i = i + 1, total = fmt::num(total)));
     let framed = crate::frame::shown(window);
     let corners = crate::frame::radii(window, cx);
     // next to the window's own cross a second one would invite mistakes
@@ -571,7 +571,7 @@ pub fn render<H: Host>(
         .flex_col()
         .gap(px(2.))
         .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(name))
-        .child(div().text_size(px(12.)).text_color(p.muted).child(counter));
+        .children(counter.map(|c| div().text_size(px(12.)).text_color(p.muted).child(c)));
     let actions = s.actions(&m);
 
     let top = div()
@@ -646,8 +646,11 @@ pub fn render<H: Host>(
             .child(small("viewer-fit", IconName::Maximize, !zoomed, cx, |s, g| {
                 zoom_by(s, None, None, g)
             }));
-        top.child(group).child(div().w(px(1.)).h(px(24.)).bg(p.border)).children(
-            actions.into_iter().map(|a| {
+        let similar = crate::library::similar_button(s, p, "viewer-similar", &m, cx);
+        top.child(group)
+            .child(div().w(px(1.)).h(px(24.)).bg(p.border))
+            .children(similar.map(|b| b.occlude()))
+            .children(actions.into_iter().map(|a| {
                 ui::button(
                     SharedString::from(format!("viewer-{}", a.id)),
                     p,
@@ -657,8 +660,7 @@ pub fn render<H: Host>(
                     a.run,
                 )
                 .occlude()
-            }),
-        )
+            }))
     };
 
     // tags and where the file came from
@@ -734,6 +736,10 @@ pub fn render<H: Host>(
                 .flex_1()
                 .h(px(40.))
                 .justify_center(),
+            )
+            .children(
+                crate::library::similar_button(s, p, "viewer-similar", &m, cx)
+                    .map(|b| b.flex_1().h(px(40.)).justify_center()),
             )
             .child(
                 round_button("viewer-next", p, IconName::ChevronRight, 40., cx, |s, _, cx| {
@@ -892,11 +898,7 @@ fn info_sheet<H: Host>(
             cx.notify();
         })
     }
-    let name = m
-        .path
-        .as_deref()
-        .map(|x| x.rsplit(['/', '\\']).next().unwrap_or(x).to_string())
-        .unwrap_or_default();
+    let name = crate::library::file_name(m);
     let group = |title: &str, kinds: &[TagKind]| {
         let list: Vec<_> = m.tags.iter().filter(|t| kinds.contains(&t.kind)).take(30).collect();
         (!list.is_empty()).then(|| {
@@ -943,6 +945,8 @@ fn info_sheet<H: Host>(
         ui::folder_label(s.folders(), m.category.as_deref()).to_string(),
     ));
     let actions = s.actions(m);
+    let similar = crate::library::similar_button(s, p, "info-similar", m, cx)
+        .map(|b| b.flex_grow(1.).h(px(44.)).justify_center());
     div()
         .absolute()
         .top_0()
@@ -1024,8 +1028,8 @@ fn info_sheet<H: Host>(
                 ))
                 .children(group(t!(library.tags), &[TagKind::General]))
                 .child(div().flex().flex_col().gap(px(8.)).children(rows))
-                .child(div().flex().flex_wrap().gap(px(8.)).children(actions.into_iter().map(
-                    |a| {
+                .child(div().flex().flex_wrap().gap(px(8.)).children(similar).children(
+                    actions.into_iter().map(|a| {
                         ui::button(
                             SharedString::from(format!("viewer-{}", a.id)),
                             p,
@@ -1037,8 +1041,8 @@ fn info_sheet<H: Host>(
                         .flex_grow(1.)
                         .h(px(44.))
                         .justify_center()
-                    },
-                ))),
+                    }),
+                )),
         )
 }
 

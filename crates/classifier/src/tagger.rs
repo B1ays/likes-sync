@@ -13,6 +13,8 @@ pub const CATEGORY_GENERAL: u8 = 0;
 pub const CATEGORY_CHARACTER: u8 = 4;
 pub const CATEGORY_RATING: u8 = 9;
 const SIZE: u32 = 448;
+/// The tensor the tags are decided from. Pictures alike in content have close ones.
+const FEATURES: &str = "/core_model/ReduceMean_output_0";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TagDef {
@@ -30,7 +32,13 @@ pub struct Tagger {
 
 impl Tagger {
     pub fn load(env: &Environment, model: &Path, tags_csv: &Path, gpu: bool) -> Result<Self> {
-        let session = crate::session(env, model, gpu)?;
+        let mut bytes =
+            std::fs::read(model).with_context(|| format!("read {}", model.display()))?;
+        bytes.extend(extra_output(FEATURES));
+        let session = crate::session_builder(env, gpu)?
+            .commit_from_memory(&bytes)
+            .map_err(|e| anyhow!("load {}: {e}", model.display()))?;
+        drop(bytes);
         let input = session.inputs().first().context("tagger has no input")?.name().to_string();
         let output = session.outputs().first().context("tagger has no output")?.name().to_string();
         let tags = parse_tags(
@@ -40,8 +48,8 @@ impl Tagger {
         Ok(Self { _env: env.clone(), session, input, output, tags })
     }
 
-    /// One probability per entry of `tags`.
-    pub fn scores(&mut self, img: &DynamicImage) -> Result<Vec<f32>> {
+    /// One probability per entry of `tags`, and what the picture looks like to the model.
+    pub fn scores(&mut self, img: &DynamicImage) -> Result<(Vec<f32>, Vec<f32>)> {
         let input = preprocess(img);
         let outputs =
             self.session.run(ort::inputs![self.input.as_str() => Tensor::from_array(input)?])?;
@@ -54,8 +62,19 @@ impl Tagger {
                 self.tags.len()
             ));
         }
-        Ok(probs)
+        let features = outputs[FEATURES].try_extract_array::<f32>()?.iter().copied().collect();
+        Ok((probs, features))
     }
+}
+
+/// Makes an inner tensor of an ONNX model one of its outputs, when added to the end of the
+/// file: protobuf joins the parts of a message that come separately.
+fn extra_output(tensor: &str) -> Vec<u8> {
+    // ModelProto.graph (7) > GraphProto.output (12) > ValueInfoProto.name (1)
+    [1u8, 12, 7].into_iter().fold(tensor.as_bytes().to_vec(), |inner, field| {
+        let len = u8::try_from(inner.len()).ok().filter(|n| *n < 128).expect("a short name");
+        [&[field << 3 | 2, len], inner.as_slice()].concat()
+    })
 }
 
 /// `tag_id,name,category,count`; a name may be quoted and contain commas.
@@ -97,6 +116,11 @@ fn preprocess(img: &DynamicImage) -> Array4<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn describes_an_output() {
+        assert_eq!(extra_output("ab"), [0x3a, 6, 0x62, 4, 0x0a, 2, b'a', b'b']);
+    }
 
     #[test]
     fn parses_csv() {

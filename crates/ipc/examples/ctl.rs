@@ -1,4 +1,4 @@
-//! Debug client: cargo run -p likes-ipc --example ctl -- <ping|status|accounts|stats|media|runs|settings|sync|cancel-sync|reclassify|cancel-sorting|retry|login-reddit|login-x|events|shutdown|gpu on|off|web on|off [lan]|web-password [--clear]|tags [character|fandom|general]|search kind:name...>
+//! Debug client: cargo run -p likes-ipc --example ctl -- <ping|status|accounts|stats|media|runs|settings|sync|cancel-sync|reclassify|cancel-sorting|retry|login-reddit|login-x|events|shutdown|gpu on|off|web on|off [lan]|web-password [--clear]|tags [character|fandom|general]|search [similar:id] kind:name...>
 
 use likes_core::model::{MediaQuery, Platform, TagKind, TagRef};
 use likes_ipc::{Client, Request};
@@ -84,6 +84,9 @@ fn main() -> anyhow::Result<()> {
                     .skip(2)
                     .filter_map(|a| a.strip_prefix("text:").map(String::from))
                     .collect(),
+                similar_to: std::env::args()
+                    .skip(2)
+                    .find_map(|a| a.strip_prefix("similar:")?.parse().ok()),
                 limit: 5,
                 ..Default::default()
             },

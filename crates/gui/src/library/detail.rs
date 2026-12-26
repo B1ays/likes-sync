@@ -9,7 +9,7 @@ use likes_core::model::{MediaCopy, MediaRecord, Platform, TagKind};
 use likes_core::t;
 
 use super::search::{refresh_facets, reload};
-use super::{Host, PictureText, Thumb};
+use super::{Host, PictureText, Thumb, similar_button};
 use crate::fmt;
 use crate::palette::Palette;
 use crate::ui::{self, Kind, on};
@@ -18,7 +18,7 @@ pub(super) fn detail<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
     let panel = ui::card(p).w(px(270.)).flex_none().p(px(14.)).flex().flex_col().gap(px(10.));
     let lib = s.lib();
     lib.picture_text.shown.set(false);
-    let Some(m) = lib.items.iter().find(|m| Some(m.id) == lib.selected).cloned() else {
+    let Some(m) = lib.selected.and_then(|id| lib.file(id)).cloned() else {
         return panel.child(ui::sub(p, t!(library.pick_file)));
     };
     let preview = s.preview(&m, Thumb::Detail, cx);
@@ -43,12 +43,28 @@ pub(super) fn detail<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
         )
         .children(file_info(s, p, &m, 14., cx))
         .child(
-            div().flex().flex_wrap().gap(px(8.)).pt(px(6.)).children(
-                actions
-                    .into_iter()
-                    .map(|a| ui::button(a.id, p, Kind::Normal, Some(a.icon), a.label, a.run)),
-            ),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .pt(px(6.))
+                .children(
+                    similar_button(s, p, "lib-similar", &m, cx)
+                        .map(|b| b.w_full().justify_center()),
+                )
+                .child(
+                    div().flex().flex_wrap().gap(px(8.)).children(
+                        actions.into_iter().map(|a| {
+                            ui::button(a.id, p, Kind::Normal, Some(a.icon), a.label, a.run)
+                        }),
+                    ),
+                ),
         )
+}
+
+pub(crate) fn file_name(m: &MediaRecord) -> String {
+    let path = m.path.as_deref().unwrap_or_default();
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
 }
 
 /// Name, where the file came from, and its tags (the detail panel).
@@ -59,11 +75,7 @@ fn file_info<H: Host>(
     title_size: f32,
     cx: &mut Context<H>,
 ) -> Vec<Div> {
-    let name = m
-        .path
-        .as_deref()
-        .map(|x| x.rsplit(['/', '\\']).next().unwrap_or(x).to_string())
-        .unwrap_or_default();
+    let name = file_name(m);
     let date = m.downloaded_at.map(|t| fmt::short_date(t.with_timezone(&chrono::Local)));
     let facts = date.into_iter().chain(m.size.map(fmt::bytes)).collect::<Vec<_>>().join(", ");
     let group =
@@ -306,8 +318,15 @@ pub(crate) fn copies<H: Host>(
                             let Some(new) = new else { return };
                             // the card keeps its place, only the file behind it changes
                             let lib = s.lib_mut();
-                            if let Some(old) = lib.items.iter_mut().find(|m| m.id == shown) {
-                                *old = new;
+                            let source = lib.similar.as_mut().map(|s| &mut s.source);
+                            if let Some(old) =
+                                lib.items.iter_mut().chain(source).find(|m| m.id == shown)
+                            {
+                                let variants = std::mem::take(&mut old.variants);
+                                *old = MediaRecord { variants, ..new };
+                            }
+                            if let Some(similar) = &mut lib.similar {
+                                similar.shows_instead(shown, id);
                             }
                             if lib.selected == Some(shown) {
                                 lib.selected = Some(id);

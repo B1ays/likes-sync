@@ -7,6 +7,7 @@ mod prints;
 mod queue;
 mod runs;
 mod schema;
+mod similar;
 mod tags;
 #[cfg(test)]
 mod tests;
@@ -29,6 +30,8 @@ pub struct Db {
     tag_min: f32,
     /// Read from the database when the first file is compared.
     prints: RefCell<Option<prints::Prints>>,
+    /// Read from the database when similar pictures are looked for the first time.
+    looks: RefCell<Option<similar::Looks>>,
 }
 
 impl Db {
@@ -48,7 +51,7 @@ impl Db {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         schema::migrate(&conn)?;
-        Ok(Self { conn, tag_min: 0.5, prints: RefCell::default() })
+        Ok(Self { conn, tag_min: 0.5, prints: RefCell::default(), looks: RefCell::default() })
     }
 }
 

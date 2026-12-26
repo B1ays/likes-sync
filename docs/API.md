@@ -145,7 +145,15 @@ last. `oldest_first` reverses it. Every tag must match, and every phrase from `t
 in the text on the picture (one or two wrong letters are forgiven in long phrases). The
 recognised text is in `MediaRecord.text`. `folder` and `platforms` are optional: an empty
 `platforms` means every service. Older clients can send a single `platform` instead. `limit`
-is from 1 to 200. `MediaRecord.path` holds only the file name: the API does not tell where
+is from 1 to 200.
+
+With `similar_to`, the id of a file, only pictures like it are searched, the closest first
+and at most 100; the other filters work among them, and `by_date` or `oldest_first` puts them
+in the order of the library. Versions of one picture that are almost the same come as one
+record, with the others in `variants`. The answer then also has `similar`: the tags and
+services of all these pictures, with the number of files for each. This needs the full set of AI features.
+
+`MediaRecord.path` holds only the file name: the API does not tell where
 the file is on the disk.
 
 ### Accounts
