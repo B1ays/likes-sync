@@ -290,6 +290,7 @@ puts them into a draft release.
 
 ## Documentation
 
+- [CHANGELOG.md](CHANGELOG.md): what is new in each version.
 - [docs/SERVER.md](docs/SERVER.md): server mode, systemd, Docker, proxies, cookie sign-in.
 - [docs/API.md](docs/API.md): the HTTP API.
 - [docs/openapi.yaml](docs/openapi.yaml): the OpenAPI 3.1 spec.

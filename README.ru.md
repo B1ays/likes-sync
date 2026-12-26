@@ -286,6 +286,7 @@ GitHub Actions при каждом push и pull request проверяют фо�
 
 ## Документация
 
+- [CHANGELOG.ru.md](CHANGELOG.ru.md): что нового в каждой версии.
 - [docs/SERVER.ru.md](docs/SERVER.ru.md): режим сервера, systemd, Docker, прокси, вход по cookie.
 - [docs/API.ru.md](docs/API.ru.md): HTTP API.
 - [docs/openapi.yaml](docs/openapi.yaml): спецификация OpenAPI 3.1 (на английском).
