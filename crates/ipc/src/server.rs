@@ -20,20 +20,40 @@ pub async fn serve(
     events: broadcast::Sender<Event>,
 ) -> Result<()> {
     use tokio::net::windows::named_pipe::ServerOptions;
-    let mut server = ServerOptions::new().first_pipe_instance(true).create(&pipe)?;
-    loop {
-        server.connect().await?;
-        let conn = server;
-        server = ServerOptions::new().create(&pipe)?;
-        let handler = handler.clone();
-        let events = events.clone();
-        tokio::spawn(async move {
-            if let Err(e) = connection(conn, handler, events).await {
-                tracing::debug!("ipc connection ended: {e:#}");
+    let mut listeners = tokio::task::JoinSet::new();
+    for n in 0..LISTENERS {
+        let mut server = ServerOptions::new().first_pipe_instance(n == 0).create(&pipe)?;
+        let (pipe, handler, events) = (pipe.clone(), handler.clone(), events.clone());
+        listeners.spawn(async move {
+            loop {
+                let connected = server.connect().await;
+                let conn = server;
+                server = ServerOptions::new().create(&pipe)?;
+                if let Err(e) = connected {
+                    // a client that left at once; the others must not suffer
+                    tracing::debug!("ipc connection failed: {e}");
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    continue;
+                }
+                let (handler, events) = (handler.clone(), events.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = connection(conn, handler, events).await {
+                        tracing::debug!("ipc connection ended: {e:#}");
+                    }
+                });
             }
         });
     }
+    match listeners.join_next().await {
+        Some(ended) => ended?,
+        None => Ok(()),
+    }
 }
+
+/// Pipe instances waiting for a client. With one, clients that come together find the
+/// pipe busy until the next instance is made.
+#[cfg(windows)]
+const LISTENERS: usize = 8;
 
 /// Accepts connections forever on a Unix socket. The caller must hold the
 /// single-instance lock: a socket file left by a crashed daemon is replaced.
@@ -81,7 +101,15 @@ async fn connection(
                 let mut rx = events.subscribe();
                 write_msg(&mut w, &Response::Ok).await?;
                 loop {
-                    match rx.recv().await {
+                    let event = tokio::select! {
+                        event = rx.recv() => event,
+                        // nothing more is asked here: this notices a client that has gone
+                        line = lines.next_line() => match line? {
+                            Some(_) => continue,
+                            None => return Ok(()),
+                        },
+                    };
+                    match event {
                         Ok(ev) => write_msg(&mut w, &Response::Event(ev)).await?,
                         Err(broadcast::error::RecvError::Lagged(_)) => continue,
                         Err(broadcast::error::RecvError::Closed) => return Ok(()),

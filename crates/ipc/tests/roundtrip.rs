@@ -50,3 +50,44 @@ async fn request_response_and_events() {
     tx.send(Event::AccountsChanged).unwrap();
     assert_eq!(sub.await.unwrap(), Event::AccountsChanged);
 }
+
+/// Clients that come together all get in, and a window that closed is forgotten without
+/// waiting for the next event.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_clients_and_a_gone_subscriber() {
+    #[cfg(windows)]
+    let pipe = format!(r"\\.\pipe\likes-sync-test-many-{}", std::process::id());
+    #[cfg(unix)]
+    let pipe = std::env::temp_dir()
+        .join(format!("likes-sync-test-many-{}.sock", std::process::id()))
+        .to_string_lossy()
+        .into_owned();
+    assert!(!is_running(&pipe, Duration::ZERO));
+    let (tx, _) = broadcast::channel(16);
+    tokio::spawn(serve(pipe.clone(), Arc::new(Echo), tx.clone()));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(is_running(&pipe, Duration::from_millis(200)));
+
+    let clients: Vec<_> = (0..40)
+        .map(|_| {
+            let p = pipe.clone();
+            std::thread::spawn(move || Client::connect(&p).unwrap().call(&Request::Ping).unwrap())
+        })
+        .collect();
+    for c in clients {
+        assert_eq!(c.join().unwrap(), Response::Pong { version: "test".into() });
+    }
+
+    let p = pipe.clone();
+    let stream = tokio::task::spawn_blocking(move || Client::connect(&p).unwrap().subscribe());
+    let stream = stream.await.unwrap().unwrap();
+    assert_eq!(tx.receiver_count(), 1);
+    drop(stream);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while tx.receiver_count() > 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the subscription ends");
+}

@@ -7,6 +7,6 @@
 mod client;
 mod server;
 
-pub use client::Client;
+pub use client::{Client, is_running};
 pub use likes_core::protocol::*;
 pub use server::{Handler, serve};

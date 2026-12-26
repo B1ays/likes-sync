@@ -20,7 +20,7 @@ pub fn call(req: Request) -> Result<Response> {
 }
 
 fn daemon_running() -> bool {
-    Client::connect_timeout(&likes_core::paths::ipc_endpoint(), Duration::from_millis(200)).is_ok()
+    likes_ipc::is_running(&likes_core::paths::ipc_endpoint(), Duration::from_millis(200))
 }
 
 /// Starts the background service (this program with --background), detached so it

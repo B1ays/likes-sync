@@ -32,6 +32,19 @@ fn retryable(e: &std::io::Error) -> bool {
     }
 }
 
+/// Somebody owns the pipe, but every instance of it is taken at the moment.
+fn busy(e: &std::io::Error) -> bool {
+    cfg!(windows) && e.raw_os_error() == Some(231)
+}
+
+/// Whether the daemon runs, even when it is too busy to answer now.
+pub fn is_running(pipe: &str, timeout: Duration) -> bool {
+    match Client::connect_timeout(pipe, timeout) {
+        Ok(_) => true,
+        Err(e) => e.downcast_ref().is_some_and(busy),
+    }
+}
+
 pub struct Client {
     reader: BufReader<Conn>,
     writer: Conn,
@@ -39,7 +52,7 @@ pub struct Client {
 
 impl Client {
     pub fn connect(pipe: &str) -> Result<Self> {
-        Self::connect_timeout(pipe, Duration::from_millis(1500))
+        Self::connect_timeout(pipe, Duration::from_secs(5))
     }
 
     pub fn connect_timeout(pipe: &str, timeout: Duration) -> Result<Self> {
