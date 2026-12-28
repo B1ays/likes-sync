@@ -48,7 +48,8 @@ icon, or on a headless server with a web interface.
 - **Web interface:** the whole program in a browser, with a phone layout. Password
   sign-in, tokens for scripts, an [HTTP API](docs/API.md) and an
   [OpenAPI spec](docs/openapi.yaml).
-- **Themes:** system, light and dark.
+- Choose the standard or warm **Ember** palette in **Settings → Appearance**. Both follow the system or stay light or dark.
+  [Light Ember](docs/images/ember-settings.png) · [Dark Ember on a phone](docs/images/ember-mobile-dark.png)
 - **Languages:** English and Russian. The texts are in [`locales`](locales/README.md).
 
 <picture>
@@ -305,3 +306,6 @@ puts them into a draft release.
 Likes Sync is released under the [MIT license](LICENSE). The bundled fonts, icons and
 libraries keep their own licenses. The service logos are trademarks of their owners.
 The models are downloaded separately under the terms of their authors.
+
+The Ember palette and rounded controls are adapted from [B1ays/luci-theme-ember](https://github.com/B1ays/luci-theme-ember)
+([Apache 2.0](packaging/licenses/Ember-Apache-2.0.txt)).

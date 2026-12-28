@@ -368,7 +368,7 @@ impl Render for SettingsPage {
             self.needs_reset = false;
             self.reset_widgets(window, cx);
         }
-        let p = Shell::palette(cx);
+        let p = Shell::palette(self.server.theme, cx);
         let dirty = self.dirty();
         let ai = self.draft.classifier.ai;
         let compact = self.shell.upgrade().is_some_and(|s| s.read(cx).compact);

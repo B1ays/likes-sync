@@ -129,13 +129,13 @@ impl Shell {
             .enumerate()
             .map(|(i, (page, ic, label))| {
                 let active = page == current;
-                let fg = if active { p.text } else { p.muted };
+                let fg = p.item_text(active);
                 let row = div()
                     .id(SharedString::from(format!("nav-{label}")))
                     .h(px(ITEM))
                     .flex_none()
                     .px(px(10.))
-                    .rounded(px(7.))
+                    .rounded(px(p.nav_radius()))
                     .flex()
                     .items_center()
                     .gap(px(10.))
@@ -145,7 +145,7 @@ impl Shell {
                     .text_color(fg)
                     .border_1()
                     .border_color(if active { p.border } else { transparent_black() })
-                    .when(active, |d| d.bg(p.surf))
+                    .when(active, |d| d.bg(p.selected_bg()))
                     .tab_to(&p, p.side)
                     .cursor_pointer()
                     .hover(|s| s.text_color(p.text))
