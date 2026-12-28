@@ -101,6 +101,7 @@ impl App {
             secrets,
             events,
             status: Mutex::new(DaemonStatus {
+                browser_login: None,
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 phase: SyncPhase::Idle,
                 sync_cancelling: false,

@@ -207,6 +207,7 @@ tagger = "Recognises tags and characters, vocabulary"
 clip = "Text and picture models, tokenizer"
 
 [error]
+browser_needs_oauth = "Choose the official API to get a sign-in link."
 unknown_service = "Unknown service: {service}"
 no_such_plugin = "There is no such plugin"
 plugin_not_working = "This plugin does not work: install a new version of it or remove it"
@@ -580,6 +581,13 @@ every_hour = "Every hour"
 every_30_min = "Every 30 min"
 
 [service]
+browser_link = "Copy link for another browser"
+browser_wait = "Open the link in your chosen browser on this computer and confirm sign-in. The link expires in 10 minutes. Do not share it."
+browser_copied = "Sign-in link copied. Valid for 10 minutes."
+browser_cancel = "Cancel sign-in"
+desktop_sign_in = "Sign in on computer"
+desktop_window = "The {service} window opens on the computer running Likes Sync. Sign in there and the app will save this session automatically."
+waiting_host = "Complete sign-in on {host}"
 pixiv_cookie_hint = "it starts with a number and an underscore"
 cookie_button = "Sign in with cookies"
 cookie_title = "Sign in with cookies from a browser"

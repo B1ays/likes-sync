@@ -6,7 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::config::Settings;
 use likes_core::model::{AuthMode, Platform};
-use likes_core::protocol::{LogLevel, Request};
+use likes_core::protocol::{LogLevel, Request, Response};
 use likes_core::service::{AppPasswordLogin, MailLink, OAuthLogin, SignIn, SiteLogin};
 use likes_core::t;
 
@@ -184,7 +184,7 @@ impl ServiceInputs {
                     mail: mail.map(|m| mail_form(pl, m, &mut subs, window, cx)),
                 },
             ));
-            for &name in pl.site_login().map_or(&[][..], |s| s.cookies) {
+            for name in pl.site_login().into_iter().flat_map(SiteLogin::required) {
                 let input = masked(t!(service.cookie_value).into(), window, cx);
                 subs.push(cx.subscribe(
                     &input,
@@ -274,7 +274,14 @@ pub fn login_with_link(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mu
     if let Some(link) = link {
         input.update(cx, |i, cx| i.set_value("", window, cx));
         with_way(s, pl, AuthMode::Cookie, cx, move |s, cx| {
-            s.send(Request::StartLogin { platform: pl, link: Some(link) }, cx);
+            s.send(
+                Request::StartLogin {
+                    platform: pl,
+                    link: Some(link),
+                    expected_mode: Some(AuthMode::Cookie),
+                },
+                cx,
+            );
         });
     }
     cx.notify();
@@ -324,9 +331,59 @@ fn sign_in(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Context<Sh
     } else {
         let Some(mode) = s.settings.sign_in(pl).map(SignIn::mode) else { return };
         with_way(s, pl, mode, cx, move |s, cx| {
-            s.send(Request::StartLogin { platform: pl, link: None }, cx)
+            s.send(Request::StartLogin { platform: pl, link: None, expected_mode: Some(mode) }, cx)
         });
     }
+}
+
+/// The user explicitly requests a URL to open on this machine. Only the
+/// authorization URL goes to the clipboard. OAuth secrets stay in the app.
+fn copy_browser_link(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Context<Shell>) {
+    if !s.caps.local || pl.oauth_login().is_none() {
+        return;
+    }
+    let secret = s.service_inputs.app(pl).and_then(|f| f.secret.clone()).map(|field| {
+        let text = field.read(cx).value().trim().to_owned();
+        if !text.is_empty() {
+            field.update(cx, |f, cx| f.set_value("", window, cx));
+        }
+        text
+    });
+    with_way(s, pl, AuthMode::OAuth, cx, move |s, cx| {
+        let req = Request::BrowserOAuth { platform: pl, client_secret: secret };
+        s.try_request(req, cx, move |s, result, cx| {
+            let copied = match result {
+                Ok(Response::BrowserOAuth { url }) => {
+                    let result = s.backend.copy_text(&url, cx);
+                    if result.is_err() {
+                        s.send(Request::CancelBrowserOAuth { platform: pl }, cx);
+                    }
+                    result
+                }
+                Ok(_) => Err(t!(error.sign_in_interrupted).into()),
+                Err(e) => Err(e),
+            };
+            s.notify_copied(copied, t!(service.browser_copied), cx);
+        });
+    });
+}
+
+fn browser_action(s: &Shell, pl: Platform, p: &Palette, cx: &mut Context<Shell>) -> Div {
+    let line = div().flex().flex_col().items_start().gap(px(6.));
+    if s.status.as_ref().and_then(|st| st.browser_login) == Some(pl) {
+        return line.child(ui::sub(p, t!(service.browser_wait))).child(ui::link(
+            "oauth-cancel-browser",
+            p,
+            t!(service.browser_cancel),
+            Shell::on(cx, move |s, _, cx| s.send(Request::CancelBrowserOAuth { platform: pl }, cx)),
+        ));
+    }
+    line.child(ui::link(
+        "oauth-other-browser",
+        p,
+        t!(service.browser_link),
+        Shell::on(cx, move |s, w, cx| copy_browser_link(s, pl, w, cx)),
+    ))
 }
 
 /// A way to sign in as the first-run steps list it.
@@ -343,14 +400,16 @@ pub(super) enum Way {
     AppPassword,
 }
 
-/// The ways that work from here: a browser cannot open the program's windows.
+/// A browser connected to a desktop can request its site window. A headless server cannot.
 pub(super) fn ways(pl: Platform, local: bool, server: bool) -> Vec<Way> {
     let mut out = Vec::new();
     for way in pl.service().sign_in {
         match way {
             SignIn::Site(site) => {
-                if local {
+                if !server {
                     out.push(Way::Window);
+                }
+                if local {
                     out.extend(site.mail_link.as_ref().map(|_| Way::Link));
                 }
                 out.push(Way::Cookies);
@@ -395,6 +454,9 @@ pub(super) fn first_run_ways(s: &Shell, pl: Platform, p: &Palette, cx: &mut Cont
     let title = pl.title();
     block.children(ways.into_iter().map(|way| {
         let (name, note): (&'static str, String) = match way {
+            Way::Window if !s.caps.local => {
+                (t!(service.desktop_sign_in), t!(service.desktop_window, service = title))
+            }
             Way::Window => {
                 (t!(onboarding.way_window), t!(onboarding.way_window_note, service = title))
             }
@@ -429,7 +491,14 @@ pub(super) fn first_run_ways(s: &Shell, pl: Platform, p: &Palette, cx: &mut Cont
                 t!(common.sign_in),
                 Shell::on(cx, move |s, _, cx| {
                     with_way(s, pl, AuthMode::Cookie, cx, move |s, cx| {
-                        s.send(Request::StartLogin { platform: pl, link: None }, cx)
+                        s.send(
+                            Request::StartLogin {
+                                platform: pl,
+                                link: None,
+                                expected_mode: Some(AuthMode::Cookie),
+                            },
+                            cx,
+                        )
                     });
                 }),
             ))
@@ -480,8 +549,9 @@ fn way_form(s: &Shell, pl: Platform, way: Way, p: &Palette, cx: &mut Context<She
             if app.on_server && s.caps.server {
                 return block.child(server_oauth_form(s, pl, app, p, cx));
             }
-            block.children(oauth_app_fields(s, pl, app, across, p, cx)).child(div().flex().child(
-                ui::button(
+            block
+                .children(oauth_app_fields(s, pl, app, across, p, cx))
+                .child(div().flex().child(ui::button(
                     "way-api",
                     p,
                     Kind::Primary,
@@ -493,11 +563,18 @@ fn way_form(s: &Shell, pl: Platform, way: Way, p: &Palette, cx: &mut Context<She
                             return sign_in(s, pl, window, cx);
                         }
                         with_way(s, pl, AuthMode::OAuth, cx, move |s, cx| {
-                            s.send(Request::StartLogin { platform: pl, link: None }, cx)
+                            s.send(
+                                Request::StartLogin {
+                                    platform: pl,
+                                    link: None,
+                                    expected_mode: Some(AuthMode::OAuth),
+                                },
+                                cx,
+                            )
                         });
                     }),
-                ),
-            ))
+                )))
+                .when(s.caps.local, |d| d.child(browser_action(s, pl, p, cx)))
         }
     }
 }
@@ -549,16 +626,23 @@ pub fn render(
     let login = move |cx: &mut Context<Shell>| {
         Shell::on(cx, move |s, window, cx| sign_in(s, pl, window, cx))
     };
-    // the sign-in window opens on the computer that runs the program: only from its own window
-    let window_login = s.caps.local;
+    // Site sign-in is completed on the computer running the desktop daemon.
+    let window_login = s.caps.local || (!s.caps.server && matches!(way, SignIn::Site(_)));
     // an app password is typed into the form below, here and in a browser alike
     let login_button = window_login && !matches!(way, SignIn::AppPassword(_));
 
     let actions: Vec<AnyElement> = match conn {
         Conn::Disconnected if !login_button => vec![],
         Conn::Disconnected => vec![
-            ui::button("login", p, Kind::Primary, None, t!(common.sign_in), login(cx))
-                .into_any_element(),
+            ui::button(
+                "login",
+                p,
+                Kind::Primary,
+                None,
+                if s.caps.local { t!(common.sign_in) } else { t!(service.desktop_sign_in) },
+                login(cx),
+            )
+            .into_any_element(),
         ],
         _ => vec![
             ui::button(
@@ -666,7 +750,7 @@ pub fn render(
                 .text_size(px(12.))
                 .text_color(p.muted)
                 .line_height(relative(1.5))
-                .child(connection_note(pl, way, connected, window_login, s.caps.server)),
+                .child(connection_note(pl, way, connected, s.caps.local, s.caps.server)),
         );
     match way {
         SignIn::AppPassword(_) if !connected => {
@@ -674,9 +758,12 @@ pub fn render(
         }
         SignIn::AppPassword(_) => {}
         SignIn::Site(site) => {
+            if !s.caps.local && !s.caps.server && !connected {
+                conn_card = conn_card.child(ui::sub(p, site.note.get()));
+            }
             conn_card = conn_card.child(cookie_form(s, pl, site, p, cx));
             if let Some(mail) = &site.mail_link
-                && window_login
+                && s.caps.local
             {
                 conn_card = conn_card.child(mail_link_form(s, pl, mail, p, cx));
             }
@@ -688,6 +775,9 @@ pub fn render(
             // an id is kept in the settings; a secret is typed for each sign-in
             if !app.with_secret || window_login && !connected {
                 conn_card = conn_card.children(oauth_app_fields(s, pl, app, false, p, cx));
+                if s.caps.local {
+                    conn_card = conn_card.child(browser_action(s, pl, p, cx));
+                }
             }
         }
     }
@@ -846,6 +936,9 @@ fn connection_note(
     match way {
         SignIn::OAuth(app) if app.on_server && server => {
             t!(service.set_redirect, title = title, url = app.redirect_uri).into()
+        }
+        SignIn::Site(_) if !window_login && !server => {
+            t!(service.desktop_window, service = title).into()
         }
         SignIn::Site(_) if !window_login => t!(service.no_window_here).into(),
         SignIn::OAuth(_) if !window_login && pl.site_login().is_none() => {
@@ -1236,7 +1329,7 @@ fn cookie_form(
     p: &Palette,
     cx: &mut Context<Shell>,
 ) -> Div {
-    let open = !s.caps.local || s.service_inputs.cookies_open;
+    let open = s.caps.server || s.service_inputs.cookies_open;
     let result = s.service_inputs.cookie_result.as_ref().filter(|r| r.0 == pl).map(|r| r.1.clone());
     let block = ui::row_divider(p).pt(px(12.)).flex().flex_col().gap(px(8.));
     if !open {
@@ -1266,7 +1359,8 @@ fn cookie_fields(
     cx: &mut Context<Shell>,
 ) -> Div {
     let result = s.service_inputs.cookie_result.as_ref().filter(|r| r.0 == pl).map(|r| r.1.clone());
-    let names = match site.cookies {
+    let required = site.required().collect::<Vec<_>>();
+    let names = match required.as_slice() {
         [first @ .., last] if !first.is_empty() => {
             t!(service.and, list = first.join(", "), last = last)
         }
@@ -1328,7 +1422,9 @@ mod tests {
             (Platform::BLUESKY, true, false, vec![AppPassword]),
             (Platform::TUMBLR, true, false, vec![Api]),
             // a browser: the desktop program, then a server
-            (Platform::REDDIT, false, false, vec![Cookies]),
+            (Platform::REDDIT, false, false, vec![Window, Cookies]),
+            (Platform::PIXIV, false, false, vec![Window, Cookies]),
+            (Platform::X, false, false, vec![Window, Cookies]),
             (Platform::TUMBLR, false, false, vec![]),
             (Platform::X, false, true, vec![Cookies]),
             (Platform::TUMBLR, false, true, vec![Api]),
@@ -1363,7 +1459,7 @@ mod tests {
             ),
             (note(Platform::PIXIV, Cookie, true, true, false), "Pixiv подключён через сайт"),
             // a browser: the desktop program, then a server
-            (note(Platform::X, Cookie, false, false, false), "Отсюда окно для входа не открыть"),
+            (note(Platform::X, Cookie, false, false, false), "Окно X откроется на компьютере"),
             (note(Platform::PIXIV, Cookie, false, false, true), "Отсюда окно для входа не открыть"),
             (
                 note(Platform::REDDIT, OAuth, false, false, false),

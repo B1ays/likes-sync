@@ -77,6 +77,7 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
     };
 
     let started = Instant::now();
+    let mut previous_host = None;
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(1000));
         match event {
@@ -98,6 +99,19 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
                     {
                         jar.insert(format!("{host}/{}", c.name()), c.value().to_string());
                     }
+                }
+                if platform.is_plugin() {
+                    site.restrict_session(&mut jar);
+                }
+                let waiting = site.waiting_host(&jar);
+                if waiting != previous_host {
+                    previous_host = waiting;
+                    let hint = waiting
+                        .map(|host| {
+                            format!(" — {}", likes_core::t!(service.waiting_host, host = host))
+                        })
+                        .unwrap_or_default();
+                    window.set_title(&format!("Likes Sync — {}{hint}", platform.title()));
                 }
                 if site.signed_in(&jar) {
                     let line = serde_json::json!({ "platform": platform, "cookies": jar });

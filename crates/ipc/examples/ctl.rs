@@ -64,8 +64,10 @@ fn main() -> anyhow::Result<()> {
         "reclassify" => Request::Reclassify,
         "cancel-sorting" => Request::CancelSorting,
         "retry" => Request::RetryFailed,
-        "login-reddit" => Request::StartLogin { platform: Platform::REDDIT, link: None },
-        "login-x" => Request::StartLogin { platform: Platform::X, link: None },
+        "login-reddit" => {
+            Request::StartLogin { platform: Platform::REDDIT, link: None, expected_mode: None }
+        }
+        "login-x" => Request::StartLogin { platform: Platform::X, link: None, expected_mode: None },
         "shutdown" => Request::Shutdown,
         "tags" => Request::TopTags {
             kind: std::env::args().nth(2).and_then(|k| TagKind::parse(&k)),

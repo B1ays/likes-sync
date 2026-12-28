@@ -162,7 +162,7 @@ the file is on the disk.
 |---|---|---|
 | `GET /api/v1/accounts` | — | `[{"platform", "mode", "connected", "username", "last_error"}]` |
 | `PUT /api/v1/accounts/{platform}/cookies` | `{"cookies": {"name": "value"}}` or `{"cookie_header": "a=1; b=2"}` | 204 after a check with the service |
-| `POST /api/v1/accounts/{platform}/login` | empty or `{"link": "…"}` | 204; only on a computer: opens the sign-in window where the program runs |
+| `POST /api/v1/accounts/{platform}/login` | empty, `{"expected_mode":"cookie"}` or a Reddit link in `link` | 204, opens the sign-in window on the desktop running Likes Sync. Rejects a mismatched `expected_mode` |
 | `PUT /api/v1/accounts/bluesky/app-password` | `{"identifier": "name.bsky.social", "password": "xxxx-xxxx-xxxx-xxxx"}` | 204 after a check with the service |
 | `POST /api/v1/accounts/tumblr/oauth/start` | `{"client_id":"…"}` | 200, `{"url":"…"}` to open in a browser |
 | `POST /api/v1/accounts/tumblr/oauth/finish` | `{"callback_url":"…","client_secret":"…"}` | 204, Tumblr is connected |

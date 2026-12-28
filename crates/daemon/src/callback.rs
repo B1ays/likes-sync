@@ -57,22 +57,64 @@ impl Receiver {
         Ok(())
     }
 
-    pub async fn authorize(&self, login: &PendingLogin) -> Result<Option<String>> {
+    /// Reserve the local callback before handing the link to any browser.
+    pub fn prepare(&self, login: &PendingLogin) -> Result<oneshot::Receiver<Option<String>>> {
         self.listen()?;
-        let (reply, result) = oneshot::channel();
-        *self.pending.lock().unwrap() =
-            Some(Attempt { platform: login.platform, state: login.state.clone(), reply });
-        let outcome = async {
-            open::that_detached(&login.url).context("open browser")?;
-            tokio::time::timeout(Duration::from_secs(600), result)
-                .await
-                .context(t!(error.confirm_timeout))?
-                .context(t!(error.sign_in_interrupted))
-        }
-        .await;
-        self.pending.lock().unwrap().take();
-        outcome
+        reserve(&self.pending, login)
     }
+
+    pub fn cancel(&self, platform: Platform) -> bool {
+        cancel(&self.pending, platform)
+    }
+
+    pub async fn wait(
+        &self,
+        login: &PendingLogin,
+        result: oneshot::Receiver<Option<String>>,
+    ) -> Result<Option<String>> {
+        wait_for(&self.pending, login, result).await
+    }
+
+    pub async fn authorize(&self, login: &PendingLogin) -> Result<Option<String>> {
+        let result = self.prepare(login)?;
+        if let Err(e) = open::that_detached(&login.url) {
+            self.cancel(login.platform);
+            return Err(e).context("open browser");
+        }
+        self.wait(login, result).await
+    }
+}
+
+fn reserve(pending: &Pending, login: &PendingLogin) -> Result<oneshot::Receiver<Option<String>>> {
+    let mut slot = pending.lock().unwrap();
+    if slot.is_some() {
+        anyhow::bail!(t!(error.window_open));
+    }
+    let (reply, result) = oneshot::channel();
+    *slot = Some(Attempt { platform: login.platform, state: login.state.clone(), reply });
+    Ok(result)
+}
+
+fn cancel(pending: &Pending, platform: Platform) -> bool {
+    let mut slot = pending.lock().unwrap();
+    if slot.as_ref().is_some_and(|a| a.platform == platform) {
+        let _ = slot.take().unwrap().reply.send(None);
+        return true;
+    }
+    false
+}
+
+async fn wait_for(
+    pending: &Pending,
+    login: &PendingLogin,
+    result: oneshot::Receiver<Option<String>>,
+) -> Result<Option<String>> {
+    let answer = tokio::time::timeout(Duration::from_secs(600), result).await;
+    let mut slot = pending.lock().unwrap();
+    if slot.as_ref().is_some_and(|a| a.platform == login.platform && a.state == login.state) {
+        slot.take();
+    }
+    answer.context(t!(error.confirm_timeout))?.context(t!(error.sign_in_interrupted))
 }
 
 fn router(pending: Pending) -> Router {
@@ -222,6 +264,64 @@ mod tests {
                 assert_eq!(app.clone().oneshot(req).await.unwrap().status(), status);
             }
             assert_eq!(rx.await.unwrap().as_deref(), confirm.then_some("example-code"));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn alternate_browser_cancels_only_its_own_attempt_and_times_out() {
+        let pending = Pending::default();
+        for platform in [Platform::X, Platform::REDDIT] {
+            let login = likes_providers::oauth::begin(platform, "test-client").unwrap();
+            let rx = reserve(&pending, &login).unwrap();
+            assert!(reserve(&pending, &login).is_err());
+            assert!(!cancel(&pending, Platform::PIXIV));
+            assert!(cancel(&pending, platform));
+            assert!(!cancel(&pending, platform));
+            assert_eq!(wait_for(&pending, &login, rx).await.unwrap(), None);
+            let rx = reserve(&pending, &login).unwrap();
+            assert!(wait_for(&pending, &login, rx).await.is_err());
+            assert!(pending.lock().unwrap().is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn copied_link_confirms_once_without_sharing_state_or_code_in_html() {
+        for p in [Platform::X, Platform::REDDIT] {
+            let slot = Pending::default();
+            let login = likes_providers::oauth::begin(p, "test-client").unwrap();
+            let rx = reserve(&slot, &login).unwrap();
+            let app = router(slot.clone());
+            let host = "127.0.0.1:65010";
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::get(format!("/callback?state={}&code=fictional", login.state))
+                        .header(header::HOST, host)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let text =
+                String::from_utf8(to_bytes(response.into_body(), 16384).await.unwrap().to_vec())
+                    .unwrap();
+            assert!(text.contains("data-mode=\"desktop\""));
+            assert!(!text.contains(&login.state) && !text.contains("fictional"));
+            for (state, expected) in [
+                ("wrong", StatusCode::GONE),
+                (login.state.as_str(), StatusCode::NO_CONTENT),
+                (login.state.as_str(), StatusCode::GONE),
+            ] {
+                let body = serde_json::json!({"state":state,"confirm":true,"code":"fictional"});
+                let request = Request::post("/decision")
+                    .header(header::HOST, host)
+                    .header(header::ORIGIN, "http://127.0.0.1:65010")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap();
+                assert_eq!(app.clone().oneshot(request).await.unwrap().status(), expected);
+            }
+            assert_eq!(wait_for(&slot, &login, rx).await.unwrap().as_deref(), Some("fictional"));
         }
     }
 }

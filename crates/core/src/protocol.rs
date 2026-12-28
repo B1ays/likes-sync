@@ -31,6 +31,9 @@ pub enum Request {
         platform: Platform,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         link: Option<String>,
+        /// Fail closed if settings have not caught up with a mode switch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_mode: Option<AuthMode>,
     },
     /// The keys of an app that has a secret. Desktop IPC only. Never include the secret
     /// in Settings.
@@ -38,6 +41,15 @@ pub enum Request {
         platform: Platform,
         client_id: String,
         client_secret: String,
+    },
+    /// Desktop IPC only. Prepare the same local OAuth callback without launching
+    /// the default browser. The URL is for an explicit clipboard action.
+    BrowserOAuth {
+        platform: Platform,
+        client_secret: Option<String>,
+    },
+    CancelBrowserOAuth {
+        platform: Platform,
     },
     Logout {
         platform: Platform,
@@ -250,6 +262,10 @@ pub enum Response {
     },
     Status(DaemonStatus),
     Accounts(Vec<AccountStatus>),
+    /// Read by the desktop window only. Never publish in the event stream.
+    BrowserOAuth {
+        url: String,
+    },
     Stats(StorageStats),
     Media(Vec<MediaRecord>),
     Runs(Vec<SyncRun>),
