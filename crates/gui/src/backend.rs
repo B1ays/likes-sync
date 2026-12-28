@@ -89,6 +89,11 @@ pub trait Backend {
     fn pick_plugin(&self, _cx: &mut App) -> Task<Result<Option<PickedFile>, String>> {
         Task::ready(Err(t!(error.unavailable).into()))
     }
+    /// Asks for a folder on this computer; None when nothing was chosen (only where
+    /// `Caps::local`).
+    fn pick_folder(&self, _cx: &mut App) -> Task<Option<String>> {
+        Task::ready(None)
+    }
     /// Whether the sidebar shows only icons. Kept by the window or the browser itself,
     /// not in the settings, which all of them share.
     fn sidebar_collapsed(&self) -> bool {

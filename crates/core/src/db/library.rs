@@ -6,7 +6,8 @@ use rusqlite::{OptionalExtension, params};
 use super::{Db, parse_ts};
 use crate::model::*;
 
-pub(super) const MEDIA_SELECT: &str = "SELECT m.id, m.platform, m.source, m.post_id, p.author, p.title, m.url, m.path,
+pub(super) const MEDIA_SELECT: &str = "SELECT m.id, m.platform, m.source, m.post_id, p.author, p.title, m.url,
+    full_path((SELECT path FROM roots WHERE id = m.root_id), m.path),
     m.category, m.score, m.size, m.status, m.error, m.downloaded_at, p.community, p.permalink, m.width, m.height, m.text
     FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id";
 
@@ -187,6 +188,7 @@ impl Db {
                  GROUP BY 1 ORDER BY 1",
             )?,
             storage_root: storage_root.to_string(),
+            folders: self.roots()?,
             characters: self.distinct_tags(TagKind::Character)?,
             fandoms: self.distinct_tags(TagKind::Fandom)?,
             by_platform: self
@@ -254,9 +256,10 @@ impl Db {
 
     /// New location and folder of a stored file.
     pub fn update_file(&self, id: i64, path: &str, category: &str) -> Result<()> {
+        let (root, path) = self.split(path)?;
         self.conn.execute(
-            "UPDATE media SET path = ?2, category = ?3 WHERE id = ?1",
-            params![id, path, category],
+            "UPDATE media SET path = ?2, category = ?3, root_id = ?4 WHERE id = ?1",
+            params![id, path, category, root],
         )?;
         Ok(())
     }

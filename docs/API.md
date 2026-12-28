@@ -29,7 +29,8 @@ There are two ways:
   its hash.
 - A read-only token can read everything and search (`POST /api/v1/search`), but cannot
   change anything.
-- Tokens cannot change the password, manage tokens or change plugins: that needs a session.
+- Tokens cannot change the password, manage tokens, change plugins or point the library at
+  another folder: that needs a session.
 - A new password ends every session. Tokens keep working until they are revoked.
 - After 5 wrong passwords from one address, signing in from it is blocked for a minute: the
   answer is 429 with the header `Retry-After` (how many seconds to wait). Behind a proxy
@@ -112,6 +113,7 @@ A sync in progress is stopped for a change and started again after it.
 | `POST /api/v1/media/retry-failed` | — | 204, retry the failed downloads |
 | `POST /api/v1/components/download` | `{"component":"clip"}` or `{}` | 204, download one component (`clip`, `tagger`, `ocr`, `runtime`, `direct_ml`) or everything the current settings still need. The state is in `components` of `/api/v1/status` and of the `status` events |
 | `POST /api/v1/library/reclassify` | — | 204, analyse and sort all files again |
+| `POST /api/v1/library/folders/move` (session) | `{"old": "C:\\Old", "new": "D:\\New"}` | 204, the files of the storage folder `old` (see `folders` in `/api/v1/stats`) are in `new` now. Moves no files; 400 when they are not there |
 | `POST /api/v1/library/reclassify/cancel` | — | 204, stop analysing after the file in progress. Moving files after a change of settings is not stopped |
 | `POST /api/v1/search` | `MediaQuery` | `{"total", "items": [MediaRecord]}` |
 | `GET /api/v1/tags?kind=character&limit=100` | — | `[{"kind", "name", "files"}]`; `kind`: `character`, `fandom`, `general` or none |

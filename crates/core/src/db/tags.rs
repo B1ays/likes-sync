@@ -90,7 +90,7 @@ impl Db {
     /// Stored files to analyze.
     pub fn analysis_targets(&self, which: Targets) -> Result<Vec<AnalysisTarget>> {
         let mut st = self.conn.prepare(
-            "SELECT m.id, m.platform, m.path, m.category, p.title, p.community, m.analyzed_at IS NOT NULL AND m.untagged = 0
+            "SELECT m.id, m.platform, full_path((SELECT path FROM roots WHERE id = m.root_id), m.path), m.category, p.title, p.community, m.analyzed_at IS NOT NULL AND m.untagged = 0
              FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id
              WHERE m.status = 'done' AND m.path IS NOT NULL
                AND (?1 = 0 OR m.analyzed_at IS NULL OR (?1 = 2 AND m.untagged = 1))

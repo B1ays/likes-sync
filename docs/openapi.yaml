@@ -405,6 +405,27 @@ paths:
               schema: { $ref: "#/components/schemas/StorageStats" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /api/v1/library/folders/move:
+    post:
+      tags: [sync]
+      summary: Point the library at the new place of a folder that was moved (session only)
+      description: Moves no files. Nothing changes when the files are not in the new folder.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [old, new]
+              properties:
+                old: { type: string, description: "As in `folders` of /api/v1/stats" }
+                new: { type: string, description: Full path on the daemon's computer }
+      responses:
+        "204": { description: Changed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/v1/runs:
     get:
       tags: [state]
@@ -858,7 +879,7 @@ components:
       description: |
         An API token (`lsk_…`). Read-only tokens can read and search but change
         nothing. Tokens cannot change the password, manage
-        tokens or change plugins.
+        tokens, change plugins or point the library at another folder.
 
   parameters:
     MediaId:
@@ -1252,6 +1273,16 @@ components:
           items: { $ref: "#/components/schemas/CountBytes" }
           description: Files per day for the last 30 days, key = YYYY-MM-DD
         storage_root: { type: string }
+        folders:
+          type: array
+          description: Folders with files; more than one after the storage folder was changed
+          items:
+            type: object
+            required: [path, files, present]
+            properties:
+              path: { type: string }
+              files: { type: integer }
+              present: { type: boolean, description: "False: its files are not there" }
         by_platform: { type: array, items: { $ref: "#/components/schemas/PlatformSummary" } }
         characters: { type: integer, description: Distinct characters among stored files }
         fandoms: { type: integer }

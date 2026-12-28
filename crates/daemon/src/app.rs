@@ -76,6 +76,7 @@ impl App {
         let db_file = likes_core::paths::db_file()?;
         let mut db = Db::open(&db_file)?;
         db.set_tag_threshold(settings.classifier.tag_threshold);
+        db.set_storage_root(&settings.storage_root)?;
         let mut db_reader = Db::open_reader(&db_file)?;
         db_reader.set_tag_threshold(settings.classifier.tag_threshold);
         let secrets = SecretStore::default_location()?;

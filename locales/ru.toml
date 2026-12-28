@@ -71,6 +71,12 @@ outdated = "Запрос устарел. Начните вход заново."
 no_link = "Нет связи с приложением. Начните вход заново."
 
 [cli]
+library_usage = '''
+использование: likes-sync library folders              папки библиотеки
+               likes-sync library move <старая> <новая>  папка переехала: указать новое место'''
+library_running = "сначала закройте Likes Sync (значок в трее)"
+folder_missing = "(не найдена)"
+folder_moved = "Теперь библиотека ищет эти файлы в {path}"
 plugin_usage = "использование: likes-sync plugin check <папка>  (plugin.toml, logo.svg, plugin.wasm)"
 plugin_ok = '''
 Плагин в порядке: {title} {version}
@@ -127,6 +133,7 @@ likes-sync: синхронизация понравившихся постов R
   likes-sync server …        режим сервера без экрана: только веб-интерфейс
                              (подробнее: likes-sync server --help)
   likes-sync plugin check …  проверить папку плагина до установки
+  likes-sync library …       папки библиотеки; указать новое место переехавшей
   likes-sync --version       версия
 '''
 server_usage = '''
@@ -724,6 +731,17 @@ click_to_find = "нажмите, чтобы найти"
 frequent_tags = "Частые теги"
 none_found = "Пока не найдены"
 all_in_library = "Все в библиотеке"
+folders = "Папки с файлами"
+folders_note = "Новые файлы сохраняются в папку из настроек. Прежние остаются там, где были."
+folder_for_new = "для новых файлов"
+folder_lost = "Не найдена"
+folder_missing = "Папка с файлами не найдена"
+folder_missing_note = "Если вы её переместили или переименовали, укажите новое место. Сами файлы программа не перемещает и не удаляет."
+folder_pick = "Указать папку…"
+folder_set = "Указать эту папку"
+folder_wrong = "В папке {path} этих файлов нет: найдено {found} из {count} проверенных. Ничего не изменено."
+folder_not_there = "Папки {path} нет. Нужен полный путь к папке."
+folder_unknown = "В библиотеке нет папки {path}"
 characters_label = "Персонажей"
 all_time = "за всё время"
 resort = "Пересортировать"

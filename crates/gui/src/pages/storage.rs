@@ -48,6 +48,7 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
 
     super::frame_for(s.compact, s.framed)
         .child(super::header(p, t!(nav.storage), root, actions))
+        .children(super::folders::on_storage(s, p, cx))
         .child(
             div()
                 .flex()

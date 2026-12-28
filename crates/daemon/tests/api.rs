@@ -402,6 +402,16 @@ async fn api_flow() {
             assert_eq!(c.send(method, path, who, body).await.0, StatusCode::FORBIDDEN, "{path}");
         }
     }
+    // nor the folder the library's files are in
+    let folder = "/api/v1/library/folders/move";
+    let to = Some(json!({ "old": "gone", "new": dir.join("pictures") }));
+    for who in [&ro, &full] {
+        assert_eq!(c.send("POST", folder, who, to.clone()).await.0, StatusCode::FORBIDDEN);
+    }
+    let (s, _, e) = c.send("POST", folder, &me, to).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(e["error"], "В библиотеке нет папки gone");
+
     // a file that is not a plugin is an answer when looked at, an error when installed
     let (s, _, e) = c.send("POST", "/api/v1/plugins/check", &me, Some(json!("text"))).await;
     assert_eq!(s, StatusCode::OK);

@@ -1,0 +1,251 @@
+//! Where the files are. A file under a storage folder is kept as that folder's number and
+//! the path inside it, so a library that was moved is found again by changing one row. A
+//! file outside every known folder keeps its full path.
+
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::{Result, bail};
+use rusqlite::functions::FunctionFlags;
+use rusqlite::{Connection, params};
+
+use super::Db;
+use crate::model::StorageFolder;
+use crate::t;
+
+/// Files looked at to tell whether a folder is the one that was moved.
+const SAMPLE: usize = 100;
+
+/// The path inside a folder as it is kept, with `/` on every system.
+fn inside(root: &Path, full: &Path) -> Option<String> {
+    let parts = full.strip_prefix(root).ok()?.components().map(|c| match c {
+        Component::Normal(part) => part.to_str(),
+        _ => None,
+    });
+    let parts: Option<Vec<_>> = parts.collect();
+    parts.filter(|p| !p.is_empty()).map(|p| p.join("/"))
+}
+
+fn join(root: &str, inside: &str) -> String {
+    let mut full = PathBuf::from(root);
+    full.extend(inside.split('/'));
+    full.to_string_lossy().into_owned()
+}
+
+/// SQL `full_path(folder, path)`: the path on this computer. No folder: it is full already.
+pub(super) fn register(conn: &Connection) -> Result<()> {
+    conn.create_scalar_function(
+        "full_path",
+        2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |c| {
+            let root: Option<String> = c.get(0)?;
+            let path: Option<String> = c.get(1)?;
+            Ok(match (root, path) {
+                (Some(root), Some(path)) => Some(join(&root, &path)),
+                (_, path) => path,
+            })
+        },
+    )?;
+    Ok(())
+}
+
+impl Db {
+    /// The folder new files go to. Files stored under it with their full path, as all
+    /// were before, are kept relative to it from now on.
+    pub fn set_storage_root(&mut self, root: &Path) -> Result<()> {
+        self.storage_root = root.is_absolute().then(|| root.to_path_buf());
+        let tx = self.conn.unchecked_transaction()?;
+        let full: Vec<(i64, String)> = tx
+            .prepare("SELECT id, path FROM media WHERE root_id IS NULL AND path IS NOT NULL")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        for (id, path) in full {
+            if let (Some(root_id), path) = self.split(&path)? {
+                tx.execute(
+                    "UPDATE media SET root_id = ?2, path = ?3 WHERE id = ?1",
+                    params![id, root_id, path],
+                )?;
+            }
+        }
+        tx.execute(
+            "DELETE FROM roots WHERE id NOT IN (SELECT root_id FROM media WHERE root_id IS NOT NULL)",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A full path as it is to be stored: folder and path inside it.
+    pub(super) fn split(&self, full: &str) -> Result<(Option<i64>, String)> {
+        let Some((root, path)) = self
+            .storage_root
+            .as_deref()
+            .and_then(|root| Some((root.to_str()?, inside(root, Path::new(full))?)))
+        else {
+            return Ok((None, full.to_string()));
+        };
+        self.conn.execute("INSERT OR IGNORE INTO roots (path) VALUES (?1)", [root])?;
+        let id =
+            self.conn.query_row("SELECT id FROM roots WHERE path = ?1", [root], |r| r.get(0))?;
+        Ok((Some(id), path))
+    }
+
+    /// The folders that have files.
+    pub fn roots(&self) -> Result<Vec<StorageFolder>> {
+        let mut st = self.conn.prepare(
+            "SELECT r.id, r.path, COUNT(*) FROM roots r JOIN media m ON m.root_id = r.id
+             WHERE m.status = 'done' GROUP BY r.id ORDER BY r.id",
+        )?;
+        let rows = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)?)))?
+            .collect::<Result<Vec<(i64, String, i64)>, _>>()?;
+        rows.into_iter()
+            .map(|(id, path, files)| {
+                // a sync makes the folder anew when it is gone, so its being there says little
+                let present = Path::new(&path).is_dir()
+                    && self.oldest(id)?.iter().any(|p| Path::new(&join(&path, p)).is_file());
+                Ok(StorageFolder { path, files: files as u64, present })
+            })
+            .collect()
+    }
+
+    /// The first files stored in a folder, as paths inside it.
+    fn oldest(&self, root: i64) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare(
+            "SELECT path FROM media WHERE root_id = ?1 AND status = 'done' ORDER BY id LIMIT ?2",
+        )?;
+        let paths = st.query_map(params![root, SAMPLE as i64], |r| r.get(0))?;
+        Ok(paths.collect::<Result<_, _>>()?)
+    }
+
+    /// The folder `old` is at `new` now. Nothing is changed when its files are not there.
+    pub fn move_root(&self, old: &str, new: &Path) -> Result<()> {
+        // as paths, so that either slash and a trailing one name the same folder
+        let known: Vec<(i64, String)> = self
+            .conn
+            .prepare("SELECT id, path FROM roots")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let Some((id, old)) = known.into_iter().find(|(_, p)| Path::new(p) == Path::new(old))
+        else {
+            bail!("{}", t!(storage.folder_unknown, path = old))
+        };
+        let new: PathBuf = new.components().collect();
+        let Some(new) = new.to_str().filter(|_| new.is_absolute() && new.is_dir()) else {
+            bail!("{}", t!(storage.folder_not_there, path = new.display()));
+        };
+        let sample = self.oldest(id)?;
+        let found = sample.iter().filter(|p| Path::new(&join(new, p)).is_file()).count();
+        // some may have been deleted by hand, but not most
+        if found * 2 < sample.len() {
+            bail!("{}", t!(storage.folder_wrong, path = new, found = found, count = sample.len()));
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("INSERT OR IGNORE INTO roots (path) VALUES (?1)", [new])?;
+        let to: i64 = tx.query_row("SELECT id FROM roots WHERE path = ?1", [new], |r| r.get(0))?;
+        if to == id {
+            return Ok(());
+        }
+        // what a sync has put in the old place since the move is still there
+        if Path::new(&old).is_dir() {
+            let all: Vec<(i64, String)> = tx
+                .prepare("SELECT id, path FROM media WHERE root_id = ?1 AND path IS NOT NULL")?
+                .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            for (media, path) in all {
+                if Path::new(&join(new, &path)).is_file()
+                    || !Path::new(&join(&old, &path)).is_file()
+                {
+                    tx.execute("UPDATE media SET root_id = ?2 WHERE id = ?1", [media, to])?;
+                }
+            }
+        } else {
+            tx.execute("UPDATE media SET root_id = ?2 WHERE root_id = ?1", [id, to])?;
+        }
+        tx.execute(
+            "DELETE FROM roots WHERE id = ?1 AND id NOT IN
+             (SELECT root_id FROM media WHERE root_id IS NOT NULL)",
+            [id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{MediaKind, MediaRef, Platform, Post, Source};
+
+    fn files(db: &Db) -> Vec<String> {
+        let mut st = db
+            .conn
+            .prepare(
+                "SELECT full_path((SELECT path FROM roots WHERE id = root_id), path)
+                 FROM media WHERE path IS NOT NULL ORDER BY id",
+            )
+            .unwrap();
+        st.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+    }
+
+    #[::std::prelude::v1::test]
+    fn a_moved_library_is_found_again() {
+        let dir = std::env::temp_dir().join(format!("likes-roots-test-{}", std::process::id()));
+        let (old, new) = (dir.join("old"), dir.join("new"));
+        std::fs::create_dir_all(old.join("art")).unwrap();
+        let file =
+            |root: &Path, name: &str| root.join("art").join(name).to_string_lossy().into_owned();
+        let outside = dir.join("elsewhere.png").to_string_lossy().into_owned();
+
+        let mut db = Db::open_in_memory().unwrap();
+        let post = Post {
+            platform: Platform::X,
+            id: "1".into(),
+            author: "a".into(),
+            title: "t".into(),
+            permalink: "https://example.com/1".into(),
+            created_at: None,
+            community: None,
+            nsfw: false,
+            media: ["u0", "u1", "u2", "u3"]
+                .map(|u| MediaRef { url: u.into(), kind: MediaKind::Image })
+                .to_vec(),
+        };
+        db.upsert_post(&post, Source::X_LIKES, 0, false).unwrap();
+        let ids: Vec<i64> = db.pending_media(10).unwrap().iter().map(|m| m.id).collect();
+
+        // as the earlier versions stored them: full paths, with no folder known
+        db.mark_done(ids[0], "h0", &file(&old, "a.png"), 1, None, None).unwrap();
+        db.mark_done(ids[1], "h1", &outside, 1, None, None).unwrap();
+        db.set_storage_root(&old).unwrap();
+        db.mark_done(ids[2], "h2", &file(&old, "c.png"), 1, None, None).unwrap();
+        let kept: String = db
+            .conn
+            .query_row("SELECT path FROM media WHERE id = ?1", [ids[0]], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, "art/a.png");
+        assert_eq!(files(&db), [file(&old, "a.png"), outside.clone(), file(&old, "c.png")]);
+        assert_eq!(db.find_by_hash("h2").unwrap().unwrap().1, file(&old, "c.png"));
+        let root = old.to_string_lossy().into_owned();
+        std::fs::write(file(&old, "a.png"), "a").unwrap();
+        std::fs::write(file(&old, "c.png"), "c").unwrap();
+        let folder =
+            |path: &str, files, present| StorageFolder { path: path.into(), files, present };
+        assert_eq!(db.roots().unwrap(), [folder(&root, 2, true)]);
+        std::fs::create_dir_all(dir.join("empty")).unwrap();
+        assert!(db.move_root(&root, &dir.join("empty")).is_err(), "the files are not there");
+        std::fs::rename(&old, &new).unwrap();
+        assert_eq!(db.roots().unwrap(), [folder(&root, 2, false)]);
+        // a sync before the move is noticed makes the folder anew
+        std::fs::create_dir_all(old.join("art")).unwrap();
+        std::fs::write(file(&old, "d.png"), "d").unwrap();
+        db.mark_done(ids[3], "h3", &file(&old, "d.png"), 1, None, None).unwrap();
+        db.move_root(&format!("{root}/"), &new).unwrap();
+        let moved = [file(&new, "a.png"), outside, file(&new, "c.png"), file(&old, "d.png")];
+        assert_eq!(files(&db), moved);
+        let new_root = new.to_string_lossy();
+        assert_eq!(db.roots().unwrap(), [folder(&root, 1, true), folder(&new_root, 2, true)]);
+        assert_eq!(db.media_by_id(ids[0]).unwrap().unwrap().path, Some(file(&new, "a.png")));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

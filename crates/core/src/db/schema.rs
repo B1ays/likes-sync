@@ -145,6 +145,15 @@ pub(super) const SCHEMA: &[&str] = &[
     r"
     DELETE FROM media_looks;
     ",
+    // v11: a file under a storage folder is kept as the folder and the path inside it.
+    // The folder is in the settings, so the paths are split when the program starts.
+    r"
+    CREATE TABLE roots (
+        id   INTEGER PRIMARY KEY,
+        path TEXT NOT NULL UNIQUE
+    );
+    ALTER TABLE media ADD COLUMN root_id INTEGER REFERENCES roots(id);
+    ",
 ];
 
 /// Brings a database of any earlier version up to date.

@@ -121,6 +121,19 @@ impl Backend for Desktop {
         })
     }
 
+    fn pick_folder(&self, cx: &mut App) -> Task<Option<String>> {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(t!(storage.folder_set).into()),
+        });
+        cx.spawn(async move |_| {
+            let path = chosen.await.ok()?.ok()??.into_iter().next()?;
+            Some(path.to_string_lossy().into_owned())
+        })
+    }
+
     fn sidebar_collapsed(&self) -> bool {
         sidebar_flag().is_ok_and(|f| f.exists())
     }

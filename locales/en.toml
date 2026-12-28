@@ -71,6 +71,12 @@ outdated = "The request is out of date. Start signing in again."
 no_link = "No connection to the program. Start signing in again."
 
 [cli]
+library_usage = '''
+usage: likes-sync library folders             the folders of the library
+       likes-sync library move <old> <new>   a folder was moved: point the library at it'''
+library_running = "close Likes Sync first (the tray icon)"
+folder_missing = "(not found)"
+folder_moved = "The library now looks for these files in {path}"
 plugin_usage = "usage: likes-sync plugin check <folder>  (plugin.toml, logo.svg, plugin.wasm)"
 plugin_ok = '''
 The plugin is fine: {title} {version}
@@ -125,6 +131,7 @@ likes-sync: syncs the posts you like on Reddit, X, Tumblr, Bluesky and Pixiv
   likes-sync server …        server mode without a screen: only the web interface
                              (more: likes-sync server --help)
   likes-sync plugin check …  check the folder of a plugin before installing it
+  likes-sync library …       the folders of the library; point it at a moved one
   likes-sync --version       version
 '''
 server_usage = '''
@@ -722,6 +729,17 @@ click_to_find = "click to search"
 frequent_tags = "Frequent tags"
 none_found = "None found yet"
 all_in_library = "All in the library"
+folders = "Folders with files"
+folders_note = "New files are saved to the folder from the settings. Earlier ones stay where they were."
+folder_for_new = "for new files"
+folder_lost = "Not found"
+folder_missing = "The folder with the files is not found"
+folder_missing_note = "If you moved or renamed it, point to its new place. The program does not move or delete the files themselves."
+folder_pick = "Choose folder…"
+folder_set = "Use this folder"
+folder_wrong = "These files are not in {path}: {found} of the {count} checked were found. Nothing was changed."
+folder_not_there = "There is no folder {path}. A full path is needed."
+folder_unknown = "The library has no folder {path}"
 characters_label = "Characters"
 all_time = "for all time"
 resort = "Sort again"

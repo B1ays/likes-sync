@@ -95,6 +95,7 @@ pub(super) fn routes() -> Router<Ctx> {
             "/library/reclassify/cancel",
             post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::CancelSorting).await }),
         )
+        .route("/library/folders/move", post(library::move_folder))
         .route("/search", post(library::search))
         .route("/tags", get(library::tags))
         .route(

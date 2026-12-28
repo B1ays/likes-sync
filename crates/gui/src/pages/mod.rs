@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod brand;
+pub mod folders;
 pub mod library;
 pub(crate) mod onboarding;
 pub mod overview;

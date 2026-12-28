@@ -66,6 +66,12 @@ pub enum Request {
         settings: Settings,
     },
     RetryFailed,
+    /// The files of the storage folder `old` are in `new` now. Moves no files, and changes
+    /// nothing when they are not there.
+    MoveFolder {
+        old: String,
+        new: String,
+    },
     /// Re-analyze every stored file and sort it again.
     Reclassify,
     /// Stop the analysis of stored files after the file in progress.

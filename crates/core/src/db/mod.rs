@@ -5,6 +5,7 @@ mod copies;
 mod library;
 mod prints;
 mod queue;
+mod roots;
 mod runs;
 mod schema;
 mod similar;
@@ -14,7 +15,7 @@ mod tests;
 mod text;
 
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -32,6 +33,8 @@ pub struct Db {
     prints: RefCell<Option<prints::Prints>>,
     /// Read from the database when similar pictures are looked for the first time.
     looks: RefCell<Option<similar::Looks>>,
+    /// Where new files go: they are stored relative to it.
+    storage_root: Option<PathBuf>,
 }
 
 impl Db {
@@ -49,7 +52,7 @@ impl Db {
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let conn = Connection::open_with_flags(path, flags)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        Ok(Self::with(conn))
+        Self::with(conn)
     }
 
     /// Runs several queries on one state of the database, whatever is written meanwhile.
@@ -67,11 +70,18 @@ impl Db {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         schema::migrate(&conn)?;
-        Ok(Self::with(conn))
+        Self::with(conn)
     }
 
-    fn with(conn: Connection) -> Self {
-        Self { conn, tag_min: 0.5, prints: RefCell::default(), looks: RefCell::default() }
+    fn with(conn: Connection) -> Result<Self> {
+        roots::register(&conn)?;
+        Ok(Self {
+            conn,
+            tag_min: 0.5,
+            prints: RefCell::default(),
+            looks: RefCell::default(),
+            storage_root: None,
+        })
     }
 }
 

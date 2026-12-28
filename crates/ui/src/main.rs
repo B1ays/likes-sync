@@ -3,6 +3,7 @@
 //!   likes-sync --background    the background service with a tray icon
 //!   likes-sync server …        a server without a screen: the web interface only
 //!   likes-sync plugin check …  looks at a plugin without installing it
+//!   likes-sync library …       the folders of the library; says where a moved one is
 //!   likes-sync --login …       the sign-in window (Windows; started by the service)
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -14,6 +15,7 @@ mod caption;
 mod clipboard;
 mod console;
 mod desktop;
+mod library;
 mod placement;
 mod plugin;
 mod server;
@@ -48,6 +50,10 @@ fn main() {
         Some("plugin") => {
             console::attach();
             plugin::main(&args[1..])
+        }
+        Some("library") => {
+            console::attach();
+            library::main(&args[1..])
         }
         #[cfg(windows)]
         Some("--login") => match likes_login::run(&args[1..]) {

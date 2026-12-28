@@ -161,7 +161,7 @@ impl Db {
         Ok(self
             .conn
             .query_row(
-                "SELECT id, path FROM media WHERE hash = ?1 AND status = 'done' AND path IS NOT NULL ORDER BY id LIMIT 1",
+                "SELECT id, full_path((SELECT path FROM roots WHERE id = media.root_id), media.path) FROM media WHERE hash = ?1 AND status = 'done' AND path IS NOT NULL ORDER BY id LIMIT 1",
                 [hash],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -177,10 +177,11 @@ impl Db {
         category: Option<&str>,
         score: Option<f32>,
     ) -> Result<()> {
+        let (root, path) = self.split(path)?;
         self.conn.execute(
             "UPDATE media SET status = 'done', hash = ?2, path = ?3, size = ?4, category = ?5, score = ?6,
-             error = NULL, downloaded_at = ?7, group_id = COALESCE(group_id, id) WHERE id = ?1",
-            params![id, hash, path, size as i64, category, score, ts(Utc::now())],
+             error = NULL, downloaded_at = ?7, group_id = COALESCE(group_id, id), root_id = ?8 WHERE id = ?1",
+            params![id, hash, path, size as i64, category, score, ts(Utc::now()), root],
         )?;
         Ok(())
     }
@@ -189,7 +190,8 @@ impl Db {
     pub fn mark_duplicate(&self, id: i64, hash: &str, original: i64) -> Result<()> {
         self.conn.execute(
             "UPDATE media SET status = 'duplicate', hash = ?2, downloaded_at = ?4,
-             path = (SELECT path FROM media WHERE id = ?3), group_id = (SELECT group_id FROM media WHERE id = ?3)
+             path = (SELECT path FROM media WHERE id = ?3),
+             root_id = (SELECT root_id FROM media WHERE id = ?3), group_id = (SELECT group_id FROM media WHERE id = ?3)
              WHERE id = ?1",
             params![id, hash, original, ts(Utc::now())],
         )?;

@@ -230,6 +230,10 @@ pub async fn call(req: Request) -> Result<Response, String> {
             Response::Ok
         }
         Request::RetryFailed => post_ok("/api/v1/media/retry-failed", None).await?,
+        Request::MoveFolder { old, new } => {
+            let body = json!({ "old": old, "new": new });
+            post_ok("/api/v1/library/folders/move", Some(body)).await?
+        }
         Request::DownloadComponents { component } => {
             post_ok("/api/v1/components/download", Some(json!({ "component": component }))).await?
         }

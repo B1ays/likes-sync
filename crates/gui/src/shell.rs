@@ -66,6 +66,7 @@ pub struct Shell {
     pub(crate) plugin_focus: FocusHandle,
     /// There are other services now: render, which has the window, makes their forms.
     pub(crate) services_changed: bool,
+    pub(crate) folders: crate::pages::folders::Folders,
     pub accounts: Vec<AccountStatus>,
     pub stats: Option<StorageStats>,
     pub recent: Vec<MediaRecord>,
@@ -170,6 +171,7 @@ impl Shell {
             plugins: Default::default(),
             plugin_focus: cx.focus_handle(),
             services_changed: false,
+            folders: Default::default(),
             accounts: Vec::new(),
             stats: None,
             recent: Vec::new(),
@@ -758,6 +760,7 @@ impl Render for Shell {
             self.service_inputs =
                 crate::pages::service::ServiceInputs::new(&self.settings, window, cx);
         }
+        crate::pages::folders::prepare(self, window, cx);
         // the service of this page may have come or gone with its plugin
         if let Page::Service(pl) = self.page
             && !pl.is_known()

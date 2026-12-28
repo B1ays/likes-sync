@@ -1,7 +1,7 @@
 //! Searching the library and showing its files.
 
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use likes_core::model::{MediaQuery, TagKind};
@@ -11,11 +11,30 @@ use serde::Deserialize;
 
 use super::{call, for_client, reply};
 use crate::handler::IpcHandler;
+use crate::web::auth::{Access, session_only};
 use crate::web::{Ctx, error};
 
 pub(super) async fn search(State(ctx): State<Ctx>, Json(mut q): Json<MediaQuery>) -> Response {
     q.limit = q.limit.clamp(1, 200);
     call(&ctx, IpcRequest::Search { query: q }).await
+}
+
+#[derive(Deserialize)]
+pub(super) struct MoveFolder {
+    old: String,
+    new: String,
+}
+
+/// Not with a token: it decides which files of this computer the library shows.
+pub(super) async fn move_folder(
+    State(ctx): State<Ctx>,
+    Extension(access): Extension<Access>,
+    Json(MoveFolder { old, new }): Json<MoveFolder>,
+) -> Response {
+    if let Some(refused) = session_only(&access) {
+        return refused;
+    }
+    call(&ctx, IpcRequest::MoveFolder { old, new }).await
 }
 
 #[derive(Deserialize)]

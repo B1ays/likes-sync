@@ -162,6 +162,7 @@ impl Handler for IpcHandler {
                 Ok(()) => Response::Ok,
                 Err(e) => Response::error(format!("{e:#}")),
             },
+            Request::MoveFolder { old, new } => move_folder(app, old, new).await,
             Request::Plugins => Response::Plugins(likes_core::plugins::list()),
             Request::CheckPlugin { package } => {
                 Response::PluginCheck(plugins::check(package).await)
@@ -188,6 +189,23 @@ fn done(r: anyhow::Result<()>) -> Response {
     }
 }
 
+async fn move_folder(app: &Arc<App>, old: String, new: String) -> Response {
+    // Explorer copies a path in quotes
+    let new = std::path::PathBuf::from(new.trim().trim_matches('"'));
+    let (from, to) = (old.clone(), new.clone());
+    if let Err(e) = app.with_db(move |db| db.move_root(&from, &to)).await {
+        return Response::error(format!("{e:#}"));
+    }
+    let mut settings = app.settings();
+    // new files go on to the same library
+    if settings.storage_root == std::path::Path::new(&old) {
+        settings.storage_root = new;
+        return set_settings(app, settings).await;
+    }
+    app.emit(Event::SettingsChanged);
+    Response::Ok
+}
+
 async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Response {
     let new = new.normalized();
     let old = app.settings();
@@ -202,6 +220,11 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
         && let Err(e) = autostart::set(new.autostart)
     {
         app.log(LogLevel::Error, format!("Autostart: {e:#}"));
+    }
+    if new.storage_root != old.storage_root
+        && let Err(e) = app.db.lock().unwrap().set_storage_root(&new.storage_root)
+    {
+        app.log(LogLevel::Error, format!("{e:#}"));
     }
     if new.sync_interval_minutes != old.sync_interval_minutes {
         app.update_status(|s| s.next_sync = None);

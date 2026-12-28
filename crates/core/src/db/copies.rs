@@ -12,7 +12,7 @@ impl Db {
     /// Stored files not compared with the others yet: id and path.
     pub fn without_fingerprint(&self) -> Result<Vec<(i64, String)>> {
         let mut st = self.conn.prepare(
-            "SELECT id, path FROM media WHERE status = 'done' AND path IS NOT NULL AND pdq IS NULL ORDER BY id",
+            "SELECT id, full_path((SELECT path FROM roots WHERE id = media.root_id), media.path) FROM media WHERE status = 'done' AND path IS NOT NULL AND pdq IS NULL ORDER BY id",
         )?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)

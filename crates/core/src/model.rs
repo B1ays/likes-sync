@@ -411,12 +411,24 @@ pub struct StorageStats {
     /// Files per day for the last 30 days, key = YYYY-MM-DD.
     pub by_day: Vec<CountBytes>,
     pub storage_root: String,
+    /// The folders with files: more than one after the storage folder was changed.
+    #[serde(default)]
+    pub folders: Vec<StorageFolder>,
     pub by_platform: Vec<PlatformSummary>,
     /// Distinct characters and fandoms among stored files.
     #[serde(default)]
     pub characters: u64,
     #[serde(default)]
     pub fandoms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StorageFolder {
+    pub path: String,
+    /// Stored files in it.
+    pub files: u64,
+    /// False: its files are not there, moved or on a drive that is not connected.
+    pub present: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
