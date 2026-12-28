@@ -16,10 +16,11 @@ pub use assets::{AssetPaths, GpuRuntime, ensure_assets, ensure_gpu_runtime};
 pub use clip::Clip;
 pub use ocr::TextReader;
 
-use anyhow::{Result, anyhow};
-use image::DynamicImage;
+use anyhow::{Context, Result, anyhow};
+use image::{DynamicImage, RgbImage};
 use likes_core::config::CustomCharacter;
 use likes_core::model::{AiLevel, FolderKind, NewTag, TagKind, TagSource};
+use ndarray::Array4;
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::session::builder::SessionBuilder;
@@ -44,9 +45,20 @@ pub(crate) fn session_builder(env: &Environment, gpu: bool) -> Result<SessionBui
             .with_execution_providers([dml_ep().build().error_on_failure()])
             .map_err(|e| anyhow!("DirectML: {e}"))?;
     } else {
-        b = b.with_intra_threads(2).map_err(|e| anyhow!("{e}"))?;
+        b = b
+            .with_intra_threads(threads())
+            .map_err(|e| anyhow!("{e}"))?
+            // threads that wait by spinning take the processor from everything else
+            .with_intra_op_spinning(false)
+            .map_err(|e| anyhow!("{e}"))?;
     }
     Ok(b)
+}
+
+/// Threads of a model on the processor: half of what there is, so that the computer stays
+/// usable. More than 8 add little.
+fn threads() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, 8)
 }
 
 pub(crate) fn session(env: &Environment, path: &Path, gpu: bool) -> Result<Session> {
@@ -60,6 +72,33 @@ fn dml_ep() -> ort::ep::DirectML {
         .with_device_filter(ort::ep::directml::DeviceFilter::Gpu)
         .with_performance_preference(ort::ep::directml::PerformancePreference::HighPerformance)
 }
+
+/// Asks Windows not to save power on this process. Without it a program with no window in
+/// front may get only the slow cores of a hybrid processor: sorting took four times longer.
+#[cfg(windows)]
+fn full_speed() {
+    use windows::Win32::System::Threading::*;
+    let state = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: 0,
+    };
+    // SAFETY: the pointer and the size are those of `state`
+    let r = unsafe {
+        SetProcessInformation(
+            GetCurrentProcess(),
+            ProcessPowerThrottling,
+            (&raw const state).cast(),
+            size_of_val(&state) as u32,
+        )
+    };
+    if let Err(e) = r {
+        tracing::debug!("power throttling stays on: {e}");
+    }
+}
+
+#[cfg(not(windows))]
+fn full_speed() {}
 
 static RUNTIME: std::sync::Mutex<Option<(std::path::PathBuf, Environment)>> =
     std::sync::Mutex::new(None);
@@ -87,6 +126,7 @@ pub fn runtime(dll: &Path, directml: Option<&Path>) -> Result<Environment> {
         .with_name("likes-sync")
         .build()
         .map_err(|e| anyhow!("onnxruntime environment: {e}"))?;
+    full_speed();
     *g = Some((dll.to_path_buf(), env.clone()));
     Ok(env)
 }
@@ -261,6 +301,25 @@ impl Analysis {
     }
 }
 
+/// A picture decoded and shrunk to what the models take. Making one is slow and needs no
+/// model, so several can be made at once while the models are busy with another.
+pub struct Picture {
+    /// For the tagger; None when only the folder is wanted.
+    tagger: Option<Array4<f32>>,
+    clip: Array4<f32>,
+}
+
+impl Picture {
+    pub fn new(bytes: &[u8], level: AiLevel) -> Result<Self> {
+        let img = decode(bytes)?;
+        let tagger = match level {
+            AiLevel::Full => Some(tagger::preprocess(&img)?),
+            _ => None,
+        };
+        Ok(Self { tagger, clip: clip::preprocess(img)? })
+    }
+}
+
 pub struct Analyzer {
     /// Graphics card name when the models run on it.
     pub gpu: Option<String>,
@@ -372,10 +431,9 @@ impl Analyzer {
         self.tagger.is_some()
     }
 
-    pub fn analyze(&mut self, bytes: &[u8], post: &PostText) -> Result<Analysis> {
-        let img = decode(bytes)?;
-        let Some(tagger) = &mut self.tagger else {
-            let clip = self.clip.embed_image(&img)?;
+    pub fn analyze(&mut self, picture: Picture, post: &PostText) -> Result<Analysis> {
+        let (Some(tagger), Some(input)) = (&mut self.tagger, picture.tagger) else {
+            let clip = self.clip.embed_image(picture.clip)?;
             let look = self.look(&clip);
             return Ok(Analysis {
                 tags: Vec::new(),
@@ -384,8 +442,8 @@ impl Analyzer {
                 features: Vec::new(),
             });
         };
-        let (scores, mut features) = tagger.scores(&img)?;
-        let clip = self.clip.embed_image(&img)?;
+        let (scores, mut features) = tagger.scores(input)?;
+        let clip = self.clip.embed_image(picture.clip)?;
         features.extend(&clip);
         let mut tags: Vec<NewTag> = Vec::new();
         let mut rating = ("general", 0f32);
@@ -443,10 +501,12 @@ impl Analyzer {
     }
 
     /// Only what the picture looks like (see `Analysis::features`); empty without the tagger.
-    pub fn features(&mut self, img: &DynamicImage) -> Result<Vec<f32>> {
-        let Some(tagger) = &mut self.tagger else { return Ok(Vec::new()) };
-        let mut features = tagger.scores(img)?.1;
-        features.extend(self.clip.embed_image(img)?);
+    pub fn features(&mut self, picture: Picture) -> Result<Vec<f32>> {
+        let (Some(tagger), Some(input)) = (&mut self.tagger, picture.tagger) else {
+            return Ok(Vec::new());
+        };
+        let mut features = tagger.scores(input)?.1;
+        features.extend(self.clip.embed_image(picture.clip)?);
         Ok(features)
     }
 
@@ -513,7 +573,19 @@ impl Analyzer {
     }
 }
 
-pub fn decode(bytes: &[u8]) -> Result<DynamicImage> {
+/// Bicubic, as the models were trained with. `image` has the same one, many times slower.
+pub(crate) fn shrink(img: &RgbImage, width: u32, height: u32) -> Result<RgbImage> {
+    use fast_image_resize::{
+        FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer, images::ImageRef,
+    };
+    let from = ImageRef::new(img.width(), img.height(), img.as_raw(), PixelType::U8x3)?;
+    let mut to = fast_image_resize::images::Image::new(width, height, PixelType::U8x3);
+    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::CatmullRom));
+    Resizer::new().resize(&from, &mut to, &options)?;
+    RgbImage::from_raw(width, height, to.into_vec()).context("a shrunk picture of a wrong size")
+}
+
+fn decode(bytes: &[u8]) -> Result<DynamicImage> {
     Ok(image::load_from_memory(bytes)?)
 }
 

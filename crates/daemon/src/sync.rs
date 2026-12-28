@@ -367,11 +367,10 @@ async fn download_pending(
         errors
     };
 
-    // one file at a time is in the models, the others are read, compared and written
-    let sorters = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(2, 4);
+    // one file at a time is in the models, the others are prepared for them, compared and written
     let sorting = futures::stream::unfold(waiting, async |mut w| Some((w.recv().await?, w)))
         .map(|f| step.sort_file(f))
-        .buffer_unordered(sorters)
+        .buffer_unordered(prepared_at_once())
         .fold((0, 0), |(files, errors), stored| {
             std::future::ready(match stored {
                 Some(true) => (files + 1, errors),
@@ -557,16 +556,14 @@ impl Step<'_> {
         // tags, characters, rating and folder; without a ready model the file goes to
         // "other" and is analyzed later (analyzed_at stays empty)
         let analysis = {
-            app.touch_classifier();
-            let clf = app.classifier.clone();
-            let data = bytes.clone();
-            let (title, community) = (m.title.clone(), m.community.clone());
-            let r = tokio::task::spawn_blocking(move || {
-                clf.lock().unwrap().as_mut().map(|c| {
-                    c.analyze(&data, &PostText { title: &title, community: community.as_deref() })
-                })
-            })
-            .await?;
+            let r = if has_models(app) {
+                match picture(bytes.clone(), settings.ai()).await? {
+                    Ok(p) => analyze(app, p, m.title.clone(), m.community.clone()).await?,
+                    Err(e) => Some(Err(e)),
+                }
+            } else {
+                None
+            };
             match r {
                 Some(Ok(a)) => Some(a),
                 Some(Err(e)) => {
@@ -759,6 +756,41 @@ pub async fn unload_idle_classifier(app: Arc<App>, idle: std::time::Duration) {
             tracing::info!("models unloaded after {} s without work", idle.as_secs());
         }
     }
+}
+
+/// Pictures prepared for the models at the same time: enough to keep a graphics card busy.
+pub(crate) fn prepared_at_once() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(2, 4)
+}
+
+/// Decodes and shrinks a file for the models. The inner error is about the file.
+pub(crate) async fn picture(
+    bytes: axum::body::Bytes,
+    level: AiLevel,
+) -> Result<Result<likes_classifier::Picture>> {
+    let work = move || likes_classifier::Picture::new(&bytes, level);
+    Ok(tokio::task::spawn_blocking(work).await?)
+}
+
+/// Does not wait for a model at work: then it is there.
+fn has_models(app: &App) -> bool {
+    app.classifier.try_lock().map_or(true, |c| c.is_some())
+}
+
+/// None when no models are loaded.
+pub(crate) async fn analyze(
+    app: &App,
+    picture: likes_classifier::Picture,
+    title: String,
+    community: Option<String>,
+) -> Result<Option<Result<likes_classifier::Analysis>>> {
+    app.touch_classifier();
+    let clf = app.classifier.clone();
+    let work = move || {
+        let post = PostText { title: &title, community: community.as_deref() };
+        clf.lock().unwrap().as_mut().map(|c| c.analyze(picture, &post))
+    };
+    Ok(tokio::task::spawn_blocking(work).await?)
 }
 
 /// Loads installed models on first use. Only the component manager starts downloads.
@@ -1037,6 +1069,10 @@ mod cancel_tests {
         .expect("in time");
     }
 
+    /// A picture of one point: only what can be decoded goes to the models.
+    const DOT: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\0\0\0\0:~\x9bU\
+        \0\0\0\nIDATx\x9cc`\0\0\0\x02\0\x01H\xaf\xa4q\0\0\0\0IEND\xaeB`\x82";
+
     /// One test: the directories come from the environment of the process.
     #[tokio::test]
     async fn stops_at_once_and_goes_on_later() {
@@ -1071,7 +1107,7 @@ mod cancel_tests {
                     if !is_open.load(Ordering::SeqCst) {
                         std::future::pending::<()>().await;
                     }
-                    [b"\x89PNG\r\n".as_slice(), &id.to_le_bytes()].concat()
+                    [DOT, &id.to_le_bytes()].concat()
                 }
             }),
         );

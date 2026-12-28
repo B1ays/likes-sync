@@ -1,6 +1,5 @@
 use anyhow::{Context, Result, anyhow};
 use image::DynamicImage;
-use image::imageops::FilterType;
 use ndarray::{Array2, Array4};
 use ort::environment::Environment;
 use ort::session::Session;
@@ -81,8 +80,8 @@ impl Clip {
             .collect())
     }
 
-    pub fn embed_image(&mut self, img: &DynamicImage) -> Result<Vec<f32>> {
-        let input = preprocess(img);
+    /// `input` comes from `preprocess`.
+    pub fn embed_image(&mut self, input: Array4<f32>) -> Result<Vec<f32>> {
         let outputs =
             self.vision.run(ort::inputs!["pixel_values" => Tensor::from_array(input)?])?;
         let out = outputs.get("image_embeds").context("vision model has no image_embeds output")?;
@@ -93,14 +92,14 @@ impl Clip {
 }
 
 /// Resize shortest edge to 224 (bicubic), center crop 224x224, normalize, NCHW.
-pub fn preprocess(img: &DynamicImage) -> Array4<f32> {
+pub(crate) fn preprocess(img: DynamicImage) -> Result<Array4<f32>> {
     let (w, h) = (img.width().max(1), img.height().max(1));
     let scale = SIZE as f32 / w.min(h) as f32;
     let (nw, nh) = (
         ((w as f32 * scale).round() as u32).max(SIZE),
         ((h as f32 * scale).round() as u32).max(SIZE),
     );
-    let resized = img.resize_exact(nw, nh, FilterType::CatmullRom).to_rgb8();
+    let resized = crate::shrink(&img.into_rgb8(), nw, nh)?;
     let (x0, y0) = ((nw - SIZE) / 2, (nh - SIZE) / 2);
     let mut arr = Array4::<f32>::zeros((1, 3, SIZE as usize, SIZE as usize));
     for y in 0..SIZE {
@@ -111,5 +110,5 @@ pub fn preprocess(img: &DynamicImage) -> Array4<f32> {
             }
         }
     }
-    arr
+    Ok(arr)
 }

@@ -54,6 +54,7 @@ image = { opt-level = 3 }
 png = { opt-level = 3 }
 zune-jpeg = { opt-level = 3 }
 likes-core = { opt-level = 3 }
+likes-classifier = { opt-level = 3 }
 fdeflate = { opt-level = 3 }
 flate2 = { opt-level = 3 }
 zlib-rs = { opt-level = 3 }

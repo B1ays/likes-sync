@@ -129,14 +129,14 @@ async fn one(app: &Arc<App>, id: i64) -> Result<bool> {
     crate::sync::ensure_classifier_ready(app, &app.settings()).await;
     let clf = app.classifier.clone();
     let features = tokio::task::spawn_blocking(move || {
-        let img = match likes_classifier::decode(&bytes) {
-            Ok(img) => img,
+        let picture = match likes_classifier::Picture::new(&bytes, AiLevel::Full) {
+            Ok(p) => p,
             Err(e) => {
                 tracing::warn!("file {id} cannot be decoded: {e:#}");
                 return Some(Ok(Vec::new()));
             }
         };
-        clf.lock().unwrap().as_mut().filter(|c| c.finds_tags()).map(|c| c.features(&img))
+        clf.lock().unwrap().as_mut().filter(|c| c.finds_tags()).map(|c| c.features(picture))
     })
     .await
     .context("describing stopped")?;

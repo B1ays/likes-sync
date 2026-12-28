@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
-use image::{DynamicImage, Rgba, RgbaImage, imageops::FilterType};
+use image::{DynamicImage, Rgb, RgbImage};
 use ndarray::Array4;
 use ort::environment::Environment;
 use ort::session::Session;
@@ -49,8 +49,7 @@ impl Tagger {
     }
 
     /// One probability per entry of `tags`, and what the picture looks like to the model.
-    pub fn scores(&mut self, img: &DynamicImage) -> Result<(Vec<f32>, Vec<f32>)> {
-        let input = preprocess(img);
+    pub fn scores(&mut self, input: Array4<f32>) -> Result<(Vec<f32>, Vec<f32>)> {
         let outputs =
             self.session.run(ort::inputs![self.input.as_str() => Tensor::from_array(input)?])?;
         let probs: Vec<f32> =
@@ -96,21 +95,32 @@ pub fn parse_tags(csv: &str) -> Result<Vec<TagDef>> {
 }
 
 /// Square padded on white, 448x448, BGR, 0..255, NHWC.
-fn preprocess(img: &DynamicImage) -> Array4<f32> {
-    let rgba = img.to_rgba8();
-    let (w, h) = rgba.dimensions();
+pub(crate) fn preprocess(img: &DynamicImage) -> Result<Array4<f32>> {
+    let (w, h) = (img.width(), img.height());
     let side = w.max(h).max(1);
-    let mut canvas = RgbaImage::from_pixel(side, side, Rgba([255, 255, 255, 255]));
-    image::imageops::overlay(&mut canvas, &rgba, ((side - w) / 2) as i64, ((side - h) / 2) as i64);
-    let resized = image::imageops::resize(&canvas, SIZE, SIZE, FilterType::CatmullRom);
+    let mut canvas = RgbImage::from_pixel(side, side, Rgb([255; 3]));
+    let (x, y) = (((side - w) / 2) as i64, ((side - h) / 2) as i64);
+    image::imageops::replace(&mut canvas, &on_white(img), x, y);
+    let resized = crate::shrink(&canvas, SIZE, SIZE)?;
     let mut arr = Array4::<f32>::zeros((1, SIZE as usize, SIZE as usize, 3));
     for (x, y, p) in resized.enumerate_pixels() {
-        let a = p[3] as f32 / 255.0;
         for c in 0..3 {
-            arr[[0, y as usize, x as usize, 2 - c]] = p[c] as f32 * a + 255.0 * (1.0 - a);
+            arr[[0, y as usize, x as usize, 2 - c]] = p[c] as f32;
         }
     }
-    arr
+    Ok(arr)
+}
+
+fn on_white(img: &DynamicImage) -> RgbImage {
+    if !img.color().has_alpha() {
+        return img.to_rgb8();
+    }
+    let rgba = img.to_rgba8();
+    RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let [r, g, b, a] = rgba.get_pixel(x, y).0;
+        let a = a as u32;
+        Rgb([r, g, b].map(|v| ((v as u32 * a + 255 * (255 - a) + 127) / 255) as u8))
+    })
 }
 
 #[cfg(test)]
@@ -120,6 +130,23 @@ mod tests {
     #[test]
     fn describes_an_output() {
         assert_eq!(extra_output("ab"), [0x3a, 6, 0x62, 4, 0x0a, 2, b'a', b'b']);
+    }
+
+    #[test]
+    fn pads_and_joins_with_white() {
+        // black on the left, see-through on the right; twice as wide as high
+        let img = image::RgbaImage::from_fn(1000, 500, |x, _| {
+            image::Rgba(if x < 500 { [0, 0, 0, 255] } else { [0; 4] })
+        });
+        let arr = preprocess(&img.into()).unwrap();
+        assert_eq!(arr.dim(), (1, 448, 448, 3));
+        assert_eq!(arr[[0, 224, 50, 0]], 0.0);
+        assert_eq!(arr[[0, 224, 400, 0]], 255.0);
+        assert_eq!(arr[[0, 50, 50, 0]], 255.0);
+        // blue comes first
+        let red = RgbImage::from_pixel(10, 10, Rgb([255, 0, 0]));
+        let arr = preprocess(&red.into()).unwrap();
+        assert_eq!([0, 1, 2].map(|c| arr[[0, 9, 9, c]]), [0.0, 0.0, 255.0]);
     }
 
     #[test]

@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use anyhow::{Context, Result};
-use likes_classifier::PostText;
+use futures::StreamExt;
+use likes_classifier::{Picture, PostText};
 use likes_core::config::Settings;
 use likes_core::db::{AnalysisTarget, Targets};
 use likes_core::model::{AiLevel, FolderKind};
@@ -112,7 +113,14 @@ async fn run(app: &Arc<App>, pass: Pass, cancel: &Cancel) -> Result<()> {
     });
     let mut left_dirs: BTreeSet<PathBuf> = BTreeSet::new();
     let (mut done, mut moved, mut failed) = (0u64, 0u64, 0u64);
-    for t in targets {
+    // the next files are prepared while the models work on this one
+    let mut files = futures::stream::iter(targets)
+        .map(|t| {
+            let ready = tokio::spawn(prepare(app.clone(), pass, t.clone()));
+            async move { (t, ready.await.ok().flatten()) }
+        })
+        .buffered(crate::sync::prepared_at_once());
+    while let Some((t, ready)) = files.next().await {
         if cancel.is_cancelled() {
             break;
         }
@@ -121,7 +129,7 @@ async fn run(app: &Arc<App>, pass: Pass, cancel: &Cancel) -> Result<()> {
         if settings.ai() == AiLevel::None {
             break;
         }
-        match one(app, &settings, pass, &t).await {
+        match one(app, &settings, pass, &t, ready).await {
             Ok(Some(old_dir)) => {
                 moved += 1;
                 left_dirs.insert(old_dir);
@@ -163,7 +171,6 @@ async fn run(app: &Arc<App>, pass: Pass, cancel: &Cancel) -> Result<()> {
 
 /// Compares the files stored before copies were joined, once. In the background, a few at a time.
 pub async fn find_copies(app: Arc<App>) {
-    use futures::StreamExt;
     let files = match app.db.lock().unwrap().without_fingerprint() {
         Ok(f) => f,
         Err(e) => return tracing::error!("files to compare: {e:#}"),
@@ -212,36 +219,47 @@ pub(crate) fn store_analysis(
     }
 }
 
+/// What a pass does with a file. The basic features know less than what was found before:
+/// it stays.
+fn pass_for(pass: Pass, t: &AnalysisTarget, ai: AiLevel) -> Pass {
+    if pass == Pass::All && t.tagged && ai == AiLevel::Basic { Pass::Place } else { pass }
+}
+
+/// The file made ready for the models; None when they are not needed or it can't be read.
+async fn prepare(app: Arc<App>, pass: Pass, t: AnalysisTarget) -> Option<Result<Picture>> {
+    let ai = app.settings().ai();
+    if ai == AiLevel::None || !matches!(pass_for(pass, &t, ai), Pass::Missing | Pass::All) {
+        return None;
+    }
+    let bytes = tokio::fs::read(&t.path).await.ok()?;
+    crate::sync::picture(bytes.into(), ai).await.ok()
+}
+
 /// Returns the folder the file was moved out of.
 async fn one(
     app: &Arc<App>,
     settings: &Settings,
     pass: Pass,
     t: &AnalysisTarget,
+    ready: Option<Result<Picture>>,
 ) -> Result<Option<PathBuf>> {
     let path = PathBuf::from(&t.path);
     let bytes = tokio::fs::read(&path).await.with_context(|| format!("read {}", path.display()))?;
     let mut folder = t.category.as_deref().and_then(FolderKind::parse);
     let mut tagged = t.tagged;
-    // the basic features know less than what was found before: it stays
-    let pass = if pass == Pass::All && t.tagged && settings.ai() == AiLevel::Basic {
-        Pass::Place
-    } else {
-        pass
-    };
+    let pass = pass_for(pass, t, settings.ai());
     match pass {
         Pass::Missing | Pass::All => {
-            app.touch_classifier();
-            let clf = app.classifier.clone();
-            let (title, community) = (t.title.clone(), t.community.clone());
-            let data = bytes.clone();
-            let a = tokio::task::spawn_blocking(move || {
-                clf.lock().unwrap().as_mut().map(|c| {
-                    c.analyze(&data, &PostText { title: &title, community: community.as_deref() })
-                })
-            })
-            .await?
-            .context("model unloaded")?;
+            let picture = match ready {
+                Some(p) => p,
+                None => crate::sync::picture(bytes.clone().into(), settings.ai()).await?,
+            };
+            let a = match picture {
+                Ok(p) => crate::sync::analyze(app, p, t.title.clone(), t.community.clone())
+                    .await?
+                    .context("model unloaded")?,
+                Err(e) => Err(e),
+            };
             let a = match a {
                 Ok(a) => a,
                 Err(e) => {

@@ -1,8 +1,10 @@
-//! cargo run --release -p likes-classifier --example classify -- [--gpu] <image>...
+//! cargo run --release -p likes-classifier --example classify -- [--gpu] [--ahead=N] <image>...
 //! Downloads the models on first run into %LOCALAPPDATA%\likes-sync\data\models.
 //! Prints the folder, rating and top tags per image, then the average time.
+//! --ahead: how many pictures are prepared at once while the models work.
 
-use likes_classifier::{Accel, Analyzer, PostText, ensure_assets, ensure_gpu_runtime};
+use futures::StreamExt;
+use likes_classifier::{Accel, Analyzer, Picture, PostText, ensure_assets, ensure_gpu_runtime};
 use likes_core::model::AiLevel;
 
 #[tokio::main]
@@ -27,6 +29,10 @@ async fn main() -> anyhow::Result<()> {
     if basic {
         files.remove(0);
     }
+    let ahead = files.first().and_then(|a| a.strip_prefix("--ahead=")?.parse().ok());
+    if ahead.is_some() {
+        files.remove(0);
+    }
     let level = if basic { AiLevel::Basic } else { AiLevel::Full };
     let accel = if gpu {
         Accel::Gpu(ensure_gpu_runtime(&dir, |s| eprintln!("{s}")).await?)
@@ -36,14 +42,17 @@ async fn main() -> anyhow::Result<()> {
     let t = std::time::Instant::now();
     let mut a = Analyzer::load(&paths, &[], &accel, level)?;
     eprintln!("models ready in {:?} on {:?} (gpu error: {:?})", t.elapsed(), a.gpu, a.gpu_error);
-    let mut total = std::time::Duration::ZERO;
+    let mut pictures = futures::stream::iter(files.clone())
+        .map(|path| tokio::task::spawn_blocking(move || Picture::new(&std::fs::read(path)?, level)))
+        .buffered(ahead.unwrap_or(1));
+    let mut started = std::time::Instant::now();
     for (i, path) in files.iter().enumerate() {
-        let bytes = std::fs::read(path)?;
+        let picture = pictures.next().await.expect("one for each file")??;
         let t = std::time::Instant::now();
-        let r = a.analyze(&bytes, &PostText { title: "", community: None })?;
+        let r = a.analyze(picture, &PostText { title: "", community: None })?;
         let dt = t.elapsed();
-        if i > 0 {
-            total += dt; // the first run includes warm-up
+        if i == 0 {
+            started = std::time::Instant::now(); // the first run includes warm-up
         }
         let mut shown: Vec<_> = r.tags.iter().filter(|t| t.score >= 0.5).collect();
         shown.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -58,7 +67,7 @@ async fn main() -> anyhow::Result<()> {
         );
     }
     if files.len() > 1 {
-        eprintln!("average after warm-up: {:?}", total / (files.len() as u32 - 1));
+        eprintln!("average after warm-up: {:?}", started.elapsed() / (files.len() as u32 - 1));
     }
     Ok(())
 }
