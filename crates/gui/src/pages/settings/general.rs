@@ -25,6 +25,7 @@ pub(super) fn language_index(choice: LanguageChoice) -> usize {
 
 impl SettingsPage {
     pub(super) fn appearance_section(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let current = self.draft.theme;
         let theme_item = |label: &str,
                           choice: ThemeChoice,
                           cx: &mut Context<Self>|
@@ -32,7 +33,7 @@ impl SettingsPage {
             let shell = self.shell.clone();
             (
                 label.to_string().into(),
-                self.draft.theme == choice,
+                current == choice,
                 Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.draft.theme = choice;
                     this.server.theme = choice;
@@ -41,13 +42,24 @@ impl SettingsPage {
                 })),
             )
         };
+        let palette = |ember| ThemeChoice::from_parts(ember, current.forced_dark());
+        let mode = |dark| ThemeChoice::from_parts(current.is_ember(), dark);
+        let palette_items = vec![
+            theme_item(t!(settings.palette_standard), palette(false), cx),
+            theme_item(t!(settings.palette_ember), palette(true), cx),
+        ];
         let theme_items = vec![
-            theme_item(t!(settings.theme_system), ThemeChoice::System, cx),
-            theme_item(t!(settings.theme_dark), ThemeChoice::Dark, cx),
-            theme_item(t!(settings.theme_light), ThemeChoice::Light, cx),
+            theme_item(t!(settings.theme_system), mode(None), cx),
+            theme_item(t!(settings.theme_dark), mode(Some(true)), cx),
+            theme_item(t!(settings.theme_light), mode(Some(false)), cx),
         ];
         section(p, t!(settings.appearance))
             .gap(px(12.))
+            .child(field(
+                p,
+                t!(settings.palette),
+                div().w_full().max_w(px(330.)).child(ui::segmented(p, "palette", palette_items)),
+            ))
             .child(field(
                 p,
                 t!(settings.theme),

@@ -66,7 +66,7 @@ fn reveal_marker() -> impl IntoElement {
 }
 
 pub fn card(p: &Palette) -> Div {
-    div().bg(p.surf).border_1().border_color(p.border).rounded(px(10.))
+    div().bg(p.surf).border_1().border_color(p.border).rounded(px(p.card_radius()))
 }
 
 pub fn lbl(p: &Palette, text: impl Into<SharedString>) -> Div {
@@ -151,7 +151,7 @@ pub fn button(
     label: impl Into<SharedString>,
     on_click: Handler,
 ) -> Stateful<Div> {
-    pressable(button_face(id, p, kind, ic, label), p, on_click)
+    pressable(button_face(id, p, kind, ic, label), p, kind, on_click)
 }
 
 /// A button with one of the [`Extra`] icons.
@@ -163,7 +163,7 @@ pub fn extra_button(
     on_click: Handler,
 ) -> Stateful<Div> {
     let icon = extra_icon(ic, 16., p.text);
-    pressable(button_with(id, p, Kind::Normal, |_| Some(icon), label), p, on_click)
+    pressable(button_with(id, p, Kind::Normal, |_| Some(icon), label), p, Kind::Normal, on_click)
 }
 
 /// A button that cannot be pressed now.
@@ -176,8 +176,17 @@ pub fn button_off(
     button_face(id, p, kind, None, label).opacity(0.55)
 }
 
-fn pressable(face: Stateful<Div>, p: &Palette, on_click: Handler) -> Stateful<Div> {
-    face.tab_to(p, p.surf).cursor_pointer().hover(|s| s.opacity(0.88)).on_click(on_click)
+fn pressable(face: Stateful<Div>, p: &Palette, kind: Kind, on_click: Handler) -> Stateful<Div> {
+    face.tab_to(p, p.surf)
+        .cursor_pointer()
+        .hover(|s| {
+            if p.ember && kind == Kind::Primary {
+                s.bg(p.accent_hover).border_color(p.accent_hover)
+            } else {
+                s.opacity(0.88)
+            }
+        })
+        .on_click(on_click)
 }
 
 /// Stops work in progress; `stopping`: it was pressed already.
@@ -237,14 +246,14 @@ fn button_with(
         Kind::Primary => (p.accent, p.accent, p.on_accent),
         Kind::Danger => (p.surf, p.border, p.danger),
         Kind::Cancel => (p.danger_bg, p.danger_border, p.danger),
-        Kind::Delete => (p.delete, p.delete, p.on_accent),
+        Kind::Delete => (p.delete, p.delete, white()),
     };
     div()
         .id(id.into())
         .flex_none()
         .h(px(34.))
         .px(px(14.))
-        .rounded(px(7.))
+        .rounded(px(p.button_radius()))
         .border_1()
         .border_color(border)
         .bg(bg)
@@ -340,7 +349,7 @@ impl Keys {
     fn attach(&self, p: &Palette, i: usize, segment: Stateful<Div>) -> Stateful<Div> {
         let handlers = self.handlers.clone();
         let segment = segment
-            .rounded(px(6.))
+            .rounded(px(p.segment_radius()))
             .on_mouse_down(MouseButton::Left, |_, window, _| press_stop(window))
             .on_click(move |e, window, cx| handlers[i](e, window, cx));
         if i != self.chosen {
@@ -348,7 +357,7 @@ impl Keys {
         }
         let handlers = self.handlers.clone();
         // the gap is of the highlight's colour, which the segment covers
-        let ring = focus_ring(p, p.surf);
+        let ring = focus_ring(p, p.selected_bg());
         segment
             .child(reveal_marker())
             .track_focus(&self.stop)
@@ -451,8 +460,8 @@ fn draw_grid(
             .absolute()
             .w(relative(1. / cols as f32))
             .h(relative(1. / rows as f32))
-            .rounded(px(6.))
-            .bg(p.surf)
+            .rounded(px(p.segment_radius()))
+            .bg(p.selected_bg())
             .border_1()
             .border_color(p.border)
             .with_animation(
@@ -477,7 +486,7 @@ fn draw_grid(
             .text_size(px(13.))
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
-            .text_color(if on { p.text } else { p.muted })
+            .text_color(p.item_text(on))
             .child(label);
         keys.attach(p, i, segment)
     });
@@ -487,14 +496,15 @@ fn draw_grid(
     } else {
         inner.grid().grid_cols(cols as u16).children(segments)
     };
-    div().p(px(3.)).rounded(px(8.)).bg(p.seg).child(inner)
+    div().p(px(3.)).rounded(px(p.segment_radius() + 2.)).bg(p.seg).child(inner)
 }
 
 fn draw_wrap(p: &Palette, id: &str, items: Vec<(SharedString, bool)>, keys: Keys) -> Div {
     let places: std::rc::Rc<std::cell::RefCell<Vec<Bounds<Pixels>>>> = Default::default();
     let selected = keys.chosen;
     let (from, to, epoch) = slide(id, selected);
-    let (key, seen, bg, border) = (id.to_string(), places.clone(), p.surf, p.border);
+    let (key, seen, bg, border) = (id.to_string(), places.clone(), p.selected_bg(), p.border);
+    let radius = px(p.segment_radius());
     let pill = div().absolute().top_0().left_0().size_full().with_animation(
         ElementId::NamedInteger(SharedString::from(format!("{id}-pill")), epoch as u64),
         slide_animation(),
@@ -517,7 +527,7 @@ fn draw_wrap(p: &Palette, id: &str, items: Vec<(SharedString, bool)>, keys: Keys
                                 mix(a.size.height, b.size.height),
                             ),
                         );
-                        window.paint_quad(quad(at, px(6.), bg, px(1.), border, BorderStyle::Solid));
+                        window.paint_quad(quad(at, radius, bg, px(1.), border, BorderStyle::Solid));
                     },
                 )
                 .size_full(),
@@ -538,11 +548,11 @@ fn draw_wrap(p: &Palette, id: &str, items: Vec<(SharedString, bool)>, keys: Keys
             .text_size(px(13.))
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
-            .text_color(if on { p.text } else { p.muted })
+            .text_color(p.item_text(on))
             .child(label);
         keys.attach(p, i, segment)
     });
-    div().flex_none().w_full().rounded(px(8.)).bg(p.seg).child(
+    div().flex_none().w_full().rounded(px(p.segment_radius() + 2.)).bg(p.seg).child(
         div()
             .relative()
             .flex()
