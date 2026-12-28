@@ -65,6 +65,11 @@ pub fn models_dir() -> Result<PathBuf> {
     Ok(data_dir()?.join("models"))
 }
 
+/// Downloaded files waiting to be sorted.
+pub fn incoming_dir() -> Result<PathBuf> {
+    Ok(data_dir()?.join("incoming"))
+}
+
 /// Plugins, a folder each.
 pub fn plugins_dir() -> Result<PathBuf> {
     Ok(data_dir()?.join("plugins"))

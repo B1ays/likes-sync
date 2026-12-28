@@ -16,6 +16,7 @@ use likes_providers::{FileRequest, Provider, ProviderError, oauth};
 
 use crate::app::App;
 use crate::cancel::Cancel;
+use crate::incoming::{Arrived, Incoming};
 use crate::library;
 use crate::limits::{Asked, LONGEST_WAIT, Limits};
 
@@ -27,7 +28,7 @@ struct Counters {
 }
 
 /// Runs a full sync. Errors of individual sources/files are logged and counted.
-/// Once cancelled it finishes the files it has downloaded; the rest stays in the queue.
+/// Once cancelled it finishes the files being sorted; the rest stays in the queue.
 pub(crate) async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>, cancel: &Cancel) {
     let settings = app.settings();
     let run_id = app.db.lock().unwrap().start_run(trigger).ok();
@@ -289,6 +290,7 @@ async fn download_pending(
         pending.retain(|m| m.platform.is_known());
         pending
     };
+    let incoming = Incoming::open(likes_core::paths::incoming_dir()?, &pending)?;
     if pending.is_empty() {
         return Ok((0, 0));
     }
@@ -299,6 +301,7 @@ async fn download_pending(
         s.phase = SyncPhase::Downloading;
         s.current_source = None;
         s.progress_done = 0;
+        s.progress_downloaded = 0;
         s.progress_total = total;
     });
     let http = reqwest::Client::builder()
@@ -308,69 +311,124 @@ async fn download_pending(
     let parallel = settings.max_parallel_downloads.max(1) as usize;
     let pacer = Arc::new(Pacer::new(Duration::from_millis(settings.download_delay_ms as u64)));
 
-    let limits = Arc::new(Limits::default());
-    let (mut files, mut errors) = (0, 0);
-    let mut queue = pending;
-    loop {
-        let done: Vec<Done> = futures::stream::iter(queue)
-            .take_while(|_| std::future::ready(!cancel.is_cancelled()))
-            .map(|m| {
-                let (app, http, settings) = (app.clone(), http.clone(), settings.clone());
-                let (pacer, limits) = (pacer.clone(), limits.clone());
-                async move { one_file(&app, &http, &settings, &pacer, &limits, cancel, m).await }
-            })
-            .buffer_unordered(parallel)
-            .collect()
-            .await;
-        queue = Vec::new();
-        for d in done {
-            match d {
-                Done::Stored => files += 1,
-                Done::Nothing => {}
-                Done::Failed => errors += 1,
-                Done::Later(m) => queue.push(*m),
+    let limits = Limits::default();
+    // downloads do not wait for the models: what has come is sorted next to them
+    let (arrived, waiting) = tokio::sync::mpsc::unbounded_channel();
+    let step = Step { app, settings, cancel };
+
+    let downloads = async {
+        let mut errors = 0;
+        let mut queue = pending;
+        loop {
+            let done: Vec<Got> = futures::stream::iter(queue)
+                .take_while(|_| std::future::ready(!cancel.is_cancelled()))
+                .map(|m| step.get_file(&http, &pacer, &limits, &incoming, m))
+                .buffer_unordered(parallel)
+                .inspect(|got| {
+                    if !matches!(got, Got::Later(_)) {
+                        app.update_status(|s| {
+                            s.progress_downloaded += 1;
+                            s.progress_done += u64::from(!matches!(got, Got::File(_)));
+                        });
+                    }
+                })
+                .filter_map(|got| {
+                    std::future::ready(match got {
+                        Got::File(f) => {
+                            let _ = arrived.send(*f);
+                            None
+                        }
+                        other => Some(other),
+                    })
+                })
+                .collect()
+                .await;
+            queue = Vec::new();
+            for d in done {
+                match d {
+                    Got::Failed => errors += 1,
+                    Got::Later(m) => queue.push(*m),
+                    Got::File(_) | Got::Nothing => {}
+                }
+            }
+            // the other services are finished: now the pauses are waited for
+            queue.retain(|m| limits.pause(m.platform).is_some());
+            let Some(wait) = queue.iter().filter_map(|m| limits.pause(m.platform)).min() else {
+                break;
+            };
+            if cancel.unless(tokio::time::sleep(wait)).await.is_none() {
+                break;
             }
         }
-        // the other services are finished: now the pauses are waited for
-        queue.retain(|m| limits.pause(m.platform).is_some());
-        let Some(wait) = queue.iter().filter_map(|m| limits.pause(m.platform)).min() else {
-            break;
-        };
-        if cancel.unless(tokio::time::sleep(wait)).await.is_none() {
-            break;
+        drop(arrived);
+        if settings.ai() != AiLevel::None {
+            app.update_status(|s| s.phase = SyncPhase::Classifying);
         }
-    }
-    Ok((files, errors))
+        errors
+    };
+
+    // one file at a time is in the models, the others are read, compared and written
+    let sorters = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(2, 4);
+    let sorting = futures::stream::unfold(waiting, async |mut w| Some((w.recv().await?, w)))
+        .map(|f| step.sort_file(f))
+        .buffer_unordered(sorters)
+        .fold((0, 0), |(files, errors), stored| {
+            std::future::ready(match stored {
+                Some(true) => (files + 1, errors),
+                Some(false) => (files, errors),
+                None => (files, errors + 1),
+            })
+        });
+
+    let (failed, (files, errors)) = tokio::join!(downloads, sorting);
+    Ok((files, errors + failed))
 }
 
-enum Done {
-    Stored,
-    /// A copy, a skipped or a cancelled one.
+enum Got {
+    File(Box<Arrived>),
+    /// A skipped or a cancelled one.
     Nothing,
     Failed,
     /// Its service asked to wait.
     Later(Box<PendingMedia>),
 }
 
-async fn one_file(
-    app: &Arc<App>,
-    http: &reqwest::Client,
-    settings: &Settings,
-    pacer: &Pacer,
-    limits: &Limits,
-    cancel: &Cancel,
-    m: PendingMedia,
-) -> Done {
-    if limits.pause(m.platform) != Some(Duration::ZERO) {
-        return Done::Later(Box::new(m));
-    }
-    let done = match process_media(app, http, settings, pacer, cancel, &m).await {
-        Ok(stored) => {
-            limits.answered(m.platform);
-            if stored { Done::Stored } else { Done::Nothing }
+/// What the steps of a file share.
+struct Step<'a> {
+    app: &'a Arc<App>,
+    settings: &'a Settings,
+    cancel: &'a Cancel,
+}
+
+impl Step<'_> {
+    /// Downloads a file, minding the pauses its service asked for.
+    async fn get_file(
+        &self,
+        http: &reqwest::Client,
+        pacer: &Pacer,
+        limits: &Limits,
+        incoming: &Incoming,
+        m: PendingMedia,
+    ) -> Got {
+        let app = self.app;
+        if let Some(size) = incoming.left_over(&m).await {
+            let id = m.id;
+            return match incoming.put(m, size, None, self.cancel).await {
+                Ok(Some(f)) => Got::File(Box::new(f)),
+                Ok(None) => Got::Nothing,
+                Err(e) => self.failed(id, &e).await,
+            };
         }
-        Err(e) => {
-            if let Some(wait) = asked_to_wait(&e) {
+        if limits.pause(m.platform) != Some(Duration::ZERO) {
+            return Got::Later(Box::new(m));
+        }
+        match self.fetch(http, pacer, incoming, &m).await {
+            Ok(file) => {
+                limits.answered(m.platform);
+                file.map_or(Got::Nothing, |f| Got::File(Box::new(f)))
+            }
+            Err(e) => {
+                let Some(wait) = asked_to_wait(&e) else { return self.failed(m.id, &e).await };
                 // the file is not to blame: it keeps its attempts
                 let platform = m.platform.title();
                 match limits.asked(m.platform, wait) {
@@ -383,16 +441,36 @@ async fn one_file(
                     }
                     Asked::Again => {}
                 }
-                return Done::Later(Box::new(m));
+                Got::Later(Box::new(m))
             }
-            tracing::warn!("media {}: {e:#}", m.id);
-            let (id, error) = (m.id, format!("{e:#}"));
-            let _ = app.with_db(move |db| db.mark_attempt_failed(id, &error)).await;
-            Done::Failed
         }
-    };
-    app.update_status(|s| s.progress_done += 1);
-    done
+    }
+
+    async fn failed(&self, id: i64, e: &anyhow::Error) -> Got {
+        tracing::warn!("media {id}: {e:#}");
+        let error = format!("{e:#}");
+        let _ = self.app.with_db(move |db| db.mark_attempt_failed(id, &error)).await;
+        Got::Failed
+    }
+
+    /// Sorts and stores a downloaded file: whether it was a new one, None when it failed.
+    /// Those a cancelled sync has not begun wait for the next one.
+    async fn sort_file(&self, f: Arrived) -> Option<bool> {
+        if self.cancel.is_cancelled() {
+            return Some(false);
+        }
+        let r = self.store(&f).await;
+        crate::incoming::remove(&f.path).await;
+        let stored = match r {
+            Ok(stored) => Some(stored),
+            Err(e) => {
+                self.failed(f.media.id, &e).await;
+                None
+            }
+        };
+        self.app.update_status(|s| s.progress_done += 1);
+        stored
+    }
 }
 
 fn asked_to_wait(e: &anyhow::Error) -> Option<Duration> {
@@ -424,143 +502,154 @@ impl Pacer {
     }
 }
 
-/// Returns true when a new file was stored.
-async fn process_media(
-    app: &Arc<App>,
-    http: &reqwest::Client,
-    settings: &Settings,
-    pacer: &Pacer,
-    cancel: &Cancel,
-    m: &PendingMedia,
-) -> Result<bool> {
-    let id = m.id;
-    if m.kind == MediaKind::Video || (m.kind == MediaKind::Gif && m.url.contains(".mp4")) {
-        app.with_db(move |db| db.mark_skipped(id, "video is not supported yet")).await?;
-        return Ok(false);
-    }
-    // nothing is on the disk yet, so a cancelled download is simply dropped
-    let bytes = async {
-        pacer.wait().await;
-        let mode = settings.platform(m.platform).mode;
-        let login = app.secrets.get(m.platform, mode)?.map(|cred| (mode, cred));
-        let requests = likes_providers::file_requests(m.platform, login, &m.url).await?;
-        let own = likes_providers::file_client(m.platform);
-        download(own.as_ref().unwrap_or(http), requests, OPTIONAL_WAIT).await
-    };
-    let Some(bytes) = cancel.unless(bytes).await else { return Ok(false) };
-    let bytes = bytes?;
-    let hash = blake3::hash(&bytes).to_hex().to_string();
-    let same = hash.clone();
-    let known = app.with_db(move |db| {
-        // a stored file that is gone from the disk is stored again below
-        let Some((original, path)) = db.find_by_hash(&same)? else { return Ok(false) };
-        let there = std::path::Path::new(&path).is_file();
-        if there {
-            db.mark_duplicate(id, &same, original)?;
+impl Step<'_> {
+    /// None: skipped or cancelled.
+    async fn fetch(
+        &self,
+        http: &reqwest::Client,
+        pacer: &Pacer,
+        incoming: &Incoming,
+        m: &PendingMedia,
+    ) -> Result<Option<Arrived>> {
+        let Self { app, settings, cancel } = *self;
+        let id = m.id;
+        if m.kind == MediaKind::Video || (m.kind == MediaKind::Gif && m.url.contains(".mp4")) {
+            app.with_db(move |db| db.mark_skipped(id, "video is not supported yet")).await?;
+            return Ok(None);
         }
-        Ok(there)
-    });
-    if known.await? {
-        return Ok(false);
+        // nothing is on the disk yet, so a cancelled download is simply dropped
+        let bytes = async {
+            pacer.wait().await;
+            let mode = settings.platform(m.platform).mode;
+            let login = app.secrets.get(m.platform, mode)?.map(|cred| (mode, cred));
+            let requests = likes_providers::file_requests(m.platform, login, &m.url).await?;
+            let own = likes_providers::file_client(m.platform);
+            download(own.as_ref().unwrap_or(http), requests, OPTIONAL_WAIT).await
+        };
+        let Some(bytes) = cancel.unless(bytes).await else { return Ok(None) };
+        let bytes = bytes?;
+        sniff_ext(&bytes).context("not an image")?;
+        incoming.put(m.clone(), bytes.len() as u64, Some(&bytes), cancel).await
     }
-    let ext = sniff_ext(&bytes).context("not an image")?;
 
-    // tags, characters, rating and folder; without a ready model the file goes to
-    // "other" and is analyzed later (analyzed_at stays empty)
-    let analysis = {
-        app.update_status(|s| s.phase = SyncPhase::Classifying);
-        app.touch_classifier();
-        let clf = app.classifier.clone();
-        let data = bytes.clone();
-        let (title, community) = (m.title.clone(), m.community.clone());
-        let r = tokio::task::spawn_blocking(move || {
-            clf.lock().unwrap().as_mut().map(|c| {
-                c.analyze(&data, &PostText { title: &title, community: community.as_deref() })
+    /// Returns true when a new file was stored.
+    async fn store(&self, f: &Arrived) -> Result<bool> {
+        let Self { app, settings, .. } = *self;
+        let m = &f.media;
+        let id = m.id;
+        let bytes = axum::body::Bytes::from(tokio::fs::read(&f.path).await?);
+        let hash = blake3::hash(&bytes).to_hex().to_string();
+        let same = hash.clone();
+        let known = app.with_db(move |db| {
+            // a stored file that is gone from the disk is stored again below
+            let Some((original, path)) = db.find_by_hash(&same)? else { return Ok(false) };
+            let there = std::path::Path::new(&path).is_file();
+            if there {
+                db.mark_duplicate(id, &same, original)?;
+            }
+            Ok(there)
+        });
+        if known.await? {
+            return Ok(false);
+        }
+        let ext = sniff_ext(&bytes).context("not an image")?;
+
+        // tags, characters, rating and folder; without a ready model the file goes to
+        // "other" and is analyzed later (analyzed_at stays empty)
+        let analysis = {
+            app.touch_classifier();
+            let clf = app.classifier.clone();
+            let data = bytes.clone();
+            let (title, community) = (m.title.clone(), m.community.clone());
+            let r = tokio::task::spawn_blocking(move || {
+                clf.lock().unwrap().as_mut().map(|c| {
+                    c.analyze(&data, &PostText { title: &title, community: community.as_deref() })
+                })
             })
-        })
-        .await?;
-        app.update_status(|s| s.phase = SyncPhase::Downloading);
-        match r {
-            Some(Ok(a)) => Some(a),
-            Some(Err(e)) => {
-                tracing::warn!("analyze media {}: {e:#}", m.id);
-                None
+            .await?;
+            match r {
+                Some(Ok(a)) => Some(a),
+                Some(Err(e)) => {
+                    tracing::warn!("analyze media {}: {e:#}", m.id);
+                    None
+                }
+                None => None,
             }
-            None => None,
+        };
+        if let Some(a) = &analysis
+            && a.explicit()
+            && settings.classifier.nsfw_from_image
+            && !settings.platform(m.platform).download_nsfw
+        {
+            app.with_db(move |db| db.mark_skipped(id, likes_core::db::NSFW_IMAGE_SKIP)).await?;
+            return Ok(false);
         }
-    };
-    if let Some(a) = &analysis
-        && a.explicit()
-        && settings.classifier.nsfw_from_image
-        && !settings.platform(m.platform).download_nsfw
-    {
-        app.with_db(move |db| db.mark_skipped(id, likes_core::db::NSFW_IMAGE_SKIP)).await?;
-        return Ok(false);
-    }
-    let fingerprint = {
-        let data = bytes.clone();
-        tokio::task::spawn_blocking(move || likes_core::fingerprint::of_bytes(&data)).await?
-    };
-    if let Err(e) = &fingerprint {
-        tracing::warn!("fingerprint of media {}: {e:#}", m.id);
-    }
-    // without AI features the file has no folder at all
-    let known = analysis.as_ref().map(|a| a.folder);
-    let folder = known.unwrap_or(FolderKind::Other);
-    let category = (known.is_some() || app.settings().ai() != AiLevel::None).then(|| folder.key());
-    let data: Vec<u8> = match &analysis {
-        Some(a) if settings.classifier.write_tags && a.tagged() => {
-            let kw = likes_classifier::keywords(&a.tags, settings.classifier.tag_threshold);
-            likes_core::xmp::embed(&bytes, &kw).unwrap_or_else(|| bytes.to_vec())
+        let fingerprint = {
+            let data = bytes.clone();
+            tokio::task::spawn_blocking(move || likes_core::fingerprint::of_bytes(&data)).await?
+        };
+        if let Err(e) = &fingerprint {
+            tracing::warn!("fingerprint of media {}: {e:#}", m.id);
         }
-        _ => bytes.to_vec(),
-    };
+        // without AI features the file has no folder at all
+        let known = analysis.as_ref().map(|a| a.folder);
+        let folder = known.unwrap_or(FolderKind::Other);
+        let category =
+            (known.is_some() || app.settings().ai() != AiLevel::None).then(|| folder.key());
+        let data: Vec<u8> = match &analysis {
+            Some(a) if settings.classifier.write_tags && a.tagged() => {
+                let kw = likes_classifier::keywords(&a.tags, settings.classifier.tag_threshold);
+                likes_core::xmp::embed(&bytes, &kw).unwrap_or_else(|| bytes.to_vec())
+            }
+            _ => bytes.to_vec(),
+        };
 
-    let name = format!(
-        "{}_{}_{}_{}.{ext}",
-        m.platform.as_str(),
-        sanitize_component(&m.author),
-        sanitize_component(&m.post_id),
-        m.idx
-    );
-    let dir = library::folder_dir(settings, folder);
-    tokio::fs::create_dir_all(&dir).await?;
-    let path = unique_path(dir.join(name));
-    let tmp = path.with_extension("part");
-    tokio::fs::write(&tmp, &data).await?;
-    tokio::fs::rename(&tmp, &path).await?;
+        let name = format!(
+            "{}_{}_{}_{}.{ext}",
+            m.platform.as_str(),
+            sanitize_component(&m.author),
+            sanitize_component(&m.post_id),
+            m.idx
+        );
+        let dir = library::folder_dir(settings, folder);
+        tokio::fs::create_dir_all(&dir).await?;
+        let path = unique_path(dir.join(name));
+        let tmp = path.with_extension("part");
+        tokio::fs::write(&tmp, &data).await?;
+        tokio::fs::rename(&tmp, &path).await?;
 
-    let size = data.len() as u64;
-    let record = app.with_db(move |db| {
-        let path_str = path.to_string_lossy();
-        let mut id = id;
-        match db.find_by_hash(&hash)? {
-            // the same file came from another post while this one was being analyzed
-            Some((original, stored)) if std::path::Path::new(&stored).is_file() => {
-                let _ = std::fs::remove_file(&path);
-                db.mark_duplicate(id, &hash, original)?;
-                return Ok(None);
+        let size = data.len() as u64;
+        let record = app.with_db(move |db| {
+            let path_str = path.to_string_lossy();
+            let mut id = id;
+            match db.find_by_hash(&hash)? {
+                // the same file came from another post while this one was being analyzed
+                Some((original, stored)) if std::path::Path::new(&stored).is_file() => {
+                    let _ = std::fs::remove_file(&path);
+                    db.mark_duplicate(id, &hash, original)?;
+                    return Ok(None);
+                }
+                // its file was gone: this one takes its place
+                Some((original, _)) => {
+                    db.update_file(original, &path_str, folder.key())?;
+                    db.update_size(original, size)?;
+                    db.mark_duplicate(id, &hash, original)?;
+                    id = original;
+                }
+                None => db.mark_done(id, &hash, &path_str, size, category, None)?,
             }
-            // its file was gone: this one takes its place
-            Some((original, _)) => {
-                db.update_file(original, &path_str, folder.key())?;
-                db.update_size(original, size)?;
-                db.mark_duplicate(id, &hash, original)?;
-                id = original;
+            if let Some(a) = &analysis {
+                library::store_analysis(db, id, a)?;
             }
-            None => db.mark_done(id, &hash, &path_str, size, category, None)?,
+            db.set_fingerprint(id, fingerprint.as_ref().ok())?;
+            Ok(Some(db.media_by_id(id)?))
+        });
+        let Some(record) = record.await? else { return Ok(false) };
+        if let Some(r) = record {
+            app.emit(Event::MediaSaved(r));
         }
-        if let Some(a) = &analysis {
-            library::store_analysis(db, id, a)?;
-        }
-        db.set_fingerprint(id, fingerprint.as_ref().ok())?;
-        Ok(Some(db.media_by_id(id)?))
-    });
-    let Some(record) = record.await? else { return Ok(false) };
-    if let Some(r) = record {
-        app.emit(Event::MediaSaved(r));
+        Ok(true)
     }
-    Ok(true)
 }
 
 /// How long an optional address may take to start answering.
@@ -1055,13 +1144,50 @@ mod cancel_tests {
             app.db.lock().unwrap().mark_attempt_failed(m.id, "x").unwrap();
         }
         open.store(true, Ordering::SeqCst);
+        // what an earlier sync has left is not asked for again, or deleted when not wanted
+        let left = likes_core::paths::incoming_dir().unwrap();
+        let first = app.db.lock().unwrap().pending_media(1).unwrap()[0].id;
+        std::fs::write(left.join(first.to_string()), b"\x89PNG\r\nleft").unwrap();
+        std::fs::write(left.join("999999"), "x").unwrap();
+        std::fs::write(left.join("5.part"), "x").unwrap();
+        let before = served.load(Ordering::SeqCst);
         let r = download_pending(&app, &settings, &Cancel::default()).await;
         assert_eq!(r.unwrap(), (4, 0));
+        assert_eq!(served.load(Ordering::SeqCst), before + 3);
+        assert_eq!(std::fs::read_dir(&left).unwrap().count(), 0);
         let stored: Vec<_> = std::fs::read_dir(&settings.storage_root)
             .unwrap()
             .map(|f| f.unwrap().path().extension().unwrap().to_owned())
             .collect();
         assert_eq!(stored, ["png"; 4], "no unfinished files");
+
+        // busy models do not hold the downloads back; a stop leaves the files for the next sync
+        for p in posts(21..=30, &base) {
+            app.db.lock().unwrap().upsert_post(&p, SOURCE, 0, false).unwrap();
+        }
+        let before = served.load(Ordering::SeqCst);
+        let cancel = Cancel::default();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (locked, is_locked) = std::sync::mpsc::channel();
+        let models = app.classifier.clone();
+        let busy = std::thread::spawn(move || {
+            let _models = models.lock().unwrap();
+            locked.send(()).unwrap();
+            let _ = held.recv();
+        });
+        is_locked.recv().unwrap();
+        let (r, ()) = tokio::join!(download_pending(&app, &settings, &cancel), async {
+            until(|| app.status().progress_downloaded == 10).await;
+            assert_eq!(app.status().progress_done, 0);
+            cancel.cancel();
+            drop(release);
+        });
+        busy.join().unwrap();
+        let (stored, errors) = r.unwrap();
+        assert!(stored < 10 && errors == 0);
+        let r = download_pending(&app, &settings, &Cancel::default()).await;
+        assert_eq!(r.unwrap(), (10 - stored, 0));
+        assert_eq!(served.load(Ordering::SeqCst), before + 10, "each is downloaded once");
 
         // a service that asks to wait: its files keep their attempts and come after the pause
         let asked = Arc::new(AtomicUsize::new(0));

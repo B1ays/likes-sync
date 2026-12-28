@@ -108,6 +108,7 @@ impl App {
                 current_source: None,
                 progress_done: 0,
                 progress_total: 0,
+                progress_downloaded: 0,
                 last_sync,
                 next_sync: None,
                 components: Some(components),

@@ -277,13 +277,30 @@ pub fn link(
 }
 
 pub fn progress(p: &Palette, frac: f32) -> Div {
+    progress_ahead(p, frac, 0.)
+}
+
+/// `ahead`: how far an earlier step of the same work has got, in a lighter color.
+pub fn progress_ahead(p: &Palette, frac: f32, ahead: f32) -> Div {
+    let part = |frac: f32, color| {
+        div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .h_full()
+            .w(relative(frac.clamp(0., 1.)))
+            .rounded_full()
+            .bg(color)
+    };
     div()
+        .relative()
         .h(px(8.))
         .w_full()
         .rounded_full()
         .bg(p.track)
         .overflow_hidden()
-        .child(div().h_full().w(relative(frac.clamp(0., 1.))).rounded_full().bg(p.accent))
+        .when(ahead > frac, |d| d.child(part(ahead, p.accent.opacity(0.4))))
+        .child(part(frac, p.accent))
 }
 
 /// Segmented control: one handler per option.

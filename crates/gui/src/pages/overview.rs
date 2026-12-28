@@ -89,6 +89,12 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
 
 fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     let st = s.status.clone();
+    // files are sorted while others are still being downloaded
+    let sorts = s.settings.classifier.enabled && s.settings.ai() != AiLevel::None;
+    let two_steps = st.as_ref().filter(|st| sorts && st.phase == SyncPhase::Downloading);
+    let sorted = two_steps.map(|st| t!(overview.sorted_too, n = fmt::num(st.progress_done)));
+    let ahead =
+        two_steps.map_or(0., |st| st.progress_downloaded as f32 / st.progress_total.max(1) as f32);
     let (tag, line, frac) = match &st {
         None => (t!(overview.no_connection), t!(overview.connecting).to_string(), None),
         Some(st) => match st.phase {
@@ -119,11 +125,19 @@ fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
             ),
             SyncPhase::Downloading => (
                 t!(overview.downloading),
-                t!(
-                    overview.files_done,
-                    done = fmt::num(st.progress_done),
-                    total = fmt::num(st.progress_total)
-                ),
+                if sorts {
+                    t!(
+                        overview.downloaded_of,
+                        done = fmt::num(st.progress_downloaded),
+                        total = fmt::num(st.progress_total)
+                    )
+                } else {
+                    t!(
+                        overview.files_done,
+                        done = fmt::num(st.progress_done),
+                        total = fmt::num(st.progress_total)
+                    )
+                },
                 Some(st.progress_done as f32 / st.progress_total.max(1) as f32),
             ),
             SyncPhase::Classifying => (
@@ -217,7 +231,11 @@ fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     let (cancel_above, cancel_below) =
         if shown == Some(Work::Analysis) { (cancel, None) } else { (None, cancel) };
     // a phone has no room for the time beside the count
-    let (left_above, left_below) = if s.compact { (None, left) } else { (left, None) };
+    let (left_above, sorted_above, below) = if s.compact {
+        (None, None, in_a_row(sorted.into_iter().chain(left)))
+    } else {
+        (left, sorted, None)
+    };
     let share = frac.map(|f| {
         let percent = format!("{}%", (f * 100.).round() as u32);
         match left_above {
@@ -256,7 +274,8 @@ fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                                 .text_size(px(15.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(line),
-                        ),
+                        )
+                        .children(sorted_above.map(|text| ui::sub(p, format!("· {text}")))),
                 )
                 .child(
                     div()
@@ -267,15 +286,16 @@ fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                         .children(cancel_above),
                 ),
         )
-        .child(ui::progress(
+        .child(ui::progress_ahead(
             p,
             frac.unwrap_or(if st.as_ref().is_some_and(|s| s.phase == SyncPhase::Idle) {
                 1.0
             } else {
                 0.0
             }),
+            ahead,
         ))
-        .children(left_below.map(|text| ui::sub(p, text)))
+        .children(below.map(|text| ui::sub(p, text)))
         .child(
             div()
                 .flex()
@@ -292,6 +312,17 @@ fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 ))
                 .child(fact(p, t!(overview.picture_text), checked(p, text_ok, text_state))),
         )
+}
+
+/// "Отсортировано 34 · осталось около 1 мин": the parts as one sentence.
+fn in_a_row(parts: impl Iterator<Item = String>) -> Option<String> {
+    let text = parts.map(|part| with_first(&part, char::to_lowercase)).collect::<Vec<_>>();
+    (!text.is_empty()).then(|| with_first(&text.join(" · "), char::to_uppercase))
+}
+
+fn with_first<C: Iterator<Item = char>>(text: &str, change: impl Fn(char) -> C) -> String {
+    let mut rest = text.chars();
+    rest.next().into_iter().flat_map(change).chain(rest).collect()
 }
 
 /// A value with a check mark when all is well.

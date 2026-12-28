@@ -224,12 +224,15 @@ pub struct DaemonStatus {
     pub components: Option<ComponentStatus>,
     pub version: String,
     pub phase: SyncPhase,
-    /// The sync was told to stop and is finishing the files it has downloaded.
+    /// The sync was told to stop and is finishing the files it is sorting.
     #[serde(default)]
     pub sync_cancelling: bool,
     pub current_source: Option<Source>,
     pub progress_done: u64,
     pub progress_total: u64,
+    /// Files of the total that are downloaded, sorted or not; `progress_done` are finished.
+    #[serde(default)]
+    pub progress_downloaded: u64,
     pub last_sync: Option<DateTime<Utc>>,
     pub next_sync: Option<DateTime<Utc>>,
     pub classifier_ready: bool,
