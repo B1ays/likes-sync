@@ -23,6 +23,9 @@ pub(super) fn detail<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
     };
     let preview = s.preview(&m, Thumb::Detail, cx);
     let actions = crate::viewer::page_actions(s, &m, cx);
+    let similar = similar_button(s, p, "lib-similar", &m, cx);
+    // two buttons share a row; with more of them the similar pictures get their own
+    let share_row = actions.len() == 1;
     panel
         .child(
             div()
@@ -45,20 +48,18 @@ pub(super) fn detail<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
         .child(
             div()
                 .flex()
-                .flex_col()
+                .flex_wrap()
                 .gap(px(8.))
                 .pt(px(6.))
-                .children(
-                    similar_button(s, p, "lib-similar", &m, cx)
-                        .map(|b| b.w_full().justify_center()),
-                )
-                .child(
-                    div().flex().flex_wrap().gap(px(8.)).children(
-                        actions.into_iter().map(|a| {
-                            ui::button(a.id, p, Kind::Normal, Some(a.icon), a.label, a.run)
-                        }),
-                    ),
-                ),
+                .children(similar.map(|b| {
+                    let b = if share_row { b.flex_grow(1.) } else { b.w_full() };
+                    b.justify_center()
+                }))
+                .children(actions.into_iter().map(|a| {
+                    ui::button(a.id, p, Kind::Normal, Some(a.icon), a.label, a.run)
+                        .flex_grow(1.)
+                        .justify_center()
+                })),
         )
 }
 
