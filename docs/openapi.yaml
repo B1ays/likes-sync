@@ -1085,6 +1085,10 @@ components:
         connected: { type: boolean }
         username: { type: [string, "null"] }
         last_error: { type: [string, "null"] }
+        signed_in:
+          type: array
+          items: { $ref: "#/components/schemas/AuthMode" }
+          description: Every way with a sign-in kept, the chosen one or not
 
     MediaTag:
       type: object

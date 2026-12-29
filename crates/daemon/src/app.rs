@@ -7,6 +7,7 @@ use likes_core::config::Settings;
 use likes_core::db::Db;
 use likes_core::model::*;
 use likes_core::secrets::SecretStore;
+use likes_core::service::SignIn;
 use likes_ipc::{Event, LogLevel};
 use tokio::sync::{Notify, broadcast};
 
@@ -90,6 +91,15 @@ impl App {
             } else if let Err(e) = settings.save() {
                 // remembered from the start: signing in must not end the first-run steps
                 tracing::warn!("settings not saved: {e:#}");
+            }
+        }
+        // the program was closed before a sign-in by another way had ended
+        for p in Platform::all() {
+            if let Some(way) = crate::accounts::way_back(&settings, &secrets, p) {
+                settings.platform_mut(p).mode = way;
+                if let Err(e) = settings.save() {
+                    tracing::warn!("settings not saved: {e:#}");
+                }
             }
         }
         let last_sync = db.last_finished_run().ok().flatten();
@@ -261,7 +271,10 @@ impl App {
             .map(|p| {
                 let mode = settings.platform(p).mode;
                 let cred = self.secrets.get(p, mode).ok().flatten();
+                let ways = p.service().sign_in.iter().map(SignIn::mode);
+                let kept = |way: &_| self.secrets.get(p, *way).is_ok_and(|c| c.is_some());
                 AccountStatus {
+                    signed_in: ways.filter(kept).collect(),
                     platform: p,
                     mode,
                     connected: cred.is_some(),

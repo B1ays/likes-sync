@@ -47,7 +47,10 @@ impl Handler for IpcHandler {
             Request::StartLogin { platform, link, expected_mode } => {
                 match accounts::start_login(app, platform, link, None, expected_mode) {
                     Ok(()) => Response::Ok,
-                    Err(e) => Response::error(e),
+                    Err(e) => {
+                        accounts::go_back(app, platform);
+                        Response::error(e)
+                    }
                 }
             }
             Request::StartOAuthLogin { platform, client_id, client_secret } => {
@@ -59,7 +62,10 @@ impl Handler for IpcHandler {
                     Some(likes_core::model::AuthMode::OAuth),
                 ) {
                     Ok(()) => Response::Ok,
-                    Err(e) => Response::error(e),
+                    Err(e) => {
+                        accounts::go_back(app, platform);
+                        Response::error(e)
+                    }
                 }
             }
             Request::Browsers => match tokio::task::spawn_blocking(crate::browsers::list).await {
@@ -70,7 +76,10 @@ impl Handler for IpcHandler {
                 match accounts::browser_oauth(app, platform, client_secret, open) {
                     Ok(Some(url)) => Response::BrowserOAuth { url },
                     Ok(None) => Response::Ok,
-                    Err(e) => Response::error(e),
+                    Err(e) => {
+                        accounts::go_back(app, platform);
+                        Response::error(e)
+                    }
                 }
             }
             Request::CancelBrowserOAuth { platform } => {
@@ -86,7 +95,10 @@ impl Handler for IpcHandler {
             Request::SignInWithCookies { platform, cookies } => {
                 match accounts::sign_in_with_cookies(app, platform, cookies).await {
                     Ok(_) => Response::Ok,
-                    Err(e) => Response::error(format!("{e:#}")),
+                    Err(e) => {
+                        accounts::go_back(app, platform);
+                        Response::error(format!("{e:#}"))
+                    }
                 }
             }
             Request::SignInWithAppPassword { platform, identifier, password } => {

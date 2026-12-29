@@ -125,6 +125,7 @@ fn every_service_page_draws(cx: &mut TestAppContext) {
                                 connected: true,
                                 username: Some("name".into()),
                                 last_error,
+                                signed_in: vec![way.mode()],
                             })
                             .collect();
                     });
@@ -376,6 +377,57 @@ fn the_list_of_browsers_stays_with_its_service(cx: &mut TestAppContext) {
         assert!(s.browser_menu.open.is_none());
         assert!(!super::has_api_button(s, Platform::X), "a late answer opens nothing");
     });
+}
+
+#[gpui_kit::test]
+fn a_way_only_looked_at_is_not_chosen(cx: &mut TestAppContext) {
+    let _same = SERVICES.read().unwrap();
+    let (shell, asked, cx) = open(cx, (true, false));
+    let x = Platform::X;
+    let account = |signed_in: Vec<AuthMode>| AccountStatus {
+        platform: x,
+        mode: AuthMode::Cookie,
+        connected: true,
+        username: None,
+        last_error: None,
+        signed_in,
+    };
+    let shown = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| (super::way_of(s, x).mode(), s.settings.platform(x).mode))
+    };
+    let press = |cx: &mut VisualTestContext, mode| {
+        shell.update(cx, |s, cx| {
+            super::show_way(s, x, mode, cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    use AuthMode::{Cookie, OAuth};
+    draw(&shell, cx, |s| {
+        s.page = Page::Service(x);
+        s.accounts = vec![account(vec![Cookie])];
+    });
+    press(cx, OAuth);
+    assert_eq!(shown(cx), (OAuth, Cookie));
+    assert!(asked.borrow().iter().all(|r| !matches!(r, Request::SetSettings { .. })));
+    // another page and back
+    draw(&shell, cx, |s| s.page = Page::Accounts);
+    draw(&shell, cx, |s| s.page = Page::Service(x));
+    assert_eq!(shown(cx), (Cookie, Cookie));
+
+    // a sign-in chooses the way; when it fails the daemon brings the old one back,
+    // and the form stays
+    press(cx, OAuth);
+    cx.update(|window, cx| shell.update(cx, |s, cx| super::sign_in(s, x, window, cx)));
+    cx.run_until_parked();
+    assert_eq!(shown(cx), (OAuth, OAuth));
+    draw(&shell, cx, |s| s.settings.platform_mut(x).mode = Cookie);
+    assert_eq!(shown(cx), (OAuth, Cookie));
+
+    // signed in both ways: a press is enough
+    draw(&shell, cx, |s| s.accounts = vec![account(vec![Cookie, OAuth])]);
+    press(cx, OAuth);
+    assert_eq!(shown(cx), (OAuth, OAuth));
 }
 
 #[gpui_kit::test]

@@ -138,6 +138,9 @@ pub struct AccountStatus {
     pub connected: bool,
     pub username: Option<String>,
     pub last_error: Option<String>,
+    /// Every way with a sign-in kept, the chosen one or not.
+    #[serde(default)]
+    pub signed_in: Vec<AuthMode>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

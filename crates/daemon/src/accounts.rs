@@ -8,9 +8,9 @@ use anyhow::{Context, Result, bail};
 use likes_core::config::Settings;
 use likes_core::model::*;
 use likes_core::protocol::OpenIn;
-use likes_core::secrets::Credential;
+use likes_core::secrets::{Credential, SecretStore};
 use likes_core::service::SignIn;
-use likes_ipc::LogLevel;
+use likes_ipc::{Event, LogLevel};
 use likes_providers::oauth;
 use tokio::io::AsyncBufReadExt;
 
@@ -85,6 +85,7 @@ pub fn start_login(
         let result = cookie_login(platform, link).await;
         complete(&app, platform, way.mode(), result, &chosen_id).await;
         *app.login_running.lock().unwrap() = None;
+        go_back(&app, platform);
     });
     Ok(())
 }
@@ -176,8 +177,45 @@ fn browser_login(
         .await;
         complete(&app, platform, AuthMode::OAuth, result, &login.client_id).await;
         *app.login_running.lock().unwrap() = None;
+        go_back(&app, platform);
     });
     Ok(url)
+}
+
+/// Another way the service is signed in to, when the chosen one is not. Signing out erases
+/// every sign-in, so this is a change of the way that did not end with one.
+pub(crate) fn way_back(
+    settings: &Settings,
+    secrets: &SecretStore,
+    platform: Platform,
+) -> Option<AuthMode> {
+    let chosen = settings.sign_in(platform)?.mode();
+    // sign-ins that cannot be read now are no reason to change anything
+    if secrets.get(platform, chosen).ok()?.is_some() {
+        return None;
+    }
+    let mut ways = platform.service().sign_in.iter().map(SignIn::mode);
+    ways.find(|&way| secrets.get(platform, way).is_ok_and(|c| c.is_some()))
+}
+
+/// After a sign-in that failed or was given up: the way that still works is chosen again.
+pub(crate) fn go_back(app: &App, platform: Platform) {
+    // one that is still under way ends here too
+    if *app.login_running.lock().unwrap() == Some(platform) {
+        return;
+    }
+    let mut settings = app.settings.lock().unwrap();
+    let Some(way) = way_back(&settings, &app.secrets, platform) else { return };
+    let mut new = settings.clone();
+    new.platform_mut(platform).mode = way;
+    if let Err(e) = new.save() {
+        tracing::warn!("settings not saved: {e:#}");
+        return;
+    }
+    *settings = new;
+    drop(settings);
+    app.emit(Event::AccountsChanged);
+    app.emit(Event::SettingsChanged);
 }
 
 /// Stops waiting for a browser when the way to sign in or the client id it was opened
@@ -439,4 +477,28 @@ pub(crate) fn forget(app: &App, platform: Platform) -> Result<()> {
     let _ = std::fs::remove_dir_all(profile);
     app.set_account_error(platform, None);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_way_that_works_is_found_again() {
+        let path = std::env::temp_dir().join(format!("likes-way-back-{}.bin", std::process::id()));
+        #[cfg(windows)]
+        let secrets = SecretStore::new(&path);
+        #[cfg(unix)]
+        let secrets = SecretStore::with_key(&path, Some([7; 32]));
+        let mut settings = Settings::default();
+        let x = Platform::X;
+        settings.platform_mut(x).mode = AuthMode::OAuth;
+        assert_eq!(way_back(&settings, &secrets, x), None, "signed in nowhere");
+        secrets.set(x, AuthMode::Cookie, Credential::default()).unwrap();
+        assert_eq!(way_back(&settings, &secrets, x), Some(AuthMode::Cookie));
+        assert_eq!(way_back(&settings, &secrets, Platform::REDDIT), None);
+        secrets.set(x, AuthMode::OAuth, Credential::default()).unwrap();
+        assert_eq!(way_back(&settings, &secrets, x), None, "the new one works");
+        std::fs::remove_file(path).ok();
+    }
 }

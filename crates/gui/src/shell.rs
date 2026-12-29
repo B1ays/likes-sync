@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::config::{Settings, ThemeChoice};
 use likes_core::model::{
-    AccountStatus, DaemonStatus, MediaRecord, Platform, StorageStats, SyncPhase,
+    AccountStatus, AuthMode, DaemonStatus, MediaRecord, Platform, StorageStats, SyncPhase,
 };
 use likes_core::protocol::{Event, LogLevel, Request, Response};
 
@@ -75,6 +75,9 @@ pub struct Shell {
     pub(crate) settings_page: Option<Entity<SettingsPage>>,
     pub(crate) service_inputs: crate::pages::service::ServiceInputs,
     pub(crate) browser_menu: crate::pages::service::BrowserMenu,
+    /// A way to sign in looked at on a service's page while another one works. It is
+    /// chosen in the settings only by a sign-in, and forgotten when the page is left.
+    pub(crate) way_shown: Option<(Platform, AuthMode)>,
     /// Enter pressed in the sign-in link field; handled in render, which has the window.
     pub(crate) pending_link_login: Option<Platform>,
     pub lib: crate::pages::library::Library,
@@ -178,6 +181,7 @@ impl Shell {
             settings_page: None,
             service_inputs,
             browser_menu: Default::default(),
+            way_shown: None,
             pending_link_login: None,
             lib,
             backend,
@@ -551,6 +555,9 @@ impl Shell {
 
     #[cfg(target_family = "wasm")]
     pub fn browser_scroll(&mut self, y: f32) {
+        if self.shown_page != Some(self.page) {
+            self.way_shown = None;
+        }
         // A history traversal already supplied the new page's initial offset.
         self.shown_page = Some(self.page);
         self.main_scroll.set_offset(point(px(0.), px(-y)));
@@ -752,6 +759,7 @@ impl Render for Shell {
             }
             self.shown_page = Some(self.page);
             self.browser_menu = Default::default();
+            self.way_shown = None;
             self.main_scroll.set_offset(point(px(0.), px(0.)));
         }
         self.compact = crate::library::is_compact(self, window);

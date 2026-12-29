@@ -322,6 +322,8 @@ fn with_way(
     {
         st.platform_mut(pl).client_id = client_id;
     }
+    // the forms stay where they are if it fails and the way that works comes back
+    s.way_shown = Some((pl, mode));
     if st == s.settings {
         return then(s, cx);
     }
@@ -332,14 +334,40 @@ fn with_way(
     });
 }
 
-/// The chosen way to sign in: forms and pages are only for services the program has.
+/// The way to sign in that the page shows: the chosen one, or another one looked at.
+fn shown_way(s: &Shell, pl: Platform) -> Option<&'static SignIn> {
+    let looked_at = s.way_shown.filter(|w| w.0 == pl).map(|w| w.1);
+    let other = pl.service().sign_in.iter().find(|w| Some(w.mode()) == looked_at);
+    other.or_else(|| s.settings.sign_in(pl))
+}
+
+/// The same: forms and pages are only for services the program has.
 fn way_of(s: &Shell, pl: Platform) -> &'static SignIn {
-    s.settings.sign_in(pl).expect("a service the program has")
+    shown_way(s, pl).expect("a service the program has")
+}
+
+/// The page shows a way that is not signed in to, while the chosen one still works.
+fn looks_elsewhere(s: &Shell, pl: Platform) -> bool {
+    shown_way(s, pl).map(SignIn::mode) != s.settings.sign_in(pl).map(SignIn::mode)
+}
+
+/// A press on one of the ways. The chosen one stays until a sign-in, if it works.
+fn show_way(s: &mut Shell, pl: Platform, mode: AuthMode, cx: &mut Context<Shell>) {
+    let works = s.account(pl).is_some_and(|a| a.connected && !a.signed_in.contains(&mode));
+    if works && s.settings.platform(pl).mode != mode {
+        s.way_shown = Some((pl, mode));
+        return;
+    }
+    s.way_shown = None;
+    if s.settings.platform(pl).mode != mode {
+        s.settings.platform_mut(pl).mode = mode;
+        s.save_settings(s.settings.clone(), cx);
+    }
 }
 
 /// Opens the service's sign-in window on this computer.
 fn sign_in(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Context<Shell>) {
-    if matches!(s.settings.sign_in(pl), Some(SignIn::OAuth(o)) if o.with_secret) {
+    if matches!(shown_way(s, pl), Some(SignIn::OAuth(o)) if o.with_secret) {
         let client_id = s.service_inputs.client_id(pl, cx).unwrap_or_default();
         let Some(input) = s.service_inputs.app(pl).and_then(|f| f.secret.clone()) else { return };
         let client_secret = input.read(cx).value().trim().to_string();
@@ -350,7 +378,7 @@ fn sign_in(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Context<Sh
             s.send(Request::StartOAuthLogin { platform: pl, client_id, client_secret }, cx)
         });
     } else {
-        let Some(mode) = s.settings.sign_in(pl).map(SignIn::mode) else { return };
+        let Some(mode) = shown_way(s, pl).map(SignIn::mode) else { return };
         with_way(s, pl, mode, cx, move |s, cx| {
             s.send(Request::StartLogin { platform: pl, link: None, expected_mode: Some(mode) }, cx)
         });
@@ -429,7 +457,7 @@ fn has_api_button(s: &Shell, pl: Platform) -> bool {
     if s.first_run() {
         return s.onboarding.shows(pl) && s.onboarding.way == Some(Way::Api);
     }
-    s.page == Page::Service(pl) && matches!(s.settings.sign_in(pl), Some(SignIn::OAuth(_)))
+    s.page == Page::Service(pl) && matches!(shown_way(s, pl), Some(SignIn::OAuth(_)))
 }
 
 fn show_browsers(
@@ -824,7 +852,9 @@ pub fn render(
     _window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
-    let conn = connection(s, pl);
+    // the buttons and the forms are for the way shown; the line under the name tells
+    // how the service is connected
+    let conn = if looks_elsewhere(s, pl) { Conn::Disconnected } else { connection(s, pl) };
     let connected = matches!(conn, Conn::Connected(_));
     let ps = s.settings.platform(pl).clone();
     let service = pl.service();
@@ -921,14 +951,7 @@ pub fn render(
     });
 
     let set_mode = move |mode: AuthMode, cx: &mut Context<Shell>| {
-        Shell::on(cx, move |s, _, cx| {
-            if s.settings.platform(pl).mode != mode {
-                let mut st = s.settings.clone();
-                st.platform_mut(pl).mode = mode;
-                s.settings.platform_mut(pl).mode = mode;
-                s.save_settings(st, cx);
-            }
-        })
+        Shell::on(cx, move |s, _, cx| show_way(s, pl, mode, cx))
     };
     let mut conn_card = section(p, t!(service.connection))
         .gap(px(12.))
@@ -944,7 +967,7 @@ pub fn render(
                                 SignIn::OAuth(_) => t!(service.way_api),
                                 SignIn::AppPassword(_) => t!(service.way_app_password),
                             };
-                            (label.into(), ps.mode == w.mode(), set_mode(w.mode(), cx))
+                            (label.into(), way.mode() == w.mode(), set_mode(w.mode(), cx))
                         })
                         .collect(),
                 )),
