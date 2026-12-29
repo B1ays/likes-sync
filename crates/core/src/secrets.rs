@@ -296,8 +296,13 @@ fn dpapi(data: &[u8], encrypt: bool) -> Result<Vec<u8>> {
 }
 
 #[cfg(unix)]
+mod password_store;
+
+#[cfg(unix)]
 mod unix {
     use std::sync::Mutex;
+
+    use super::password_store;
 
     use anyhow::{Context, Result, anyhow, bail};
     use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng};
@@ -378,17 +383,17 @@ mod unix {
                     if let Some(k) = *cache {
                         return Ok(k);
                     }
-                    let entry = keyring::Entry::new(service, ACCOUNT)?;
-                    let k = match entry.get_secret() {
-                        Ok(v) => {
+                    let entry = password_store::Entry { service, account: ACCOUNT };
+                    let k = match entry.get()? {
+                        Some(v) => {
                             v.try_into().map_err(|_| anyhow!("stored key has the wrong length"))?
                         }
-                        Err(keyring::Error::NoEntry) if create => {
+                        None if create => {
                             let k: [u8; 32] = ChaCha20Poly1305::generate_key(&mut OsRng).into();
-                            entry.set_secret(&k)?;
+                            entry.create(&k)?;
                             k
                         }
-                        Err(e) => return Err(e.into()),
+                        None => bail!("no key in the password store"),
                     };
                     *cache = Some(k);
                     Ok(k)
@@ -556,7 +561,7 @@ mod tests {
         assert!(!String::from_utf8_lossy(&raw).contains("secret-value"));
         // a fresh store has no cached key: it must come from the password store
         assert_eq!(store(&path).get(Platform::X, AuthMode::Cookie).unwrap(), Some(c));
-        keyring::Entry::new(SERVICE, "secrets-key").unwrap().delete_credential().unwrap();
+        password_store::Entry { service: SERVICE, account: "secrets-key" }.delete().unwrap();
         // without the key the file cannot be read
         assert!(store(&path).get(Platform::X, AuthMode::Cookie).is_err());
         std::fs::remove_file(path).ok();

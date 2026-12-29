@@ -12,7 +12,7 @@ publish.workspace = true
 [features]
 default = ["native"]
 # storage, settings files, secrets, previews: everything but the shared data types
-native = ["dep:anyhow", "dep:serde_json", "dep:rusqlite", "dep:directories", "dep:toml", "dep:image", "dep:windows", "dep:keyring", "dep:chacha20poly1305", "dep:sha2", "dep:tracing"]
+native = ["dep:anyhow", "dep:serde_json", "dep:rusqlite", "dep:directories", "dep:toml", "dep:image", "dep:windows", "dep:dbus-secret-service", "dep:chacha20poly1305", "dep:sha2", "dep:tracing"]
 
 [dependencies]
 anyhow = { workspace = true, optional = true }
@@ -37,7 +37,7 @@ windows = { workspace = true, features = ["Win32_Security_Cryptography", "Win32_
 
 # Linux: secrets.bin is encrypted with a key kept in the desktop's password store (Secret Service)
 [target.'cfg(unix)'.dependencies]
-keyring = { version = "3.6", default-features = false, features = ["sync-secret-service", "crypto-rust"], optional = true }
+dbus-secret-service = { version = "4.2", features = ["crypto-rust"], optional = true }
 chacha20poly1305 = { version = "0.10", optional = true }
 sha2 = { version = "0.10", optional = true }
 tracing = { workspace = true, optional = true }
