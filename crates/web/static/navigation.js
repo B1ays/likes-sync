@@ -7,7 +7,8 @@ let restoring = false;
 let closing = false;
 let range = 0;
 let lastY = 0;
-// Parts of the library that GPUI scrolls itself: the tags, the text of a picture.
+// Parts of the library that GPUI scrolls itself: the tags, the chosen file and the text
+// of its picture inside that panel.
 let areas = [];
 
 window.libraryAreas = numbers => {
@@ -21,9 +22,9 @@ window.libraryAreas = numbers => {
 // Pictures like a given one are shown in the library, as a page after it.
 const isSimilar = page => page.startsWith("similar-");
 
-function areaUnder({ clientX: x, clientY: y }) {
-    if (!current || current.layer || !(current.page === "library" || isSimilar(current.page))) return undefined;
-    return areas.find(a => x >= a.x && x < a.x + a.width && y >= a.y && y < a.y + a.height);
+function areasUnder({ clientX: x, clientY: y }) {
+    if (!current || current.layer || !(current.page === "library" || isSimilar(current.page))) return [];
+    return areas.filter(a => x >= a.x && x < a.x + a.width && y >= a.y && y < a.y + a.height);
 }
 
 function entry(page, layer, value, y, parent) {
@@ -114,8 +115,8 @@ window.installNavigation = (change, open) => {
     // The rest of the canvas uses native document scrolling.
     window.addEventListener("wheel", event => {
         if (current?.layer || !(event.target instanceof HTMLCanvasElement)) return;
-        const area = areaUnder(event);
-        if (area && (event.deltaY < 0 ? area.offset > 0 : area.offset < area.max)) return;
+        const moves = area => event.deltaY < 0 ? area.offset > 0 : area.offset < area.max;
+        if (areasUnder(event).some(moves)) return;
         event.stopPropagation();
     }, { capture: true, passive: true });
 
@@ -124,7 +125,7 @@ window.installNavigation = (change, open) => {
     const keepTouch = event => event.preventDefault();
     window.addEventListener("touchstart", event => {
         window.removeEventListener("touchmove", keepTouch);
-        if (event.touches.length === 1 && areaUnder(event.touches[0])) {
+        if (event.touches.length === 1 && areasUnder(event.touches[0]).length) {
             window.addEventListener("touchmove", keepTouch, { passive: false });
         }
     }, { passive: true });

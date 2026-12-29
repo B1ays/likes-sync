@@ -11,4 +11,4 @@ pub mod service;
 pub mod settings;
 pub mod storage;
 
-pub use crate::page::{columns, frame_for, header};
+pub use crate::page::{columns, header, screen};

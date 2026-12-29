@@ -188,12 +188,13 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
         rows.push(div().flex().gap(px(16.)).children(row));
     }
 
-    super::frame_for(s.compact, s.framed)
-        .child(super::header(
-            p,
-            t!(nav.accounts),
-            t!(accounts.subtitle),
-            vec![plugins.into_any_element()],
-        ))
-        .child(div().flex().flex_col().gap(px(16.)).children(rows))
+    let head =
+        super::header(p, t!(nav.accounts), t!(accounts.subtitle), vec![plugins.into_any_element()]);
+    super::screen(
+        s.compact,
+        s.framed,
+        &s.main_scroll,
+        div().child(head),
+        div().child(div().flex().flex_col().gap(px(16.)).children(rows)),
+    )
 }

@@ -373,7 +373,10 @@ impl Render for SettingsPage {
         let p = Shell::palette(cx);
         let dirty = self.dirty();
         let ai = self.draft.classifier.ai;
-        let compact = self.shell.upgrade().is_some_and(|s| s.read(cx).compact);
+        let (compact, scroll) = match self.shell.upgrade() {
+            Some(s) => (s.read(cx).compact, s.read(cx).main_scroll.clone()),
+            None => (false, ScrollHandle::new()),
+        };
 
         let header_actions = vec![
             ui::button(
@@ -399,51 +402,51 @@ impl Render for SettingsPage {
         ];
         let subtitle = if dirty { t!(settings.unsaved) } else { t!(settings.subtitle) };
 
-        super::frame_for(compact, crate::frame::shown(window))
-            .child(super::header(&p, t!(nav.settings), subtitle, header_actions))
-            .child(
-                super::columns(compact)
-                    .gap(px(16.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(16.))
-                            .child(self.appearance_section(&p, cx))
-                            .child(self.viewing_section(&p, compact, cx))
-                            .child(self.sync_section(&p, compact))
-                            .child(self.general_section(&p, compact, cx))
-                            .child(self.ai_section(&p, cx))
-                            .when(ai != AiLevel::None, |d| d.child(self.tags_section(&p, cx))),
-                    )
-                    .child(
-                        div()
-                            .flex_grow(1.15)
-                            .flex_shrink(1.)
-                            .flex_basis(relative(0.))
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(16.))
-                            .when(ai != AiLevel::None, |d| {
-                                d.child(crate::components::settings(
-                                    &p,
-                                    self.shell.clone(),
-                                    ai,
-                                    self.caps.windows,
-                                    cx,
-                                ))
-                                .child(self.sorting_section(&p, compact, cx))
-                            })
-                            .when(ai == AiLevel::Full, |d| {
-                                d.child(self.characters_section(&p, compact, cx))
-                            })
-                            .child(self.web_card(&p, cx))
-                            .child(self.tokens_section(&p, compact, cx)),
-                    ),
-            )
+        let head = div().child(super::header(&p, t!(nav.settings), subtitle, header_actions));
+        let body = div().child(
+            super::columns(compact)
+                .gap(px(16.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(16.))
+                        .child(self.appearance_section(&p, cx))
+                        .child(self.viewing_section(&p, compact, cx))
+                        .child(self.sync_section(&p, compact))
+                        .child(self.general_section(&p, compact, cx))
+                        .child(self.ai_section(&p, cx))
+                        .when(ai != AiLevel::None, |d| d.child(self.tags_section(&p, cx))),
+                )
+                .child(
+                    div()
+                        .flex_grow(1.15)
+                        .flex_shrink(1.)
+                        .flex_basis(relative(0.))
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(16.))
+                        .when(ai != AiLevel::None, |d| {
+                            d.child(crate::components::settings(
+                                &p,
+                                self.shell.clone(),
+                                ai,
+                                self.caps.windows,
+                                cx,
+                            ))
+                            .child(self.sorting_section(&p, compact, cx))
+                        })
+                        .when(ai == AiLevel::Full, |d| {
+                            d.child(self.characters_section(&p, compact, cx))
+                        })
+                        .child(self.web_card(&p, cx))
+                        .child(self.tokens_section(&p, compact, cx)),
+                ),
+        );
+        super::screen(compact, crate::frame::shown(window), &scroll, head, body)
     }
 }
 

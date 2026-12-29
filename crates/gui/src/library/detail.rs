@@ -14,9 +14,13 @@ use crate::fmt;
 use crate::palette::Palette;
 use crate::ui::{self, Kind, on};
 
+/// The chosen file, for the panel beside the grid.
 pub(super) fn detail<H: Host>(s: &H, p: &Palette, cx: &mut Context<H>) -> Div {
-    let panel = ui::card(p).w(px(270.)).flex_none().p(px(14.)).flex().flex_col().gap(px(10.));
+    let panel = div().p(px(14.)).flex().flex_col().gap(px(10.));
     let lib = s.lib();
+    if lib.detail_of.replace(lib.selected) != lib.selected {
+        lib.detail_scroll.set_offset(Point::default());
+    }
     lib.picture_text.shown.set(false);
     let Some(m) = lib.selected.and_then(|id| lib.file(id)).cloned() else {
         return panel.child(ui::sub(p, t!(library.pick_file)));

@@ -9,7 +9,6 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
-use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis};
 use gpui_kit::component::{ActiveTheme, IconName, Theme, ThemeMode};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -796,40 +795,14 @@ impl Render for Shell {
         } else {
             None
         };
-        // the scrollbar is a sibling of the scrolled area, so it stays in place
-        let main = div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .h_full()
-            .child(Scrollbar::bind_scroll_parent(
-                div()
-                    .id("main")
-                    .size_full()
-                    .when(cfg!(target_family = "wasm"), |d| d.overflow_hidden())
-                    .when(!cfg!(target_family = "wasm"), |d| d.overflow_y_scroll())
-                    .track_scroll(&self.main_scroll)
-                    // The end of the page can be scrolled out from under the address bar.
-                    // As padding it also shortens the least height of a page: one that
-                    // fits above the bar does not scroll.
-                    .when(self.compact, |d| d.pb(covered_bottom(window)))
-                    .child(page),
-                // Tab brings what it stops on into view
-                std::rc::Rc::new(self.main_scroll.clone()),
-                ScrollbarAxis::Vertical,
-            ))
-            .when(!cfg!(target_family = "wasm"), |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .child(Scrollbar::vertical(&self.main_scroll)),
-                )
-            });
+        // a phone and the first steps scroll whole; other pages scroll under their heads
+        let main = if self.compact || first_run {
+            let below = if self.compact { covered_bottom(window) } else { px(0.) };
+            crate::page::scrolling(&self.main_scroll, below, page)
+        } else {
+            div().relative().flex_1().min_w_0().min_h_0().child(page)
+        }
+        .h_full();
         #[cfg(target_family = "wasm")]
         let main = {
             let shell = cx.entity().downgrade();
@@ -856,7 +829,7 @@ impl Render for Shell {
                 .size_full(),
             )
         };
-        // the window's buttons keep their strip while the page scrolls under it
+        // the window's buttons keep a strip of their own over the page
         let main = if self.framed {
             div()
                 .flex_1()

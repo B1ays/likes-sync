@@ -54,8 +54,8 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
         .into_any_element()
     });
 
-    super::frame_for(s.compact, s.framed)
-        .child(super::header(p, t!(nav.overview), t!(overview.subtitle), actions))
+    let head = div().child(super::header(p, t!(nav.overview), t!(overview.subtitle), actions));
+    let body = div()
         .children(super::folders::warnings(s, p, cx))
         .children(s.status.as_ref().and_then(|st| st.components.as_ref()).and_then(|state| {
             let block = crate::components::progress(p, state).or_else(|| {
@@ -84,7 +84,8 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
                         .min_w_0(),
                 )
                 .child(journal(s, p).flex_1().min_w_0()),
-        )
+        );
+    super::screen(s.compact, s.framed, &s.main_scroll, head, body)
 }
 
 fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {

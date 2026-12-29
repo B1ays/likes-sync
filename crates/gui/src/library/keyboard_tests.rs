@@ -237,6 +237,41 @@ fn a_long_page_scrolls_to_the_focus(cx: &mut TestAppContext) {
     assert!(scrolled(cx) < 0., "the page stayed at the top");
 }
 
+#[gpui_kit::test]
+fn only_the_cards_scroll(cx: &mut TestAppContext) {
+    let (shell, cx) = library(cx);
+    cx.simulate_resize(size(px(1100.), px(700.)));
+    shell.update(cx, |s, cx| {
+        s.lib.items = (1..=60).map(file).collect();
+        s.lib.total = 60;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let area = shell.read_with(cx, |s, _| s.main_scroll.bounds());
+    // under the title and the search, between the two panels, down to the window's edge
+    assert!(area.top() > px(120.) && area.bottom() == px(700.), "{area:?}");
+    assert!(area.left() > px(400.) && area.right() < px(820.), "{area:?}");
+    let offset = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| f32::from(s.main_scroll.offset().y))
+    };
+    let wheel = |cx: &mut VisualTestContext, x: f32, y: f32| {
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: point(px(x), px(y)),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-100.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    wheel(cx, 600., 40.);
+    assert_eq!(offset(cx), 0.);
+    wheel(cx, 600., 500.);
+    assert!(offset(cx) < 0.);
+    // the last card can be brought into view
+    shell.update(cx, |s, _| super::grid::reveal(s, 59));
+    let max = shell.read_with(cx, |s, _| f32::from(s.main_scroll.max_offset().y));
+    assert!(max + offset(cx) < 40., "{max} {}", offset(cx));
+}
+
 /// Enter as a person presses it: a button clicks when the key comes up.
 fn press_enter(cx: &mut VisualTestContext) {
     cx.simulate_keystrokes("enter");

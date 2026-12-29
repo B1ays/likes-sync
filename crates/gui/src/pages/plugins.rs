@@ -207,19 +207,19 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
             wide_row(s, info, p, cx).when(i > 0, |d| d.border_t_1().border_color(p.divider))
         }))
     };
-    super::frame_for(s.compact, s.framed)
+    let head = div()
         .child(super::service::back(p, cx))
-        .child(super::header(p, t!(plugins.title), t!(plugins.subtitle), actions).mt(px(-8.)))
-        .child(content)
-        .child(
-            div()
-                .max_w(px(700.))
-                .flex()
-                .items_start()
-                .gap(px(8.))
-                .child(ui::extra_icon(Extra::Shield, 16., p.muted).flex_none().mt(px(1.)))
-                .child(small(p, t!(plugins.safety)).flex_1().min_w_0()),
-        )
+        .child(super::header(p, t!(plugins.title), t!(plugins.subtitle), actions).mt(px(-8.)));
+    let body = div().child(content).child(
+        div()
+            .max_w(px(700.))
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .child(ui::extra_icon(Extra::Shield, 16., p.muted).flex_none().mt(px(1.)))
+            .child(small(p, t!(plugins.safety)).flex_1().min_w_0()),
+    );
+    super::screen(s.compact, s.framed, &s.main_scroll, head, body)
 }
 
 fn small(p: &Palette, text: impl Into<SharedString>) -> Div {
@@ -725,11 +725,16 @@ pub fn removed(s: &mut Shell, pl: Platform, p: &Palette, cx: &mut Context<Shell>
         )),
     );
     let column = || div().flex_1().min_w_0().flex().flex_col().gap(px(16.));
-    super::frame_for(s.compact, s.framed).child(super::service::back(p, cx)).child(head).child(
-        super::columns(s.compact)
-            .gap(px(16.))
-            .child(column().child(what).child(hide))
-            .child(column().child(super::service::statistics(s, pl, p))),
+    let body = super::columns(s.compact)
+        .gap(px(16.))
+        .child(column().child(what).child(hide))
+        .child(column().child(super::service::statistics(s, pl, p)));
+    super::screen(
+        s.compact,
+        s.framed,
+        &s.main_scroll,
+        div().child(super::service::back(p, cx)).child(head),
+        div().child(body),
     )
 }
 

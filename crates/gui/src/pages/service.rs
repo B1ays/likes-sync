@@ -1005,34 +1005,32 @@ pub fn render(
         },
     ));
 
-    super::frame_for(s.compact, s.framed)
-        .child(back(p, cx))
-        .child(header)
-        .when_some(banner, |d, b| d.child(b))
-        .child(
-            super::columns(s.compact)
-                .gap(px(16.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(16.))
-                        .child(conn_card)
-                        .child(feeds),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(16.))
-                        .child(params)
-                        .child(statistics(s, pl, p)),
-                ),
-        )
+    let head = div().child(back(p, cx)).child(header);
+    let body = div().children(banner).child(
+        super::columns(s.compact)
+            .gap(px(16.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .child(conn_card)
+                    .child(feeds),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .child(params)
+                    .child(statistics(s, pl, p)),
+            ),
+    );
+    super::screen(s.compact, s.framed, &s.main_scroll, head, body)
 }
 
 /// The link to the page all services are on.
