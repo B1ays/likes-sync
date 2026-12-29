@@ -132,7 +132,7 @@ The installer checks SHA-256 for the models, tag list and runtime packages.
    file, or tap it on a phone, to open it.
 4. **Settings** cover:
    - the schedule, download folder and sources;
-   - folder names, the tag threshold and your own characters;
+   - folder names and the tag threshold;
    - video card acceleration, theme, language, autostart and the web server;
    - what opens pictures: the built-in viewer or the system program (a new tab in a
      browser).

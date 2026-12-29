@@ -23,8 +23,6 @@ pub struct PendingMedia {
     pub url: String,
     pub kind: MediaKind,
     pub author: String,
-    pub title: String,
-    pub community: Option<String>,
 }
 
 impl Db {
@@ -126,7 +124,7 @@ impl Db {
 
     pub fn pending_media(&self, limit: usize) -> Result<Vec<PendingMedia>> {
         let mut st = self.conn.prepare(
-            "SELECT m.id, m.platform, m.source, m.post_id, m.idx, m.url, m.kind, p.author, p.title, p.community
+            "SELECT m.id, m.platform, m.source, m.post_id, m.idx, m.url, m.kind, p.author
              FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id
              WHERE m.status = 'pending' AND m.attempts < ?1
              ORDER BY m.id LIMIT ?2",
@@ -141,8 +139,6 @@ impl Db {
                 url: r.get(5)?,
                 kind: parse_kind(&r.get::<_, String>(6)?),
                 author: r.get(7)?,
-                title: r.get(8)?,
-                community: r.get(9)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

@@ -1,27 +1,18 @@
-//! Tags, folders and the user's own characters.
+//! AI features, tags and folders.
 
-use crate::ui::TabStop as _;
-use gpui_kit::component::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::config::{CustomCharacter, Settings};
+use likes_core::config::Settings;
 use likes_core::i18n::Msg;
 use likes_core::model::{AiLevel, FolderKind};
 use likes_core::{msg, t};
 
-use super::{SettingsPage, field, section};
+use super::{SettingsPage, section};
 use crate::palette::Palette;
-use crate::ui::{self, Kind};
-
-/// One editable row of "Персонажи по тексту поста".
-pub(super) struct CharRow {
-    name: Entity<InputState>,
-    fandom: Entity<InputState>,
-    aliases: Entity<InputState>,
-}
+use crate::ui;
 
 const FOLDER_HINTS: [(FolderKind, Msg); 6] = [
     (FolderKind::Art, msg!(sorting.art)),
@@ -31,10 +22,6 @@ const FOLDER_HINTS: [(FolderKind, Msg); 6] = [
     (FolderKind::Screenshots, msg!(sorting.screenshots)),
     (FolderKind::Other, msg!(sorting.other)),
 ];
-
-fn split_aliases(s: &str) -> Vec<String> {
-    s.split([',', '·', ';']).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()
-}
 
 impl SettingsPage {
     /// Which models are used, and where they run.
@@ -270,131 +257,5 @@ impl SettingsPage {
                     })
                 },
             )))
-    }
-
-    pub(super) fn characters_section(
-        &self,
-        p: &Palette,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let char_field = |title: &str, input: &Entity<InputState>| {
-            if compact {
-                field(p, title, Input::new(input))
-            } else {
-                div().flex_1().min_w_0().child(Input::new(input))
-            }
-        };
-        let char_rows = self.chars.iter().enumerate().map(|(i, r)| {
-            div()
-                .flex()
-                .when(compact, |d| d.flex_col().border_t_1().border_color(p.divider).pt(px(8.)))
-                .when(!compact, |d| d.items_center())
-                .gap(px(8.))
-                .child(char_field(t!(sorting.name), &r.name))
-                .child(char_field(t!(library.fandom), &r.fandom))
-                .child(char_field(t!(sorting.aliases), &r.aliases))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("char-rm-{i}")))
-                        .when(compact, |d| d.self_end())
-                        .tab_to(p, p.surf)
-                        .cursor_pointer()
-                        .p(px(4.))
-                        .child(ui::icon(IconName::Close, 13., p.muted))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if i < this.chars.len() {
-                                this.chars.remove(i);
-                                this.collect_chars(cx);
-                            }
-                        })),
-                )
-        });
-        let char_rows: Vec<Div> = char_rows.collect();
-        let col_head = |t: &str| {
-            div().flex_1().min_w_0().text_size(px(12.)).text_color(p.muted).child(t.to_string())
-        };
-        ui::card(p)
-            .px(px(18.))
-            .py(px(16.))
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .justify_between()
-                    .child(ui::h2(t!(sorting.characters_title)))
-                    .child(ui::button(
-                        "char-add",
-                        p,
-                        Kind::Normal,
-                        Some(IconName::Plus),
-                        t!(common.add),
-                        Self::on(cx, |this, window, cx| {
-                            this.char_row(&CustomCharacter::default(), window, cx);
-                            cx.notify();
-                        }),
-                    )),
-            )
-            .child(div().text_size(px(12.)).text_color(p.muted).child(t!(sorting.characters_note)))
-            .when(!compact && !self.chars.is_empty(), |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .child(col_head(t!(sorting.name)))
-                        .child(col_head(t!(library.fandom)))
-                        .child(col_head(t!(sorting.aliases)))
-                        .child(div().w(px(21.))),
-                )
-            })
-            .children(char_rows)
-            .child(div().text_size(px(12.)).text_color(p.muted).child(t!(sorting.characters_known)))
-    }
-
-    fn char_row(&mut self, c: &CustomCharacter, window: &mut Window, cx: &mut Context<Self>) {
-        let mk = |v: String, ph: &str, window: &mut Window, cx: &mut Context<Self>| {
-            let ph = ph.to_string();
-            cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v))
-        };
-        let row = CharRow {
-            name: mk(c.name.clone(), t!(sorting.name), window, cx),
-            fandom: mk(c.fandom.clone(), t!(library.fandom), window, cx),
-            aliases: mk(c.aliases.join(", "), t!(sorting.comma_separated), window, cx),
-        };
-        for input in [&row.name, &row.fandom, &row.aliases] {
-            self.char_subs.push(cx.subscribe(input, |this, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    this.collect_chars(cx);
-                }
-            }));
-        }
-        self.chars.push(row);
-    }
-
-    pub(super) fn rebuild_chars(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.chars.clear();
-        self.char_subs.clear();
-        for c in self.draft.classifier.characters.clone() {
-            self.char_row(&c, window, cx);
-        }
-    }
-
-    /// Copies the rows into `draft`.
-    fn collect_chars(&mut self, cx: &mut Context<Self>) {
-        self.draft.classifier.characters = self
-            .chars
-            .iter()
-            .map(|r| CustomCharacter {
-                name: r.name.read(cx).value().trim().to_string(),
-                fandom: r.fandom.read(cx).value().trim().to_string(),
-                aliases: split_aliases(&r.aliases.read(cx).value()),
-            })
-            .collect();
-        cx.notify();
     }
 }

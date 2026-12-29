@@ -529,25 +529,6 @@ impl TagKind {
     }
 }
 
-/// Where a tag came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TagSource {
-    /// Recognized in the image.
-    Model,
-    /// Found in the post title or hashtags.
-    Text,
-}
-
-impl TagSource {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            TagSource::Model => "model",
-            TagSource::Text => "text",
-        }
-    }
-}
-
 /// A tag attached to a stored file, as shown to the user.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MediaTag {
@@ -567,7 +548,6 @@ pub struct NewTag {
     /// Fandom display name, for characters.
     pub fandom: Option<String>,
     pub score: f32,
-    pub source: TagSource,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

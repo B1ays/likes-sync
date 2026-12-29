@@ -244,8 +244,6 @@ pub struct ClassifierSettings {
     pub write_tags: bool,
     /// Treat images the tagger rates questionable/explicit as 18+ even when the post isn't marked.
     pub nsfw_from_image: bool,
-    /// Characters to look for in the post text, for those the tagger does not know.
-    pub characters: Vec<CustomCharacter>,
     /// Run the models on the graphics card (DirectML).
     pub gpu: bool,
     /// Read the text on pictures, so they can be found by it.
@@ -261,7 +259,6 @@ impl Default for ClassifierSettings {
             tag_threshold: 0.5,
             write_tags: true,
             nsfw_from_image: false,
-            characters: Vec::new(),
             gpu: false,
             read_text: true,
         }
@@ -322,15 +319,6 @@ impl FolderNames {
             FolderKind::Other => &mut self.other,
         }
     }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct CustomCharacter {
-    pub name: String,
-    pub fandom: String,
-    /// Other spellings to look for, e.g. the name in Japanese.
-    pub aliases: Vec<String>,
 }
 
 impl Settings {
@@ -426,14 +414,6 @@ impl Settings {
         }
         if self.web.port < 1024 {
             self.web.port = WebSettings::default().port;
-        }
-        let c = &mut self.classifier;
-        c.characters.retain(|ch| !ch.name.trim().is_empty());
-        for ch in &mut c.characters {
-            ch.name = ch.name.trim().to_string();
-            ch.fandom = ch.fandom.trim().to_string();
-            ch.aliases =
-                ch.aliases.iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
         }
         self
     }

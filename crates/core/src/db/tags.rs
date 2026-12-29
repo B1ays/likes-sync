@@ -10,15 +10,13 @@ use crate::model::*;
 /// Characters are shown only from this score up, whatever the tag threshold.
 pub const CHARACTER_MIN_SCORE: f32 = 0.75;
 
-/// A stored file to (re)analyze, with its post context.
+/// A stored file to (re)analyze.
 #[derive(Debug, Clone)]
 pub struct AnalysisTarget {
     pub id: i64,
     pub platform: Platform,
     pub path: String,
     pub category: Option<String>,
-    pub title: String,
-    pub community: Option<String>,
     /// Went through the full analysis: its tags and folder are the best there are.
     pub tagged: bool,
 }
@@ -47,16 +45,6 @@ impl Db {
         )
     }
 
-    /// Fandom keys of a file that came from characters recognized in the image.
-    pub fn model_fandoms(&self, id: i64) -> Result<Vec<String>> {
-        let mut st = self.conn.prepare(
-            "SELECT t.key FROM media_tags mt JOIN tags t ON t.id = mt.tag_id
-             WHERE mt.media_id = ?1 AND t.kind = 'fandom' AND mt.source = 'model'",
-        )?;
-        let rows = st.query_map([id], |r| r.get(0))?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    }
-
     fn insert_tags(tx: &Connection, id: i64, tags: &[NewTag]) -> Result<()> {
         for t in tags {
             tx.execute(
@@ -70,28 +58,19 @@ impl Db {
                 |r| r.get(0),
             )?;
             tx.execute(
-                "INSERT INTO media_tags (media_id, tag_id, score, source) VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO media_tags (media_id, tag_id, score, source) VALUES (?1, ?2, ?3, 'model')
                  ON CONFLICT (media_id, tag_id) DO UPDATE SET score = MAX(score, excluded.score)",
-                params![id, tag_id, t.score, t.source.as_str()],
+                params![id, tag_id, t.score],
             )?;
         }
-        Ok(())
-    }
-
-    /// Replaces only the tags found in the post text (after the custom character list changed).
-    pub fn replace_text_tags(&self, id: i64, tags: &[NewTag]) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
-        tx.execute("DELETE FROM media_tags WHERE media_id = ?1 AND source = 'text'", [id])?;
-        Self::insert_tags(&tx, id, tags)?;
-        tx.commit()?;
         Ok(())
     }
 
     /// Stored files to analyze.
     pub fn analysis_targets(&self, which: Targets) -> Result<Vec<AnalysisTarget>> {
         let mut st = self.conn.prepare(
-            "SELECT m.id, m.platform, full_path((SELECT path FROM roots WHERE id = m.root_id), m.path), m.category, p.title, p.community, m.analyzed_at IS NOT NULL AND m.untagged = 0
-             FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id
+            "SELECT m.id, m.platform, full_path((SELECT path FROM roots WHERE id = m.root_id), m.path), m.category, m.analyzed_at IS NOT NULL AND m.untagged = 0
+             FROM media m
              WHERE m.status = 'done' AND m.path IS NOT NULL
                AND (?1 = 0 OR m.analyzed_at IS NULL OR (?1 = 2 AND m.untagged = 1))
              ORDER BY m.id",
@@ -108,9 +87,7 @@ impl Db {
                     platform: r.get(1)?,
                     path: r.get(2)?,
                     category: r.get(3)?,
-                    title: r.get(4)?,
-                    community: r.get(5)?,
-                    tagged: r.get(6)?,
+                    tagged: r.get(4)?,
                 })
             },
         )?;

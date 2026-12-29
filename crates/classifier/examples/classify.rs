@@ -4,7 +4,7 @@
 //! --ahead: how many pictures are prepared at once while the models work.
 
 use futures::StreamExt;
-use likes_classifier::{Accel, Analyzer, Picture, PostText, ensure_assets, ensure_gpu_runtime};
+use likes_classifier::{Accel, Analyzer, Picture, ensure_assets, ensure_gpu_runtime};
 use likes_core::model::AiLevel;
 
 #[tokio::main]
@@ -40,7 +40,7 @@ async fn main() -> anyhow::Result<()> {
         Accel::Cpu
     };
     let t = std::time::Instant::now();
-    let mut a = Analyzer::load(&paths, &[], &accel, level)?;
+    let mut a = Analyzer::load(&paths, &accel, level)?;
     eprintln!("models ready in {:?} on {:?} (gpu error: {:?})", t.elapsed(), a.gpu, a.gpu_error);
     let mut pictures = futures::stream::iter(files.clone())
         .map(|path| tokio::task::spawn_blocking(move || Picture::new(&std::fs::read(path)?, level)))
@@ -49,7 +49,7 @@ async fn main() -> anyhow::Result<()> {
     for (i, path) in files.iter().enumerate() {
         let picture = pictures.next().await.expect("one for each file")??;
         let t = std::time::Instant::now();
-        let r = a.analyze(picture, &PostText { title: "", community: None })?;
+        let r = a.analyze(picture)?;
         let dt = t.elapsed();
         if i == 0 {
             started = std::time::Instant::now(); // the first run includes warm-up

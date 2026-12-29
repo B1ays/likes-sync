@@ -1341,17 +1341,6 @@ components:
         screenshots: { type: string, default: Скриншоты }
         other: { type: string, default: Разное }
 
-    CustomCharacter:
-      type: object
-      required: [name]
-      properties:
-        name: { type: string }
-        fandom: { type: string }
-        aliases:
-          type: array
-          items: { type: string }
-          description: Other spellings to look for in the post text
-
     ClassifierSettings:
       type: object
       properties:
@@ -1368,9 +1357,6 @@ components:
         tag_threshold: { type: number, minimum: 0.2, maximum: 0.95, default: 0.5 }
         write_tags: { type: boolean, default: true, description: Write tags into files (XMP) }
         nsfw_from_image: { type: boolean, default: false }
-        characters:
-          type: array
-          items: { $ref: "#/components/schemas/CustomCharacter" }
         read_text: { type: boolean, default: true, description: Read the text on pictures so they can be found by it }
         gpu: { type: boolean, default: false, description: Run the models on the video card (DirectML, Windows) }
 

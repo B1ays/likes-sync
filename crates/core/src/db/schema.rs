@@ -154,6 +154,14 @@ pub(super) const SCHEMA: &[&str] = &[
     );
     ALTER TABLE media ADD COLUMN root_id INTEGER REFERENCES roots(id);
     ",
+    // v12: names are no longer looked for in post texts. The files that got tags from there,
+    // or a character's score raised to 0.9, are analyzed again: the tags are in the files too.
+    r"
+    UPDATE media SET untagged = 1 WHERE status = 'done' AND id IN (
+        SELECT mt.media_id FROM media_tags mt JOIN tags t ON t.id = mt.tag_id
+        WHERE mt.source = 'text' OR (t.kind = 'character' AND ABS(mt.score - 0.9) < 0.000001));
+    DELETE FROM media_tags WHERE source = 'text';
+    ",
 ];
 
 /// Brings a database of any earlier version up to date.

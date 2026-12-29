@@ -25,7 +25,6 @@ use crate::palette::Palette;
 use crate::shell::Shell;
 use crate::ui::{self, Kind};
 
-use classifier::CharRow;
 use general::{LANGUAGES, language_index};
 use sync::{DELAYS, INITIAL, INTERVALS, PARALLEL, delay_index};
 
@@ -57,8 +56,6 @@ pub struct SettingsPage {
     /// A token just created: shown once.
     new_token: Option<String>,
     token_error: Option<String>,
-    chars: Vec<CharRow>,
-    char_subs: Vec<Subscription>,
     _subs: Vec<Subscription>,
 }
 
@@ -254,11 +251,8 @@ impl SettingsPage {
             folders,
             web_password,
             web_password_result: None,
-            chars: Vec::new(),
-            char_subs: Vec::new(),
             _subs: subs,
         };
-        page.rebuild_chars(window, cx);
         page.load_tokens(cx);
         page
     }
@@ -339,7 +333,6 @@ impl SettingsPage {
                 input.update(cx, |s, cx| s.set_value(v, window, cx));
             }
         }
-        self.rebuild_chars(window, cx);
     }
 
     /// This page replaces `old`, made in another language.
@@ -438,9 +431,6 @@ impl Render for SettingsPage {
                                 cx,
                             ))
                             .child(self.sorting_section(&p, compact, cx))
-                        })
-                        .when(ai == AiLevel::Full, |d| {
-                            d.child(self.characters_section(&p, compact, cx))
                         })
                         .child(self.web_card(&p, cx))
                         .child(self.tokens_section(&p, compact, cx)),

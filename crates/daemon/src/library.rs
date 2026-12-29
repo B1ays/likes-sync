@@ -2,14 +2,14 @@
 //! moving files after folder settings change, and rewriting tags in files.
 
 use likes_core::t;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use anyhow::{Context, Result};
 use futures::StreamExt;
-use likes_classifier::{Picture, PostText};
+use likes_classifier::Picture;
 use likes_core::config::Settings;
 use likes_core::db::{AnalysisTarget, Targets};
 use likes_core::model::{AiLevel, FolderKind};
@@ -29,8 +29,6 @@ pub enum Pass {
     Missing,
     /// Analyze every file again.
     All,
-    /// Find characters in post texts again (custom character list changed).
-    Text,
     /// Move files to the current folders and rewrite tags in files; no analysis.
     Place,
 }
@@ -75,8 +73,8 @@ pub fn spawn(app: &Arc<App>, pass: Pass) {
 async fn run(app: &Arc<App>, pass: Pass, cancel: &Cancel) -> Result<()> {
     let settings = app.settings();
     let ai = settings.ai();
-    // without AI features stored files stay as they are; names are looked up by the tagger
-    if ai == AiLevel::None || (pass == Pass::Text && ai != AiLevel::Full) {
+    // without AI features stored files stay as they are
+    if ai == AiLevel::None {
         return Ok(());
     }
     let which = match (pass, ai) {
@@ -89,7 +87,7 @@ async fn run(app: &Arc<App>, pass: Pass, cancel: &Cancel) -> Result<()> {
         return Ok(());
     }
     // the models are loaded only when there is something to analyze
-    if matches!(pass, Pass::Missing | Pass::All | Pass::Text) {
+    if matches!(pass, Pass::Missing | Pass::All) {
         ensure_classifier_ready(app, &settings).await;
         if app.classifier.lock().unwrap().is_none() {
             return Ok(());
@@ -102,7 +100,6 @@ async fn run(app: &Arc<App>, pass: Pass, cancel: &Cancel) -> Result<()> {
             match pass {
                 Pass::Missing => t!(log.sorting_new, total = total),
                 Pass::All => t!(log.sorting_all, total = total),
-                Pass::Text => t!(log.sorting_text, total = total),
                 Pass::Place => t!(log.sorting_place, total = total),
             },
         );
@@ -255,9 +252,7 @@ async fn one(
                 None => crate::sync::picture(bytes.clone().into(), settings.ai()).await?,
             };
             let a = match picture {
-                Ok(p) => crate::sync::analyze(app, p, t.title.clone(), t.community.clone())
-                    .await?
-                    .context("model unloaded")?,
+                Ok(p) => crate::sync::analyze(app, p).await?.context("model unloaded")?,
                 Err(e) => Err(e),
             };
             let a = match a {
@@ -273,18 +268,6 @@ async fn one(
             store_analysis(&app.db.lock().unwrap(), t.id, &a)?;
             tagged = a.tagged();
             folder = Some(a.folder);
-        }
-        Pass::Text => {
-            let fandoms: HashSet<String> =
-                app.db.lock().unwrap().model_fandoms(t.id)?.into_iter().collect();
-            let tags = match app.classifier.lock().unwrap().as_ref() {
-                Some(c) => c.text_tags(
-                    &PostText { title: &t.title, community: t.community.as_deref() },
-                    &fandoms,
-                ),
-                None => return Ok(None),
-            };
-            app.db.lock().unwrap().replace_text_tags(t.id, &tags)?;
         }
         Pass::Place => {}
     }

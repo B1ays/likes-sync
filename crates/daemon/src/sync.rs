@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use futures::StreamExt;
-use likes_classifier::PostText;
 use likes_core::config::{Settings, sanitize_component};
 use likes_core::db::PendingMedia;
 use likes_core::model::*;
@@ -558,7 +557,7 @@ impl Step<'_> {
         let analysis = {
             let r = if has_models(app) {
                 match picture(bytes.clone(), settings.ai()).await? {
-                    Ok(p) => analyze(app, p, m.title.clone(), m.community.clone()).await?,
+                    Ok(p) => analyze(app, p).await?,
                     Err(e) => Some(Err(e)),
                 }
             } else {
@@ -781,15 +780,10 @@ fn has_models(app: &App) -> bool {
 pub(crate) async fn analyze(
     app: &App,
     picture: likes_classifier::Picture,
-    title: String,
-    community: Option<String>,
 ) -> Result<Option<Result<likes_classifier::Analysis>>> {
     app.touch_classifier();
     let clf = app.classifier.clone();
-    let work = move || {
-        let post = PostText { title: &title, community: community.as_deref() };
-        clf.lock().unwrap().as_mut().map(|c| c.analyze(picture, &post))
-    };
+    let work = move || clf.lock().unwrap().as_mut().map(|c| c.analyze(picture));
     Ok(tokio::task::spawn_blocking(work).await?)
 }
 
@@ -814,10 +808,9 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
             s.classifier_message = Some(t!(components.preparing).into());
         }
     });
-    let custom = settings.classifier.characters.clone();
     let level = settings.ai();
     let loaded = tokio::task::spawn_blocking(move || {
-        likes_classifier::Analyzer::load(&paths, &custom, &accel, level)
+        likes_classifier::Analyzer::load(&paths, &accel, level)
     })
     .await;
     // the journal says it once; later loads (after an idle unload) only go to the log file

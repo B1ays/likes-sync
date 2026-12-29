@@ -316,22 +316,10 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
     if new.ai() == AiLevel::Full && nc.read_text && (!oc.read_text || old.ai() != AiLevel::Full) {
         crate::reading::spawn(app);
     }
-    if nc.characters != oc.characters {
-        let clf = app.classifier.clone();
-        let custom = nc.characters.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            if let Some(c) = clf.lock().unwrap().as_mut() {
-                c.set_custom_characters(&custom);
-            }
-        })
-        .await;
-        library::spawn(app, library::Pass::Text);
-    }
-    // files move or their tags change: the text pass places and rewrites them too
-    if nc.characters == oc.characters
-        && (nc.enabled != oc.enabled
-            || nc.folders != oc.folders
-            || (nc.write_tags && (!oc.write_tags || nc.tag_threshold != oc.tag_threshold)))
+    // files move or their tags change
+    if nc.enabled != oc.enabled
+        || nc.folders != oc.folders
+        || (nc.write_tags && (!oc.write_tags || nc.tag_threshold != oc.tag_threshold))
     {
         library::spawn(app, library::Pass::Place);
     }

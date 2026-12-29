@@ -18,14 +18,12 @@ pub use ocr::TextReader;
 
 use anyhow::{Context, Result, anyhow};
 use image::{DynamicImage, RgbImage};
-use likes_core::config::CustomCharacter;
-use likes_core::model::{AiLevel, FolderKind, NewTag, TagKind, TagSource};
+use likes_core::model::{AiLevel, FolderKind, NewTag, TagKind};
 use ndarray::Array4;
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::session::builder::SessionBuilder;
 
-use names::NameIndex;
 use tagger::{CATEGORY_CHARACTER, CATEGORY_GENERAL, CATEGORY_RATING, Tagger};
 
 /// Scores below these are not stored at all.
@@ -33,8 +31,6 @@ const STORE_GENERAL: f32 = 0.25;
 const STORE_CHARACTER: f32 = 0.5;
 /// A character must be at least this sure to name its fandom.
 const FANDOM_FROM_CHARACTER: f32 = likes_core::db::CHARACTER_MIN_SCORE;
-/// Score given to names found in the post text.
-const TEXT_SCORE: f32 = 0.9;
 
 pub(crate) fn session_builder(env: &Environment, gpu: bool) -> Result<SessionBuilder> {
     let mut b = Session::builder(env).map_err(|e| anyhow!("{e}"))?;
@@ -216,16 +212,11 @@ pub fn decide_folder(
 const DRAWN_CHARACTER: f32 = 0.6;
 
 fn model_score(tags: &[NewTag], kind: TagKind, key: &str) -> f32 {
-    tags.iter()
-        .find(|t| t.source == TagSource::Model && t.kind == kind && t.key == key)
-        .map(|t| t.score)
-        .unwrap_or(0.0)
+    tags.iter().find(|t| t.kind == kind && t.key == key).map(|t| t.score).unwrap_or(0.0)
 }
 
 fn model_character(tags: &[NewTag]) -> bool {
-    tags.iter().any(|t| {
-        t.source == TagSource::Model && t.kind == TagKind::Character && t.score >= DRAWN_CHARACTER
-    })
+    tags.iter().any(|t| t.kind == TagKind::Character && t.score >= DRAWN_CHARACTER)
 }
 
 /// The tagger saw drawn characters or a drawn scene: what CLIP thinks does not matter.
@@ -238,15 +229,9 @@ fn image_is_drawn(tags: &[NewTag]) -> bool {
             .any(|t| model_score(tags, TagKind::General, t) >= 0.5)
 }
 
-/// Folder from the model's own tags; names found in the post text don't count.
+/// Folder from the tags of an image.
 pub fn image_folder(tags: &[NewTag], look: Option<(Look, f32)>) -> FolderKind {
     decide_folder(|n| model_score(tags, TagKind::General, n), model_character(tags), look)
-}
-
-/// Post text used to find characters.
-pub struct PostText<'a> {
-    pub title: &'a str,
-    pub community: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -329,19 +314,14 @@ pub struct Analyzer {
     looks: Vec<(Look, Vec<f32>)>,
     /// None with the basic features: CLIP alone picks the folder.
     tagger: Option<Tagger>,
-    names: NameIndex,
-    custom: Vec<CustomCharacter>,
+    /// The tagger's content tags, squashed: a word among them does not name a fandom.
+    general: HashSet<String>,
 }
 
 impl Analyzer {
     /// With `Accel::Gpu` the DirectML runtime is used; if the card can't run the
     /// models they run on the processor and `gpu_error` says why.
-    pub fn load(
-        paths: &AssetPaths,
-        custom: &[CustomCharacter],
-        accel: &Accel,
-        level: AiLevel,
-    ) -> Result<Self> {
+    pub fn load(paths: &AssetPaths, accel: &Accel, level: AiLevel) -> Result<Self> {
         let (env, want_gpu) = match accel {
             Accel::Gpu(rt) => (runtime(&rt.onnxruntime, Some(&rt.directml))?, true),
             // the DirectML runtime runs on the processor as well: keep whichever is loaded
@@ -400,30 +380,13 @@ impl Analyzer {
             normalize(&mut mean);
             looks.push((*look, mean));
         }
-        let names = Self::index(tagger.as_ref(), custom);
-        Ok(Self { gpu, gpu_error, clip, looks, tagger, names, custom: custom.to_vec() })
-    }
-
-    fn index(tagger: Option<&Tagger>, custom: &[CustomCharacter]) -> NameIndex {
-        let tags = || tagger.iter().flat_map(|t| &t.tags);
-        let keys: Vec<String> =
-            tags().filter(|t| t.category == CATEGORY_CHARACTER).map(|t| t.name.clone()).collect();
-        let general: HashSet<String> = tags()
+        let general = tagger
+            .iter()
+            .flat_map(|t| &t.tags)
             .filter(|t| t.category == CATEGORY_GENERAL)
             .map(|t| names::squash_key(&t.name))
             .collect();
-        NameIndex::new(&keys, &general, custom)
-    }
-
-    fn is_fandom(&self, key: &str) -> bool {
-        self.names.knows_fandom(key)
-    }
-
-    pub fn set_custom_characters(&mut self, custom: &[CustomCharacter]) {
-        if custom != self.custom.as_slice() {
-            self.names = Self::index(self.tagger.as_ref(), custom);
-            self.custom = custom.to_vec();
-        }
+        Ok(Self { gpu, gpu_error, clip, looks, tagger, general })
     }
 
     /// Finds tags, not only the folder.
@@ -431,7 +394,7 @@ impl Analyzer {
         self.tagger.is_some()
     }
 
-    pub fn analyze(&mut self, picture: Picture, post: &PostText) -> Result<Analysis> {
+    pub fn analyze(&mut self, picture: Picture) -> Result<Analysis> {
         let (Some(tagger), Some(input)) = (&mut self.tagger, picture.tagger) else {
             let clip = self.clip.embed_image(picture.clip)?;
             let look = self.look(&clip);
@@ -453,7 +416,7 @@ impl Analyzer {
                 CATEGORY_RATING if score > rating.1 => rating = (rating_name(&def.name), score),
                 CATEGORY_CHARACTER if score >= STORE_CHARACTER => {
                     let (name, fandom_key) = names::split_character(&def.name);
-                    let fandom_key = fandom_key.filter(|f| self.is_fandom(f));
+                    let fandom_key = fandom_key.filter(|f| names::is_fandom_key(f, &self.general));
                     if score >= FANDOM_FROM_CHARACTER
                         && let Some(f) = &fandom_key
                     {
@@ -465,7 +428,6 @@ impl Analyzer {
                         name,
                         fandom: fandom_key.as_deref().map(names::fandom_name),
                         score,
-                        source: TagSource::Model,
                     });
                 }
                 CATEGORY_GENERAL if score >= STORE_GENERAL => tags.push(NewTag {
@@ -474,26 +436,24 @@ impl Analyzer {
                     name: names::pretty_tag(&def.name),
                     fandom: None,
                     score,
-                    source: TagSource::Model,
                 }),
                 _ => {}
             }
         }
 
-        // the folder depends only on what the model saw in the image, not on names in the post
         let look = if image_is_drawn(&tags) { None } else { Some(self.look(&clip)) };
         let folder = image_folder(&tags, look);
 
-        let model_fandoms = fandoms.clone();
-        for t in self.text_tags(post, &model_fandoms) {
-            match tags.iter_mut().find(|m| m.kind == t.kind && m.key == t.key) {
-                Some(m) => m.score = m.score.max(t.score),
-                None => tags.push(t),
-            }
-        }
-        for f in model_fandoms {
-            if !tags.iter().any(|t| t.kind == TagKind::Fandom && t.key == names::squash_key(&f)) {
-                tags.push(self.fandom_tag(&f, TagSource::Model));
+        for f in fandoms {
+            let key = names::squash_key(&f);
+            if !tags.iter().any(|t| t.kind == TagKind::Fandom && t.key == key) {
+                tags.push(NewTag {
+                    kind: TagKind::Fandom,
+                    key,
+                    name: names::fandom_name(&f),
+                    fandom: None,
+                    score: 1.0,
+                });
             }
         }
 
@@ -508,50 +468,6 @@ impl Analyzer {
         let mut features = tagger.scores(input)?.1;
         features.extend(self.clip.embed_image(picture.clip)?);
         Ok(features)
-    }
-
-    fn fandom_tag(&self, key: &str, source: TagSource) -> NewTag {
-        let name = self
-            .custom
-            .iter()
-            .find(|c| names::squash_key(&c.fandom) == names::squash_key(key))
-            .map(|c| c.fandom.clone())
-            .unwrap_or_else(|| names::fandom_name(key));
-        NewTag {
-            kind: TagKind::Fandom,
-            key: names::squash_key(key),
-            name,
-            fandom: None,
-            score: 1.0,
-            source,
-        }
-    }
-
-    /// Characters and fandoms named in the post text. `model_fandoms` are fandom
-    /// keys of characters recognized in the image; they confirm built-in names.
-    pub fn text_tags(&self, post: &PostText, model_fandoms: &HashSet<String>) -> Vec<NewTag> {
-        let mut out: Vec<NewTag> = Vec::new();
-        let mut fandoms: HashSet<String> = self.names.fandoms_in(post.title, post.community);
-        for c in self.names.find(post.title, post.community, model_fandoms) {
-            if let Some(f) = &c.fandom_key {
-                fandoms.insert(f.clone());
-            }
-            out.push(NewTag {
-                kind: TagKind::Character,
-                key: c.key.clone(),
-                name: c.name.clone(),
-                fandom: self.names.character_fandom(c, &self.custom),
-                score: TEXT_SCORE,
-                source: TagSource::Text,
-            });
-        }
-        let known: HashSet<String> = model_fandoms.iter().map(|f| names::squash_key(f)).collect();
-        for f in fandoms {
-            if !known.contains(&names::squash_key(&f)) {
-                out.push(self.fandom_tag(&f, TagSource::Text));
-            }
-        }
-        out
     }
 
     /// What an image is, by its CLIP numbers.
@@ -644,26 +560,14 @@ mod tests {
     }
 
     #[test]
-    fn names_in_the_post_do_not_make_a_photo_art() {
-        let t = |kind, key: &str, score, source| NewTag {
-            kind,
-            key: key.into(),
-            name: key.into(),
+    fn a_character_makes_a_picture_art() {
+        let seen = [NewTag {
+            kind: TagKind::Character,
+            key: "white_rabbit_(looking_glass)".into(),
+            name: "White Rabbit".into(),
             fandom: None,
-            score,
-            source,
-        };
-        // a figure photo in r/LookingGlass titled with the character's name
-        let tags = vec![
-            t(TagKind::Character, "white_rabbit_(looking_glass)", 0.9, TagSource::Text),
-            t(TagKind::Fandom, "lookingglass", 1.0, TagSource::Text),
-            t(TagKind::General, "figure", 0.8, TagSource::Model),
-        ];
-        assert!(!image_is_drawn(&tags));
-        assert_eq!(image_folder(&tags, Some((Look::Photo, 0.8))), FolderKind::Photos);
-        // the model itself saw the character
-        let seen =
-            vec![t(TagKind::Character, "white_rabbit_(looking_glass)", 0.65, TagSource::Model)];
+            score: 0.65,
+        }];
         assert!(image_is_drawn(&seen));
         assert_eq!(image_folder(&seen, None), FolderKind::Art);
     }

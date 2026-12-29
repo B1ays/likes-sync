@@ -104,7 +104,6 @@ fn copies_are_one_card() {
         name: "rain".into(),
         fandom: None,
         score: 0.9,
-        source: TagSource::Model,
     };
     db.set_analysis(a, std::slice::from_ref(&tag), None).unwrap();
     let rain = MediaQuery {
@@ -198,14 +197,7 @@ fn nsfw_parked_and_requeued() {
 }
 
 fn tag(kind: TagKind, key: &str, name: &str, score: f32) -> NewTag {
-    NewTag {
-        kind,
-        key: key.into(),
-        name: name.into(),
-        fandom: None,
-        score,
-        source: TagSource::Model,
-    }
+    NewTag { kind, key: key.into(), name: name.into(), fandom: None, score }
 }
 
 #[test]
@@ -316,6 +308,43 @@ fn migration_orders_existing_files_by_feed() {
     let ids: Vec<String> =
         db.search(&MediaQuery::default()).unwrap().items.into_iter().map(|m| m.post_id).collect();
     assert_eq!(ids, ["c", "b", "a"]);
+}
+
+#[test]
+fn files_with_tags_from_post_texts_are_analyzed_again() {
+    let conn = Connection::open_in_memory().unwrap();
+    for sql in &SCHEMA[..11] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch(
+        "PRAGMA user_version = 11;
+         INSERT INTO media (id, platform, post_id, source, idx, url, kind, status, path, analyzed_at) VALUES
+            (1, 'reddit', 'a', 'reddit_saved', 0, 'a', 'image', 'done', 'C:/x/a.jpg', '2026-12-01'),
+            (2, 'reddit', 'b', 'reddit_saved', 0, 'b', 'image', 'done', 'C:/x/b.jpg', '2026-12-01'),
+            (3, 'reddit', 'c', 'reddit_saved', 0, 'c', 'image', 'done', 'C:/x/c.jpg', '2026-12-01');
+         INSERT INTO tags (id, kind, key, name) VALUES
+            (1, 'fandom', 'lookingglass', 'Looking Glass'), (2, 'general', 'rain', 'rain'),
+            (3, 'character', 'alice', 'Alice');",
+    )
+    .unwrap();
+    for (file, tag, score, source) in [
+        (1, 1, 1.0, "text"),
+        (1, 2, 0.8, "model"),
+        (2, 2, 0.9f32, "model"),
+        // the name was in the text too: its score is not the model's
+        (3, 3, 0.9, "model"),
+    ] {
+        conn.execute(
+            "INSERT INTO media_tags (media_id, tag_id, score, source) VALUES (?1, ?2, ?3, ?4)",
+            (file, tag, score, source),
+        )
+        .unwrap();
+    }
+    let db = Db::init(conn).unwrap();
+    let left = db.analysis_targets(Targets::Untagged).unwrap();
+    assert_eq!(left.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 3]);
+    let tags = db.media_tags(1).unwrap();
+    assert_eq!(tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["rain"]);
 }
 
 #[test]
