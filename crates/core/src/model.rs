@@ -176,15 +176,21 @@ pub struct Card {
 }
 
 impl Component {
+    /// In the order they are shown: the models, then what runs them.
     pub const ALL: [Self; 7] = [
         Self::Siglip,
         Self::Tagger,
+        Self::Pixai,
         Self::Ocr,
         Self::Runtime,
         Self::DirectMl,
         Self::TensorRt,
-        Self::Pixai,
     ];
+
+    /// Runs the models and is not one itself.
+    pub fn is_runtime(self) -> bool {
+        matches!(self, Self::Runtime | Self::DirectMl | Self::TensorRt)
+    }
 }
 
 /// How much the program finds out about pictures with its models.

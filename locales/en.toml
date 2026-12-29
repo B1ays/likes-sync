@@ -178,6 +178,8 @@ done = "Done"
 open = "Open"
 
 [components]
+models = "Models"
+runtimes = "Runtime"
 ocr = "Recognises text in pictures"
 unpacking_runtime = "Unpacking ONNX Runtime"
 unpacking_directml = "Unpacking DirectML"
@@ -724,6 +726,7 @@ confidence_note = "Lower gives more tags, higher gives fewer but more accurate o
 confidence = "Confidence"
 gpu_needs = "DirectML is needed for this. You can download it under “Components”"
 gpu_unused = "The graphics card is not in use now, analysis runs on the processor"
+gpu_waits = "The graphics card will be used when analysis starts"
 gpu_on = "Now: {dev}, analysis is about 8 times faster"
 gpu_pixai = "Now: {dev}. It has enough memory for the PixAI model, which finds characters, fandoms and tags more accurately"
 other = "Could not be recognised"

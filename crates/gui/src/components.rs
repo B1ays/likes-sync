@@ -157,7 +157,7 @@ pub fn settings(
     };
     let busy = state.download.is_some();
     let shown = level.components(windows.then(|| state.card()));
-    for c in Component::ALL.into_iter().filter(|c| shown.contains(c)) {
+    let row = |c: Component| {
         let installed = state.installed.contains(&c);
         let active = state.download.as_ref().is_some_and(|d| d.component == c);
         let (label, color) = if installed {
@@ -169,7 +169,7 @@ pub fn settings(
         } else {
             (t!(components.not_installed), p.warn)
         };
-        let row = ui::row_divider(p)
+        ui::row_divider(p)
             .pt(px(10.))
             .flex()
             .flex_col()
@@ -192,8 +192,25 @@ pub fn settings(
                     t!(components.download_size, size = size_mb(c)),
                     action(shell.clone(), Some(c)),
                 )))
-            });
-        card = card.child(row);
+            })
+    };
+    for (title, runtime) in [(t!(components.models), false), (t!(components.runtimes), true)] {
+        let mut rows = Component::ALL
+            .into_iter()
+            .filter(|c| shown.contains(c) && c.is_runtime() == runtime)
+            .map(&row)
+            .peekable();
+        if rows.peek().is_some() {
+            card = card.child(
+                div()
+                    .when(runtime, |d| d.mt(px(10.)))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(ui::lbl(p, title))
+                    .children(rows),
+            );
+        }
     }
     card.children(progress(p, &state))
         .when_some(state.error.clone(), |d, error| {

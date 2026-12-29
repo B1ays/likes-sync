@@ -7,7 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::config::Settings;
 use likes_core::i18n::Msg;
-use likes_core::model::{AiLevel, FolderKind};
+use likes_core::model::{AiLevel, Component, FolderKind};
 use likes_core::{msg, t};
 
 use super::{SettingsPage, section};
@@ -30,11 +30,17 @@ impl SettingsPage {
         let status = self.shell.upgrade().and_then(|s| s.read(cx).status.clone());
         let device = status.as_ref().and_then(|st| st.classifier_device.clone());
         let pixai = status.as_ref().is_some_and(|st| st.classifier_pixai);
+        let directml = status
+            .as_ref()
+            .and_then(|st| st.components.as_ref())
+            .is_some_and(|c| c.installed.contains(&Component::DirectMl));
         let gpu_note = match (&device, cls.gpu) {
             (Some(dev), true) if pixai => t!(sorting.gpu_pixai, dev = dev),
             (Some(dev), true) if dev != "CPU" => t!(sorting.gpu_on, dev = dev),
-            (_, true) => t!(sorting.gpu_unused).to_string(),
-            (_, false) => t!(sorting.gpu_needs).to_string(),
+            (Some(_), true) => t!(sorting.gpu_unused).to_string(),
+            // the models are loaded with the first picture
+            (None, true) if directml => t!(sorting.gpu_waits).to_string(),
+            _ => t!(sorting.gpu_needs).to_string(),
         };
         let item = |label: &str,
                     level: AiLevel,
