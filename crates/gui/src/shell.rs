@@ -775,6 +775,7 @@ impl Render for Shell {
                 self.refresh_components(cx);
             }
             self.shown_page = Some(self.page);
+            self.browser_menu = Default::default();
             self.main_scroll.set_offset(point(px(0.), px(0.)));
         }
         self.compact = crate::library::is_compact(self, window);

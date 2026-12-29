@@ -239,6 +239,7 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
     }
     *app.settings.lock().unwrap() = new.clone();
     likes_core::i18n::apply(new.language);
+    accounts::drop_outdated(app, &old, &new).await;
 
     if new.autostart != old.autostart
         && !app.is_server()

@@ -35,7 +35,11 @@ impl Backend for Recorder {
         }
     }
     fn call(&self, request: Request, _: &mut gpui_kit::App) -> Reply {
+        let saved = matches!(request, Request::SetSettings { .. });
         self.asked.borrow_mut().push(request);
+        if saved {
+            return Task::ready(Ok(Response::Ok));
+        }
         Task::ready(Ok(Response::Error { message: "no daemon".into() }))
     }
     fn listen(&self, _: UnboundedSender<Msg>, _: &mut gpui_kit::App) {}
@@ -342,6 +346,53 @@ fn a_browser_is_picked_from_the_list_with_the_keys(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("down down down enter");
     cx.run_until_parked();
     assert_eq!(requests().last(), Some(&OpenIn::Link));
+}
+
+#[gpui_kit::test]
+fn the_list_of_browsers_stays_with_its_service(cx: &mut TestAppContext) {
+    let _same = SERVICES.read().unwrap();
+    let (shell, _, cx) = open(cx, (true, false));
+    let on = |s: &mut Shell, pl: Platform| {
+        s.page = Page::Service(pl);
+        s.settings.platform_mut(pl).mode = AuthMode::OAuth;
+    };
+    draw(&shell, cx, |s| on(s, Platform::X));
+    cx.update(|window, cx| {
+        shell.update(cx, |s, cx| {
+            assert!(super::has_api_button(s, Platform::X));
+            super::show_browsers(s, Platform::X, Vec::new(), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    draw(&shell, cx, |s| on(s, Platform::REDDIT));
+    cx.update(|_, cx| {
+        let s = shell.read(cx);
+        assert!(s.browser_menu.open.is_none());
+        assert!(!super::has_api_button(s, Platform::X), "a late answer opens nothing");
+    });
+}
+
+#[gpui_kit::test]
+fn a_sign_in_with_a_secret_saves_the_client_id_first(cx: &mut TestAppContext) {
+    let _same = SERVICES.read().unwrap();
+    let (shell, asked, cx) = open(cx, (true, false));
+    draw(&shell, cx, |s| s.page = Page::Service(Platform::TUMBLR));
+    cx.update(|window, cx| {
+        shell.update(cx, |s, cx| {
+            let form = s.service_inputs.app(Platform::TUMBLR).unwrap();
+            let (id, secret) = (form.client_id.clone(), form.secret.clone().unwrap());
+            id.update(cx, |i, cx| i.set_value("new-id", window, cx));
+            secret.update(cx, |i, cx| i.set_value("secret", window, cx));
+            super::sign_in(s, Platform::TUMBLR, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let asked = asked.borrow();
+    let saved = asked.iter().position(|r| {
+        matches!(r, Request::SetSettings { settings } if settings.platform(Platform::TUMBLR).client_id == "new-id")
+    });
+    let started = asked.iter().position(|r| matches!(r, Request::StartOAuthLogin { .. }));
+    assert!(saved.unwrap() < started.unwrap());
 }
 
 #[gpui_kit::test]

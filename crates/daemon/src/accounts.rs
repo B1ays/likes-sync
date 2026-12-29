@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use likes_core::config::Settings;
 use likes_core::model::*;
 use likes_core::protocol::OpenIn;
 use likes_core::secrets::Credential;
@@ -134,7 +135,6 @@ fn browser_login(
     secret: Option<String>,
     place: Place,
 ) -> Result<Option<String>> {
-    let chosen_id = app.settings().platform(platform).client_id.clone();
     let mut running = app.login_running.lock().unwrap();
     if running.is_some() {
         bail!(t!(error.window_open));
@@ -167,17 +167,34 @@ fn browser_login(
             let Some(code) = answer? else { return Ok(None) };
             let current = app.settings();
             if !matches!(current.sign_in(platform), Some(SignIn::OAuth(_)))
-                || current.platform(platform).client_id != chosen_id
+                || current.platform(platform).client_id.trim() != login.client_id
             {
                 bail!(t!(error.sign_in_interrupted));
             }
             Ok(Some(oauth::exchange_code(&login, &code, secret).await?))
         }
         .await;
-        complete(&app, platform, AuthMode::OAuth, result, &chosen_id).await;
+        complete(&app, platform, AuthMode::OAuth, result, &login.client_id).await;
         *app.login_running.lock().unwrap() = None;
     });
     Ok(url)
+}
+
+/// Stops waiting for a browser when the way to sign in or the client id it was opened
+/// with is no longer the chosen one. The next sign-in can start at once.
+pub(crate) async fn drop_outdated(app: &App, old: &Settings, new: &Settings) {
+    let Some(BrowserLogin { platform: p, .. }) = app.status().browser_login else { return };
+    let chosen =
+        |s: &Settings| (s.sign_in(p).map(SignIn::mode), s.platform(p).client_id.trim().to_string());
+    if chosen(old) == chosen(new) || !app.callback.cancel(p) {
+        return;
+    }
+    for _ in 0..50 {
+        if app.login_running.lock().unwrap().is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 pub(crate) fn cancel_browser_oauth(app: &App, platform: Platform) -> Result<()> {

@@ -45,6 +45,13 @@ pub(crate) struct Onboarding {
     gpu: bool,
 }
 
+impl Onboarding {
+    /// The block of this service is unfolded.
+    pub(super) fn shows(&self, pl: Platform) -> bool {
+        self.step == Step::Services && self.open == Some(pl)
+    }
+}
+
 #[cfg(test)]
 impl Onboarding {
     /// The services step with this service unfolded and this way open.

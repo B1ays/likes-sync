@@ -68,7 +68,11 @@ mod system {
             let Ok(names) = all.keys() else { continue };
             for id in names {
                 let Some(found) = read(&all, id, default.as_deref()) else { continue };
-                if !out.iter().any(|b| same(&b.program, &found.program)) {
+                // the user's own entry stands before the system's of the same name
+                let known = |b: &Found| {
+                    b.id.eq_ignore_ascii_case(&found.id) || same(&b.program, &found.program)
+                };
+                if !out.iter().any(known) {
                     out.push(found);
                 }
             }

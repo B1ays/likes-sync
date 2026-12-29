@@ -328,7 +328,9 @@ fn sign_in(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Context<Sh
         if !client_id.is_empty() && !client_secret.is_empty() {
             input.update(cx, |i, cx| i.set_value("", window, cx));
         }
-        s.send(Request::StartOAuthLogin { platform: pl, client_id, client_secret }, cx);
+        with_way(s, pl, AuthMode::OAuth, cx, move |s, cx| {
+            s.send(Request::StartOAuthLogin { platform: pl, client_id, client_secret }, cx)
+        });
     } else {
         let Some(mode) = s.settings.sign_in(pl).map(SignIn::mode) else { return };
         with_way(s, pl, mode, cx, move |s, cx| {
@@ -340,7 +342,7 @@ fn sign_in(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Context<Sh
 /// The browsers to open a sign-in in, while their list is open.
 #[derive(Default)]
 pub(crate) struct BrowserMenu {
-    open: Option<(Entity<PopupMenu>, Subscription)>,
+    open: Option<(Platform, Entity<PopupMenu>, Subscription)>,
     /// The mouse is over the button that opens the list.
     over_arrow: bool,
     /// The press that closed the list was on that button: its click opens nothing.
@@ -394,9 +396,22 @@ fn list_browsers(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Cont
             // the link needs no browser
             _ => Vec::new(),
         };
-        let _ = this.update_in(cx, |s, window, cx| show_browsers(s, pl, found, window, cx));
+        let _ = this.update_in(cx, |s, window, cx| {
+            // the user may have left the page meanwhile
+            if has_api_button(s, pl) {
+                show_browsers(s, pl, found, window, cx);
+            }
+        });
     })
     .detach();
+}
+
+/// Whether the button with the list is on the screen for this service.
+fn has_api_button(s: &Shell, pl: Platform) -> bool {
+    if s.first_run() {
+        return s.onboarding.shows(pl) && s.onboarding.way == Some(Way::Api);
+    }
+    s.page == Page::Service(pl) && matches!(s.settings.sign_in(pl), Some(SignIn::OAuth(_)))
 }
 
 fn show_browsers(
@@ -470,7 +485,7 @@ fn show_browsers(
         cx.notify();
     });
     menu.focus_handle(cx).focus(window, cx);
-    s.browser_menu.open = Some((menu, closed));
+    s.browser_menu.open = Some((pl, menu, closed));
     cx.notify();
 }
 
@@ -503,7 +518,7 @@ fn api_button(
         s.browser_menu.over_arrow = *over;
         s.browser_menu.pressed_shut &= *over;
     });
-    let menu = s.browser_menu.open.as_ref().map(|(menu, _)| menu.clone());
+    let menu = s.browser_menu.open.as_ref().filter(|m| m.0 == pl).map(|m| m.1.clone());
     div()
         .relative()
         .flex_none()
