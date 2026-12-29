@@ -11,19 +11,19 @@ use likes_ipc::{LogLevel, Response};
 use crate::{App, library, looking, reading, sync};
 
 pub fn inventory(settings: &Settings) -> ComponentStatus {
-    let required = settings.ai().components(cfg!(windows) && settings.classifier.gpu);
+    let pixai_fits = likes_classifier::gpu::fits_pixai();
+    let required = settings.ai().components(cfg!(windows) && settings.classifier.gpu, pixai_fits);
     let mut state = ComponentStatus {
         gpu_required: required.contains(&Component::DirectMl),
         required,
+        pixai_fits,
         ..Default::default()
     };
     match likes_core::paths::models_dir() {
         Ok(dir) => {
             state.installed = Component::ALL
                 .into_iter()
-                .filter(|&c| {
-                    (cfg!(windows) || c != Component::DirectMl) && assets::installed(&dir, c)
-                })
+                .filter(|&c| (cfg!(windows) || !for_card(c)) && assets::installed(&dir, c))
                 .collect();
         }
         Err(e) => state.error = Some(e.to_string()),
@@ -31,11 +31,15 @@ pub fn inventory(settings: &Settings) -> ComponentStatus {
     state
 }
 
+/// Used only on the graphics card.
+fn for_card(c: Component) -> bool {
+    matches!(c, Component::DirectMl | Component::Pixai)
+}
+
 /// Everything for sorting is there; reading text and the graphics card are apart.
 /// Never without AI features: there is nothing to sort by.
 fn base_ready(state: &ComponentStatus) -> bool {
-    !state.required.is_empty()
-        && !state.missing().any(|c| !matches!(c, Component::DirectMl | Component::Ocr))
+    !state.required.is_empty() && !state.missing().any(|c| !for_card(c) && c != Component::Ocr)
 }
 
 pub fn refresh(app: &App) {
@@ -93,7 +97,7 @@ fn pending(component: Component) -> ComponentDownload {
 }
 
 pub fn start(app: &Arc<App>, requested: Option<Component>) -> Response {
-    if !cfg!(windows) && requested == Some(Component::DirectMl) {
+    if !cfg!(windows) && requested.is_some_and(for_card) {
         return Response::error(t!(components.windows_only));
     }
     let mut state = inventory(&app.settings());
@@ -177,9 +181,8 @@ async fn install(app: &Arc<App>, queue: Vec<Component>, everything: bool) {
     let mut state = inventory(&app.settings());
     state.error = error.or(state.error);
     let ready = base_ready(&state);
-    let activate_gpu = state.gpu_required
-        && queue.contains(&Component::DirectMl)
-        && state.installed.contains(&Component::DirectMl);
+    let activate_gpu =
+        state.gpu_required && queue.iter().any(|c| for_card(*c) && state.installed.contains(c));
     app.update_status(|s| {
         s.components = Some(state);
         // Only a change in the installed set changes readiness: a model load

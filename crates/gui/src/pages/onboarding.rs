@@ -10,7 +10,7 @@ use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::i18n::Msg;
-use likes_core::model::{AiLevel, Platform, TagKind};
+use likes_core::model::{AiLevel, Component, Platform, TagKind};
 use likes_core::protocol::{LogLevel, Request};
 use likes_core::service::SignIn;
 use likes_core::{msg, t};
@@ -114,7 +114,7 @@ fn missing_mb(s: &Shell) -> u32 {
         .and_then(|st| st.components.as_ref())
         .map(|c| c.installed.clone())
         .unwrap_or_default();
-    let wanted = s.onboarding.ai.components(s.caps.windows && s.onboarding.gpu);
+    let wanted = s.onboarding.ai.components(s.caps.windows && s.onboarding.gpu, s.pixai_fits());
     wanted.into_iter().filter(|c| !installed.contains(c)).map(size_mb).sum()
 }
 
@@ -526,7 +526,7 @@ fn ai(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         .into_iter()
         .map(|(level, name, note)| {
             let on = level == chosen;
-            let size: u32 = level.components(false).into_iter().map(size_mb).sum();
+            let size: u32 = level.components(false, false).into_iter().map(size_mb).sum();
             let border = if on { p.accent } else { p.border };
             div()
                 .id(SharedString::from(format!("ai-{}", level as u8)))
@@ -600,6 +600,8 @@ fn ai(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         })
         .collect();
     let gpu = (s.caps.windows && chosen != AiLevel::None).then(|| {
+        let pixai = chosen == AiLevel::Full && s.pixai_fits();
+        let size = size_mb(Component::DirectMl) + if pixai { size_mb(Component::Pixai) } else { 0 };
         div()
             .px(px(16.))
             .pt(px(10.))
@@ -629,19 +631,18 @@ fn ai(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(t!(sorting.use_gpu)),
                             )
-                            .child(div().flex_none().text_size(px(12.)).text_color(p.muted).child(
-                                t!(
-                                    onboarding.more_mb,
-                                    n = size_mb(likes_core::model::Component::DirectMl)
-                                ),
-                            )),
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(12.))
+                                    .text_color(p.muted)
+                                    .child(t!(onboarding.more_mb, n = size)),
+                            ),
                     )
                     .child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(px(18.))
-                            .text_color(p.muted)
-                            .child(t!(onboarding.gpu_note)),
+                        div().text_size(px(12.)).line_height(px(18.)).text_color(p.muted).child(
+                            if pixai { t!(onboarding.pixai_note) } else { t!(onboarding.gpu_note) },
+                        ),
                     ),
             )
     });
@@ -1018,8 +1019,9 @@ mod tests {
 
     #[::std::prelude::v1::test]
     fn sizes_match_the_components() {
-        let size =
-            |level: AiLevel, gpu| level.components(gpu).into_iter().map(size_mb).sum::<u32>();
+        let size = |level: AiLevel, gpu| {
+            level.components(gpu, false).into_iter().map(size_mb).sum::<u32>()
+        };
         assert_eq!(
             [size(AiLevel::None, true), size(AiLevel::Basic, false), size(AiLevel::Full, false)],
             [0, 166, 692]
@@ -1027,5 +1029,9 @@ mod tests {
         assert_eq!(about(size(AiLevel::Basic, false)), "166 МБ");
         assert_eq!(about(size(AiLevel::Full, false)), "690 МБ");
         assert_eq!(about(size(AiLevel::Full, true)), "1,2 ГБ");
+        // a card for PixAI matters only where tags are found
+        let with_pixai = |level: AiLevel| level.components(true, true).len();
+        assert_eq!(with_pixai(AiLevel::Basic), AiLevel::Basic.components(true, false).len());
+        assert_eq!(with_pixai(AiLevel::Full), Component::ALL.len());
     }
 }

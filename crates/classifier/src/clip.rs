@@ -8,6 +8,8 @@ use tokenizers::{EncodeOptions, Tokenizer};
 
 use std::path::Path;
 
+use fast_image_resize::FilterType;
+
 use crate::assets::AssetPaths;
 
 use crate::normalize;
@@ -99,7 +101,7 @@ pub(crate) fn preprocess(img: DynamicImage) -> Result<Array4<f32>> {
         ((w as f32 * scale).round() as u32).max(SIZE),
         ((h as f32 * scale).round() as u32).max(SIZE),
     );
-    let resized = crate::shrink(&img.into_rgb8(), nw, nh)?;
+    let resized = crate::shrink(&img.into_rgb8(), nw, nh, FilterType::CatmullRom)?;
     let (x0, y0) = ((nw - SIZE) / 2, (nh - SIZE) / 2);
     let mut arr = Array4::<f32>::zeros((1, 3, SIZE as usize, SIZE as usize));
     for y in 0..SIZE {

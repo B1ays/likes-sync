@@ -127,6 +127,7 @@ impl App {
                 classifier_ready: false,
                 classifier_message: None,
                 classifier_device: None,
+                classifier_pixai: false,
                 sorting_done: 0,
                 sorting_total: 0,
                 sorting_cancellable: false,

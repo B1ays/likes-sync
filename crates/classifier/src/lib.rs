@@ -1,4 +1,4 @@
-//! Image analysis: content tags, characters and rating (WD tagger), photo /
+//! Image analysis: content tags, characters and rating (WD tagger or PixAI), photo /
 //! screenshot / drawing detection (CLIP zero-shot), and the folder a file goes to.
 
 pub mod assets;
@@ -24,13 +24,28 @@ use ort::environment::Environment;
 use ort::session::Session;
 use ort::session::builder::SessionBuilder;
 
-use tagger::{CATEGORY_CHARACTER, CATEGORY_GENERAL, CATEGORY_RATING, Tagger};
+use tagger::{
+    CATEGORY_CHARACTER, CATEGORY_GENERAL, CATEGORY_RATING, CATEGORY_SOURCE, TagDef, Tagger,
+};
 
 /// Scores below these are not stored at all.
 const STORE_GENERAL: f32 = 0.25;
 const STORE_CHARACTER: f32 = 0.5;
 /// A character must be at least this sure to name its fandom.
 const FANDOM_FROM_CHARACTER: f32 = likes_core::db::CHARACTER_MIN_SCORE;
+/// The source of a picture named by PixAI is as often right from this score up as a character.
+const SOURCE_MIN: f32 = 0.6;
+
+/// From what scores up a picture is a comic or a meme.
+#[derive(Debug, Clone, Copy)]
+pub struct Cuts {
+    comic: f32,
+    meme: f32,
+}
+
+const WD_CUTS: Cuts = Cuts { comic: 0.5, meme: 0.5 };
+/// Picked so that PixAI puts pictures into the same folders as WD.
+const PIXAI_CUTS: Cuts = Cuts { comic: 0.3, meme: 0.7 };
 
 pub(crate) fn session_builder(env: &Environment, gpu: bool) -> Result<SessionBuilder> {
     let mut b = Session::builder(env).map_err(|e| anyhow!("{e}"))?;
@@ -185,16 +200,17 @@ const COMIC: &[&str] = &["comic", "2koma", "3koma", "4koma", "manga"];
 pub fn decide_folder(
     general: impl Fn(&str) -> f32,
     has_character: bool,
+    cuts: Cuts,
     look: Option<(Look, f32)>,
 ) -> FolderKind {
-    let any = |list: &[&str]| list.iter().any(|t| general(t) >= 0.5);
-    if any(COMIC) {
+    let any = |list: &[&str], min| list.iter().any(|t| general(t) >= min);
+    if any(COMIC, cuts.comic) {
         return FolderKind::Comics;
     }
-    if general("meme") >= 0.5 {
+    if general("meme") >= cuts.meme {
         return FolderKind::Memes;
     }
-    if has_character || any(DRAWN) {
+    if has_character || any(DRAWN, 0.5) {
         return FolderKind::Art;
     }
     match look {
@@ -219,19 +235,9 @@ fn model_character(tags: &[NewTag]) -> bool {
     tags.iter().any(|t| t.kind == TagKind::Character && t.score >= DRAWN_CHARACTER)
 }
 
-/// The tagger saw drawn characters or a drawn scene: what CLIP thinks does not matter.
-fn image_is_drawn(tags: &[NewTag]) -> bool {
-    model_character(tags)
-        || DRAWN
-            .iter()
-            .chain(COMIC)
-            .chain(&["meme"])
-            .any(|t| model_score(tags, TagKind::General, t) >= 0.5)
-}
-
 /// Folder from the tags of an image.
-pub fn image_folder(tags: &[NewTag], look: Option<(Look, f32)>) -> FolderKind {
-    decide_folder(|n| model_score(tags, TagKind::General, n), model_character(tags), look)
+pub fn image_folder(tags: &[NewTag], cuts: Cuts, look: Option<(Look, f32)>) -> FolderKind {
+    decide_folder(|n| model_score(tags, TagKind::General, n), model_character(tags), cuts, look)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -242,6 +248,8 @@ pub struct Analysis {
     /// folder was determined (no tagger).
     pub rating: Option<String>,
     pub folder: FolderKind,
+    /// The tags are from PixAI.
+    pub pixai: bool,
     /// What the picture looks like to the tagger and then to CLIP, to find similar ones by.
     /// Empty without the tagger.
     pub features: Vec<f32>,
@@ -291,17 +299,23 @@ impl Analysis {
 pub struct Picture {
     /// For the tagger; None when only the folder is wanted.
     tagger: Option<Array4<f32>>,
+    pixai: Option<Array4<f32>>,
     clip: Array4<f32>,
 }
 
 impl Picture {
-    pub fn new(bytes: &[u8], level: AiLevel) -> Result<Self> {
+    /// `pixai`: for that model too (see `GpuRuntime::pixai`).
+    pub fn new(bytes: &[u8], level: AiLevel, pixai: bool) -> Result<Self> {
         let img = decode(bytes)?;
-        let tagger = match level {
-            AiLevel::Full => Some(tagger::preprocess(&img)?),
-            _ => None,
+        let (tagger, pixai) = match level {
+            AiLevel::Full => {
+                let rgb = tagger::on_white(&img);
+                let pixai = pixai.then(|| tagger::preprocess_pixai(&rgb)).transpose()?;
+                (Some(tagger::preprocess(&rgb)?), pixai)
+            }
+            _ => (None, None),
         };
-        Ok(Self { tagger, clip: clip::preprocess(img)? })
+        Ok(Self { tagger, pixai, clip: clip::preprocess(img)? })
     }
 }
 
@@ -310,10 +324,15 @@ pub struct Analyzer {
     pub gpu: Option<String>,
     /// Why the graphics card was asked for but is not used.
     pub gpu_error: Option<String>,
+    /// Why PixAI was asked for but is not used. May appear during the work.
+    pub pixai_error: Option<String>,
     clip: Clip,
     looks: Vec<(Look, Vec<f32>)>,
-    /// None with the basic features: CLIP alone picks the folder.
+    /// PixAI or WD. None with the basic features: CLIP alone picks the folder.
     tagger: Option<Tagger>,
+    /// For loading WD if PixAI stops working.
+    env: Environment,
+    paths: AssetPaths,
     /// The tagger's content tags, squashed: a word among them does not name a fandom.
     general: HashSet<String>,
 }
@@ -331,25 +350,30 @@ impl Analyzer {
             },
         };
         let mut gpu_error = None;
+        let mut pixai_error = None;
         // without the tagger nothing speaks against the card until CLIP is loaded
         let mut on_gpu = want_gpu;
+        let pixai = match accel {
+            Accel::Gpu(GpuRuntime { pixai: Some((model, tags)), .. }) if level == AiLevel::Full => {
+                Tagger::load_pixai(&env, model, tags)
+                    .map_err(|e| pixai_error = Some(format!("{e:#}")))
+                    .ok()
+            }
+            _ => None,
+        };
+        let tagger = if level != AiLevel::Full {
+            None
+        } else if pixai.is_some() {
+            pixai
+        } else {
+            let (wd, error) = load_wd(&env, paths, want_gpu)?;
+            on_gpu &= error.is_none();
+            gpu_error = error;
+            Some(wd)
+        };
         // The quantized CLIP crashes DirectML 1.24 while the session is created (a
         // crash in the extended graph fusions, not an error), so the card gets the
         // fp16 CLIP; without those files CLIP stays on the processor.
-        let tagger = if level != AiLevel::Full {
-            None
-        } else if want_gpu {
-            Some(match Tagger::load(&env, &paths.tagger, &paths.tagger_tags, true) {
-                Ok(t) => t,
-                Err(e) => {
-                    on_gpu = false;
-                    gpu_error = Some(format!("{e:#}"));
-                    Tagger::load(&env, &paths.tagger, &paths.tagger_tags, false)?
-                }
-            })
-        } else {
-            Some(Tagger::load(&env, &paths.tagger, &paths.tagger_tags, false)?)
-        };
         let gpu_clip = match accel {
             Accel::Gpu(rt) if on_gpu && rt.clip_present() => Some(rt),
             _ => None,
@@ -368,7 +392,7 @@ impl Analyzer {
         if tagger.is_none() {
             on_gpu = gpu_clip.is_some() && gpu_error.is_none();
         }
-        let gpu = on_gpu.then(|| gpu::adapter_name().unwrap_or_else(|| "GPU".into()));
+        let gpu = on_gpu.then(|| gpu::adapter().map_or_else(|| "GPU".into(), |a| a.name));
         let mut looks = Vec::new();
         for (look, prompts) in LOOKS {
             let embs =
@@ -380,13 +404,9 @@ impl Analyzer {
             normalize(&mut mean);
             looks.push((*look, mean));
         }
-        let general = tagger
-            .iter()
-            .flat_map(|t| &t.tags)
-            .filter(|t| t.category == CATEGORY_GENERAL)
-            .map(|t| names::squash_key(&t.name))
-            .collect();
-        Ok(Self { gpu, gpu_error, clip, looks, tagger, general })
+        let general = general_tags(tagger.as_ref());
+        let paths = paths.clone();
+        Ok(Self { gpu, gpu_error, pixai_error, clip, looks, tagger, env, paths, general })
     }
 
     /// Finds tags, not only the folder.
@@ -394,80 +414,69 @@ impl Analyzer {
         self.tagger.is_some()
     }
 
+    /// PixAI finds the tags.
+    pub fn uses_pixai(&self) -> bool {
+        self.tagger.as_ref().is_some_and(|t| t.pixai)
+    }
+
     pub fn analyze(&mut self, picture: Picture) -> Result<Analysis> {
-        let (Some(tagger), Some(input)) = (&mut self.tagger, picture.tagger) else {
-            let clip = self.clip.embed_image(picture.clip)?;
+        let clip = self.clip.embed_image(picture.clip)?;
+        let Some((scores, mut features)) = self.scores(picture.tagger, picture.pixai)? else {
             let look = self.look(&clip);
             return Ok(Analysis {
                 tags: Vec::new(),
                 rating: None,
-                folder: image_folder(&[], Some(look)),
+                folder: image_folder(&[], WD_CUTS, Some(look)),
+                pixai: false,
                 features: Vec::new(),
             });
         };
-        let (scores, mut features) = tagger.scores(input)?;
-        let clip = self.clip.embed_image(picture.clip)?;
         features.extend(&clip);
-        let mut tags: Vec<NewTag> = Vec::new();
-        let mut rating = ("general", 0f32);
-        let mut fandoms: HashSet<String> = HashSet::new();
-        for (def, &score) in self.tagger.iter().flat_map(|t| &t.tags).zip(&scores) {
-            match def.category {
-                CATEGORY_RATING if score > rating.1 => rating = (rating_name(&def.name), score),
-                CATEGORY_CHARACTER if score >= STORE_CHARACTER => {
-                    let (name, fandom_key) = names::split_character(&def.name);
-                    let fandom_key = fandom_key.filter(|f| names::is_fandom_key(f, &self.general));
-                    if score >= FANDOM_FROM_CHARACTER
-                        && let Some(f) = &fandom_key
-                    {
-                        fandoms.insert(f.clone());
-                    }
-                    tags.push(NewTag {
-                        kind: TagKind::Character,
-                        key: def.name.clone(),
-                        name,
-                        fandom: fandom_key.as_deref().map(names::fandom_name),
-                        score,
-                    });
-                }
-                CATEGORY_GENERAL if score >= STORE_GENERAL => tags.push(NewTag {
-                    kind: TagKind::General,
-                    key: def.name.clone(),
-                    name: names::pretty_tag(&def.name),
-                    fandom: None,
-                    score,
-                }),
-                _ => {}
-            }
-        }
-
-        let look = if image_is_drawn(&tags) { None } else { Some(self.look(&clip)) };
-        let folder = image_folder(&tags, look);
-
-        for f in fandoms {
-            let key = names::squash_key(&f);
-            if !tags.iter().any(|t| t.kind == TagKind::Fandom && t.key == key) {
-                tags.push(NewTag {
-                    kind: TagKind::Fandom,
-                    key,
-                    name: names::fandom_name(&f),
-                    fandom: None,
-                    score: 1.0,
-                });
-            }
-        }
-
-        Ok(Analysis { tags, rating: Some(rating.0.to_string()), folder, features })
+        let pixai = self.uses_pixai();
+        let cuts = if pixai { PIXAI_CUTS } else { WD_CUTS };
+        let defs = self.tagger.as_ref().map_or(&[][..], |t| &t.tags);
+        let (tags, rating) = read_tags(defs, &scores, &self.general);
+        let folder = match image_folder(&tags, cuts, None) {
+            // nothing drawn was seen: CLIP decides
+            FolderKind::Other => image_folder(&tags, cuts, Some(self.look(&clip))),
+            drawn => drawn,
+        };
+        Ok(Analysis { tags, rating: Some(rating.into()), folder, pixai, features })
     }
 
     /// Only what the picture looks like (see `Analysis::features`); empty without the tagger.
     pub fn features(&mut self, picture: Picture) -> Result<Vec<f32>> {
-        let (Some(tagger), Some(input)) = (&mut self.tagger, picture.tagger) else {
+        let Some((_, mut features)) = self.scores(picture.tagger, picture.pixai)? else {
             return Ok(Vec::new());
         };
-        let mut features = tagger.scores(input)?.1;
         features.extend(self.clip.embed_image(picture.clip)?);
         Ok(features)
+    }
+
+    /// What the tagger says; None when only the folder is wanted. WD takes over from PixAI
+    /// if that one fails: it needs much more memory of the card.
+    fn scores(
+        &mut self,
+        input: Option<Array4<f32>>,
+        pixai_input: Option<Array4<f32>>,
+    ) -> Result<Option<(Vec<f32>, Vec<f32>)>> {
+        let (Some(tagger), Some(input)) = (&mut self.tagger, input) else { return Ok(None) };
+        if !tagger.pixai {
+            return tagger.scores(input).map(Some);
+        }
+        let error = match tagger.scores(pixai_input.context("the picture is not for PixAI")?) {
+            Ok(r) => return Ok(Some(r)),
+            Err(e) => e,
+        };
+        self.pixai_error = Some(format!("{error:#}"));
+        // frees the memory first
+        self.tagger = None;
+        let (wd, error) = load_wd(&self.env, &self.paths, true)?;
+        if let Some(e) = error {
+            tracing::warn!("WD runs on the processor: {e}");
+        }
+        self.general = general_tags(Some(&wd));
+        self.tagger.insert(wd).scores(input).map(Some)
     }
 
     /// What an image is, by its CLIP numbers.
@@ -489,14 +498,91 @@ impl Analyzer {
     }
 }
 
-/// Bicubic, as the models were trained with. `image` has the same one, many times slower.
-pub(crate) fn shrink(img: &RgbImage, width: u32, height: u32) -> Result<RgbImage> {
-    use fast_image_resize::{
-        FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer, images::ImageRef,
-    };
+/// WD Tagger, on the processor if the card cannot run it: then with the reason.
+fn load_wd(env: &Environment, paths: &AssetPaths, gpu: bool) -> Result<(Tagger, Option<String>)> {
+    let load = |gpu| Tagger::load(env, &paths.tagger, &paths.tagger_tags, gpu);
+    if !gpu {
+        return Ok((load(false)?, None));
+    }
+    match load(true) {
+        Ok(t) => Ok((t, None)),
+        Err(e) => Ok((load(false)?, Some(format!("{e:#}")))),
+    }
+}
+
+fn general_tags(tagger: Option<&Tagger>) -> HashSet<String> {
+    let tags = tagger.iter().flat_map(|t| &t.tags);
+    tags.filter(|t| t.category == CATEGORY_GENERAL).map(|t| names::squash_key(&t.name)).collect()
+}
+
+/// Characters, fandoms and content tags with their scores, and the rating. `general`:
+/// squashed names of content tags.
+fn read_tags(
+    defs: &[TagDef],
+    scores: &[f32],
+    general: &HashSet<String>,
+) -> (Vec<NewTag>, &'static str) {
+    let mut tags: Vec<NewTag> = Vec::new();
+    let mut rating = ("general", 0f32);
+    let (mut sources, mut of_characters) = (HashSet::new(), HashSet::new());
+    for (def, &score) in defs.iter().zip(scores) {
+        match def.category {
+            CATEGORY_RATING if score > rating.1 => rating = (rating_name(&def.name), score),
+            CATEGORY_SOURCE if score >= SOURCE_MIN => {
+                sources.extend(names::source_fandom(&def.name).map(String::from));
+            }
+            CATEGORY_CHARACTER if score >= STORE_CHARACTER => {
+                let (name, fandom_key) = names::split_character(&def.name);
+                let fandom_key = fandom_key.filter(|f| names::is_fandom_key(f, general));
+                if score >= FANDOM_FROM_CHARACTER {
+                    of_characters.extend(fandom_key.clone());
+                }
+                tags.push(NewTag {
+                    kind: TagKind::Character,
+                    key: def.name.clone(),
+                    name,
+                    fandom: fandom_key.as_deref().map(names::fandom_name),
+                    score,
+                });
+            }
+            CATEGORY_GENERAL if score >= STORE_GENERAL => tags.push(NewTag {
+                kind: TagKind::General,
+                key: def.name.clone(),
+                name: names::pretty_tag(&def.name),
+                fandom: None,
+                score,
+            }),
+            _ => {}
+        }
+    }
+    // the names of characters often have a short form of the same source
+    let fandoms = if sources.is_empty() { of_characters } else { sources };
+    for f in fandoms {
+        let key = names::squash_key(&f);
+        if !tags.iter().any(|t| t.kind == TagKind::Fandom && t.key == key) {
+            tags.push(NewTag {
+                kind: TagKind::Fandom,
+                key,
+                name: names::fandom_name(&f),
+                fandom: None,
+                score: 1.0,
+            });
+        }
+    }
+    (tags, rating.0)
+}
+
+/// With the filter the model was trained with. `image` has the same ones, many times slower.
+pub(crate) fn shrink(
+    img: &RgbImage,
+    width: u32,
+    height: u32,
+    filter: fast_image_resize::FilterType,
+) -> Result<RgbImage> {
+    use fast_image_resize::{PixelType, ResizeAlg, ResizeOptions, Resizer, images::ImageRef};
     let from = ImageRef::new(img.width(), img.height(), img.as_raw(), PixelType::U8x3)?;
     let mut to = fast_image_resize::images::Image::new(width, height, PixelType::U8x3);
-    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::CatmullRom));
+    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(filter));
     Resizer::new().resize(&from, &mut to, &options)?;
     RgbImage::from_raw(width, height, to.into_vec()).context("a shrunk picture of a wrong size")
 }
@@ -507,9 +593,9 @@ fn decode(bytes: &[u8]) -> Result<DynamicImage> {
 
 fn rating_name(s: &str) -> &'static str {
     match s {
-        "sensitive" => "sensitive",
-        "questionable" => "questionable",
-        "explicit" => "explicit",
+        "sensitive" | "rating:s" => "sensitive",
+        "questionable" | "rating:q" => "questionable",
+        "explicit" | "rating:e" => "explicit",
         _ => "general",
     }
 }
@@ -531,32 +617,32 @@ mod tests {
 
     #[test]
     fn folders() {
+        let decide_folder = |general: &'static [_], character, look| {
+            decide_folder(tags(general), character, WD_CUTS, look)
+        };
         // comic beats meme and art
         assert_eq!(
-            decide_folder(tags(&[("comic", 0.9), ("meme", 0.6), ("1girl", 0.9)]), true, None),
+            decide_folder(&[("comic", 0.9), ("meme", 0.6), ("1girl", 0.9)], true, None),
             FolderKind::Comics
         );
-        assert_eq!(
-            decide_folder(tags(&[("meme", 0.7), ("1girl", 0.9)]), true, None),
-            FolderKind::Memes
-        );
+        assert_eq!(decide_folder(&[("meme", 0.7), ("1girl", 0.9)], true, None), FolderKind::Memes);
         // a drawn character with a photo inset is still art: CLIP is not asked
         assert_eq!(
-            decide_folder(tags(&[("animal_ears", 0.9)]), false, Some((Look::Photo, 0.9))),
+            decide_folder(&[("animal_ears", 0.9)], false, Some((Look::Photo, 0.9))),
             FolderKind::Art
         );
-        assert_eq!(decide_folder(tags(&[]), true, None), FolderKind::Art);
+        assert_eq!(decide_folder(&[], true, None), FolderKind::Art);
         // nothing drawn: CLIP decides
         assert_eq!(
-            decide_folder(tags(&[("plant", 0.8)]), false, Some((Look::Photo, 0.8))),
+            decide_folder(&[("plant", 0.8)], false, Some((Look::Photo, 0.8))),
             FolderKind::Photos
         );
         assert_eq!(
-            decide_folder(tags(&[("text_focus", 0.6)]), false, Some((Look::Screenshot, 0.7))),
+            decide_folder(&[("text_focus", 0.6)], false, Some((Look::Screenshot, 0.7))),
             FolderKind::Screenshots
         );
-        assert_eq!(decide_folder(tags(&[]), false, Some((Look::Meme, 0.6))), FolderKind::Memes);
-        assert_eq!(decide_folder(tags(&[]), false, Some((Look::Photo, 0.3))), FolderKind::Other);
+        assert_eq!(decide_folder(&[], false, Some((Look::Meme, 0.6))), FolderKind::Memes);
+        assert_eq!(decide_folder(&[], false, Some((Look::Photo, 0.3))), FolderKind::Other);
     }
 
     #[test]
@@ -568,7 +654,38 @@ mod tests {
             fandom: None,
             score: 0.65,
         }];
-        assert!(image_is_drawn(&seen));
-        assert_eq!(image_folder(&seen, None), FolderKind::Art);
+        assert_eq!(image_folder(&seen, WD_CUTS, None), FolderKind::Art);
+    }
+
+    #[test]
+    fn a_comic_needs_less_from_pixai_and_a_meme_more() {
+        let folder = |general, cuts| decide_folder(tags(general), false, cuts, None);
+        assert_eq!(folder(&[("comic", 0.4), ("solo", 0.9)], WD_CUTS), FolderKind::Art);
+        assert_eq!(folder(&[("comic", 0.4), ("solo", 0.9)], PIXAI_CUTS), FolderKind::Comics);
+        assert_eq!(folder(&[("meme", 0.6), ("solo", 0.9)], WD_CUTS), FolderKind::Memes);
+        assert_eq!(folder(&[("meme", 0.6), ("solo", 0.9)], PIXAI_CUTS), FolderKind::Art);
+    }
+
+    #[test]
+    fn a_named_source_is_the_fandom() {
+        let def = |name: &str, category| TagDef { name: name.into(), category };
+        let defs = [
+            def("umbrella", CATEGORY_GENERAL),
+            def("white_rabbit_(glass)", CATEGORY_CHARACTER),
+            def("original", CATEGORY_SOURCE),
+            def("looking_glass_(series)", CATEGORY_SOURCE),
+            def("rating:g", CATEGORY_RATING),
+            def("rating:s", CATEGORY_RATING),
+        ];
+        let fandoms = |scores| {
+            let (tags, rating) = read_tags(&defs, scores, &HashSet::new());
+            assert_eq!(rating, "sensitive");
+            let fandoms = tags.into_iter().filter(|t| t.kind == TagKind::Fandom);
+            fandoms.map(|t| t.name).collect::<Vec<_>>()
+        };
+        assert_eq!(fandoms(&[0.9, 0.9, 0.7, 0.8, 0.1, 0.6]), ["Looking Glass"]);
+        // not sure of the source: it is taken from the character
+        assert_eq!(fandoms(&[0.9, 0.9, 0.7, 0.5, 0.1, 0.6]), ["Glass"]);
+        assert!(fandoms(&[0.9, 0.6, 0.7, 0.5, 0.1, 0.6]).is_empty());
     }
 }

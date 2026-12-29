@@ -33,7 +33,7 @@ pub struct Db {
     /// Read from the database when the first file is compared.
     prints: RefCell<Option<prints::Prints>>,
     /// Read from the database when similar pictures are looked for the first time.
-    looks: RefCell<Option<similar::Looks>>,
+    looks: RefCell<Option<[similar::Looks; 2]>>,
     /// Where new files go: they are stored relative to it.
     storage_root: Option<PathBuf>,
 }

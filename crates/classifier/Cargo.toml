@@ -15,9 +15,12 @@ anyhow.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 futures.workspace = true
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "ndarray", "directml", "api-24"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "ndarray", "directml", "api-24", "half"] }
+half = "2"
 ndarray = "0.17"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 fast_image_resize = "6"
@@ -34,4 +37,3 @@ windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Libr
 
 [dev-dependencies]
 rusqlite.workspace = true
-serde_json.workspace = true

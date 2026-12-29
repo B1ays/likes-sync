@@ -127,9 +127,10 @@ async fn one(app: &Arc<App>, id: i64) -> Result<bool> {
     let Ok(bytes) = tokio::fs::read(&path).await else { return Ok(false) };
     // only now: with nothing left but missing files the models would be loaded in vain
     crate::sync::ensure_classifier_ready(app, &app.settings()).await;
+    let pixai = crate::sync::wants_pixai(&app.settings());
     let clf = app.classifier.clone();
     let features = tokio::task::spawn_blocking(move || {
-        let picture = match likes_classifier::Picture::new(&bytes, AiLevel::Full) {
+        let picture = match likes_classifier::Picture::new(&bytes, AiLevel::Full, pixai) {
             Ok(p) => p,
             Err(e) => {
                 tracing::warn!("file {id} cannot be decoded: {e:#}");

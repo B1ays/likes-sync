@@ -38,7 +38,7 @@ fn title_case(s: &str) -> String {
                 } else {
                     out.push(ch);
                 }
-                upper = ch == '.';
+                upper = matches!(ch, '.' | '/');
             }
             out
         })
@@ -64,6 +64,18 @@ pub fn split_character(key: &str) -> (String, Option<String>) {
         return (title_case(&key[..i].replace('_', " ")), Some(fandom.to_string()));
     }
     (title_case(&key.replace('_', " ")), None)
+}
+
+/// The fandom of a tag that names the source of a picture, with the same key as the one
+/// found in character names. None for a picture with no source.
+pub fn source_fandom(tag: &str) -> Option<&str> {
+    Some(match tag {
+        "original" => return None,
+        "kantai_collection" => "kancolle",
+        "goddess_of_victory:_nikke" => "nikke",
+        "jojo_no_kimyou_na_bouken" => "jojo",
+        _ => tag.strip_suffix("_(series)").unwrap_or(tag),
+    })
 }
 
 /// Lowercase letters and digits only: "Looking Glass" -> "lookingglass".
@@ -108,6 +120,10 @@ mod tests {
         assert_eq!(split_character("t.d._tweedle_o_(looking_glass)").0, "T.D. Tweedle O");
         assert_eq!(fandom_name("looking_glass"), "Looking Glass");
         assert_eq!(fandom_name("genshin_impact"), "Genshin Impact");
+        assert_eq!(fandom_name("looking_glass/tea_party"), "Looking Glass/Tea Party");
+        assert_eq!(source_fandom("looking_glass_(series)"), Some("looking_glass"));
+        assert_eq!(source_fandom("kantai_collection"), Some("kancolle"));
+        assert_eq!(source_fandom("original"), None);
         assert_eq!(pretty_tag("shared_umbrella"), "shared umbrella");
         assert_eq!(pretty_tag("^_^"), "^_^");
     }

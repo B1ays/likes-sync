@@ -18,6 +18,7 @@ fn title(c: Component) -> &'static str {
         Component::Ocr => "PP-OCRv6",
         Component::Runtime => "ONNX Runtime",
         Component::DirectMl => "DirectML",
+        Component::Pixai => "PixAI Tagger v1.0",
     }
 }
 
@@ -28,6 +29,7 @@ fn description(c: Component) -> &'static str {
         Component::Ocr => t!(components.ocr),
         Component::Runtime => t!(components.runtime),
         Component::DirectMl => t!(components.directml),
+        Component::Pixai => t!(components.pixai),
     }
 }
 
@@ -39,10 +41,22 @@ pub(crate) fn size_mb(c: Component) -> u32 {
         Component::Ocr => 147,
         Component::Runtime => 10,
         Component::DirectMl => 520,
+        Component::Pixai => 983,
     }
 }
 
+/// Used only on the graphics card.
+fn for_card(c: Component) -> bool {
+    matches!(c, Component::DirectMl | Component::Pixai)
+}
+
 impl Shell {
+    /// The graphics card has enough memory for PixAI.
+    pub(crate) fn pixai_fits(&self) -> bool {
+        let components = self.status.as_ref().and_then(|s| s.components.as_ref());
+        components.is_some_and(|c| c.pixai_fits)
+    }
+
     pub(crate) fn set_status(&mut self, status: DaemonStatus, cx: &mut Context<Self>) {
         let old = self.status.as_ref().and_then(|s| s.components.as_ref());
         if let Some(state) = &status.components {
@@ -119,7 +133,7 @@ pub fn progress(p: &Palette, state: &ComponentStatus) -> Option<Div> {
     Some(block)
 }
 
-/// The components the chosen AI features use; the graphics card's one is optional.
+/// The components the chosen AI features use; the graphics card's ones are optional.
 pub fn settings(
     p: &Palette,
     shell: WeakEntity<Shell>,
@@ -139,7 +153,7 @@ pub fn settings(
         return card.child(ui::sub(p, t!(components.no_data)));
     };
     let busy = state.download.is_some();
-    let shown = level.components(windows);
+    let shown = level.components(windows, state.pixai_fits);
     for c in Component::ALL.into_iter().filter(|c| shown.contains(c)) {
         let installed = state.installed.contains(&c);
         let active = state.download.as_ref().is_some_and(|d| d.component == c);
@@ -147,7 +161,7 @@ pub fn settings(
             (t!(components.installed), p.ok)
         } else if active {
             (t!(components.loading), p.accent_text)
-        } else if c == Component::DirectMl && !state.gpu_required {
+        } else if for_card(c) && !state.gpu_required {
             (t!(components.optional), p.muted)
         } else {
             (t!(components.not_installed), p.warn)
@@ -201,7 +215,7 @@ pub fn dialog(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Option<Div> {
     let state = s.status.as_ref()?.components.as_ref()?;
     let busy = state.download.is_some();
     let names = state.missing().map(title).collect::<Vec<_>>().join(", ");
-    let purpose = if state.missing().all(|c| c == Component::DirectMl) {
+    let purpose = if state.missing().all(for_card) {
         t!(components.for_gpu)
     } else {
         t!(components.for_analysis)

@@ -29,7 +29,9 @@ impl SettingsPage {
         let cls = &self.draft.classifier;
         let status = self.shell.upgrade().and_then(|s| s.read(cx).status.clone());
         let device = status.as_ref().and_then(|st| st.classifier_device.clone());
+        let pixai = status.as_ref().is_some_and(|st| st.classifier_pixai);
         let gpu_note = match (&device, cls.gpu) {
+            (Some(dev), true) if pixai => t!(sorting.gpu_pixai, dev = dev),
             (Some(dev), true) if dev != "CPU" => t!(sorting.gpu_on, dev = dev),
             (_, true) => t!(sorting.gpu_unused).to_string(),
             (_, false) => t!(sorting.gpu_needs).to_string(),
@@ -64,7 +66,7 @@ impl SettingsPage {
         let missing = changed
             && status.and_then(|st| st.components).is_some_and(|c| {
                 cls.ai
-                    .components(self.caps.windows && cls.gpu)
+                    .components(self.caps.windows && cls.gpu, c.pixai_fits)
                     .iter()
                     .any(|x| !c.installed.contains(x))
             });

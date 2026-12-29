@@ -1,6 +1,8 @@
 //! Model and runtime files, downloaded on first use:
 //! * CLIP ViT-B/32 ONNX export (quantized) from HuggingFace (Xenova/clip-vit-base-patch32);
 //! * WD ViT Tagger v3 (SmilingWolf/wd-vit-tagger-v3, pinned commit) for tags and characters;
+//! * PixAI Tagger v1.0 (nocturna/pixai-tagger-v1.0-onnx, pinned commit) instead of it for
+//!   tags on graphics cards with enough memory;
 //! * PP-OCRv6 and the PP-OCRv5 reader for Cyrillic (PaddlePaddle, pinned commits) for text in pictures;
 //! * ONNX Runtime DLL from the official GitHub release (microsoft/onnxruntime);
 //! * for the graphics card option only: the DirectML build of ONNX Runtime and
@@ -66,6 +68,22 @@ const TAGGER_TAGS: Asset = Asset {
     url: "selected_tags.csv",
     file: "wd-vit-tagger-v3-tags.csv",
     sha256: "298633d94d0031d2081c0893f29c82eab7f0df00b08483ba8f29d1e979441217",
+};
+
+const PIXAI_HF: &str = "https://huggingface.co/nocturna/pixai-tagger-v1.0-onnx/resolve/2d0a6a9e85c0152212e07d0c6529bda4ccac21f4";
+/// Changed after the download, see `prepare_pixai`.
+const PIXAI: Asset = Asset {
+    base: PIXAI_HF,
+    url: "model.onnx",
+    file: "pixai-tagger-v1.onnx",
+    sha256: "b92931bb37dc464697be6e79c963d4cb456dc260936e936a040b0a79845df31c",
+};
+/// The configuration has the list of tags.
+const PIXAI_TAGS: Asset = Asset {
+    base: PIXAI_HF,
+    url: "config.json",
+    file: "pixai-tagger-v1.json",
+    sha256: "f8a19b38661c37dc5fd519f2137be70f6f897972021b4ebc17b7d35a0e27b9dd",
 };
 
 /// Finds lines of text.
@@ -155,6 +173,8 @@ pub struct GpuRuntime {
     pub directml: PathBuf,
     pub clip_vision: PathBuf,
     pub clip_text: PathBuf,
+    /// The model and the tags of PixAI, when it is to be used.
+    pub pixai: Option<(PathBuf, PathBuf)>,
 }
 
 impl GpuRuntime {
@@ -165,7 +185,15 @@ impl GpuRuntime {
             directml: d.join(DML_LIB.file),
             clip_vision: models.join(VISION_GPU.file),
             clip_text: models.join(TEXT_GPU.file),
+            pixai: None,
         }
+    }
+
+    /// With PixAI for the tags, if it is installed.
+    pub fn with_pixai(mut self, models: &Path) -> Self {
+        self.pixai = installed(models, Component::Pixai)
+            .then(|| (models.join(PIXAI.file), models.join(PIXAI_TAGS.file)));
+        self
     }
 
     /// The DirectML runtime itself: enough to run the tagger on the card.
@@ -304,6 +332,7 @@ fn model_files(component: Component) -> &'static [Asset] {
     match component {
         Component::Clip => &[VISION, TEXT, TOKENIZER],
         Component::Tagger => &[TAGGER_TAGS, TAGGER],
+        Component::Pixai => &[PIXAI_TAGS, PIXAI],
         Component::Ocr => {
             &[OCR_READER_CHARS, OCR_CYRILLIC_CHARS, OCR_CYRILLIC, OCR_LINES, OCR_READER]
         }
@@ -340,8 +369,19 @@ pub async fn ensure_component(
     let http = client()?;
     for a in model_files(component) {
         let dest = dir.join(a.file);
-        if !present(&dest) {
-            download(&http, &format!("{}/{}", a.base, a.url), &dest, a.sha256, &progress).await?;
+        if present(&dest) {
+            continue;
+        }
+        let url = format!("{}/{}", a.base, a.url);
+        if a.file == PIXAI.file {
+            // gets its name only when it is ready for use
+            let raw = dest.with_extension("download");
+            download(&http, &url, &raw, a.sha256, &progress).await?;
+            let file = raw.clone();
+            tokio::task::spawn_blocking(move || prepare_pixai(&file)).await??;
+            tokio::fs::rename(&raw, &dest).await?;
+        } else {
+            download(&http, &url, &dest, a.sha256, &progress).await?;
         }
     }
     if component == Component::Runtime {
@@ -355,6 +395,40 @@ pub async fn ensure_component(
         tokio::fs::remove_file(&zip_path).await.ok();
     }
     Ok(())
+}
+
+fn prepare_pixai(model: &Path) -> Result<()> {
+    use std::io::Write;
+    for_directml(model)?;
+    let mut file = std::fs::File::options().append(true).open(model)?;
+    file.write_all(&crate::tagger::extra_output(crate::tagger::PIXAI_FEATURES))?;
+    file.sync_all()?;
+    Ok(())
+}
+
+/// DirectML refuses a Reshape with `allowzero` set to 1. It only matters for sizes of 0,
+/// which PixAI does not have, so it is set to 0 in the file. Returns how many were changed.
+fn for_directml(model: &Path) -> Result<usize> {
+    use std::io::{Seek, SeekFrom, Write};
+    // AttributeProto: name (1) = "allowzero", i (3) = 1
+    const SET: &[u8] = b"\x0a\x09allowzero\x18\x01";
+    let mut file = std::fs::File::options().read(true).write(true).open(model)?;
+    // read in parts that overlap: the file has a gigabyte
+    let mut part = Vec::new();
+    let (mut start, mut found) = (0u64, Vec::new());
+    while (&mut file).take(1 << 22).read_to_end(&mut part)? > 0 {
+        let places = part.windows(SET.len()).enumerate().filter(|(_, w)| *w == SET);
+        found.extend(places.map(|(at, _)| start + (at + SET.len() - 1) as u64));
+        let seen = part.len().saturating_sub(SET.len() - 1);
+        start += seen as u64;
+        part.drain(..seen);
+    }
+    for at in &found {
+        file.seek(SeekFrom::Start(*at))?;
+        file.write_all(&[0])?;
+    }
+    file.sync_all()?;
+    Ok(found.len())
 }
 
 async fn download(
@@ -477,6 +551,25 @@ mod tests {
         fs::write(&gpu.clip_text, [1]).unwrap();
         assert!(gpu.clip_present() && installed(&dir, Component::DirectMl));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_model_is_changed_for_directml() {
+        let path = std::env::temp_dir().join(format!("likes-model-{}", std::process::id()));
+        let set = b"\x0a\x09allowzero\x18\x01\xa0\x01\x02";
+        // at the start, across the parts the file is read in, and at the end
+        let mut model = set.to_vec();
+        model.resize((1 << 22) - 5, 7);
+        model.extend(set);
+        model.extend(b"\x0a\x09allowzero\x18\x00");
+        model.extend(set);
+        fs::write(&path, &model).unwrap();
+        assert_eq!(for_directml(&path).unwrap(), 3);
+        let after = fs::read(&path).unwrap();
+        assert_eq!(after.len(), model.len());
+        assert_eq!(after.iter().zip(&model).filter(|(a, b)| a != b).count(), 3);
+        assert_eq!(for_directml(&path).unwrap(), 0);
+        fs::remove_file(path).unwrap();
     }
 
     #[tokio::test]

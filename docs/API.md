@@ -111,7 +111,7 @@ A sync in progress is stopped for a change and started again after it.
 | `POST /api/v1/sync` | empty or `{"platform": "reddit"\|"x"\|"tumblr"\|"bluesky"\|"pixiv"}` | 204, the sync has started |
 | `POST /api/v1/sync/cancel` | — | 204, stop the sync; what has not been downloaded stays in the queue. Also 204 when nothing is running |
 | `POST /api/v1/media/retry-failed` | — | 204, retry the failed downloads |
-| `POST /api/v1/components/download` | `{"component":"clip"}` or `{}` | 204, download one component (`clip`, `tagger`, `ocr`, `runtime`, `direct_ml`) or everything the current settings still need. The state is in `components` of `/api/v1/status` and of the `status` events |
+| `POST /api/v1/components/download` | `{"component":"clip"}` or `{}` | 204, download one component (`clip`, `tagger`, `ocr`, `runtime`, `direct_ml`, `pixai`) or everything the current settings still need. The state is in `components` of `/api/v1/status` and of the `status` events |
 | `POST /api/v1/library/reclassify` | — | 204, analyse and sort all files again |
 | `POST /api/v1/library/folders/move` (session) | `{"old": "C:\\Old", "new": "D:\\New"}` | 204, the files of the storage folder `old` (see `folders` in `/api/v1/stats`) are in `new` now. Moves no files; 400 when they are not there |
 | `POST /api/v1/library/reclassify/cancel` | — | 204, stop analysing after the file in progress. Moving files after a change of settings is not stopped |

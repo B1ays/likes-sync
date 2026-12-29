@@ -1,8 +1,10 @@
-//! WD ViT Tagger v3: multi-label Danbooru tags, characters and a content rating.
+//! Danbooru tags, characters and a content rating: WD ViT Tagger v3 and, on graphics cards
+//! with enough memory, PixAI Tagger v1.0.
 
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
+use fast_image_resize::FilterType;
 use image::{DynamicImage, Rgb, RgbImage};
 use ndarray::Array4;
 use ort::environment::Environment;
@@ -10,11 +12,16 @@ use ort::session::Session;
 use ort::value::Tensor;
 
 pub const CATEGORY_GENERAL: u8 = 0;
+pub const CATEGORY_SOURCE: u8 = 3;
 pub const CATEGORY_CHARACTER: u8 = 4;
 pub const CATEGORY_RATING: u8 = 9;
+/// Artists and notes about the file: known to PixAI, not used.
+const CATEGORY_UNUSED: u8 = u8::MAX;
 const SIZE: u32 = 448;
-/// The tensor the tags are decided from. Pictures alike in content have close ones.
+const PIXAI_SIZE: u32 = 1008;
+/// The tensors the tags are decided from. Pictures alike in content have close ones.
 const FEATURES: &str = "/core_model/ReduceMean_output_0";
+pub(crate) const PIXAI_FEATURES: &str = "squeeze";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TagDef {
@@ -27,6 +34,8 @@ pub struct Tagger {
     session: Session,
     input: String,
     output: String,
+    features: &'static str,
+    pub pixai: bool,
     pub tags: Vec<TagDef>,
 }
 
@@ -39,16 +48,31 @@ impl Tagger {
             .commit_from_memory(&bytes)
             .map_err(|e| anyhow!("load {}: {e}", model.display()))?;
         drop(bytes);
-        let input = session.inputs().first().context("tagger has no input")?.name().to_string();
-        let output = session.outputs().first().context("tagger has no output")?.name().to_string();
         let tags = parse_tags(
             &std::fs::read_to_string(tags_csv)
                 .with_context(|| format!("read {}", tags_csv.display()))?,
         )?;
-        Ok(Self { _env: env.clone(), session, input, output, tags })
+        Self::new(env, session, tags, false)
     }
 
-    /// One probability per entry of `tags`, and what the picture looks like to the model.
+    /// PixAI Tagger, only for the graphics card: on the processor it takes ten seconds. The
+    /// file has the output for the features already.
+    pub fn load_pixai(env: &Environment, model: &Path, config: &Path) -> Result<Self> {
+        let tags = parse_pixai_tags(
+            &std::fs::read(config).with_context(|| format!("read {}", config.display()))?,
+        )?;
+        Self::new(env, crate::session(env, model, true)?, tags, true)
+    }
+
+    fn new(env: &Environment, session: Session, tags: Vec<TagDef>, pixai: bool) -> Result<Self> {
+        let input = session.inputs().first().context("tagger has no input")?.name().to_string();
+        let output = session.outputs().first().context("tagger has no output")?.name().to_string();
+        let features = if pixai { PIXAI_FEATURES } else { FEATURES };
+        Ok(Self { _env: env.clone(), session, input, output, features, pixai, tags })
+    }
+
+    /// One probability per entry of `tags`, and what the picture looks like to the model
+    /// (the models see it differently: their numbers cannot be compared).
     pub fn scores(&mut self, input: Array4<f32>) -> Result<(Vec<f32>, Vec<f32>)> {
         let outputs =
             self.session.run(ort::inputs![self.input.as_str() => Tensor::from_array(input)?])?;
@@ -61,14 +85,20 @@ impl Tagger {
                 self.tags.len()
             ));
         }
-        let features = outputs[FEATURES].try_extract_array::<f32>()?.iter().copied().collect();
+        let features = &outputs[self.features];
+        let features = if self.pixai {
+            // the weights are fp16, and only the tags are turned into f32
+            features.try_extract_array::<half::f16>()?.iter().map(|v| v.to_f32()).collect()
+        } else {
+            features.try_extract_array::<f32>()?.iter().copied().collect()
+        };
         Ok((probs, features))
     }
 }
 
 /// Makes an inner tensor of an ONNX model one of its outputs, when added to the end of the
 /// file: protobuf joins the parts of a message that come separately.
-fn extra_output(tensor: &str) -> Vec<u8> {
+pub(crate) fn extra_output(tensor: &str) -> Vec<u8> {
     // ModelProto.graph (7) > GraphProto.output (12) > ValueInfoProto.name (1)
     [1u8, 12, 7].into_iter().fold(tensor.as_bytes().to_vec(), |inner, field| {
         let len = u8::try_from(inner.len()).ok().filter(|n| *n < 128).expect("a short name");
@@ -94,16 +124,65 @@ pub fn parse_tags(csv: &str) -> Result<Vec<TagDef>> {
     Ok(tags)
 }
 
-/// Square padded on white, 448x448, BGR, 0..255, NHWC.
-pub(crate) fn preprocess(img: &DynamicImage) -> Result<Array4<f32>> {
-    let scale = SIZE as f32 / img.width().max(img.height()).max(1) as f32;
+/// The `config.json` of PixAI: all the names, and how many of each category follow.
+fn parse_pixai_tags(json: &[u8]) -> Result<Vec<TagDef>> {
+    #[derive(serde::Deserialize)]
+    struct Config {
+        tags: Vec<String>,
+        tags_split: Vec<(String, usize)>,
+    }
+    let config: Config = serde_json::from_slice(json).context("tag list")?;
+    let categories = config.tags_split.iter().flat_map(|(name, count)| {
+        let category = match name.as_str() {
+            "general" => CATEGORY_GENERAL,
+            "character" => CATEGORY_CHARACTER,
+            "copyright" => CATEGORY_SOURCE,
+            "rating" => CATEGORY_RATING,
+            _ => CATEGORY_UNUSED,
+        };
+        std::iter::repeat_n(category, *count)
+    });
+    let count = config.tags_split.iter().map(|s| s.1).sum::<usize>();
+    anyhow::ensure!(
+        count == config.tags.len(),
+        "{count} categories for {} tags",
+        config.tags.len()
+    );
+    Ok(config
+        .tags
+        .into_iter()
+        .zip(categories)
+        .map(|(name, category)| TagDef { name, category })
+        .collect())
+}
+
+/// Shrunk to a square with the empty part filled.
+fn padded(img: &RgbImage, size: u32, fill: u8, filter: FilterType) -> Result<RgbImage> {
+    let scale = size as f32 / img.width().max(img.height()).max(1) as f32;
     let [w, h] = [img.width(), img.height()]
-        .map(|side| ((side as f32 * scale).round() as u32).clamp(1, SIZE));
+        .map(|side| ((side as f32 * scale).round() as u32).clamp(1, size));
     // the padding comes last: around a long comic strip it would take a gigabyte
-    let small = crate::shrink(&on_white(img), w, h)?;
-    let mut resized = RgbImage::from_pixel(SIZE, SIZE, Rgb([255; 3]));
-    let (x, y) = (((SIZE - w) / 2) as i64, ((SIZE - h) / 2) as i64);
-    image::imageops::replace(&mut resized, &small, x, y);
+    let small = crate::shrink(img, w, h, filter)?;
+    let mut out = RgbImage::from_pixel(size, size, Rgb([fill; 3]));
+    let (x, y) = (((size - w) / 2) as i64, ((size - h) / 2) as i64);
+    image::imageops::replace(&mut out, &small, x, y);
+    Ok(out)
+}
+
+/// For PixAI: padded on black, 1008x1008, RGB, -1..1, NCHW.
+pub(crate) fn preprocess_pixai(img: &RgbImage) -> Result<Array4<f32>> {
+    let square = padded(img, PIXAI_SIZE, 0, FilterType::Bilinear)?;
+    let side = PIXAI_SIZE as usize;
+    let data = (0..3)
+        .flat_map(|c| square.as_raw().iter().skip(c).step_by(3))
+        .map(|v| *v as f32 / 127.5 - 1.)
+        .collect();
+    Ok(Array4::from_shape_vec((1, 3, side, side), data)?)
+}
+
+/// For WD: padded on white, 448x448, BGR, 0..255, NHWC.
+pub(crate) fn preprocess(img: &RgbImage) -> Result<Array4<f32>> {
+    let resized = padded(img, SIZE, 255, FilterType::CatmullRom)?;
     let mut arr = Array4::<f32>::zeros((1, SIZE as usize, SIZE as usize, 3));
     for (x, y, p) in resized.enumerate_pixels() {
         for c in 0..3 {
@@ -113,7 +192,7 @@ pub(crate) fn preprocess(img: &DynamicImage) -> Result<Array4<f32>> {
     Ok(arr)
 }
 
-fn on_white(img: &DynamicImage) -> RgbImage {
+pub(crate) fn on_white(img: &DynamicImage) -> RgbImage {
     if !img.color().has_alpha() {
         return img.to_rgb8();
     }
@@ -140,19 +219,27 @@ mod tests {
         let img = image::RgbaImage::from_fn(1000, 500, |x, _| {
             image::Rgba(if x < 500 { [0, 0, 0, 255] } else { [0; 4] })
         });
-        let arr = preprocess(&img.into()).unwrap();
+        let img = on_white(&img.into());
+        let arr = preprocess(&img).unwrap();
         assert_eq!(arr.dim(), (1, 448, 448, 3));
         assert_eq!(arr[[0, 224, 50, 0]], 0.0);
         assert_eq!(arr[[0, 224, 400, 0]], 255.0);
         assert_eq!(arr[[0, 50, 50, 0]], 255.0);
+        // PixAI gets the same on black, the colors apart
+        let arr = preprocess_pixai(&img).unwrap();
+        assert_eq!(arr.dim(), (1, 3, 1008, 1008));
+        assert_eq!([100, 900].map(|x| arr[[0, 2, 504, x]]), [-1.0, 1.0]);
+        assert_eq!(arr[[0, 0, 100, 900]], -1.0);
         // very long
         let strip = RgbImage::from_pixel(2, 4000, Rgb([0; 3]));
-        let arr = preprocess(&strip.into()).unwrap();
+        let arr = preprocess(&strip).unwrap();
         assert_eq!([223, 224].map(|x| arr[[0, 9, x, 0]]).iter().sum::<f32>(), 255.0);
         // blue comes first
         let red = RgbImage::from_pixel(10, 10, Rgb([255, 0, 0]));
-        let arr = preprocess(&red.into()).unwrap();
+        let arr = preprocess(&red).unwrap();
         assert_eq!([0, 1, 2].map(|c| arr[[0, 9, 9, c]]), [0.0, 0.0, 255.0]);
+        let arr = preprocess_pixai(&red).unwrap();
+        assert_eq!([0, 1, 2].map(|c| arr[[0, c, 9, 9]]), [1.0, -1.0, -1.0]);
     }
 
     #[test]
@@ -161,5 +248,22 @@ mod tests {
         assert_eq!(t.len(), 3);
         assert_eq!(t[1], TagDef { name: "a,b".into(), category: 0 });
         assert_eq!(t[2].category, CATEGORY_CHARACTER);
+    }
+
+    #[test]
+    fn parses_the_tags_of_pixai() {
+        let json = |n| {
+            format!(
+                r#"{{"tags":["umbrella","white_rabbit_(looking_glass)","someone","looking_glass"],
+                "tags_split":[["general",1],["character",1],["style",1],["copyright",{n}]]}}"#
+            )
+        };
+        let categories: Vec<u8> =
+            parse_pixai_tags(json(1).as_bytes()).unwrap().iter().map(|t| t.category).collect();
+        assert_eq!(
+            categories,
+            [CATEGORY_GENERAL, CATEGORY_CHARACTER, CATEGORY_UNUSED, CATEGORY_SOURCE]
+        );
+        assert!(parse_pixai_tags(json(2).as_bytes()).is_err());
     }
 }

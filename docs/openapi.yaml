@@ -1010,7 +1010,7 @@ components:
 
     Component:
       type: string
-      enum: [clip, tagger, ocr, runtime, direct_ml]
+      enum: [clip, tagger, ocr, runtime, direct_ml, pixai]
 
     ComponentStatus:
       type: object
@@ -1024,6 +1024,7 @@ components:
           items: { $ref: "#/components/schemas/Component" }
           description: What the current settings need (classifier.ai and gpu)
         gpu_required: { type: boolean }
+        pixai_fits: { type: boolean, description: The video card has enough memory for the PixAI tagger }
         error: { type: [string, "null"] }
         download:
           type: [object, "null"]
@@ -1066,6 +1067,7 @@ components:
         classifier_device:
           type: [string, "null"]
           description: What the models run on, the name of the video card or "CPU"
+        classifier_pixai: { type: boolean, description: "PixAI finds the tags, not WD Tagger" }
         sorting_done: { type: integer, description: Progress of a pass over stored files }
         sorting_total: { type: integer }
         sorting_cancellable: { type: boolean, description: The pass may be stopped }

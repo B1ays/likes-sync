@@ -22,10 +22,26 @@ pub fn preload(_: &Path) -> Result<()> {
     anyhow::bail!("DirectML is only available on Windows")
 }
 
-/// Name of the high-performance adapter, the one DirectML picks with
-/// the high-performance preference (the discrete card on laptops).
+/// The memory PixAI needs next to the other models, with some left for the screen. Cards
+/// sold with 6 GB report a little less.
+const PIXAI_MEMORY: u64 = 5632 << 20;
+
+/// The graphics card has enough memory of its own for the PixAI tagger.
+pub fn fits_pixai() -> bool {
+    static FITS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FITS.get_or_init(|| adapter().is_some_and(|a| a.memory >= PIXAI_MEMORY))
+}
+
+pub struct Adapter {
+    pub name: String,
+    /// Its own memory in bytes, without what it borrows from the computer.
+    pub memory: u64,
+}
+
+/// The high-performance adapter, the one DirectML picks with the high-performance
+/// preference (the discrete card on laptops).
 #[cfg(windows)]
-pub fn adapter_name() -> Option<String> {
+pub fn adapter() -> Option<Adapter> {
     use windows::Win32::Graphics::Dxgi::*;
     let factory: IDXGIFactory6 = unsafe { CreateDXGIFactory1() }.ok()?;
     for i in 0.. {
@@ -37,12 +53,15 @@ pub fn adapter_name() -> Option<String> {
             continue;
         }
         let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
-        return Some(String::from_utf16_lossy(&desc.Description[..end]).trim().to_string());
+        return Some(Adapter {
+            name: String::from_utf16_lossy(&desc.Description[..end]).trim().to_string(),
+            memory: desc.DedicatedVideoMemory as u64,
+        });
     }
     None
 }
 
 #[cfg(not(windows))]
-pub fn adapter_name() -> Option<String> {
+pub fn adapter() -> Option<Adapter> {
     None
 }

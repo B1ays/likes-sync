@@ -556,7 +556,7 @@ impl Step<'_> {
         // "other" and is analyzed later (analyzed_at stays empty)
         let analysis = {
             let r = if has_models(app) {
-                match picture(bytes.clone(), settings.ai()).await? {
+                match picture(bytes.clone(), settings).await? {
                     Ok(p) => analyze(app, p).await?,
                     Err(e) => Some(Err(e)),
                 }
@@ -765,9 +765,10 @@ pub(crate) fn prepared_at_once() -> usize {
 /// Decodes and shrinks a file for the models. The inner error is about the file.
 pub(crate) async fn picture(
     bytes: axum::body::Bytes,
-    level: AiLevel,
+    settings: &Settings,
 ) -> Result<Result<likes_classifier::Picture>> {
-    let work = move || likes_classifier::Picture::new(&bytes, level);
+    let (level, pixai) = (settings.ai(), wants_pixai(settings));
+    let work = move || likes_classifier::Picture::new(&bytes, level, pixai);
     Ok(tokio::task::spawn_blocking(work).await?)
 }
 
@@ -783,8 +784,19 @@ pub(crate) async fn analyze(
 ) -> Result<Option<Result<likes_classifier::Analysis>>> {
     app.touch_classifier();
     let clf = app.classifier.clone();
-    let work = move || clf.lock().unwrap().as_mut().map(|c| c.analyze(picture));
-    Ok(tokio::task::spawn_blocking(work).await?)
+    let work = move || {
+        let mut clf = clf.lock().unwrap();
+        let c = clf.as_mut()?;
+        Some((c.analyze(picture), c.pixai_error.take()))
+    };
+    let Some((analysis, pixai_error)) = tokio::task::spawn_blocking(work).await? else {
+        return Ok(None);
+    };
+    if let Some(e) = pixai_error {
+        app.log(LogLevel::Warn, t!(log.pixai_unavailable, e = e));
+        app.update_status(|s| s.classifier_pixai = false);
+    }
+    Ok(Some(analysis))
 }
 
 /// Loads installed models on first use. Only the component manager starts downloads.
@@ -816,7 +828,7 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
     // the journal says it once; later loads (after an idle unload) only go to the log file
     static ANNOUNCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     match loaded {
-        Ok(Ok(c)) => {
+        Ok(Ok(mut c)) => {
             let device = match &c.gpu {
                 Some(name) => name.clone(),
                 None => "CPU".to_string(),
@@ -824,6 +836,10 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
             if let Some(e) = &c.gpu_error {
                 app.log(LogLevel::Warn, t!(log.gpu_unavailable, e = e));
             }
+            if let Some(e) = c.pixai_error.take() {
+                app.log(LogLevel::Warn, t!(log.pixai_unavailable, e = e));
+            }
+            let pixai = c.uses_pixai();
             if ANNOUNCED.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 tracing::info!("models loaded · {device}");
             } else {
@@ -835,6 +851,7 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
                 s.classifier_ready = true;
                 s.classifier_message = None;
                 s.classifier_device = Some(device);
+                s.classifier_pixai = pixai;
             });
         }
         Ok(Err(e)) => {
@@ -879,10 +896,17 @@ fn prepare(
 pub(crate) fn accel(settings: &Settings, models: &std::path::Path) -> likes_classifier::Accel {
     let rt = likes_classifier::GpuRuntime::in_dir(models);
     if cfg!(windows) && settings.classifier.gpu && rt.runtime_present() {
-        likes_classifier::Accel::Gpu(rt)
+        let pixai = settings.ai() == AiLevel::Full && likes_classifier::gpu::fits_pixai();
+        likes_classifier::Accel::Gpu(if pixai { rt.with_pixai(models) } else { rt })
     } else {
         likes_classifier::Accel::Cpu
     }
+}
+
+/// PixAI is installed and is to find the tags.
+pub(crate) fn wants_pixai(settings: &Settings) -> bool {
+    let accel = likes_core::paths::models_dir().map(|dir| accel(settings, &dir));
+    matches!(accel, Ok(likes_classifier::Accel::Gpu(rt)) if rt.pixai.is_some())
 }
 
 /// Drops the loaded models and loads them again with the current settings.
@@ -896,6 +920,7 @@ pub async fn reload_classifier(app: &Arc<App>) {
         app.update_status(|s| {
             s.classifier_ready = false;
             s.classifier_device = None;
+            s.classifier_pixai = false;
         });
     }
     let settings = app.settings();

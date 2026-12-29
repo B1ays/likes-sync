@@ -25,7 +25,8 @@ const LEGACY_DIRS: &[&str] =
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pass {
-    /// Analyze files never analyzed (after a sync, at startup).
+    /// Analyze files never analyzed (after a sync, at startup), and with PixAI those that
+    /// only WD Tagger has seen.
     Missing,
     /// Analyze every file again.
     All,
@@ -78,19 +79,34 @@ async fn run(app: &Arc<App>, pass: Pass, cancel: &Cancel) -> Result<()> {
         return Ok(());
     }
     let which = match (pass, ai) {
+        (Pass::Missing, AiLevel::Full) if crate::sync::wants_pixai(&settings) => Targets::NotPixai,
         (Pass::Missing, AiLevel::Full) => Targets::Untagged,
         (Pass::Missing, _) => Targets::New,
         _ => Targets::All,
     };
-    let targets = app.db.lock().unwrap().analysis_targets(which)?;
+    let mut targets = app.db.lock().unwrap().analysis_targets(which)?;
+    if which == Targets::NotPixai {
+        // files that are gone would load the models after every sync
+        targets = tokio::task::spawn_blocking(move || {
+            targets.retain(|t| !t.tagged || Path::new(&t.path).is_file());
+            targets
+        })
+        .await?;
+    }
     if targets.is_empty() {
         return Ok(());
     }
     // the models are loaded only when there is something to analyze
     if matches!(pass, Pass::Missing | Pass::All) {
         ensure_classifier_ready(app, &settings).await;
-        if app.classifier.lock().unwrap().is_none() {
-            return Ok(());
+        let pixai = app.classifier.lock().unwrap().as_ref().map(|c| c.uses_pixai());
+        let Some(pixai) = pixai else { return Ok(()) };
+        if which == Targets::NotPixai && !pixai {
+            // it did not start: WD has nothing to add to its own tags
+            targets.retain(|t| !t.tagged);
+            if targets.is_empty() {
+                return Ok(());
+            }
         }
     }
     let total = targets.len() as u64;
@@ -98,6 +114,9 @@ async fn run(app: &Arc<App>, pass: Pass, cancel: &Cancel) -> Result<()> {
         app.log(
             LogLevel::Info,
             match pass {
+                Pass::Missing if targets.iter().any(|t| t.tagged) => {
+                    t!(log.sorting_pixai, total = total)
+                }
                 Pass::Missing => t!(log.sorting_new, total = total),
                 Pass::All => t!(log.sorting_all, total = total),
                 Pass::Place => t!(log.sorting_place, total = total),
@@ -125,6 +144,11 @@ async fn run(app: &Arc<App>, pass: Pass, cancel: &Cancel) -> Result<()> {
         let settings = app.settings();
         if settings.ai() == AiLevel::None {
             break;
+        }
+        if which == Targets::NotPixai && t.tagged && !app.status().classifier_pixai {
+            // PixAI stopped: the tags of WD are there already
+            done += 1;
+            continue;
         }
         match one(app, &settings, pass, &t, ready).await {
             Ok(Some(old_dir)) => {
@@ -224,12 +248,13 @@ fn pass_for(pass: Pass, t: &AnalysisTarget, ai: AiLevel) -> Pass {
 
 /// The file made ready for the models; None when they are not needed or it can't be read.
 async fn prepare(app: Arc<App>, pass: Pass, t: AnalysisTarget) -> Option<Result<Picture>> {
-    let ai = app.settings().ai();
+    let settings = app.settings();
+    let ai = settings.ai();
     if ai == AiLevel::None || !matches!(pass_for(pass, &t, ai), Pass::Missing | Pass::All) {
         return None;
     }
     let bytes = tokio::fs::read(&t.path).await.ok()?;
-    crate::sync::picture(bytes.into(), ai).await.ok()
+    crate::sync::picture(bytes.into(), &settings).await.ok()
 }
 
 /// Returns the folder the file was moved out of.
@@ -249,7 +274,7 @@ async fn one(
         Pass::Missing | Pass::All => {
             let picture = match ready {
                 Some(p) => p,
-                None => crate::sync::picture(bytes.clone().into(), settings.ai()).await?,
+                None => crate::sync::picture(bytes.clone().into(), settings).await?,
             };
             let a = match picture {
                 Ok(p) => crate::sync::analyze(app, p).await?.context("model unloaded")?,
@@ -259,12 +284,16 @@ async fn one(
                 Ok(a) => a,
                 Err(e) => {
                     // don't retry an undecodable file after every sync
-                    if pass == Pass::Missing {
+                    if pass == Pass::Missing && !t.tagged {
                         app.db.lock().unwrap().set_analysis(t.id, &[], None)?;
                     }
                     return Err(e);
                 }
             };
+            if pass == Pass::Missing && t.tagged && !a.pixai {
+                // PixAI stopped meanwhile: the tags are from WD already
+                return Ok(None);
+            }
             store_analysis(&app.db.lock().unwrap(), t.id, &a)?;
             tagged = a.tagged();
             folder = Some(a.folder);

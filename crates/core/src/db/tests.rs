@@ -253,9 +253,32 @@ fn similar_pictures_are_searched_like_the_library() {
     );
     db.set_look(new, &look(1, 15, 0.5)).unwrap();
     assert_eq!(found(&db, MediaQuery { similar_to: Some(new), ..Default::default() }), [other]);
+    // PixAI goes over the library: pictures are compared with those of the same model
+    let to_pixai = |db: &Db| {
+        let targets = db.analysis_targets(Targets::NotPixai).unwrap();
+        targets.into_iter().map(|t| t.id).collect::<Vec<_>>()
+    };
+    assert_eq!(to_pixai(&db), [source, far, close, version, other, new]);
+    let pixai = |kind: usize, own: usize| {
+        let mut v = vec![0.; 1024 + 512];
+        for model in [0, 1024] {
+            (v[model + kind], v[model + own]) = (1., 0.5);
+        }
+        v
+    };
+    for (id, own) in [(source, 10), (far, 11)] {
+        db.set_analysis(id, &[], Some("general")).unwrap();
+        db.set_look(id, &pixai(0, own)).unwrap();
+    }
+    assert_eq!(found(&db, like.clone()), [far]);
+    assert_eq!(found(&db, MediaQuery { similar_to: Some(close), ..Default::default() }), [version]);
+    assert_eq!(to_pixai(&db), [close, version, other, new]);
+
     // a file that cannot be decoded is not tried again
     db.set_look(new, &[]).unwrap();
     assert!(db.without_look().unwrap().is_empty());
+    db.set_analysis(new, &[], None).unwrap();
+    assert_eq!(to_pixai(&db), [close, version, other]);
 }
 
 #[test]

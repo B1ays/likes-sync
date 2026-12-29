@@ -29,6 +29,8 @@ pub enum Targets {
     New,
     /// Never analyzed, or only sorted into folders without tags.
     Untagged,
+    /// The same and what WD Tagger analyzed: PixAI is to do it again.
+    NotPixai,
 }
 
 impl Db {
@@ -72,25 +74,26 @@ impl Db {
             "SELECT m.id, m.platform, full_path((SELECT path FROM roots WHERE id = m.root_id), m.path), m.category, m.analyzed_at IS NOT NULL AND m.untagged = 0
              FROM media m
              WHERE m.status = 'done' AND m.path IS NOT NULL
-               AND (?1 = 0 OR m.analyzed_at IS NULL OR (?1 = 2 AND m.untagged = 1))
+               AND (?1 = 0 OR m.analyzed_at IS NULL OR (?1 >= 2 AND m.untagged = 1)
+                 -- empty: the file cannot be decoded
+                 OR (?1 = 3 AND COALESCE((SELECT length(look) FROM media_looks WHERE media_id = m.id), -1) NOT IN (0, ?2)))
              ORDER BY m.id",
         )?;
-        let rows = st.query_map(
-            [match which {
-                Targets::All => 0,
-                Targets::New => 1,
-                Targets::Untagged => 2,
-            }],
-            |r| {
-                Ok(AnalysisTarget {
-                    id: r.get(0)?,
-                    platform: r.get(1)?,
-                    path: r.get(2)?,
-                    category: r.get(3)?,
-                    tagged: r.get(4)?,
-                })
-            },
-        )?;
+        let which = match which {
+            Targets::All => 0,
+            Targets::New => 1,
+            Targets::Untagged => 2,
+            Targets::NotPixai => 3,
+        };
+        let rows = st.query_map(params![which, super::similar::PIXAI.numbers() as i64], |r| {
+            Ok(AnalysisTarget {
+                id: r.get(0)?,
+                platform: r.get(1)?,
+                path: r.get(2)?,
+                category: r.get(3)?,
+                tagged: r.get(4)?,
+            })
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

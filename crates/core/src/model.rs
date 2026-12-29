@@ -160,10 +160,13 @@ pub enum Component {
     Ocr,
     Runtime,
     DirectMl,
+    /// Finds tags better than `Tagger`, only on a graphics card with enough memory.
+    Pixai,
 }
 
 impl Component {
-    pub const ALL: [Self; 5] = [Self::Clip, Self::Tagger, Self::Ocr, Self::Runtime, Self::DirectMl];
+    pub const ALL: [Self; 6] =
+        [Self::Clip, Self::Tagger, Self::Ocr, Self::Runtime, Self::DirectMl, Self::Pixai];
 }
 
 /// How much the program finds out about pictures with its models.
@@ -180,8 +183,9 @@ pub enum AiLevel {
 }
 
 impl AiLevel {
-    /// What has to be installed; `gpu` = also for the graphics card (DirectML).
-    pub fn components(self, gpu: bool) -> Vec<Component> {
+    /// What has to be installed; `gpu` = also for the graphics card (DirectML), `pixai` =
+    /// and that card has enough memory for PixAI.
+    pub fn components(self, gpu: bool, pixai: bool) -> Vec<Component> {
         let mut list = match self {
             Self::None => return Vec::new(),
             Self::Basic => vec![Component::Clip, Component::Runtime],
@@ -191,6 +195,9 @@ impl AiLevel {
         };
         if gpu {
             list.push(Component::DirectMl);
+            if pixai && self == Self::Full {
+                list.push(Component::Pixai);
+            }
         }
         list
     }
@@ -203,6 +210,9 @@ pub struct ComponentStatus {
     #[serde(default)]
     pub required: Vec<Component>,
     pub gpu_required: bool,
+    /// The graphics card has enough memory for PixAI, whether the settings use it or not.
+    #[serde(default)]
+    pub pixai_fits: bool,
     pub download: Option<ComponentDownload>,
     pub error: Option<String>,
 }
@@ -258,6 +268,9 @@ pub struct DaemonStatus {
     /// What the models run on, e.g. the name of the graphics card or "CPU".
     #[serde(default)]
     pub classifier_device: Option<String>,
+    /// PixAI finds the tags, not WD Tagger.
+    #[serde(default)]
+    pub classifier_pixai: bool,
     /// Progress of a pass over stored files (analysis, re-sort), separate from the sync.
     #[serde(default)]
     pub sorting_done: u64,

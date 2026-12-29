@@ -11,10 +11,35 @@ use super::library::{MEDIA_SELECT, media_row};
 use crate::fingerprint::{self, Hash};
 use crate::model::*;
 
-/// How many numbers of each model describe one picture: the tagger's, then CLIP's. The
-/// tagger knows drawn characters, CLIP knows everything else; both count the same.
-const PARTS: [usize; 2] = [768, 512];
-const DIM: usize = PARTS[0] + PARTS[1];
+/// A tagger whose numbers describe pictures, followed by CLIP's. The tagger knows drawn
+/// characters, CLIP knows everything else; both count the same. What different taggers see
+/// cannot be compared.
+pub(super) struct Describer {
+    /// How many numbers it gives.
+    tagger: usize,
+    /// The average photo, as little-endian `f32`: from pictures of COCO that Crisscrossed
+    /// Captions rates. Among drawings all photos are far from the average of the library in
+    /// the same direction, and would all be similar.
+    photo_mean: &'static [u8],
+    /// A picture this close to the average photo is compared as one (the mean of both parts).
+    photo_close: f32,
+}
+
+impl Describer {
+    pub(super) const fn numbers(&self) -> usize {
+        self.tagger + CLIP
+    }
+}
+
+static WD: Describer =
+    Describer { tagger: 768, photo_mean: include_bytes!("photo_mean.f32"), photo_close: 0.6 };
+pub(super) static PIXAI: Describer = Describer {
+    tagger: 1024,
+    photo_mean: include_bytes!("photo_mean_pixai.f32"),
+    photo_close: 0.55,
+};
+/// How many numbers of CLIP describe a picture.
+const CLIP: usize = 512;
 /// Pictures at least this close are shown as similar (1 is the same, 0 is unrelated).
 /// Lower ones have only the kind of picture in common.
 const CLOSE: f32 = 0.3;
@@ -31,26 +56,23 @@ const VARIANT_BITS_CLOSE: f32 = 0.5;
 /// Counts as this many pictures with nothing in common when the average is taken: in a
 /// library of a few files the average alone would say more about them than about pictures.
 const PRIOR: f32 = 20.;
-/// The average photo, as little-endian `f32`: from the 10 000 pictures of COCO that
-/// Crisscrossed Captions rates. Among drawings all photos are far from the average of the
-/// library in the same direction, and would all be similar.
-static PHOTO_MEAN: &[u8; DIM * 4] = include_bytes!("photo_mean.f32");
-/// Counts as this many photos of the library.
+/// The average photo counts as this many photos of the library.
 const PHOTO_PRIOR: f32 = 200.;
-/// A picture this close to the average photo is compared as one (the mean of both parts).
-const PHOTO_CLOSE: f32 = 0.6;
 
 /// The numbers of each model.
 fn parts<T>(v: &[T]) -> [&[T]; 2] {
-    let (tagger, clip) = v.split_at(PARTS[0]);
+    let (tagger, clip) = v.split_at(v.len() - CLIP);
     [tagger, clip]
 }
 
-/// What the models saw in every stored picture, kept in memory once somebody asks.
+/// What the models saw in the stored pictures described by one tagger, kept in memory once
+/// somebody asks.
 pub(super) struct Looks {
+    /// How many numbers describe a picture.
+    dim: usize,
     ids: Vec<i64>,
     place: HashMap<i64, usize>,
-    /// `DIM` for each picture.
+    /// `dim` for each picture.
     values: Vec<i8>,
     /// Brings each part of a picture to the length of 1.
     scale: Vec<[f32; 2]>,
@@ -59,30 +81,33 @@ pub(super) struct Looks {
     sums: [Vec<f32>; 2],
     counts: [f32; 2],
     photo_mean: Vec<f32>,
+    photo_close: f32,
 }
 
-impl Default for Looks {
-    fn default() -> Self {
-        let photo_mean = PHOTO_MEAN.as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+impl Looks {
+    fn new(by: &Describer) -> Self {
+        let dim = by.numbers();
+        let photo_mean =
+            by.photo_mean.as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
         Self {
+            dim,
             ids: Vec::new(),
             place: HashMap::new(),
             values: Vec::new(),
             scale: Vec::new(),
             photo: Vec::new(),
-            sums: [vec![0.; DIM], vec![0.; DIM]],
+            sums: [vec![0.; dim], vec![0.; dim]],
             counts: [0.; 2],
             photo_mean,
+            photo_close: by.photo_close,
         }
     }
-}
 
-impl Looks {
-    fn load(conn: &Connection) -> Result<Self> {
-        let mut out = Self::default();
+    fn load(conn: &Connection, by: &Describer) -> Result<Self> {
+        let mut out = Self::new(by);
         let mut st =
             conn.prepare("SELECT media_id, look FROM media_looks WHERE length(look) = ?1")?;
-        let mut rows = st.query([DIM as i64])?;
+        let mut rows = st.query([out.dim as i64])?;
         while let Some(r) = rows.next()? {
             let bytes = r.get_ref(1)?.as_blob()?;
             out.set(r.get(0)?, &bytes.iter().map(|b| *b as i8).collect::<Vec<_>>());
@@ -94,7 +119,7 @@ impl Looks {
         let i = *self.place.entry(id).or_insert(self.ids.len());
         if i < self.ids.len() {
             self.add_to_sum(i, -1.);
-            self.values[i * DIM..][..DIM].copy_from_slice(look);
+            self.values[i * self.dim..][..self.dim].copy_from_slice(look);
         } else {
             self.ids.push(id);
             self.values.extend(look);
@@ -109,22 +134,38 @@ impl Looks {
         self.add_to_sum(i, 1.);
     }
 
+    /// Forgets a picture.
+    fn remove(&mut self, id: i64) {
+        let Some(i) = self.place.remove(&id) else { return };
+        self.add_to_sum(i, -1.);
+        // the last one takes its place
+        let last = self.ids.len() - 1;
+        self.values.copy_within(last * self.dim.., i * self.dim);
+        self.values.truncate(last * self.dim);
+        self.ids.swap_remove(i);
+        self.scale.swap_remove(i);
+        self.photo.swap_remove(i);
+        if i < last {
+            self.place.insert(self.ids[i], i);
+        }
+    }
+
     fn like_a_photo(&self, i: usize) -> bool {
         let close: f32 = parts(&self.unit(i))
             .into_iter()
             .zip(parts(&self.photo_mean))
             .map(|(v, mean)| dot(v, mean) / dot(mean, mean).sqrt())
             .sum();
-        close / 2. >= PHOTO_CLOSE
+        close / 2. >= self.photo_close
     }
 
     /// A picture with both parts brought to the length of 1.
     fn unit(&self, i: usize) -> Vec<f32> {
         let scale = self.scale[i];
-        self.values[i * DIM..][..DIM]
+        self.values[i * self.dim..][..self.dim]
             .iter()
             .enumerate()
-            .map(|(at, v)| *v as f32 * scale[usize::from(at >= PARTS[0])])
+            .map(|(at, v)| *v as f32 * scale[usize::from(at >= self.dim - CLIP)])
             .collect()
     }
 
@@ -155,7 +196,7 @@ impl Looks {
     fn centered(&self, i: usize, means: &[Vec<f32>; 2]) -> Vec<f32> {
         let mut out = self.unit(i);
         out.iter_mut().zip(&means[usize::from(self.photo[i])]).for_each(|(v, m)| *v -= m);
-        let (tagger, clip) = out.split_at_mut(PARTS[0]);
+        let (tagger, clip) = out.split_at_mut(self.dim - CLIP);
         for part in [tagger, clip] {
             let length = dot(part, part).sqrt().max(f32::MIN_POSITIVE);
             part.iter_mut().for_each(|v| *v *= FRAC_1_SQRT_2 / length);
@@ -176,9 +217,7 @@ impl Looks {
         });
         let mut out: Vec<(i64, f32)> = self
             .values
-            .as_chunks::<DIM>()
-            .0
-            .iter()
+            .chunks_exact(self.dim)
             .enumerate()
             .filter(|(i, _)| *i != at)
             .filter_map(|(i, values)| {
@@ -258,7 +297,7 @@ impl Db {
 
     /// Keeps what the models saw in a picture; empty when the file cannot be decoded.
     pub fn set_look(&self, id: i64, features: &[f32]) -> Result<()> {
-        let look: Vec<i8> = if features.len() == DIM {
+        let look: Vec<i8> = if [&WD, &PIXAI].iter().any(|by| by.numbers() == features.len()) {
             let [tagger, clip] = parts(features).map(quantize);
             tagger.zip(clip).map(|(a, b)| [a, b].concat()).unwrap_or_default()
         } else {
@@ -270,10 +309,12 @@ impl Db {
              ON CONFLICT (media_id) DO UPDATE SET look = excluded.look",
             params![id, bytes],
         )?;
-        if !look.is_empty()
-            && let Some(looks) = &mut *self.looks.borrow_mut()
-        {
-            looks.set(id, &look);
+        for looks in self.looks.borrow_mut().iter_mut().flatten() {
+            if looks.dim == look.len() {
+                looks.set(id, &look);
+            } else {
+                looks.remove(id);
+            }
         }
         Ok(())
     }
@@ -283,7 +324,11 @@ impl Db {
         let mut looks = self.looks.borrow_mut();
         let looks = match &mut *looks {
             Some(l) => l,
-            none => none.insert(Looks::load(&self.conn)?),
+            none => none.insert([Looks::load(&self.conn, &WD)?, Looks::load(&self.conn, &PIXAI)?]),
+        };
+        // while PixAI goes over the library: among those the same model described
+        let Some(looks) = looks.iter().find(|l| l.place.contains_key(&id)) else {
+            return Ok(Vec::new());
         };
         let means = looks.means();
         let mut st = self.conn.prepare_cached(
@@ -416,7 +461,7 @@ mod tests {
     /// Numbers in a repeatable disorder.
     fn look(seed: u64) -> Vec<f32> {
         let mut x = seed * 7919 + 88172645463325252;
-        (0..DIM)
+        (0..WD.numbers())
             .map(|_| {
                 x ^= x << 13;
                 x ^= x >> 7;
@@ -436,7 +481,7 @@ mod tests {
 
     #[::std::prelude::v1::test]
     fn the_closest_come_first() {
-        let mut looks = Looks::default();
+        let mut looks = Looks::new(&WD);
         // all pictures share something: it must not make them similar
         let common = look(1);
         for id in 10..60 {
@@ -461,7 +506,7 @@ mod tests {
 
         // a picture described anew leaves nothing of the old description
         let before = looks.sums.clone();
-        let old = looks.values[looks.place[&3] * DIM..][..DIM].to_vec();
+        let old = looks.values[looks.place[&3] * looks.dim..][..looks.dim].to_vec();
         looks.set(3, &quantized(&look(500)));
         looks.set(3, &old);
         assert!(
@@ -472,11 +517,19 @@ mod tests {
                 .all(|(a, b)| (a - b).abs() < 1e-4)
         );
         assert_eq!((looks.ids.len(), looks.counts), (53, [53., 0.]));
+
+        // a forgotten one is gone, the rest keep their places
+        looks.remove(12);
+        looks.remove(12);
+        assert_eq!((looks.ids.len(), looks.counts), (52, [52., 0.]));
+        assert!(looks.ids.iter().enumerate().all(|(i, id)| looks.place[id] == i));
+        let near: Vec<i64> = looks.near(1).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(near, [3, 2]);
     }
 
     #[::std::prelude::v1::test]
     fn photos_among_drawings_are_not_all_alike() {
-        let mut looks = Looks::default();
+        let mut looks = Looks::new(&WD);
         for id in 100..200 {
             looks.set(id, &quantized(&mix(&look(1), &look(id as u64), 0.5)));
         }

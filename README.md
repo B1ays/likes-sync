@@ -113,7 +113,11 @@ same steps in the browser and waits for them.
 | Full | also a folder for comics, characters, fandoms, tags and search by text on pictures | about 690 MB |
 
 GPU acceleration on Windows adds about 520 MB: DirectML from nuget.org and the fp16
-CLIP from Hugging Face. The rest comes from Hugging Face and GitHub (ONNX Runtime).
+CLIP from Hugging Face. On a card with 6 GB of memory or more the full features also
+download [PixAI Tagger](https://huggingface.co/pixai-labs/pixai-tagger-v1.0) (about 980 MB
+more): it is slower than WD Tagger but much better at characters, fandoms, tags and similar
+pictures. It goes over the library by itself, in the background; files keep their tags until
+then. The rest comes from Hugging Face and GitHub (ONNX Runtime).
 
 The overview shows the progress, and you can use the app meanwhile. The choice can be
 changed under **Settings → AI features**; missing components are downloaded after
