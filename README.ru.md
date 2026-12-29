@@ -28,7 +28,7 @@ Likes Sync скачивает картинки из постов, которые
 - **Сортировка на этом компьютере**, без облака:
   - [WD Tagger v3](https://huggingface.co/SmilingWolf/wd-vit-tagger-v3) находит
     персонажей, фэндомы и теги;
-  - [CLIP](https://huggingface.co/Xenova/clip-vit-base-patch32) определяет тип
+  - [SigLIP 2](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX) определяет тип
     картинки (арт, комикс, мем, фото, скриншот) и папку для неё.
   - [PP-OCRv6](https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx) читает
     текст на картинках (латиница, японский, китайский; русский — PP-OCRv5).
@@ -109,10 +109,10 @@ Likes Sync скачивает картинки из постов, которые
 | ИИ-функции | Что делают | Загрузка |
 |---|---|---|
 | Нет | картинки только скачиваются; поиск копий работает | ничего |
-| Базовые | CLIP раскладывает картинки по папкам: арт, мемы, фото, скриншоты | около 170 МБ |
-| Полные | ещё папка для комиксов, персонажи, фэндомы, теги и поиск по тексту на картинках | около 690 МБ |
+| Базовые | SigLIP раскладывает картинки по папкам: арт, мемы, фото, скриншоты | около 75 МБ |
+| Полные | ещё папка для комиксов, персонажи, фэндомы, теги и поиск по тексту на картинках | около 600 МБ |
 
-Ускорение на видеокарте в Windows — ещё около 520 МБ: DirectML с nuget.org и CLIP fp16
+Ускорение на видеокарте в Windows — ещё около 400 МБ: DirectML с nuget.org и SigLIP fp16
 с Hugging Face. Если у карты от 6 ГБ памяти, с полными функциями скачается и
 [PixAI Tagger](https://huggingface.co/pixai-labs/pixai-tagger-v1.0) (ещё около 980 МБ): он
 медленнее WD Tagger, но заметно точнее находит персонажей, фэндомы, теги и похожие картинки.
@@ -283,7 +283,7 @@ GitHub Actions при каждом push и pull request проверяют фо�
 | `crates/web` | веб-интерфейс: те же страницы, собранные в WebAssembly |
 | `crates/core` | модели данных, настройки, база SQLite, секреты, превью, XMP |
 | `crates/providers` | Reddit и X (сайт и API), Tumblr и Bluesky (API), Pixiv (сайт) |
-| `crates/classifier` | WD Tagger, CLIP и PP-OCR через ONNX Runtime |
+| `crates/classifier` | WD Tagger, SigLIP и PP-OCR через ONNX Runtime |
 | `crates/ipc` | протокол между окном и фоновой частью (named pipe / Unix socket) |
 | `crates/login` | окно входа (WebView2 / WebKitGTK); в Linux это отдельный `likes-login` |
 

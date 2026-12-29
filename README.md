@@ -29,7 +29,7 @@ icon, or on a headless server with a web interface.
 - **Local sorting**, no cloud:
   - [WD Tagger v3](https://huggingface.co/SmilingWolf/wd-vit-tagger-v3) finds
     characters, fandoms and tags;
-  - [CLIP](https://huggingface.co/Xenova/clip-vit-base-patch32) decides the kind of
+  - [SigLIP 2](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX) decides the kind of
     picture (art, comic, meme, photo, screenshot) and the folder it goes to.
   - [PP-OCRv6](https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx) reads the
     text on pictures (Latin, Japanese and Chinese scripts; Russian with PP-OCRv5).
@@ -109,11 +109,11 @@ same steps in the browser and waits for them.
 | AI features | What they do | Download |
 |---|---|---|
 | None | pictures are only downloaded; copies are still found | nothing |
-| Basic | CLIP sorts pictures into folders: art, memes, photos, screenshots | about 170 MB |
-| Full | also a folder for comics, characters, fandoms, tags and search by text on pictures | about 690 MB |
+| Basic | SigLIP sorts pictures into folders: art, memes, photos, screenshots | about 75 MB |
+| Full | also a folder for comics, characters, fandoms, tags and search by text on pictures | about 600 MB |
 
-GPU acceleration on Windows adds about 520 MB: DirectML from nuget.org and the fp16
-CLIP from Hugging Face. On a card with 6 GB of memory or more the full features also
+GPU acceleration on Windows adds about 400 MB: DirectML from nuget.org and the fp16
+SigLIP from Hugging Face. On a card with 6 GB of memory or more the full features also
 download [PixAI Tagger](https://huggingface.co/pixai-labs/pixai-tagger-v1.0) (about 980 MB
 more): it is slower than WD Tagger but much better at characters, fandoms, tags and similar
 pictures. It goes over the library by itself, in the background; files keep their tags until
@@ -288,7 +288,7 @@ puts them into a draft release.
 | `crates/web` | the web interface: the same pages built for WebAssembly |
 | `crates/core` | data model, settings, SQLite database, secrets, previews, XMP |
 | `crates/providers` | Reddit and X (site and API), Tumblr and Bluesky (API), Pixiv (site) |
-| `crates/classifier` | WD Tagger, CLIP and PP-OCR on ONNX Runtime |
+| `crates/classifier` | WD Tagger, SigLIP and PP-OCR on ONNX Runtime |
 | `crates/ipc` | protocol between the window and the background part (named pipe / Unix socket) |
 | `crates/login` | the sign-in window (WebView2 / WebKitGTK); on Linux the separate `likes-login` |
 

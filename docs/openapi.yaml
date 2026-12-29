@@ -1010,7 +1010,7 @@ components:
 
     Component:
       type: string
-      enum: [clip, tagger, ocr, runtime, direct_ml, pixai]
+      enum: [siglip, tagger, ocr, runtime, direct_ml, pixai]
 
     ComponentStatus:
       type: object
@@ -1351,7 +1351,7 @@ components:
           enum: [none, basic, full]
           default: full
           description: >
-            none: pictures are only downloaded; basic: CLIP sorts them into folders; full: also
+            none: pictures are only downloaded; basic: SigLIP sorts them into folders; full: also
             characters, fandoms, tags and the text on pictures. Changing it downloads the missing
             components and analyses the stored pictures that lack the result.
         enabled: { type: boolean, default: true, description: Sort files into folders by type }

@@ -110,7 +110,7 @@
 | `POST /api/v1/sync` | пусто или `{"platform": "reddit"\|"x"\|"tumblr"\|"bluesky"\|"pixiv"}` | 204, синхронизация запущена |
 | `POST /api/v1/sync/cancel` | — | 204, остановить синхронизацию; нескачанное остаётся в очереди. Если ничего не запущено, тоже 204 |
 | `POST /api/v1/media/retry-failed` | — | 204, повторить неудачные загрузки |
-| `POST /api/v1/components/download` | `{"component":"clip"}` или `{}` | 204, скачать один компонент (`clip`, `tagger`, `ocr`, `runtime`, `direct_ml`, `pixai`) или все недостающие для текущих настроек. Состояние доступно в `components` ответа `/api/v1/status` и событий `status` |
+| `POST /api/v1/components/download` | `{"component":"siglip"}` или `{}` | 204, скачать один компонент (`siglip`, `tagger`, `ocr`, `runtime`, `direct_ml`, `pixai`) или все недостающие для текущих настроек. Состояние доступно в `components` ответа `/api/v1/status` и событий `status` |
 | `POST /api/v1/library/reclassify` | — | 204, заново разобрать и разложить все файлы |
 | `POST /api/v1/library/folders/move` (сессия) | `{"old": "C:\\Old", "new": "D:\\New"}` | 204, файлы папки `old` (см. `folders` в `/api/v1/stats`) теперь в `new`. Сами файлы не перемещаются; 400, если их там нет |
 | `POST /api/v1/library/reclassify/cancel` | — | 204, остановить разбор после текущего файла. Перекладка файлов после смены настроек не прерывается |
@@ -197,7 +197,7 @@ curl -X PATCH https://likes.example.com/api/v1/settings \
 ```
 
 `classifier.ai` задаёт ИИ-функции: `none` (картинки только скачиваются), `basic`
-(CLIP раскладывает их по папкам) или `full` (ещё персонажи, фэндомы, теги и текст на
+(SigLIP раскладывает их по папкам) или `full` (ещё персонажи, фэндомы, теги и текст на
 картинках). При переходе на больший вариант недостающие компоненты скачиваются сами.
 
 `onboarding: true` — новая установка, первые шаги ещё не пройдены: компоненты не

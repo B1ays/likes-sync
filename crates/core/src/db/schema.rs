@@ -162,6 +162,10 @@ pub(super) const SCHEMA: &[&str] = &[
         WHERE mt.source = 'text' OR (t.kind = 'character' AND ABS(mt.score - 0.9) < 0.000001));
     DELETE FROM media_tags WHERE source = 'text';
     ",
+    // v13: SigLIP 2 instead of CLIP. CLIP's 512 numbers go, those of the tagger stay.
+    r"
+    UPDATE media_looks SET look = substr(look, 1, length(look) - 512) WHERE length(look) IN (1280, 1536);
+    ",
 ];
 
 /// Brings a database of any earlier version up to date.

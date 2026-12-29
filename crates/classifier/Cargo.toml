@@ -24,7 +24,6 @@ half = "2"
 ndarray = "0.17"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 fast_image_resize = "6"
-tokenizers = { version = "1", default-features = false, features = ["convert", "bpe", "normalizers", "regex"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # the Linux build of ONNX Runtime comes as .tgz

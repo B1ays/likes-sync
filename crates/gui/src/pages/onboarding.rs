@@ -97,7 +97,7 @@ fn go(cx: &mut Context<Shell>, step: Step) -> ui::Handler {
     })
 }
 
-/// Megabytes as a person would say them: 166 MB, 690 MB, 1.2 GB.
+/// Megabytes as a person would say them: 74 MB, 600 MB, 1.2 GB.
 fn about(mb: u32) -> String {
     if mb >= 1000 {
         t!(onboarding.gb, n = format!("{:.1}", mb as f32 / 1000.).replace('.', t!(format.decimal)))
@@ -1024,11 +1024,11 @@ mod tests {
         };
         assert_eq!(
             [size(AiLevel::None, true), size(AiLevel::Basic, false), size(AiLevel::Full, false)],
-            [0, 166, 692]
+            [0, 74, 600]
         );
-        assert_eq!(about(size(AiLevel::Basic, false)), "166 МБ");
-        assert_eq!(about(size(AiLevel::Full, false)), "690 МБ");
-        assert_eq!(about(size(AiLevel::Full, true)), "1,2 ГБ");
+        assert_eq!(about(size(AiLevel::Basic, false)), "74 МБ");
+        assert_eq!(about(size(AiLevel::Full, false)), "600 МБ");
+        assert_eq!(about(size(AiLevel::Full, true)), "1,0 ГБ");
         // a card for PixAI matters only where tags are found
         let with_pixai = |level: AiLevel| level.components(true, true).len();
         assert_eq!(with_pixai(AiLevel::Basic), AiLevel::Basic.components(true, false).len());

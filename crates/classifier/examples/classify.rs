@@ -28,7 +28,7 @@ async fn main() -> anyhow::Result<()> {
         likes_classifier::runtime(&rt.onnxruntime, Some(&rt.directml))?;
         eprintln!("runtime loaded");
     }
-    // --basic: folders only, by CLIP
+    // --basic: folders only, by SigLIP
     let basic = files.first().is_some_and(|a| a == "--basic");
     if basic {
         files.remove(0);

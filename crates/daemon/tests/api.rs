@@ -570,11 +570,11 @@ async fn api_flow() {
         StatusCode::BAD_REQUEST
     );
     assert_eq!(
-        phone.send("POST", download, &me, Some(json!({"component":"clip"}))).await.0,
+        phone.send("POST", download, &me, Some(json!({"component":"siglip"}))).await.0,
         StatusCode::NO_CONTENT
     );
     let initial = desktop.status().components.unwrap().download.unwrap();
-    assert_eq!(initial.component, likes_core::model::Component::Clip);
+    assert_eq!(initial.component, likes_core::model::Component::Siglip);
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while desktop.status().components.unwrap().download.is_some() {
             tokio::task::yield_now().await;
@@ -596,7 +596,7 @@ async fn api_flow() {
         set(json!({ "onboarding": false, "classifier": { "ai": "basic" } })).await.0,
         StatusCode::NO_CONTENT
     );
-    assert_eq!(required().await, json!(["clip", "runtime"]));
+    assert_eq!(required().await, json!(["siglip", "runtime"]));
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while desktop.status().components.unwrap().error.is_none() {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -616,14 +616,12 @@ async fn api_flow() {
     std::fs::remove_file(&models).unwrap();
     std::fs::create_dir(&models).unwrap();
     let paths = likes_classifier::AssetPaths::in_dir(&models);
-    for path in [paths.text, paths.vision, paths.tokenizer] {
-        std::fs::write(path, b"fixture").unwrap();
-    }
+    std::fs::write(paths.siglip, b"fixture").unwrap();
     let status = phone.send("GET", "/api/v1/status", &me, None).await.2;
-    assert_eq!(status["components"]["installed"], json!(["clip"]));
+    assert_eq!(status["components"]["installed"], json!(["siglip"]));
     assert!(status["components"]["error"].is_null());
     assert_eq!(
-        phone.send("POST", download, &me, Some(json!({"component":"clip"}))).await.0,
+        phone.send("POST", download, &me, Some(json!({"component":"siglip"}))).await.0,
         StatusCode::NO_CONTENT
     );
     assert!(desktop.status().components.unwrap().download.is_none());

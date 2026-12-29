@@ -1,5 +1,6 @@
 //! Describes stored pictures in the background, so that similar ones can be found. New
-//! files get it from their analysis; this is for those analyzed before that.
+//! files get it from their analysis; this is for those analyzed before that, or by a version
+//! with another model instead of SigLIP.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -61,7 +62,7 @@ const GIVE_UP: u32 = 3;
 async fn run(app: &Arc<App>) -> Result<()> {
     let dir = likes_core::paths::models_dir()?;
     let wanted = |app: &App| app.settings().ai() == AiLevel::Full;
-    let installed = [Component::Tagger, Component::Clip, Component::Runtime]
+    let installed = [Component::Tagger, Component::Siglip, Component::Runtime]
         .map(|c| assets::installed(&dir, c));
     if installed.contains(&false) || !wanted(app) {
         return Ok(());
@@ -122,7 +123,10 @@ async fn wait_for_others(app: &App) {
 /// the next pass.
 async fn one(app: &Arc<App>, id: i64) -> Result<bool> {
     // the file may have moved since the list was made
-    let path = app.db.lock().unwrap().media_by_id(id)?.and_then(|m| m.path);
+    let (path, only_siglip) = {
+        let db = app.db.lock().unwrap();
+        (db.media_by_id(id)?.and_then(|m| m.path), db.lacks_only_siglip(id)?)
+    };
     let Some(path) = path else { return Ok(false) };
     let Ok(bytes) = tokio::fs::read(&path).await else { return Ok(false) };
     // only now: with nothing left but missing files the models would be loaded in vain
@@ -130,18 +134,29 @@ async fn one(app: &Arc<App>, id: i64) -> Result<bool> {
     let pixai = crate::sync::wants_pixai(&app.settings());
     let clf = app.classifier.clone();
     let features = tokio::task::spawn_blocking(move || {
-        let picture = match likes_classifier::Picture::new(&bytes, AiLevel::Full, pixai) {
+        // SigLIP takes the same as with the basic features
+        let level = if only_siglip { AiLevel::Basic } else { AiLevel::Full };
+        let picture = match likes_classifier::Picture::new(&bytes, level, pixai) {
             Ok(p) => p,
             Err(e) => {
                 tracing::warn!("file {id} cannot be decoded: {e:#}");
                 return Some(Ok(Vec::new()));
             }
         };
-        clf.lock().unwrap().as_mut().filter(|c| c.finds_tags()).map(|c| c.features(picture))
+        clf.lock()
+            .unwrap()
+            .as_mut()
+            .filter(|c| c.finds_tags())
+            .map(|c| if only_siglip { c.siglip_features(picture) } else { c.features(picture) })
     })
     .await
     .context("describing stopped")?;
     let Some(features) = features else { return Ok(false) };
-    app.db.lock().unwrap().set_look(id, &features?)?;
+    let (db, features) = (app.db.lock().unwrap(), features?);
+    if only_siglip {
+        db.add_siglip_look(id, &features)?;
+    } else {
+        db.set_look(id, &features)?;
+    }
     Ok(true)
 }

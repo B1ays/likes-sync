@@ -205,7 +205,7 @@ fn similar_pictures_are_searched_like_the_library() {
     let mut db = Db::open_in_memory().unwrap();
     // a direction of its own for every kind of picture, and a little of another one
     let look = |kind: usize, own: usize, part: f32| -> Vec<f32> {
-        let mut v = vec![0.; 768 + 512];
+        let mut v = vec![0.; 768 + 768];
         for model in [0, 768] {
             (v[model + kind], v[model + own]) = (1., part);
         }
@@ -260,7 +260,7 @@ fn similar_pictures_are_searched_like_the_library() {
     };
     assert_eq!(to_pixai(&db), [source, far, close, version, other, new]);
     let pixai = |kind: usize, own: usize| {
-        let mut v = vec![0.; 1024 + 512];
+        let mut v = vec![0.; 1024 + 768];
         for model in [0, 1024] {
             (v[model + kind], v[model + own]) = (1., 0.5);
         }
@@ -273,6 +273,21 @@ fn similar_pictures_are_searched_like_the_library() {
     assert_eq!(found(&db, like.clone()), [far]);
     assert_eq!(found(&db, MediaQuery { similar_to: Some(close), ..Default::default() }), [version]);
     assert_eq!(to_pixai(&db), [close, version, other, new]);
+
+    // descriptions from before SigLIP: the tagger's part stays, and SigLIP's is added
+    assert!(!db.lacks_only_siglip(far).unwrap());
+    db.conn
+        .execute("UPDATE media_looks SET look = substr(look, 1, 1024) WHERE media_id = ?1", [far])
+        .unwrap();
+    db.looks.replace(None);
+    assert_eq!(db.without_look().unwrap(), [far]);
+    assert_eq!(db.with_look().unwrap(), 5);
+    assert!(db.lacks_only_siglip(far).unwrap());
+    assert_eq!(to_pixai(&db), [close, version, other, new]);
+    assert!(found(&db, like.clone()).is_empty());
+    db.add_siglip_look(far, &pixai(0, 11)[1024..]).unwrap();
+    assert_eq!(found(&db, like), [far]);
+    assert!(db.without_look().unwrap().is_empty());
 
     // a file that cannot be decoded is not tried again
     db.set_look(new, &[]).unwrap();
@@ -368,6 +383,30 @@ fn files_with_tags_from_post_texts_are_analyzed_again() {
     assert_eq!(left.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 3]);
     let tags = db.media_tags(1).unwrap();
     assert_eq!(tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["rain"]);
+}
+
+#[test]
+fn descriptions_keep_the_part_of_the_tagger() {
+    let conn = Connection::open_in_memory().unwrap();
+    for sql in &SCHEMA[..12] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch("PRAGMA user_version = 12;").unwrap();
+    // WD Tagger with CLIP, PixAI with CLIP, a file that cannot be decoded
+    for (id, numbers) in [(1, 768 + 512), (2, 1024 + 512), (3, 0)] {
+        conn.execute(
+            "INSERT INTO media (id, platform, post_id, source, idx, url, kind, status, path, analyzed_at)
+             VALUES (?1, 'reddit', ?1, 'reddit_saved', 0, ?1, 'image', 'done', 'C:/x.jpg', '2026-12-01')",
+            [id],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO media_looks VALUES (?1, zeroblob(?2))", [id, numbers]).unwrap();
+    }
+    let db = Db::init(conn).unwrap();
+    assert_eq!(db.without_look().unwrap(), [1, 2]);
+    assert_eq!([1, 2, 3].map(|id| db.lacks_only_siglip(id).unwrap()), [true, true, false]);
+    let left = db.analysis_targets(Targets::NotPixai).unwrap();
+    assert_eq!(left.iter().map(|t| t.id).collect::<Vec<_>>(), [1]);
 }
 
 #[test]

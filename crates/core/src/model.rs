@@ -155,7 +155,7 @@ pub enum SyncPhase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Component {
-    Clip,
+    Siglip,
     Tagger,
     Ocr,
     Runtime,
@@ -166,7 +166,7 @@ pub enum Component {
 
 impl Component {
     pub const ALL: [Self; 6] =
-        [Self::Clip, Self::Tagger, Self::Ocr, Self::Runtime, Self::DirectMl, Self::Pixai];
+        [Self::Siglip, Self::Tagger, Self::Ocr, Self::Runtime, Self::DirectMl, Self::Pixai];
 }
 
 /// How much the program finds out about pictures with its models.
@@ -175,7 +175,7 @@ impl Component {
 pub enum AiLevel {
     /// Files are only downloaded: no folders, no tags, no components.
     None,
-    /// CLIP picks the folder by the look of a picture.
+    /// SigLIP picks the folder by the look of a picture.
     Basic,
     /// Everything: folders, characters, tags and the text on pictures.
     #[default]
@@ -188,9 +188,9 @@ impl AiLevel {
     pub fn components(self, gpu: bool, pixai: bool) -> Vec<Component> {
         let mut list = match self {
             Self::None => return Vec::new(),
-            Self::Basic => vec![Component::Clip, Component::Runtime],
+            Self::Basic => vec![Component::Siglip, Component::Runtime],
             Self::Full => {
-                vec![Component::Clip, Component::Tagger, Component::Ocr, Component::Runtime]
+                vec![Component::Siglip, Component::Tagger, Component::Ocr, Component::Runtime]
             }
         };
         if gpu {

@@ -1,5 +1,6 @@
 //! Model and runtime files, downloaded on first use:
-//! * CLIP ViT-B/32 ONNX export (quantized) from HuggingFace (Xenova/clip-vit-base-patch32);
+//! * the picture half of SigLIP 2 B/16 (onnx-community/siglip2-base-patch16-224-ONNX, pinned
+//!   commit) for the kind of a picture;
 //! * WD ViT Tagger v3 (SmilingWolf/wd-vit-tagger-v3, pinned commit) for tags and characters;
 //! * PixAI Tagger v1.0 (nocturna/pixai-tagger-v1.0-onnx, pinned commit) instead of it for
 //!   tags on graphics cards with enough memory;
@@ -25,38 +26,32 @@ struct Asset {
     sha256: &'static str,
 }
 
-const HF: &str = "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main";
+const HF: &str = "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad";
 
 const WD: &str = "https://huggingface.co/SmilingWolf/wd-vit-tagger-v3/resolve/7f6b584d0bd3f55c4531f14ba3d4761b2bccdc0f";
 
-const VISION: Asset = Asset {
+/// For the processor. The smaller q8 file sees something else in pictures (cosine 0.8 with
+/// fp32, most memes are photos to it), this one is nearly exact.
+const SIGLIP: Asset = Asset {
     base: HF,
-    url: "onnx/vision_model_quantized.onnx",
-    file: "clip-vision-q8.onnx",
-    sha256: "583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299",
+    url: "onnx/vision_model_q4.onnx",
+    file: "siglip2-vision-q4.onnx",
+    sha256: "03e61be280fb24114facd87a1e1e6b2b654aad49845686da2f930c72740914aa",
 };
-const TEXT: Asset = Asset {
-    base: HF,
-    url: "onnx/text_model_quantized.onnx",
-    file: "clip-text-q8.onnx",
-    sha256: "73baab855d406190da9faa498cfedf65f15cf309f4cc7385b7b032e6d08e5c3a",
-};
-/// Full-precision (fp16) CLIP for the graphics card. The quantized models crash
-/// DirectML's graph fusions and are less accurate; these match fp32 (cosine 0.9997).
-const VISION_GPU: Asset = Asset {
+const SIGLIP_GPU: Asset = Asset {
     base: HF,
     url: "onnx/vision_model_fp16.onnx",
-    file: "clip-vision-fp16.onnx",
-    sha256: "35c4e0fb0aeee527dcde1693520b214a34424a786babd530f35366bad5844efd",
+    file: "siglip2-vision-fp16.onnx",
+    sha256: "a1959f7bd3993a607e48839f6d01e25b876fe76afda301b028b78eef68aabd95",
 };
-const TEXT_GPU: Asset = Asset {
-    base: HF,
-    url: "onnx/text_model_fp16.onnx",
-    file: "clip-text-fp16.onnx",
-    sha256: "df587ffbf248bf20d44fa6e16adc5ebc27ead691860e5333dbdaab5fd6bf3f6e",
-};
-const TOKENIZER: Asset =
-    Asset { base: HF, url: "tokenizer.json", file: "clip-tokenizer.json", sha256: "" };
+/// CLIP did the same work before SigLIP 2.
+const REPLACED: &[&str] = &[
+    "clip-vision-q8.onnx",
+    "clip-text-q8.onnx",
+    "clip-vision-fp16.onnx",
+    "clip-text-fp16.onnx",
+    "clip-tokenizer.json",
+];
 const TAGGER: Asset = Asset {
     base: WD,
     url: "model.onnx",
@@ -166,13 +161,12 @@ const DML_LIB: Packaged = Packaged {
     file_sha256: "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1",
 };
 
-/// ONNX Runtime with DirectML and the fp16 CLIP, for running the models on the graphics card.
+/// ONNX Runtime with DirectML and the fp16 SigLIP, for running the models on the graphics card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GpuRuntime {
     pub onnxruntime: PathBuf,
     pub directml: PathBuf,
-    pub clip_vision: PathBuf,
-    pub clip_text: PathBuf,
+    pub siglip: PathBuf,
     /// The model and the tags of PixAI, when it is to be used.
     pub pixai: Option<(PathBuf, PathBuf)>,
 }
@@ -183,8 +177,7 @@ impl GpuRuntime {
         Self {
             onnxruntime: d.join(DML_ORT.file),
             directml: d.join(DML_LIB.file),
-            clip_vision: models.join(VISION_GPU.file),
-            clip_text: models.join(TEXT_GPU.file),
+            siglip: models.join(SIGLIP_GPU.file),
             pixai: None,
         }
     }
@@ -201,13 +194,13 @@ impl GpuRuntime {
         present(&self.directml) && present(&self.onnxruntime)
     }
 
-    /// The fp16 CLIP for the card. Without it CLIP stays on the processor.
-    pub fn clip_present(&self) -> bool {
-        present(&self.clip_vision) && present(&self.clip_text)
+    /// The fp16 SigLIP for the card. Without it SigLIP stays on the processor.
+    pub fn siglip_present(&self) -> bool {
+        present(&self.siglip)
     }
 }
 
-/// Downloads the DirectML runtime and the fp16 CLIP (about 520 MB, 340 MB kept).
+/// Downloads the DirectML runtime and the fp16 SigLIP (about 400 MB, 220 MB kept).
 pub async fn ensure_gpu_runtime(models: &Path, progress: impl Fn(String)) -> Result<GpuRuntime> {
     ensure_component(models, Component::DirectMl, |d| {
         progress(format!("{}: {} bytes", d.file, d.done))
@@ -248,11 +241,9 @@ async fn install_gpu(models: &Path, progress: &impl Fn(&str, u64, Option<u64>)) 
         .await??;
         tokio::fs::remove_file(&pkg).await.ok();
     }
-    for a in [&VISION_GPU, &TEXT_GPU] {
-        let dest = models.join(a.file);
-        if !present(&dest) {
-            download(&http, &format!("{}/{}", a.base, a.url), &dest, a.sha256, progress).await?;
-        }
+    if !rt.siglip_present() {
+        let url = format!("{}/{}", SIGLIP_GPU.base, SIGLIP_GPU.url);
+        download(&http, &url, &rt.siglip, SIGLIP_GPU.sha256, progress).await?;
     }
     Ok(())
 }
@@ -265,9 +256,7 @@ fn sha256_file(p: &Path) -> Result<String> {
 
 #[derive(Debug, Clone)]
 pub struct AssetPaths {
-    pub vision: PathBuf,
-    pub text: PathBuf,
-    pub tokenizer: PathBuf,
+    pub siglip: PathBuf,
     pub tagger: PathBuf,
     pub tagger_tags: PathBuf,
     pub onnxruntime: PathBuf,
@@ -276,9 +265,7 @@ pub struct AssetPaths {
 impl AssetPaths {
     pub fn in_dir(dir: &Path) -> Self {
         Self {
-            vision: dir.join(VISION.file),
-            text: dir.join(TEXT.file),
-            tokenizer: dir.join(TOKENIZER.file),
+            siglip: dir.join(SIGLIP.file),
             tagger: dir.join(TAGGER.file),
             tagger_tags: dir.join(TAGGER_TAGS.file),
             onnxruntime: dir.join(ORT_DLL),
@@ -288,7 +275,7 @@ impl AssetPaths {
     /// Everything the sorting needs; the tagger only for the full set of features.
     pub fn all_present(&self, level: AiLevel) -> bool {
         let tagger = [&self.tagger, &self.tagger_tags];
-        [&self.vision, &self.text, &self.tokenizer, &self.onnxruntime].iter().all(|p| present(p))
+        [&self.siglip, &self.onnxruntime].iter().all(|p| present(p))
             && (level != AiLevel::Full || tagger.iter().all(|p| present(p)))
     }
 }
@@ -317,7 +304,7 @@ impl OcrPaths {
 
 /// Downloads missing files into `dir`. `progress` receives human readable status lines.
 pub async fn ensure_assets(dir: &Path, progress: impl Fn(String)) -> Result<AssetPaths> {
-    for component in [Component::Clip, Component::Tagger, Component::Runtime] {
+    for component in [Component::Siglip, Component::Tagger, Component::Runtime] {
         ensure_component(dir, component, |d| progress(format!("{}: {} bytes", d.file, d.done)))
             .await?;
     }
@@ -330,7 +317,7 @@ fn present(path: &Path) -> bool {
 
 fn model_files(component: Component) -> &'static [Asset] {
     match component {
-        Component::Clip => &[VISION, TEXT, TOKENIZER],
+        Component::Siglip => &[SIGLIP],
         Component::Tagger => &[TAGGER_TAGS, TAGGER],
         Component::Pixai => &[PIXAI_TAGS, PIXAI],
         Component::Ocr => {
@@ -344,7 +331,7 @@ pub fn installed(dir: &Path, component: Component) -> bool {
     match component {
         Component::DirectMl => {
             let rt = GpuRuntime::in_dir(dir);
-            rt.runtime_present() && rt.clip_present()
+            rt.runtime_present() && rt.siglip_present()
         }
         Component::Runtime => present(&dir.join(ORT_DLL)),
         _ => model_files(component).iter().all(|a| present(&dir.join(a.file))),
@@ -382,6 +369,11 @@ pub async fn ensure_component(
             tokio::fs::rename(&raw, &dest).await?;
         } else {
             download(&http, &url, &dest, a.sha256, &progress).await?;
+        }
+    }
+    if component == Component::Siglip {
+        for file in REPLACED {
+            tokio::fs::remove_file(dir.join(file)).await.ok();
         }
     }
     if component == Component::Runtime {
@@ -526,12 +518,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("likes-assets-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let paths = AssetPaths::in_dir(&dir);
-        fs::write(&paths.text, [1]).unwrap();
-        fs::write(&paths.vision, [1]).unwrap();
-        fs::write(paths.tokenizer.with_extension("part"), [1]).unwrap();
-        assert!(!installed(&dir, Component::Clip));
-        fs::write(&paths.tokenizer, [1]).unwrap();
-        assert!(installed(&dir, Component::Clip));
+        fs::write(paths.siglip.with_extension("part"), [1]).unwrap();
+        assert!(!installed(&dir, Component::Siglip));
+        fs::write(&paths.siglip, [1]).unwrap();
+        assert!(installed(&dir, Component::Siglip));
         fs::write(&paths.tagger, [1]).unwrap();
         assert!(!installed(&dir, Component::Tagger));
         fs::write(&paths.tagger_tags, [1]).unwrap();
@@ -546,10 +536,8 @@ mod tests {
         assert!(!installed(&dir, Component::DirectMl));
         fs::write(&gpu.onnxruntime, [1]).unwrap();
         assert!(gpu.runtime_present() && !installed(&dir, Component::DirectMl));
-        fs::write(&gpu.clip_vision, [1]).unwrap();
-        assert!(!installed(&dir, Component::DirectMl));
-        fs::write(&gpu.clip_text, [1]).unwrap();
-        assert!(gpu.clip_present() && installed(&dir, Component::DirectMl));
+        fs::write(&gpu.siglip, [1]).unwrap();
+        assert!(gpu.siglip_present() && installed(&dir, Component::DirectMl));
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -76,7 +76,7 @@ impl Db {
              WHERE m.status = 'done' AND m.path IS NOT NULL
                AND (?1 = 0 OR m.analyzed_at IS NULL OR (?1 >= 2 AND m.untagged = 1)
                  -- empty: the file cannot be decoded
-                 OR (?1 = 3 AND COALESCE((SELECT length(look) FROM media_looks WHERE media_id = m.id), -1) NOT IN (0, ?2)))
+                 OR (?1 = 3 AND COALESCE((SELECT length(look) FROM media_looks WHERE media_id = m.id), -1) NOT IN (0, ?2, ?3)))
              ORDER BY m.id",
         )?;
         let which = match which {
@@ -85,7 +85,9 @@ impl Db {
             Targets::Untagged => 2,
             Targets::NotPixai => 3,
         };
-        let rows = st.query_map(params![which, super::similar::PIXAI.numbers() as i64], |r| {
+        let pixai = &super::similar::PIXAI;
+        let args = params![which, pixai.numbers() as i64, pixai.tagger as i64];
+        let rows = st.query_map(args, |r| {
             Ok(AnalysisTarget {
                 id: r.get(0)?,
                 platform: r.get(1)?,

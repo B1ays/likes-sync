@@ -1,22 +1,22 @@
-//! Pictures alike in content: the nearest by what the tagger and CLIP see in them.
+//! Pictures alike in content: the nearest by what the tagger and SigLIP see in them.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f32::consts::FRAC_1_SQRT_2;
 
 use anyhow::Result;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::Db;
 use super::library::{MEDIA_SELECT, media_row};
 use crate::fingerprint::{self, Hash};
 use crate::model::*;
 
-/// A tagger whose numbers describe pictures, followed by CLIP's. The tagger knows drawn
-/// characters, CLIP knows everything else; both count the same. What different taggers see
-/// cannot be compared.
+/// A tagger whose numbers describe pictures, followed by SigLIP's. The tagger knows drawn
+/// characters, SigLIP knows everything else; both count the same. What different taggers
+/// see cannot be compared.
 pub(super) struct Describer {
-    /// How many numbers it gives.
-    tagger: usize,
+    /// How many numbers it gives. A description of this length still lacks SigLIP's.
+    pub(super) tagger: usize,
     /// The average photo, as little-endian `f32`: from pictures of COCO that Crisscrossed
     /// Captions rates. Among drawings all photos are far from the average of the library in
     /// the same direction, and would all be similar.
@@ -27,19 +27,19 @@ pub(super) struct Describer {
 
 impl Describer {
     pub(super) const fn numbers(&self) -> usize {
-        self.tagger + CLIP
+        self.tagger + SIGLIP
     }
 }
 
 static WD: Describer =
-    Describer { tagger: 768, photo_mean: include_bytes!("photo_mean.f32"), photo_close: 0.6 };
+    Describer { tagger: 768, photo_mean: include_bytes!("photo_mean.f32"), photo_close: 0.65 };
 pub(super) static PIXAI: Describer = Describer {
     tagger: 1024,
     photo_mean: include_bytes!("photo_mean_pixai.f32"),
-    photo_close: 0.55,
+    photo_close: 0.6,
 };
-/// How many numbers of CLIP describe a picture.
-const CLIP: usize = 512;
+/// How many numbers of SigLIP describe a picture.
+const SIGLIP: usize = 768;
 /// Pictures at least this close are shown as similar (1 is the same, 0 is unrelated).
 /// Lower ones have only the kind of picture in common.
 const CLOSE: f32 = 0.3;
@@ -61,8 +61,8 @@ const PHOTO_PRIOR: f32 = 200.;
 
 /// The numbers of each model.
 fn parts<T>(v: &[T]) -> [&[T]; 2] {
-    let (tagger, clip) = v.split_at(v.len() - CLIP);
-    [tagger, clip]
+    let (tagger, siglip) = v.split_at(v.len() - SIGLIP);
+    [tagger, siglip]
 }
 
 /// What the models saw in the stored pictures described by one tagger, kept in memory once
@@ -165,7 +165,7 @@ impl Looks {
         self.values[i * self.dim..][..self.dim]
             .iter()
             .enumerate()
-            .map(|(at, v)| *v as f32 * scale[usize::from(at >= self.dim - CLIP)])
+            .map(|(at, v)| *v as f32 * scale[usize::from(at >= self.dim - SIGLIP)])
             .collect()
     }
 
@@ -196,8 +196,8 @@ impl Looks {
     fn centered(&self, i: usize, means: &[Vec<f32>; 2]) -> Vec<f32> {
         let mut out = self.unit(i);
         out.iter_mut().zip(&means[usize::from(self.photo[i])]).for_each(|(v, m)| *v -= m);
-        let (tagger, clip) = out.split_at_mut(self.dim - CLIP);
-        for part in [tagger, clip] {
+        let (tagger, siglip) = out.split_at_mut(self.dim - SIGLIP);
+        for part in [tagger, siglip] {
             let length = dot(part, part).sqrt().max(f32::MIN_POSITIVE);
             part.iter_mut().for_each(|v| *v *= FRAC_1_SQRT_2 / length);
         }
@@ -276,33 +276,66 @@ impl Candidate {
 }
 
 impl Db {
-    /// Stored files the models have not described yet, the newest in the feeds first.
+    /// Stored files the models have not described yet, or only the tagger has, the newest in
+    /// the feeds first.
     pub fn without_look(&self) -> Result<Vec<i64>> {
         let mut st = self.conn.prepare(
             "SELECT id FROM media WHERE status = 'done' AND path IS NOT NULL
-               AND id NOT IN (SELECT media_id FROM media_looks) ORDER BY feed_order DESC, id",
+               AND id NOT IN (SELECT media_id FROM media_looks WHERE length(look) NOT IN (?1, ?2))
+             ORDER BY feed_order DESC, id",
         )?;
-        let rows = st.query_map([], |r| r.get(0))?;
+        let rows = st.query_map([WD.tagger as i64, PIXAI.tagger as i64], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Stored files the models have described.
     pub fn with_look(&self) -> Result<u64> {
         Ok(self.conn.query_row(
-            "SELECT COUNT(*) FROM media_looks l JOIN media m ON m.id = l.media_id WHERE m.status = 'done'",
-            [],
+            "SELECT COUNT(*) FROM media_looks l JOIN media m ON m.id = l.media_id
+             WHERE m.status = 'done' AND length(l.look) NOT IN (?1, ?2)",
+            [WD.tagger as i64, PIXAI.tagger as i64],
             |r| r.get::<_, i64>(0),
         )? as u64)
+    }
+
+    /// What the tagger saw in a picture that SigLIP has not seen yet.
+    fn tagger_look(&self, id: i64) -> Result<Option<Vec<i8>>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT look FROM media_looks WHERE media_id = ?1 AND length(look) IN (?2, ?3)",
+        )?;
+        let args = params![id, WD.tagger as i64, PIXAI.tagger as i64];
+        let look: Option<Vec<u8>> = st.query_row(args, |r| r.get(0)).optional()?;
+        Ok(look.map(|l| l.into_iter().map(|b| b as i8).collect()))
+    }
+
+    /// Only SigLIP has to see this picture: the tagger has.
+    pub fn lacks_only_siglip(&self, id: i64) -> Result<bool> {
+        Ok(self.tagger_look(id)?.is_some())
+    }
+
+    /// Adds what SigLIP saw to what the tagger did; empty when the file cannot be decoded.
+    pub fn add_siglip_look(&self, id: i64, features: &[f32]) -> Result<()> {
+        // described anew meanwhile
+        let Some(mut look) = self.tagger_look(id)? else { return Ok(()) };
+        match quantize(features).filter(|f| f.len() == SIGLIP) {
+            Some(seen) => look.extend(seen),
+            None => look.clear(),
+        }
+        self.store_look(id, &look)
     }
 
     /// Keeps what the models saw in a picture; empty when the file cannot be decoded.
     pub fn set_look(&self, id: i64, features: &[f32]) -> Result<()> {
         let look: Vec<i8> = if [&WD, &PIXAI].iter().any(|by| by.numbers() == features.len()) {
-            let [tagger, clip] = parts(features).map(quantize);
-            tagger.zip(clip).map(|(a, b)| [a, b].concat()).unwrap_or_default()
+            let [tagger, siglip] = parts(features).map(quantize);
+            tagger.zip(siglip).map(|(a, b)| [a, b].concat()).unwrap_or_default()
         } else {
             Vec::new()
         };
+        self.store_look(id, &look)
+    }
+
+    fn store_look(&self, id: i64, look: &[i8]) -> Result<()> {
         let bytes: Vec<u8> = look.iter().map(|v| *v as u8).collect();
         self.conn.execute(
             "INSERT INTO media_looks (media_id, look) VALUES (?1, ?2)
@@ -311,7 +344,7 @@ impl Db {
         )?;
         for looks in self.looks.borrow_mut().iter_mut().flatten() {
             if looks.dim == look.len() {
-                looks.set(id, &look);
+                looks.set(id, look);
             } else {
                 looks.remove(id);
             }

@@ -22,7 +22,7 @@ of its own.
   Without them it does not start even in server mode. An X server, GTK and WebKit are not
   needed.
 - Up to 1 GB of disk space for the models. The download depends on the AI features you
-  choose: nothing, about 170 MB (basic) or about 690 MB (full), from HuggingFace and GitHub.
+  choose: nothing, about 75 MB (basic) or about 600 MB (full), from HuggingFace and GitHub.
 
 ## Environment variables
 

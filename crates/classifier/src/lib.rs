@@ -1,11 +1,11 @@
 //! Image analysis: content tags, characters and rating (WD tagger or PixAI), photo /
-//! screenshot / drawing detection (CLIP zero-shot), and the folder a file goes to.
+//! screenshot / drawing detection (SigLIP 2), and the folder a file goes to.
 
 pub mod assets;
-mod clip;
 pub mod gpu;
 pub mod names;
 mod ocr;
+mod siglip;
 pub mod tagger;
 
 use std::collections::HashSet;
@@ -13,8 +13,8 @@ use std::path::Path;
 
 pub use assets::OcrPaths;
 pub use assets::{AssetPaths, GpuRuntime, ensure_assets, ensure_gpu_runtime};
-pub use clip::Clip;
 pub use ocr::TextReader;
+pub use siglip::Siglip;
 
 use anyhow::{Context, Result, anyhow};
 use image::{DynamicImage, RgbImage};
@@ -149,7 +149,7 @@ pub enum Accel {
     Gpu(GpuRuntime),
 }
 
-/// What CLIP thinks an image without drawn characters is.
+/// What SigLIP thinks an image without drawn characters is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Look {
     Photo,
@@ -158,15 +158,16 @@ pub enum Look {
     Drawing,
 }
 
-const LOOKS: &[(Look, &[&str])] = &[
-    (Look::Photo, &["a photo", "a photograph of a real scene", "a photo of an object"]),
-    (
-        Look::Screenshot,
-        &["a screenshot of a website or app", "a screenshot of text", "a screenshot of a chat"],
-    ),
-    (Look::Meme, &["a meme with text", "a funny image with a caption"]),
-    (Look::Drawing, &["a drawing", "a digital illustration", "an anime drawing", "a cartoon"]),
-];
+/// In the order of `looks.f32`: for each kind the sum, with the length of 1, of what the text
+/// half of SigLIP makes of these words (768 little-endian `f32`). The words do not change, so
+/// that half (280 MB at least) is not downloaded.
+/// * photo: "a photo", "a photograph of a real scene", "a photo of an object"
+/// * screenshot: "a screenshot of a website or app", "a screenshot of text", "a screenshot of
+///   a chat"
+/// * meme: "a meme with text", "a funny image with a caption"
+/// * drawing: "a drawing", "a digital illustration", "an anime drawing", "a cartoon"
+const LOOKS: [Look; 4] = [Look::Photo, Look::Screenshot, Look::Meme, Look::Drawing];
+static LOOK_NUMBERS: &[u8] = include_bytes!("looks.f32");
 const LOOK_MIN: f32 = 0.4;
 
 /// Tags that only appear on drawn characters and scenes.
@@ -250,7 +251,7 @@ pub struct Analysis {
     pub folder: FolderKind,
     /// The tags are from PixAI.
     pub pixai: bool,
-    /// What the picture looks like to the tagger and then to CLIP, to find similar ones by.
+    /// What the picture looks like to the tagger and then to SigLIP, to find similar ones by.
     /// Empty without the tagger.
     pub features: Vec<f32>,
 }
@@ -300,7 +301,7 @@ pub struct Picture {
     /// For the tagger; None when only the folder is wanted.
     tagger: Option<Array4<f32>>,
     pixai: Option<Array4<f32>>,
-    clip: Array4<f32>,
+    siglip: Array4<f32>,
 }
 
 impl Picture {
@@ -315,7 +316,7 @@ impl Picture {
             }
             _ => (None, None),
         };
-        Ok(Self { tagger, pixai, clip: clip::preprocess(img)? })
+        Ok(Self { tagger, pixai, siglip: siglip::preprocess(img)? })
     }
 }
 
@@ -326,9 +327,8 @@ pub struct Analyzer {
     pub gpu_error: Option<String>,
     /// Why PixAI was asked for but is not used. May appear during the work.
     pub pixai_error: Option<String>,
-    clip: Clip,
-    looks: Vec<(Look, Vec<f32>)>,
-    /// PixAI or WD. None with the basic features: CLIP alone picks the folder.
+    siglip: Siglip,
+    /// PixAI or WD. None with the basic features: SigLIP alone picks the folder.
     tagger: Option<Tagger>,
     /// For loading WD if PixAI stops working.
     env: Environment,
@@ -351,7 +351,7 @@ impl Analyzer {
         };
         let mut gpu_error = None;
         let mut pixai_error = None;
-        // without the tagger nothing speaks against the card until CLIP is loaded
+        // without the tagger nothing speaks against the card until SigLIP is loaded
         let mut on_gpu = want_gpu;
         let pixai = match accel {
             Accel::Gpu(GpuRuntime { pixai: Some((model, tags)), .. }) if level == AiLevel::Full => {
@@ -371,42 +371,27 @@ impl Analyzer {
             gpu_error = error;
             Some(wd)
         };
-        // The quantized CLIP crashes DirectML 1.24 while the session is created (a
-        // crash in the extended graph fusions, not an error), so the card gets the
-        // fp16 CLIP; without those files CLIP stays on the processor.
-        let gpu_clip = match accel {
-            Accel::Gpu(rt) if on_gpu && rt.clip_present() => Some(rt),
+        let on_card = match accel {
+            Accel::Gpu(rt) if on_gpu && rt.siglip_present() => Some(&rt.siglip),
             _ => None,
         };
-        let mut clip = match gpu_clip {
-            Some(rt) => match Clip::load(&env, paths, Some((&rt.clip_vision, &rt.clip_text)), true)
-            {
-                Ok(c) => c,
+        let siglip = match on_card {
+            Some(model) => match Siglip::load(&env, model, true) {
+                Ok(s) => s,
                 Err(e) => {
-                    gpu_error = Some(format!("CLIP: {e:#}"));
-                    Clip::load(&env, paths, None, false)?
+                    gpu_error = Some(format!("SigLIP: {e:#}"));
+                    Siglip::load(&env, &paths.siglip, false)?
                 }
             },
-            None => Clip::load(&env, paths, None, false)?,
+            None => Siglip::load(&env, &paths.siglip, false)?,
         };
         if tagger.is_none() {
-            on_gpu = gpu_clip.is_some() && gpu_error.is_none();
+            on_gpu = on_card.is_some() && gpu_error.is_none();
         }
         let gpu = on_gpu.then(|| gpu::adapter().map_or_else(|| "GPU".into(), |a| a.name));
-        let mut looks = Vec::new();
-        for (look, prompts) in LOOKS {
-            let embs =
-                clip.embed_texts(&prompts.iter().map(|s| s.to_string()).collect::<Vec<_>>())?;
-            let mut mean = vec![0f32; embs[0].len()];
-            for e in &embs {
-                mean.iter_mut().zip(e).for_each(|(m, v)| *m += v);
-            }
-            normalize(&mut mean);
-            looks.push((*look, mean));
-        }
         let general = general_tags(tagger.as_ref());
         let paths = paths.clone();
-        Ok(Self { gpu, gpu_error, pixai_error, clip, looks, tagger, env, paths, general })
+        Ok(Self { gpu, gpu_error, pixai_error, siglip, tagger, env, paths, general })
     }
 
     /// Finds tags, not only the folder.
@@ -420,9 +405,9 @@ impl Analyzer {
     }
 
     pub fn analyze(&mut self, picture: Picture) -> Result<Analysis> {
-        let clip = self.clip.embed_image(picture.clip)?;
+        let seen = self.siglip.embed(picture.siglip)?;
         let Some((scores, mut features)) = self.scores(picture.tagger, picture.pixai)? else {
-            let look = self.look(&clip);
+            let look = look(&seen);
             return Ok(Analysis {
                 tags: Vec::new(),
                 rating: None,
@@ -431,14 +416,14 @@ impl Analyzer {
                 features: Vec::new(),
             });
         };
-        features.extend(&clip);
+        features.extend(&seen);
         let pixai = self.uses_pixai();
         let cuts = if pixai { PIXAI_CUTS } else { WD_CUTS };
         let defs = self.tagger.as_ref().map_or(&[][..], |t| &t.tags);
         let (tags, rating) = read_tags(defs, &scores, &self.general);
         let folder = match image_folder(&tags, cuts, None) {
-            // nothing drawn was seen: CLIP decides
-            FolderKind::Other => image_folder(&tags, cuts, Some(self.look(&clip))),
+            // nothing drawn was seen: SigLIP decides
+            FolderKind::Other => image_folder(&tags, cuts, Some(look(&seen))),
             drawn => drawn,
         };
         Ok(Analysis { tags, rating: Some(rating.into()), folder, pixai, features })
@@ -449,8 +434,13 @@ impl Analyzer {
         let Some((_, mut features)) = self.scores(picture.tagger, picture.pixai)? else {
             return Ok(Vec::new());
         };
-        features.extend(self.clip.embed_image(picture.clip)?);
+        features.extend(self.siglip.embed(picture.siglip)?);
         Ok(features)
+    }
+
+    /// Only SigLIP's part of the features.
+    pub fn siglip_features(&mut self, picture: Picture) -> Result<Vec<f32>> {
+        self.siglip.embed(picture.siglip)
     }
 
     /// What the tagger says; None when only the folder is wanted. WD takes over from PixAI
@@ -478,24 +468,19 @@ impl Analyzer {
         self.general = general_tags(Some(&wd));
         self.tagger.insert(wd).scores(input).map(Some)
     }
+}
 
-    /// What an image is, by its CLIP numbers.
-    fn look(&self, emb: &[f32]) -> (Look, f32) {
-        let logits: Vec<f32> = self
-            .looks
-            .iter()
-            .map(|(_, l)| 100.0 * l.iter().zip(emb).map(|(a, b)| a * b).sum::<f32>())
-            .collect();
-        let max = logits.iter().cloned().fold(f32::MIN, f32::max);
-        let exp: Vec<f32> = logits.iter().map(|l| (l - max).exp()).collect();
-        let sum: f32 = exp.iter().sum();
-        let (i, p) = exp
-            .iter()
-            .enumerate()
-            .map(|(i, e)| (i, e / sum))
-            .fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
-        (self.looks[i].0, p)
-    }
+/// What an image is, by what SigLIP sees in it, and how sure that is.
+fn look(seen: &[f32]) -> (Look, f32) {
+    let numbers = LOOK_NUMBERS.as_chunks().0;
+    let logits: Vec<f32> = numbers
+        .chunks_exact(numbers.len() / LOOKS.len())
+        .map(|l| 100. * l.iter().zip(seen).map(|(a, b)| f32::from_le_bytes(*a) * b).sum::<f32>())
+        .collect();
+    let max = logits.iter().copied().fold(f32::MIN, f32::max);
+    let sum: f32 = logits.iter().map(|l| (l - max).exp()).sum();
+    let best = logits.iter().position(|l| *l == max).unwrap_or(0);
+    (LOOKS[best], 1. / sum)
 }
 
 /// WD Tagger, on the processor if the card cannot run it: then with the reason.
@@ -626,13 +611,13 @@ mod tests {
             FolderKind::Comics
         );
         assert_eq!(decide_folder(&[("meme", 0.7), ("1girl", 0.9)], true, None), FolderKind::Memes);
-        // a drawn character with a photo inset is still art: CLIP is not asked
+        // a drawn character with a photo inset is still art: SigLIP is not asked
         assert_eq!(
             decide_folder(&[("animal_ears", 0.9)], false, Some((Look::Photo, 0.9))),
             FolderKind::Art
         );
         assert_eq!(decide_folder(&[], true, None), FolderKind::Art);
-        // nothing drawn: CLIP decides
+        // nothing drawn: SigLIP decides
         assert_eq!(
             decide_folder(&[("plant", 0.8)], false, Some((Look::Photo, 0.8))),
             FolderKind::Photos
@@ -643,6 +628,16 @@ mod tests {
         );
         assert_eq!(decide_folder(&[], false, Some((Look::Meme, 0.6))), FolderKind::Memes);
         assert_eq!(decide_folder(&[], false, Some((Look::Photo, 0.3))), FolderKind::Other);
+    }
+
+    #[test]
+    fn each_kind_is_the_closest_to_its_own_words() {
+        assert_eq!(LOOK_NUMBERS.len(), LOOKS.len() * 768 * 4);
+        for (own, numbers) in LOOKS.into_iter().zip(LOOK_NUMBERS.as_chunks().0.chunks(768)) {
+            let words: Vec<f32> = numbers.iter().map(|b| f32::from_le_bytes(*b)).collect();
+            let (seen, sure) = look(&words);
+            assert!(seen == own && sure > 0.9, "{own:?}: {seen:?} {sure}");
+        }
     }
 
     #[test]
