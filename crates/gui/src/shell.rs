@@ -15,7 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::config::{Settings, ThemeChoice};
 use likes_core::model::{
-    AccountStatus, DaemonStatus, MediaRecord, Platform, StorageStats, SyncPhase, TagCount, TagKind,
+    AccountStatus, DaemonStatus, MediaRecord, Platform, StorageStats, SyncPhase,
 };
 use likes_core::protocol::{Event, LogLevel, Request, Response};
 
@@ -79,9 +79,6 @@ pub struct Shell {
     /// Enter pressed in the sign-in link field; handled in render, which has the window.
     pub(crate) pending_link_login: Option<Platform>,
     pub lib: crate::pages::library::Library,
-    /// A tag picked in the library search field; added in render, which has the window.
-    pub top_characters: Vec<TagCount>,
-    pub top_tags: Vec<TagCount>,
     /// Talks to the daemon: IPC in the window, HTTP in the browser.
     pub backend: Rc<dyn Backend>,
     pub caps: Caps,
@@ -184,8 +181,6 @@ impl Shell {
             browser_menu: Default::default(),
             pending_link_login: None,
             lib,
-            top_characters: Vec::new(),
-            top_tags: Vec::new(),
             backend,
             caps,
             onboarding: Default::default(),
@@ -327,24 +322,6 @@ impl Shell {
                 s.stats = Some(st);
             }
         });
-        self.request(
-            Request::TopTags { kind: Some(TagKind::Character), limit: 8 },
-            cx,
-            |s, r, _| {
-                if let Response::Tags(t) = r {
-                    s.top_characters = t;
-                }
-            },
-        );
-        self.request(
-            Request::TopTags { kind: Some(TagKind::General), limit: 16 },
-            cx,
-            |s, r, _| {
-                if let Response::Tags(t) = r {
-                    s.top_tags = t;
-                }
-            },
-        );
     }
 
     fn refresh_recent(&mut self, cx: &mut Context<Self>) {

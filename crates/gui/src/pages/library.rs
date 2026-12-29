@@ -3,7 +3,7 @@
 use gpui_kit::*;
 use likes_core::config::FolderNames;
 use likes_core::model::{
-    AiLevel, MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind, TagRef,
+    AiLevel, MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind,
 };
 use likes_core::protocol::{Request, Response};
 use likes_core::t;
@@ -167,16 +167,6 @@ pub(crate) fn preload_viewer(s: &Shell, window: &mut Window, cx: &mut Context<Sh
         })
         .collect();
     s.images.update(cx, |images, cx| images.preload_viewer(&sources, window, cx));
-}
-
-/// Shows files with exactly this tag (from Storage or a chip elsewhere).
-pub fn show_tag(s: &mut Shell, kind: TagKind, name: String, cx: &mut Context<Shell>) {
-    s.lib.forget_similar();
-    s.lib.filters = vec![TagRef { kind, name }];
-    s.lib.platforms.clear();
-    s.lib.folder = None;
-    s.page = crate::shell::Page::Library;
-    crate::library::search(s, false, cx);
 }
 
 #[cfg(test)]

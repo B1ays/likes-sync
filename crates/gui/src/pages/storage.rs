@@ -1,16 +1,14 @@
-use crate::ui::TabStop as _;
 use chrono::{Duration, Local, NaiveDate};
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::model::{AiLevel, Source, TagCount, TagKind};
+use likes_core::model::{AiLevel, Source};
 use likes_core::protocol::Request;
 use likes_core::t;
 
 use crate::fmt;
-use crate::pages::library;
 use crate::palette::Palette;
-use crate::shell::{Page, Shell};
+use crate::shell::Shell;
 use crate::ui::{self, Kind};
 
 pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
@@ -102,132 +100,6 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
                 )
                 .child(sources(&st.by_source, p, s.compact).flex_1().min_w_0()),
         )
-        .child(
-            super::columns(s.compact)
-                .child(
-                    characters(&s.top_characters, p, s.compact, cx)
-                        .flex_grow(1.2)
-                        .flex_shrink(1.)
-                        .flex_basis(relative(0.))
-                        .min_w_0(),
-                )
-                .child(cloud(&s.top_tags, p, cx).flex_1().min_w_0()),
-        )
-}
-
-fn characters(list: &[TagCount], p: &Palette, compact: bool, cx: &mut Context<Shell>) -> Div {
-    let half = if compact { list.len() } else { list.len().div_ceil(2) };
-    let col = |items: &[TagCount], off: usize, cx: &mut Context<Shell>| {
-        div().flex_1().min_w_0().flex().flex_col().children(items.iter().enumerate().map(
-            |(i, t)| {
-                let name = t.name.clone();
-                ui::row_divider(p)
-                    .id(SharedString::from(format!("top-char-{}", off + i)))
-                    .flex()
-                    .justify_between()
-                    .gap(px(8.))
-                    .py(px(6.))
-                    .text_size(px(13.))
-                    .tab_to(p, p.surf)
-                    .cursor_pointer()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .when(!compact, |d| d.truncate())
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(t.name.clone()),
-                    )
-                    .child(div().flex_none().text_color(p.muted).child(fmt::num(t.files)))
-                    .on_click(Shell::on(cx, move |s, _, cx| {
-                        library::show_tag(s, TagKind::Character, name.clone(), cx)
-                    }))
-            },
-        ))
-    };
-    ui::card(p)
-        .px(px(18.))
-        .py(px(14.))
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_x(px(8.))
-                .gap_y(px(4.))
-                .justify_between()
-                .items_center()
-                .mb(px(6.))
-                .child(ui::h2(t!(library.characters)))
-                .child(
-                    ui::link(
-                        "chars-all",
-                        p,
-                        t!(storage.all_in_library),
-                        Shell::go(cx, Page::Library),
-                    )
-                    .text_size(px(12.)),
-                ),
-        )
-        .when(list.is_empty(), |d| d.child(ui::sub(p, t!(storage.none_found)).py(px(6.))))
-        .child(
-            div()
-                .flex()
-                .gap(px(20.))
-                .child(col(&list[..half], 0, cx))
-                .when(!compact, |d| d.child(col(&list[half..], half, cx))),
-        )
-}
-
-fn cloud(list: &[TagCount], p: &Palette, cx: &mut Context<Shell>) -> Div {
-    let max = list.iter().map(|t| t.files).max().unwrap_or(1).max(1) as f32;
-    ui::card(p)
-        .px(px(18.))
-        .py(px(14.))
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_x(px(8.))
-                .gap_y(px(4.))
-                .justify_between()
-                .items_center()
-                .child(ui::h2(t!(storage.frequent_tags)))
-                .child(
-                    div().text_size(px(12.)).text_color(p.muted).child(t!(storage.click_to_find)),
-                ),
-        )
-        .when(list.is_empty(), |d| d.child(ui::sub(p, t!(storage.no_tags))))
-        .child(div().flex().flex_wrap().items_baseline().gap_x(px(10.)).gap_y(px(4.)).children(
-            list.iter().enumerate().map(|(i, t)| {
-                let share = t.files as f32 / max;
-                let (size, weight, color) = if share > 0.5 {
-                    (18., FontWeight::SEMIBOLD, p.accent_text)
-                } else if share > 0.25 {
-                    (15., FontWeight::MEDIUM, p.text)
-                } else {
-                    (13., FontWeight::NORMAL, p.text)
-                };
-                let name = t.name.clone();
-                div()
-                    .id(SharedString::from(format!("cloud-{i}")))
-                    .max_w_full()
-                    .min_w_0()
-                    .text_size(px(size))
-                    .font_weight(weight)
-                    .text_color(color)
-                    .tab_to(p, p.surf)
-                    .cursor_pointer()
-                    .hover(|d| d.underline())
-                    .child(t.name.clone())
-                    .on_click(Shell::on(cx, move |s, _, cx| {
-                        library::show_tag(s, TagKind::General, name.clone(), cx)
-                    }))
-            }),
-        ))
 }
 
 fn chart(by_day: &[likes_core::model::CountBytes], p: &Palette) -> Div {
