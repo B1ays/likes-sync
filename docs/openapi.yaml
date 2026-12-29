@@ -1010,7 +1010,7 @@ components:
 
     Component:
       type: string
-      enum: [siglip, tagger, ocr, runtime, direct_ml, pixai]
+      enum: [siglip, tagger, ocr, runtime, direct_ml, tensor_rt, pixai]
 
     ComponentStatus:
       type: object
@@ -1025,6 +1025,7 @@ components:
           description: What the current settings need (classifier.ai and gpu)
         gpu_required: { type: boolean }
         pixai_fits: { type: boolean, description: The video card has enough memory for the PixAI tagger }
+        tensor_rt_fits: { type: boolean, description: TensorRT RTX works on the video card (NVIDIA RTX 30 and newer) }
         error: { type: [string, "null"] }
         download:
           type: [object, "null"]

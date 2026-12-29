@@ -7,14 +7,16 @@ pub mod names;
 mod ocr;
 mod siglip;
 pub mod tagger;
+mod tensorrt;
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub use assets::OcrPaths;
 pub use assets::{AssetPaths, GpuRuntime, ensure_assets, ensure_gpu_runtime};
 pub use ocr::TextReader;
 pub use siglip::Siglip;
+pub use tensorrt::{TensorRt, fits as fits_tensorrt};
 
 use anyhow::{Context, Result, anyhow};
 use image::{DynamicImage, RgbImage};
@@ -25,7 +27,7 @@ use ort::session::Session;
 use ort::session::builder::SessionBuilder;
 
 use tagger::{
-    CATEGORY_CHARACTER, CATEGORY_GENERAL, CATEGORY_RATING, CATEGORY_SOURCE, TagDef, Tagger,
+    CATEGORY_CHARACTER, CATEGORY_GENERAL, CATEGORY_RATING, CATEGORY_SOURCE, Device, TagDef, Tagger,
 };
 
 /// Scores below these are not stored at all.
@@ -144,6 +146,7 @@ pub fn runtime(dll: &Path, directml: Option<&Path>) -> Result<Environment> {
 
 /// Where the models run.
 #[derive(Debug, Clone, PartialEq)]
+#[expect(clippy::large_enum_variant, reason = "there is one for each load of the models")]
 pub enum Accel {
     Cpu,
     Gpu(GpuRuntime),
@@ -327,12 +330,15 @@ pub struct Analyzer {
     pub gpu_error: Option<String>,
     /// Why PixAI was asked for but is not used. May appear during the work.
     pub pixai_error: Option<String>,
+    /// Why TensorRT RTX was asked for but is not used. May appear during the work.
+    pub tensorrt_error: Option<String>,
     siglip: Siglip,
     /// PixAI or WD. None with the basic features: SigLIP alone picks the folder.
     tagger: Option<Tagger>,
-    /// For loading WD if PixAI stops working.
+    /// For loading another tagger if this one stops working.
     env: Environment,
     paths: AssetPaths,
+    pixai: Option<(PathBuf, PathBuf)>,
     /// The tagger's content tags, squashed: a word among them does not name a fandom.
     general: HashSet<String>,
 }
@@ -350,21 +356,44 @@ impl Analyzer {
             },
         };
         let mut gpu_error = None;
-        let mut pixai_error = None;
+        let (mut pixai_error, mut tensorrt_error) = (None, None);
+        let (pixai_files, mut tensorrt) = match accel {
+            Accel::Gpu(rt) => (rt.pixai.clone(), rt.tensorrt.as_ref()),
+            Accel::Cpu => (None, None),
+        };
         // without the tagger nothing speaks against the card until SigLIP is loaded
         let mut on_gpu = want_gpu;
-        let pixai = match accel {
-            Accel::Gpu(GpuRuntime { pixai: Some((model, tags)), .. }) if level == AiLevel::Full => {
-                Tagger::load_pixai(&env, model, tags)
-                    .map_err(|e| pixai_error = Some(format!("{e:#}")))
-                    .ok()
+        let mut pixai = None;
+        if let Some((model, tags)) = &pixai_files
+            && level == AiLevel::Full
+        {
+            let load = |device| Tagger::load_pixai(&env, model, tags, device);
+            if let Some(t) = tensorrt {
+                match load(Device::TensorRt(t)) {
+                    Ok(t) => pixai = Some(t),
+                    Err(e) => {
+                        tensorrt_error = Some(format!("{e:#}"));
+                        tensorrt = None;
+                    }
+                }
             }
-            _ => None,
-        };
+            if pixai.is_none() {
+                match load(Device::DirectMl) {
+                    Ok(t) => pixai = Some(t),
+                    Err(e) => pixai_error = Some(format!("{e:#}")),
+                }
+            }
+        }
         let tagger = if level != AiLevel::Full {
             None
         } else if pixai.is_some() {
             pixai
+        } else if let Some(wd) = tensorrt.and_then(|t| {
+            Tagger::load(&env, &paths.tagger, &paths.tagger_tags, Device::TensorRt(t))
+                .map_err(|e| tensorrt_error = Some(format!("{e:#}")))
+                .ok()
+        }) {
+            Some(wd)
         } else {
             let (wd, error) = load_wd(&env, paths, want_gpu)?;
             on_gpu &= error.is_none();
@@ -391,12 +420,28 @@ impl Analyzer {
         let gpu = on_gpu.then(|| gpu::adapter().map_or_else(|| "GPU".into(), |a| a.name));
         let general = general_tags(tagger.as_ref());
         let paths = paths.clone();
-        Ok(Self { gpu, gpu_error, pixai_error, siglip, tagger, env, paths, general })
+        Ok(Self {
+            gpu,
+            gpu_error,
+            pixai_error,
+            tensorrt_error,
+            siglip,
+            tagger,
+            env,
+            paths,
+            pixai: pixai_files,
+            general,
+        })
     }
 
     /// Finds tags, not only the folder.
     pub fn finds_tags(&self) -> bool {
         self.tagger.is_some()
+    }
+
+    /// TensorRT RTX runs the tagger.
+    pub fn uses_tensorrt(&self) -> bool {
+        self.tagger.as_ref().is_some_and(|t| t.tensorrt)
     }
 
     /// PixAI finds the tags.
@@ -443,30 +488,56 @@ impl Analyzer {
         self.siglip.embed(picture.siglip)
     }
 
-    /// What the tagger says; None when only the folder is wanted. WD takes over from PixAI
-    /// if that one fails: it needs much more memory of the card.
+    /// What the tagger says; None when only the folder is wanted. DirectML takes over from
+    /// TensorRT RTX if that one fails, and WD from PixAI, which needs much more memory of the
+    /// card.
     fn scores(
         &mut self,
         input: Option<Array4<f32>>,
         pixai_input: Option<Array4<f32>>,
     ) -> Result<Option<(Vec<f32>, Vec<f32>)>> {
-        let (Some(tagger), Some(input)) = (&mut self.tagger, input) else { return Ok(None) };
-        if !tagger.pixai {
-            return tagger.scores(input).map(Some);
+        let Some(input) = input else { return Ok(None) };
+        while let Some(tagger) = &mut self.tagger {
+            let (pixai, tensorrt) = (tagger.pixai, tagger.tensorrt);
+            let input = if pixai {
+                pixai_input.as_ref().context("the picture is not for PixAI")?
+            } else {
+                &input
+            };
+            let error = match tagger.scores(input) {
+                Err(e) if pixai || tensorrt => Some(format!("{e:#}")),
+                r => return r.map(Some),
+            };
+            // frees the memory first
+            self.tagger = None;
+            if tensorrt {
+                self.tensorrt_error = error;
+            } else {
+                self.pixai_error = error;
+            }
+            self.replace_tagger(pixai && tensorrt)?;
         }
-        let error = match tagger.scores(pixai_input.context("the picture is not for PixAI")?) {
-            Ok(r) => return Ok(Some(r)),
-            Err(e) => e,
-        };
-        self.pixai_error = Some(format!("{error:#}"));
-        // frees the memory first
-        self.tagger = None;
+        Ok(None)
+    }
+
+    /// Loads a tagger for DirectML: PixAI, if it is asked for and works, or WD.
+    fn replace_tagger(&mut self, pixai: bool) -> Result<()> {
+        if let Some((model, tags)) = self.pixai.as_ref().filter(|_| pixai) {
+            match Tagger::load_pixai(&self.env, model, tags, Device::DirectMl) {
+                Ok(t) => {
+                    self.tagger = Some(t);
+                    return Ok(());
+                }
+                Err(e) => self.pixai_error = Some(format!("{e:#}")),
+            }
+        }
         let (wd, error) = load_wd(&self.env, &self.paths, true)?;
         if let Some(e) = error {
             tracing::warn!("WD runs on the processor: {e}");
         }
         self.general = general_tags(Some(&wd));
-        self.tagger.insert(wd).scores(input).map(Some)
+        self.tagger = Some(wd);
+        Ok(())
     }
 }
 
@@ -485,13 +556,13 @@ fn look(seen: &[f32]) -> (Look, f32) {
 
 /// WD Tagger, on the processor if the card cannot run it: then with the reason.
 fn load_wd(env: &Environment, paths: &AssetPaths, gpu: bool) -> Result<(Tagger, Option<String>)> {
-    let load = |gpu| Tagger::load(env, &paths.tagger, &paths.tagger_tags, gpu);
+    let load = |device| Tagger::load(env, &paths.tagger, &paths.tagger_tags, device);
     if !gpu {
-        return Ok((load(false)?, None));
+        return Ok((load(Device::Processor)?, None));
     }
-    match load(true) {
+    match load(Device::DirectMl) {
         Ok(t) => Ok((t, None)),
-        Err(e) => Ok((load(false)?, Some(format!("{e:#}")))),
+        Err(e) => Ok((load(Device::Processor)?, Some(format!("{e:#}")))),
     }
 }
 

@@ -1,4 +1,4 @@
-//! cargo run --release -p likes-classifier --example classify -- [--gpu [--pixai]] [--ahead=N] <image>...
+//! cargo run --release -p likes-classifier --example classify -- [--gpu [--pixai] [--tensorrt]] [--ahead=N] <image>...
 //! Downloads the models on first run into %LOCALAPPDATA%\likes-sync\data\models.
 //! Prints the folder, rating and top tags per image, then the average time.
 //! --ahead: how many pictures are prepared at once while the models work.
@@ -16,6 +16,10 @@ async fn main() -> anyhow::Result<()> {
     }
     let pixai = files.first().is_some_and(|a| a == "--pixai");
     if pixai {
+        files.remove(0);
+    }
+    let tensorrt = files.first().is_some_and(|a| a == "--tensorrt");
+    if tensorrt {
         files.remove(0);
     }
     let dir = likes_core::paths::models_dir()?;
@@ -43,6 +47,10 @@ async fn main() -> anyhow::Result<()> {
         if pixai {
             likes_classifier::assets::ensure_component(&dir, Component::Pixai, |_| {}).await?;
         }
+        if tensorrt {
+            likes_classifier::assets::ensure_component(&dir, Component::TensorRt, |_| {}).await?;
+        }
+        let rt = if tensorrt { rt.with_tensorrt(&dir) } else { rt };
         Accel::Gpu(if pixai { rt.with_pixai(&dir) } else { rt })
     } else {
         Accel::Cpu
@@ -51,6 +59,7 @@ async fn main() -> anyhow::Result<()> {
     let mut a = Analyzer::load(&paths, &accel, level)?;
     eprintln!("models ready in {:?} on {:?} (gpu error: {:?})", t.elapsed(), a.gpu, a.gpu_error);
     eprintln!("PixAI: {} ({:?})", a.uses_pixai(), a.pixai_error);
+    eprintln!("TensorRT RTX: {} ({:?})", a.uses_tensorrt(), a.tensorrt_error);
     let mut pictures = futures::stream::iter(files.clone())
         .map(|path| {
             tokio::task::spawn_blocking(move || Picture::new(&std::fs::read(path)?, level, pixai))

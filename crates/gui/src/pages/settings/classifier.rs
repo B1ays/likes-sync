@@ -66,7 +66,7 @@ impl SettingsPage {
         let missing = changed
             && status.and_then(|st| st.components).is_some_and(|c| {
                 cls.ai
-                    .components(self.caps.windows && cls.gpu, c.pixai_fits)
+                    .components((self.caps.windows && cls.gpu).then(|| c.card()))
                     .iter()
                     .any(|x| !c.installed.contains(x))
             });

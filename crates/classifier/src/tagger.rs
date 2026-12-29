@@ -9,7 +9,9 @@ use image::{DynamicImage, Rgb, RgbImage};
 use ndarray::Array4;
 use ort::environment::Environment;
 use ort::session::Session;
-use ort::value::Tensor;
+use ort::value::TensorRef;
+
+use crate::tensorrt::TensorRt;
 
 pub const CATEGORY_GENERAL: u8 = 0;
 pub const CATEGORY_SOURCE: u8 = 3;
@@ -22,6 +24,19 @@ const PIXAI_SIZE: u32 = 1008;
 /// The tensors the tags are decided from. Pictures alike in content have close ones.
 const FEATURES: &str = "/core_model/ReduceMean_output_0";
 pub(crate) const PIXAI_FEATURES: &str = "squeeze";
+
+/// What the models make of `sample`, counted on the processor: `features` as little-endian
+/// `f32`.
+static WD_SAMPLE: &[u8] = include_bytes!("sample_wd.f32");
+static PIXAI_SAMPLE: &[u8] = include_bytes!("sample_pixai.f32");
+
+/// What a tagger runs on.
+#[derive(Clone, Copy)]
+pub(crate) enum Device<'a> {
+    Processor,
+    DirectMl,
+    TensorRt(&'a TensorRt),
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TagDef {
@@ -36,46 +51,103 @@ pub struct Tagger {
     output: String,
     features: &'static str,
     pub pixai: bool,
+    /// Runs with TensorRT RTX.
+    pub tensorrt: bool,
     pub tags: Vec<TagDef>,
 }
 
 impl Tagger {
-    pub fn load(env: &Environment, model: &Path, tags_csv: &Path, gpu: bool) -> Result<Self> {
+    pub(crate) fn load(
+        env: &Environment,
+        model: &Path,
+        tags_csv: &Path,
+        device: Device,
+    ) -> Result<Self> {
         let mut bytes =
             std::fs::read(model).with_context(|| format!("read {}", model.display()))?;
         bytes.extend(extra_output(FEATURES));
-        let session = crate::session_builder(env, gpu)?
-            .commit_from_memory(&bytes)
-            .map_err(|e| anyhow!("load {}: {e}", model.display()))?;
+        let session = match device {
+            Device::TensorRt(t) => t.session(env, &bytes)?,
+            _ => crate::session_builder(env, matches!(device, Device::DirectMl))?
+                .commit_from_memory(&bytes)
+                .map_err(|e| anyhow!("load {}: {e}", model.display()))?,
+        };
         drop(bytes);
         let tags = parse_tags(
             &std::fs::read_to_string(tags_csv)
                 .with_context(|| format!("read {}", tags_csv.display()))?,
         )?;
-        Self::new(env, session, tags, false)
+        Self::new(env, session, tags, false, device)
     }
 
-    /// PixAI Tagger, only for the graphics card: on the processor it takes ten seconds. The
-    /// file has the output for the features already.
-    pub fn load_pixai(env: &Environment, model: &Path, config: &Path) -> Result<Self> {
+    /// PixAI Tagger, not for the processor: there it takes ten seconds. The file has the
+    /// output for the features already.
+    pub(crate) fn load_pixai(
+        env: &Environment,
+        model: &Path,
+        config: &Path,
+        device: Device,
+    ) -> Result<Self> {
         let tags = parse_pixai_tags(
             &std::fs::read(config).with_context(|| format!("read {}", config.display()))?,
         )?;
-        Self::new(env, crate::session(env, model, true)?, tags, true)
+        let (session, new) = match device {
+            Device::TensorRt(t) => t.prepared_session(env, model)?,
+            _ => (crate::session(env, model, matches!(device, Device::DirectMl))?, true),
+        };
+        let tagger = Self::new(env, session, tags, true, device);
+        if let (Err(_), Device::TensorRt(t)) = (&tagger, device) {
+            t.wrong(new);
+        }
+        tagger
     }
 
-    fn new(env: &Environment, session: Session, tags: Vec<TagDef>, pixai: bool) -> Result<Self> {
+    fn new(
+        env: &Environment,
+        session: Session,
+        tags: Vec<TagDef>,
+        pixai: bool,
+        device: Device,
+    ) -> Result<Self> {
         let input = session.inputs().first().context("tagger has no input")?.name().to_string();
         let output = session.outputs().first().context("tagger has no output")?.name().to_string();
         let features = if pixai { PIXAI_FEATURES } else { FEATURES };
-        Ok(Self { _env: env.clone(), session, input, output, features, pixai, tags })
+        let tensorrt = matches!(device, Device::TensorRt(_));
+        let _env = env.clone();
+        let mut tagger = Self { _env, session, input, output, features, pixai, tensorrt, tags };
+        if tensorrt {
+            tagger.check()?;
+        }
+        Ok(tagger)
+    }
+
+    /// TensorRT RTX gave wrong numbers for other models without an error, so on every card it
+    /// has to see the same in a picture as the processor.
+    fn check(&mut self) -> Result<()> {
+        let sample = sample();
+        let (input, known) = if self.pixai {
+            (preprocess_pixai(&sample)?, PIXAI_SAMPLE)
+        } else {
+            (preprocess(&sample)?, WD_SAMPLE)
+        };
+        let (_, mut seen) = self.scores(&input)?;
+        let mut known: Vec<f32> =
+            known.as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+        crate::normalize(&mut seen);
+        crate::normalize(&mut known);
+        let alike: f32 = seen.iter().zip(&known).map(|(a, b)| a * b).sum();
+        anyhow::ensure!(
+            seen.len() == known.len() && alike > 0.99,
+            "wrong numbers for the test picture ({alike:.3})"
+        );
+        Ok(())
     }
 
     /// One probability per entry of `tags`, and what the picture looks like to the model
     /// (the models see it differently: their numbers cannot be compared).
-    pub fn scores(&mut self, input: Array4<f32>) -> Result<(Vec<f32>, Vec<f32>)> {
-        let outputs =
-            self.session.run(ort::inputs![self.input.as_str() => Tensor::from_array(input)?])?;
+    pub fn scores(&mut self, input: &Array4<f32>) -> Result<(Vec<f32>, Vec<f32>)> {
+        let input = TensorRef::from_array_view(input.view())?;
+        let outputs = self.session.run(ort::inputs![self.input.as_str() => input])?;
         let probs: Vec<f32> =
             outputs[self.output.as_str()].try_extract_array::<f32>()?.iter().cloned().collect();
         if probs.len() != self.tags.len() {
@@ -85,6 +157,7 @@ impl Tagger {
                 self.tags.len()
             ));
         }
+        anyhow::ensure!(probs.iter().all(|p| p.is_finite()), "the scores are not numbers");
         let features = &outputs[self.features];
         let features = if self.pixai {
             // the weights are fp16, and only the tags are turned into f32
@@ -94,6 +167,14 @@ impl Tagger {
         };
         Ok((probs, features))
     }
+}
+
+/// A picture for `Tagger::check`: slopes of color under a chessboard.
+fn sample() -> RgbImage {
+    RgbImage::from_fn(256, 256, |x, y| {
+        let light = (x / 32 + y / 32) % 2 == 0;
+        Rgb([x as u8, y as u8, if light { 255 } else { 0 }])
+    })
 }
 
 /// Makes an inner tensor of an ONNX model one of its outputs, when added to the end of the

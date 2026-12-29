@@ -2,7 +2,7 @@
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::i18n::retell;
-use likes_core::model::{AiLevel, Component, ComponentStatus, DaemonStatus};
+use likes_core::model::{AiLevel, Card, Component, ComponentStatus, DaemonStatus};
 use likes_core::protocol::{Request, Response};
 use likes_core::t;
 
@@ -18,6 +18,7 @@ fn title(c: Component) -> &'static str {
         Component::Ocr => "PP-OCRv6",
         Component::Runtime => "ONNX Runtime",
         Component::DirectMl => "DirectML",
+        Component::TensorRt => "NVIDIA TensorRT RTX",
         Component::Pixai => "PixAI Tagger v1.0",
     }
 }
@@ -29,6 +30,7 @@ fn description(c: Component) -> &'static str {
         Component::Ocr => t!(components.ocr),
         Component::Runtime => t!(components.runtime),
         Component::DirectMl => t!(components.directml),
+        Component::TensorRt => t!(components.tensorrt),
         Component::Pixai => t!(components.pixai),
     }
 }
@@ -41,20 +43,21 @@ pub(crate) fn size_mb(c: Component) -> u32 {
         Component::Ocr => 147,
         Component::Runtime => 10,
         Component::DirectMl => 403,
+        Component::TensorRt => 105,
         Component::Pixai => 983,
     }
 }
 
 /// Used only on the graphics card.
 fn for_card(c: Component) -> bool {
-    matches!(c, Component::DirectMl | Component::Pixai)
+    matches!(c, Component::DirectMl | Component::TensorRt | Component::Pixai)
 }
 
 impl Shell {
-    /// The graphics card has enough memory for PixAI.
-    pub(crate) fn pixai_fits(&self) -> bool {
+    /// What the graphics card is good for.
+    pub(crate) fn graphics_card(&self) -> Card {
         let components = self.status.as_ref().and_then(|s| s.components.as_ref());
-        components.is_some_and(|c| c.pixai_fits)
+        components.map(ComponentStatus::card).unwrap_or_default()
     }
 
     pub(crate) fn set_status(&mut self, status: DaemonStatus, cx: &mut Context<Self>) {
@@ -153,7 +156,7 @@ pub fn settings(
         return card.child(ui::sub(p, t!(components.no_data)));
     };
     let busy = state.download.is_some();
-    let shown = level.components(windows, state.pixai_fits);
+    let shown = level.components(windows.then(|| state.card()));
     for c in Component::ALL.into_iter().filter(|c| shown.contains(c)) {
         let installed = state.installed.contains(&c);
         let active = state.download.as_ref().is_some_and(|d| d.component == c);

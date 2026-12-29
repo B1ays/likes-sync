@@ -162,11 +162,29 @@ pub enum Component {
     DirectMl,
     /// Finds tags better than `Tagger`, only on a graphics card with enough memory.
     Pixai,
+    /// Runs the taggers in place of DirectML on NVIDIA RTX 30 and newer.
+    TensorRt,
+}
+
+/// What the graphics card of this computer is good for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Card {
+    /// Enough memory for PixAI.
+    pub pixai: bool,
+    /// TensorRT RTX works on it.
+    pub tensor_rt: bool,
 }
 
 impl Component {
-    pub const ALL: [Self; 6] =
-        [Self::Siglip, Self::Tagger, Self::Ocr, Self::Runtime, Self::DirectMl, Self::Pixai];
+    pub const ALL: [Self; 7] = [
+        Self::Siglip,
+        Self::Tagger,
+        Self::Ocr,
+        Self::Runtime,
+        Self::DirectMl,
+        Self::TensorRt,
+        Self::Pixai,
+    ];
 }
 
 /// How much the program finds out about pictures with its models.
@@ -183,9 +201,8 @@ pub enum AiLevel {
 }
 
 impl AiLevel {
-    /// What has to be installed; `gpu` = also for the graphics card (DirectML), `pixai` =
-    /// and that card has enough memory for PixAI.
-    pub fn components(self, gpu: bool, pixai: bool) -> Vec<Component> {
+    /// What has to be installed; `card`: also for running on this graphics card.
+    pub fn components(self, card: Option<Card>) -> Vec<Component> {
         let mut list = match self {
             Self::None => return Vec::new(),
             Self::Basic => vec![Component::Siglip, Component::Runtime],
@@ -193,9 +210,13 @@ impl AiLevel {
                 vec![Component::Siglip, Component::Tagger, Component::Ocr, Component::Runtime]
             }
         };
-        if gpu {
+        if let Some(card) = card {
             list.push(Component::DirectMl);
-            if pixai && self == Self::Full {
+            // both are for tags
+            if card.tensor_rt && self == Self::Full {
+                list.push(Component::TensorRt);
+            }
+            if card.pixai && self == Self::Full {
                 list.push(Component::Pixai);
             }
         }
@@ -213,11 +234,18 @@ pub struct ComponentStatus {
     /// The graphics card has enough memory for PixAI, whether the settings use it or not.
     #[serde(default)]
     pub pixai_fits: bool,
+    /// TensorRT RTX works on the graphics card, whether the settings use it or not.
+    #[serde(default)]
+    pub tensor_rt_fits: bool,
     pub download: Option<ComponentDownload>,
     pub error: Option<String>,
 }
 
 impl ComponentStatus {
+    pub fn card(&self) -> Card {
+        Card { pixai: self.pixai_fits, tensor_rt: self.tensor_rt_fits }
+    }
+
     pub fn missing(&self) -> impl Iterator<Item = Component> + '_ {
         self.required.iter().copied().filter(|c| !self.installed.contains(c))
     }

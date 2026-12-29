@@ -5384,6 +5384,7 @@ dependencies = [
  "futures",
  "half",
  "image",
+ "libloading 0.9.1",
  "likes-core",
  "ndarray",
  "ort",

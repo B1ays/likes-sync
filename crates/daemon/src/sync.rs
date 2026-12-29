@@ -787,11 +787,15 @@ pub(crate) async fn analyze(
     let work = move || {
         let mut clf = clf.lock().unwrap();
         let c = clf.as_mut()?;
-        Some((c.analyze(picture), c.pixai_error.take()))
+        Some((c.analyze(picture), c.pixai_error.take(), c.tensorrt_error.take()))
     };
-    let Some((analysis, pixai_error)) = tokio::task::spawn_blocking(work).await? else {
+    let Some((analysis, pixai_error, tensorrt_error)) = tokio::task::spawn_blocking(work).await?
+    else {
         return Ok(None);
     };
+    if let Some(e) = tensorrt_error {
+        app.log(LogLevel::Warn, t!(log.tensorrt_unavailable, e = e));
+    }
     if let Some(e) = pixai_error {
         app.log(LogLevel::Warn, t!(log.pixai_unavailable, e = e));
         app.update_status(|s| s.classifier_pixai = false);
@@ -835,6 +839,9 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
             };
             if let Some(e) = &c.gpu_error {
                 app.log(LogLevel::Warn, t!(log.gpu_unavailable, e = e));
+            }
+            if let Some(e) = c.tensorrt_error.take() {
+                app.log(LogLevel::Warn, t!(log.tensorrt_unavailable, e = e));
             }
             if let Some(e) = c.pixai_error.take() {
                 app.log(LogLevel::Warn, t!(log.pixai_unavailable, e = e));
@@ -896,7 +903,10 @@ fn prepare(
 pub(crate) fn accel(settings: &Settings, models: &std::path::Path) -> likes_classifier::Accel {
     let rt = likes_classifier::GpuRuntime::in_dir(models);
     if cfg!(windows) && settings.classifier.gpu && rt.runtime_present() {
-        let pixai = settings.ai() == AiLevel::Full && likes_classifier::gpu::fits_pixai();
+        let full = settings.ai() == AiLevel::Full;
+        let rt =
+            if full && likes_classifier::fits_tensorrt() { rt.with_tensorrt(models) } else { rt };
+        let pixai = full && likes_classifier::gpu::fits_pixai();
         likes_classifier::Accel::Gpu(if pixai { rt.with_pixai(models) } else { rt })
     } else {
         likes_classifier::Accel::Cpu
@@ -1095,6 +1105,8 @@ mod cancel_tests {
     #[tokio::test]
     async fn stops_at_once_and_goes_on_later() {
         let dir = std::env::temp_dir().join(format!("likes-cancel-test-{}", std::process::id()));
+        // left by an earlier process with the same number: the open database keeps it there
+        let _ = std::fs::remove_dir_all(&dir);
         // SAFETY: no other test of this binary uses these variables
         unsafe {
             std::env::set_var(likes_core::paths::ENV_CONFIG_DIR, dir.join("config"));

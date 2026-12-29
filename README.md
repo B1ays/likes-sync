@@ -117,7 +117,11 @@ SigLIP from Hugging Face. On a card with 6 GB of memory or more the full feature
 download [PixAI Tagger](https://huggingface.co/pixai-labs/pixai-tagger-v1.0) (about 980 MB
 more): it is slower than WD Tagger but much better at characters, fandoms, tags and similar
 pictures. It goes over the library by itself, in the background; files keep their tags until
-then. The rest comes from Hugging Face and GitHub (ONNX Runtime).
+then. On NVIDIA RTX 30 cards and newer (driver 580.88 or later) the tags are found with
+[TensorRT RTX](https://developer.nvidia.com/tensorrt-rtx): about 105 MB more from PyPI, and
+about 1 GB on the disk for the prepared PixAI model. The NVIDIA libraries come under
+[its own terms](https://docs.nvidia.com/deeplearning/tensorrt-rtx/latest/reference/sla.html).
+The rest comes from Hugging Face and GitHub (ONNX Runtime).
 
 The overview shows the progress, and you can use the app meanwhile. The choice can be
 changed under **Settings → AI features**; missing components are downloaded after

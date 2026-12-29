@@ -7,7 +7,8 @@
 //! * PP-OCRv6 and the PP-OCRv5 reader for Cyrillic (PaddlePaddle, pinned commits) for text in pictures;
 //! * ONNX Runtime DLL from the official GitHub release (microsoft/onnxruntime);
 //! * for the graphics card option only: the DirectML build of ONNX Runtime and
-//!   DirectML.dll from Microsoft's NuGet packages (not published on GitHub).
+//!   DirectML.dll from Microsoft's NuGet packages (not published on GitHub);
+//! * for NVIDIA RTX 30 and newer also TensorRT RTX, NVIDIA's own package on PyPI.
 
 use likes_core::t;
 use std::io::Read;
@@ -17,6 +18,8 @@ use anyhow::{Context, Result, bail};
 use futures::StreamExt;
 use likes_core::model::{AiLevel, Component, ComponentDownload};
 use sha2::{Digest, Sha256};
+
+use crate::tensorrt::TensorRt;
 use tokio::io::AsyncWriteExt;
 
 struct Asset {
@@ -161,6 +164,21 @@ const DML_LIB: Packaged = Packaged {
     file_sha256: "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1",
 };
 
+const TENSORRT: &str = "tensorrt-rtx-0.5.1";
+const TENSORRT_URL: &str = "https://files.pythonhosted.org/packages/95/f0/9e95f800336a33d74161a2a03c5130928c1150d77a4438e759952bc6c5d1/onnxruntime_ep_nv_tensorrt_rtx_cu13-0.5.1-py3-none-win_amd64.whl";
+const TENSORRT_SHA256: &str = "0c07ab437d27711f92bd7caa57f7a23659d6e71124743ccfe5463f5cdc8c708a";
+const TENSORRT_LIBRARY: &str = "onnxruntime_providers_nv_tensorrt_rtx.dll";
+/// NVIDIA wants the libraries kept together, and its notices with them.
+const TENSORRT_FILES: [&str; 7] = [
+    "TRTRTX_README.txt",
+    "TRTRTX_Acknowledgements.txt",
+    "cudart64_13.dll",
+    "tensorrt_onnxparser_rtx_1_8.dll",
+    "tensorrt_plugins.dll",
+    "tensorrt_rtx_1_8.dll",
+    TENSORRT_LIBRARY,
+];
+
 /// ONNX Runtime with DirectML and the fp16 SigLIP, for running the models on the graphics card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GpuRuntime {
@@ -169,6 +187,8 @@ pub struct GpuRuntime {
     pub siglip: PathBuf,
     /// The model and the tags of PixAI, when it is to be used.
     pub pixai: Option<(PathBuf, PathBuf)>,
+    /// Runs the tagger in place of DirectML, when it is to be used.
+    pub tensorrt: Option<TensorRt>,
 }
 
 impl GpuRuntime {
@@ -179,6 +199,7 @@ impl GpuRuntime {
             directml: d.join(DML_LIB.file),
             siglip: models.join(SIGLIP_GPU.file),
             pixai: None,
+            tensorrt: None,
         }
     }
 
@@ -186,6 +207,16 @@ impl GpuRuntime {
     pub fn with_pixai(mut self, models: &Path) -> Self {
         self.pixai = installed(models, Component::Pixai)
             .then(|| (models.join(PIXAI.file), models.join(PIXAI_TAGS.file)));
+        self
+    }
+
+    /// With TensorRT RTX for the tagger, if it is installed.
+    pub fn with_tensorrt(mut self, models: &Path) -> Self {
+        self.tensorrt = installed(models, Component::TensorRt).then(|| TensorRt {
+            library: models.join(TENSORRT).join(TENSORRT_LIBRARY),
+            prepared: models.join("pixai-tensorrt"),
+            version: format!("{TENSORRT}\n{}", PIXAI.sha256),
+        });
         self
     }
 
@@ -245,6 +276,23 @@ async fn install_gpu(models: &Path, progress: &impl Fn(&str, u64, Option<u64>)) 
         let url = format!("{}/{}", SIGLIP_GPU.base, SIGLIP_GPU.url);
         download(&http, &url, &rt.siglip, SIGLIP_GPU.sha256, progress).await?;
     }
+    Ok(())
+}
+
+async fn install_tensorrt(models: &Path, progress: &impl Fn(&str, u64, Option<u64>)) -> Result<()> {
+    let dir = models.join(TENSORRT);
+    tokio::fs::create_dir_all(&dir).await?;
+    let package = dir.join("package.whl");
+    download(&client()?, TENSORRT_URL, &package, TENSORRT_SHA256, progress).await?;
+    progress(t!(components.unpacking_tensorrt), 0, None);
+    let from = package.clone();
+    tokio::task::spawn_blocking(move || {
+        TENSORRT_FILES.iter().try_for_each(|file| {
+            extract(&from, &format!("onnxruntime_ep_nv_tensorrt_rtx/{file}"), &dir.join(file))
+        })
+    })
+    .await??;
+    tokio::fs::remove_file(&package).await.ok();
     Ok(())
 }
 
@@ -333,6 +381,7 @@ pub fn installed(dir: &Path, component: Component) -> bool {
             let rt = GpuRuntime::in_dir(dir);
             rt.runtime_present() && rt.siglip_present()
         }
+        Component::TensorRt => TENSORRT_FILES.iter().all(|f| present(&dir.join(TENSORRT).join(f))),
         Component::Runtime => present(&dir.join(ORT_DLL)),
         _ => model_files(component).iter().all(|a| present(&dir.join(a.file))),
     }
@@ -351,6 +400,9 @@ pub async fn ensure_component(
     };
     if component == Component::DirectMl {
         return install_gpu(dir, &progress).await;
+    }
+    if component == Component::TensorRt {
+        return install_tensorrt(dir, &progress).await;
     }
     tokio::fs::create_dir_all(dir).await?;
     let http = client()?;
@@ -538,6 +590,12 @@ mod tests {
         assert!(gpu.runtime_present() && !installed(&dir, Component::DirectMl));
         fs::write(&gpu.siglip, [1]).unwrap();
         assert!(gpu.siglip_present() && installed(&dir, Component::DirectMl));
+        fs::create_dir(dir.join(TENSORRT)).unwrap();
+        for file in TENSORRT_FILES {
+            assert!(gpu.clone().with_tensorrt(&dir).tensorrt.is_none());
+            fs::write(dir.join(TENSORRT).join(file), [1]).unwrap();
+        }
+        assert!(gpu.with_tensorrt(&dir).tensorrt.is_some());
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -10,7 +10,7 @@ use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::i18n::Msg;
-use likes_core::model::{AiLevel, Component, Platform, TagKind};
+use likes_core::model::{AiLevel, Platform, TagKind};
 use likes_core::protocol::{LogLevel, Request};
 use likes_core::service::SignIn;
 use likes_core::{msg, t};
@@ -114,7 +114,10 @@ fn missing_mb(s: &Shell) -> u32 {
         .and_then(|st| st.components.as_ref())
         .map(|c| c.installed.clone())
         .unwrap_or_default();
-    let wanted = s.onboarding.ai.components(s.caps.windows && s.onboarding.gpu, s.pixai_fits());
+    let wanted = {
+        let on_card = s.caps.windows && s.onboarding.gpu;
+        s.onboarding.ai.components(on_card.then(|| s.graphics_card()))
+    };
     wanted.into_iter().filter(|c| !installed.contains(c)).map(size_mb).sum()
 }
 
@@ -526,7 +529,7 @@ fn ai(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         .into_iter()
         .map(|(level, name, note)| {
             let on = level == chosen;
-            let size: u32 = level.components(false, false).into_iter().map(size_mb).sum();
+            let size: u32 = level.components(None).into_iter().map(size_mb).sum();
             let border = if on { p.accent } else { p.border };
             div()
                 .id(SharedString::from(format!("ai-{}", level as u8)))
@@ -600,8 +603,10 @@ fn ai(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
         })
         .collect();
     let gpu = (s.caps.windows && chosen != AiLevel::None).then(|| {
-        let pixai = chosen == AiLevel::Full && s.pixai_fits();
-        let size = size_mb(Component::DirectMl) + if pixai { size_mb(Component::Pixai) } else { 0 };
+        let card = s.graphics_card();
+        let pixai = chosen == AiLevel::Full && card.pixai;
+        let size = |card| chosen.components(card).into_iter().map(size_mb).sum::<u32>();
+        let size = size(Some(card)) - size(None);
         div()
             .px(px(16.))
             .pt(px(10.))
@@ -1016,11 +1021,12 @@ fn findings(s: &Shell, p: &Palette) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use likes_core::model::{Card, Component};
 
     #[::std::prelude::v1::test]
     fn sizes_match_the_components() {
-        let size = |level: AiLevel, gpu| {
-            level.components(gpu, false).into_iter().map(size_mb).sum::<u32>()
+        let size = |level: AiLevel, gpu: bool| {
+            level.components(gpu.then(Card::default)).into_iter().map(size_mb).sum::<u32>()
         };
         assert_eq!(
             [size(AiLevel::None, true), size(AiLevel::Basic, false), size(AiLevel::Full, false)],
@@ -1029,9 +1035,10 @@ mod tests {
         assert_eq!(about(size(AiLevel::Basic, false)), "74 МБ");
         assert_eq!(about(size(AiLevel::Full, false)), "600 МБ");
         assert_eq!(about(size(AiLevel::Full, true)), "1,0 ГБ");
-        // a card for PixAI matters only where tags are found
-        let with_pixai = |level: AiLevel| level.components(true, true).len();
-        assert_eq!(with_pixai(AiLevel::Basic), AiLevel::Basic.components(true, false).len());
-        assert_eq!(with_pixai(AiLevel::Full), Component::ALL.len());
+        // a good card matters only where tags are found
+        let best = Card { pixai: true, tensor_rt: true };
+        let on_best = |level: AiLevel| level.components(Some(best)).len();
+        assert_eq!(on_best(AiLevel::Basic), AiLevel::Basic.components(Some(Card::default())).len());
+        assert_eq!(on_best(AiLevel::Full), Component::ALL.len());
     }
 }

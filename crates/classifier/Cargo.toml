@@ -24,6 +24,7 @@ half = "2"
 ndarray = "0.17"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 fast_image_resize = "6"
+libloading = "0.9"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # the Linux build of ONNX Runtime comes as .tgz
@@ -32,7 +33,7 @@ tar = "0.4"
 flate2 = "1"
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
 
 [dev-dependencies]
 rusqlite.workspace = true

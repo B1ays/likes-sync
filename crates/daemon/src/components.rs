@@ -5,18 +5,23 @@ use std::sync::atomic::Ordering;
 
 use likes_classifier::assets;
 use likes_core::config::Settings;
-use likes_core::model::{Component, ComponentDownload, ComponentStatus, DaemonStatus};
+use likes_core::model::{Card, Component, ComponentDownload, ComponentStatus, DaemonStatus};
 use likes_ipc::{LogLevel, Response};
 
 use crate::{App, library, looking, reading, sync};
 
 pub fn inventory(settings: &Settings) -> ComponentStatus {
-    let pixai_fits = likes_classifier::gpu::fits_pixai();
-    let required = settings.ai().components(cfg!(windows) && settings.classifier.gpu, pixai_fits);
+    let card = Card {
+        pixai: likes_classifier::gpu::fits_pixai(),
+        tensor_rt: likes_classifier::fits_tensorrt(),
+    };
+    let on_card = cfg!(windows) && settings.classifier.gpu;
+    let required = settings.ai().components(on_card.then_some(card));
     let mut state = ComponentStatus {
         gpu_required: required.contains(&Component::DirectMl),
         required,
-        pixai_fits,
+        pixai_fits: card.pixai,
+        tensor_rt_fits: card.tensor_rt,
         ..Default::default()
     };
     match likes_core::paths::models_dir() {
@@ -33,7 +38,7 @@ pub fn inventory(settings: &Settings) -> ComponentStatus {
 
 /// Used only on the graphics card.
 fn for_card(c: Component) -> bool {
-    matches!(c, Component::DirectMl | Component::Pixai)
+    matches!(c, Component::DirectMl | Component::TensorRt | Component::Pixai)
 }
 
 /// Everything for sorting is there; reading text and the graphics card are apart.
