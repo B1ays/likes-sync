@@ -34,8 +34,11 @@ impl Incoming {
         let wanted: HashSet<String> = pending.iter().map(|m| m.id.to_string()).collect();
         for f in std::fs::read_dir(&dir)? {
             let f = f?;
-            if !f.file_name().to_str().is_some_and(|name| wanted.contains(name)) {
-                std::fs::remove_file(f.path())?;
+            if !f.file_name().to_str().is_some_and(|name| wanted.contains(name))
+                && let Err(e) = std::fs::remove_file(f.path())
+            {
+                // another program may hold it; the next sync tries again
+                tracing::warn!("{} not removed: {e}", f.path().display());
             }
         }
         Ok(Self { dir, room: Arc::new(Semaphore::new(ROOM)) })
@@ -75,5 +78,21 @@ impl Incoming {
 pub(crate) async fn remove(path: &Path) {
     if let Err(e) = tokio::fs::remove_file(path).await {
         tracing::warn!("remove {}: {e}", path.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_leftover_that_stays_does_not_stop_the_downloads() {
+        let dir = std::env::temp_dir().join(format!("likes-incoming-{}", std::process::id()));
+        // a folder is not removed as a file
+        std::fs::create_dir_all(dir.join("held")).unwrap();
+        std::fs::write(dir.join("7.part"), "x").unwrap();
+        Incoming::open(dir.clone(), &[]).unwrap();
+        assert!(dir.join("held").exists() && !dir.join("7.part").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -9,6 +9,7 @@ mod browsers;
 mod callback;
 mod cancel;
 mod components;
+mod folders;
 pub mod handler;
 mod incoming;
 pub mod library;

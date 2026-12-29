@@ -188,7 +188,7 @@ impl Db {
                  GROUP BY 1 ORDER BY 1",
             )?,
             storage_root: storage_root.to_string(),
-            folders: self.roots()?,
+            folders: self.folders()?,
             characters: self.distinct_tags(TagKind::Character)?,
             fandoms: self.distinct_tags(TagKind::Fandom)?,
             by_platform: self

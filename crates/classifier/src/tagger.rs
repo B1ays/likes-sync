@@ -96,12 +96,14 @@ pub fn parse_tags(csv: &str) -> Result<Vec<TagDef>> {
 
 /// Square padded on white, 448x448, BGR, 0..255, NHWC.
 pub(crate) fn preprocess(img: &DynamicImage) -> Result<Array4<f32>> {
-    let (w, h) = (img.width(), img.height());
-    let side = w.max(h).max(1);
-    let mut canvas = RgbImage::from_pixel(side, side, Rgb([255; 3]));
-    let (x, y) = (((side - w) / 2) as i64, ((side - h) / 2) as i64);
-    image::imageops::replace(&mut canvas, &on_white(img), x, y);
-    let resized = crate::shrink(&canvas, SIZE, SIZE)?;
+    let scale = SIZE as f32 / img.width().max(img.height()).max(1) as f32;
+    let [w, h] = [img.width(), img.height()]
+        .map(|side| ((side as f32 * scale).round() as u32).clamp(1, SIZE));
+    // the padding comes last: around a long comic strip it would take a gigabyte
+    let small = crate::shrink(&on_white(img), w, h)?;
+    let mut resized = RgbImage::from_pixel(SIZE, SIZE, Rgb([255; 3]));
+    let (x, y) = (((SIZE - w) / 2) as i64, ((SIZE - h) / 2) as i64);
+    image::imageops::replace(&mut resized, &small, x, y);
     let mut arr = Array4::<f32>::zeros((1, SIZE as usize, SIZE as usize, 3));
     for (x, y, p) in resized.enumerate_pixels() {
         for c in 0..3 {
@@ -143,6 +145,10 @@ mod tests {
         assert_eq!(arr[[0, 224, 50, 0]], 0.0);
         assert_eq!(arr[[0, 224, 400, 0]], 255.0);
         assert_eq!(arr[[0, 50, 50, 0]], 255.0);
+        // very long
+        let strip = RgbImage::from_pixel(2, 4000, Rgb([0; 3]));
+        let arr = preprocess(&strip.into()).unwrap();
+        assert_eq!([223, 224].map(|x| arr[[0, 9, x, 0]]).iter().sum::<f32>(), 255.0);
         // blue comes first
         let red = RgbImage::from_pixel(10, 10, Rgb([255, 0, 0]));
         let arr = preprocess(&red.into()).unwrap();

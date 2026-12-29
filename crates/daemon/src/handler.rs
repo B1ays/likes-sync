@@ -100,7 +100,10 @@ impl Handler for IpcHandler {
             Request::Stats => {
                 let root = app.settings().storage_root.to_string_lossy().to_string();
                 match app.read_db(move |db| db.stats(&root)).await {
-                    Ok(s) => Response::Stats(s),
+                    Ok(mut s) => {
+                        crate::folders::look(app, &mut s.folders).await;
+                        Response::Stats(s)
+                    }
                     Err(e) => Response::error(e),
                 }
             }
@@ -217,14 +220,19 @@ fn done(r: anyhow::Result<()>) -> Response {
 async fn move_folder(app: &Arc<App>, old: String, new: String) -> Response {
     // Explorer copies a path in quotes
     let new = std::path::PathBuf::from(new.trim().trim_matches('"'));
-    let (from, to) = (old.clone(), new.clone());
-    if let Err(e) = app.with_db(move |db| db.move_root(&from, &to)).await {
-        return Response::error(format!("{e:#}"));
-    }
     let mut settings = app.settings();
     // new files go on to the same library
-    if settings.storage_root == std::path::Path::new(&old) {
-        settings.storage_root = new;
+    let current = settings.storage_root == std::path::Path::new(&old);
+    if current {
+        settings.storage_root = new.clone();
+    }
+    // both change or neither: the settings are saved before the database keeps its change
+    let saved = settings.clone();
+    let save = move || if current { saved.save() } else { Ok(()) };
+    if let Err(e) = app.with_db(move |db| db.move_root(&old, &new, save)).await {
+        return Response::error(format!("{e:#}"));
+    }
+    if current {
         return set_settings(app, settings).await;
     }
     app.emit(Event::SettingsChanged);

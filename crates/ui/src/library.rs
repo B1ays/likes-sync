@@ -49,12 +49,16 @@ fn folders() -> Result<()> {
 fn moved(old: &str, new: &str) -> Result<()> {
     let (db, mut settings) = open()?;
     let new = std::path::absolute(new)?;
-    db.move_root(old, &new)?;
-    // new files go on to the same library
-    if settings.storage_root == Path::new(old) {
+    db.move_root(old, &new, || {
+        // new files go on to the same library
+        if settings.storage_root != Path::new(old) {
+            return Ok(());
+        }
         settings.storage_root = new.clone();
-        settings.save()?;
-    }
+        // settings never saved before: a library with files is past the first-run steps
+        settings.onboarding &= paths::config_file()?.exists();
+        settings.save()
+    })?;
     println!("{}", t!(cli.folder_moved, path = new.display()));
     Ok(())
 }

@@ -298,14 +298,16 @@ impl SettingsPage {
     /// New settings arrived from the daemon (after a save or from elsewhere).
     pub fn server_changed(&mut self, st: Settings, cx: &mut Context<Self>) {
         let was_dirty = self.dirty();
-        let pending = self.draft.clone();
+        let mut pending = self.draft.clone();
+        let moved = self.server.storage_root != st.storage_root;
+        follow_move(&mut pending, &self.server, &st);
         let language_changed = self.server.language != st.language;
         self.server = st;
         // Fields owned by other pages always follow the daemon; unsaved edits made
         // here survive unless the daemon now holds exactly those values.
         self.draft =
             if was_dirty { with_page_fields(&self.server, &pending) } else { self.server.clone() };
-        if !self.dirty() || language_changed {
+        if !self.dirty() || language_changed || moved {
             self.needs_reset = true;
         }
         cx.notify();
@@ -445,6 +447,13 @@ impl Render for SettingsPage {
     }
 }
 
+/// The library can be moved from another page: a path that was not edited is the new one.
+fn follow_move(draft: &mut Settings, before: &Settings, now: &Settings) {
+    if draft.storage_root == before.storage_root {
+        draft.storage_root = now.storage_root.clone();
+    }
+}
+
 /// The daemon's settings with the fields this page edits taken from `draft`.
 /// Theme, feeds, sign-in mode, Client ID and 18+ are saved by their own controls,
 /// so a stale draft must never overwrite them.
@@ -482,6 +491,17 @@ mod tests {
     use super::*;
     use likes_core::config::{LanguageChoice, ThemeChoice};
     use likes_core::model::Platform;
+
+    #[::std::prelude::v1::test]
+    fn an_unsaved_edit_does_not_bring_back_a_moved_folder() {
+        let at = |path: &str| Settings { storage_root: path.into(), ..Default::default() };
+        let mut draft = Settings { sync_interval_minutes: 360, ..at("/old") };
+        follow_move(&mut draft, &at("/old"), &at("/new"));
+        assert_eq!(draft.storage_root, std::path::Path::new("/new"));
+        let mut draft = at("/typed");
+        follow_move(&mut draft, &at("/old"), &at("/new"));
+        assert_eq!(draft.storage_root, std::path::Path::new("/typed"));
+    }
 
     // plain std test: `gpui_kit::*` brings GPUI's own #[test] macro into scope
     #[::std::prelude::v1::test]

@@ -22,6 +22,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OpenFlags};
 
 pub use queue::{MAX_ATTEMPTS, NSFW_IMAGE_SKIP, NSFW_SKIP, PendingMedia};
+pub use roots::folder_in_place;
 pub use runs::Scan;
 pub use tags::{AnalysisTarget, CHARACTER_MIN_SCORE, Targets};
 
