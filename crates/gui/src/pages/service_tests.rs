@@ -310,6 +310,12 @@ fn a_browser_is_picked_from_the_list_with_the_keys(cx: &mut TestAppContext) {
         s.page = Page::Service(Platform::X);
         s.settings.platform_mut(Platform::X).mode = AuthMode::OAuth;
     });
+    cx.update(|window, cx| {
+        let id =
+            shell.update(cx, |s, _| s.service_inputs.app(Platform::X).unwrap().client_id.clone());
+        id.update(cx, |i, cx| i.set_value("id", window, cx));
+    });
+    cx.run_until_parked();
     let browser = |id: &str, default| Browser { id: id.into(), name: id.into(), default };
     let show = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
@@ -370,6 +376,34 @@ fn the_list_of_browsers_stays_with_its_service(cx: &mut TestAppContext) {
         assert!(s.browser_menu.open.is_none());
         assert!(!super::has_api_button(s, Platform::X), "a late answer opens nothing");
     });
+}
+
+#[gpui_kit::test]
+fn the_api_button_waits_for_the_keys_of_the_app(cx: &mut TestAppContext) {
+    let _same = SERVICES.read().unwrap();
+    let (shell, _, cx) = open(cx, (true, false));
+    for pl in [Platform::X, Platform::TUMBLR] {
+        draw(&shell, cx, |s| {
+            s.page = Page::Service(pl);
+            s.settings.platform_mut(pl).mode = AuthMode::OAuth;
+        });
+        let filled = |cx: &mut VisualTestContext| {
+            shell.read_with(cx, |s, cx| s.service_inputs.app_filled(pl, cx))
+        };
+        let fields = shell.update(cx, |s, _| {
+            let form = s.service_inputs.app(pl).unwrap();
+            [Some(form.client_id.clone()), form.secret.clone()]
+        });
+        for field in fields.into_iter().flatten() {
+            assert!(!filled(cx), "{pl:?}");
+            for typed in ["  ", "key"] {
+                cx.update(|window, cx| field.update(cx, |i, cx| i.set_value(typed, window, cx)));
+                cx.run_until_parked();
+                assert!(typed == "key" || !filled(cx), "{pl:?}");
+            }
+        }
+        assert!(filled(cx), "{pl:?}");
+    }
 }
 
 #[gpui_kit::test]

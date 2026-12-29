@@ -156,8 +156,17 @@ pub fn button(
 
 /// The narrow right part of a primary button, for the other ways to do the same.
 pub fn arrow_button(id: impl Into<ElementId>, p: &Palette, on_click: Handler) -> Stateful<Div> {
+    pressable(arrow_face(id, p), p, on_click)
+}
+
+/// The same part of a button that cannot be pressed now.
+pub fn arrow_button_off(id: impl Into<ElementId>, p: &Palette) -> Stateful<Div> {
+    arrow_face(id, p).opacity(0.55)
+}
+
+fn arrow_face(id: impl Into<ElementId>, p: &Palette) -> Stateful<Div> {
     let line = p.on_accent.opacity(0.35);
-    let face = div()
+    div()
         .id(id.into())
         .flex_none()
         .h(px(34.))
@@ -168,8 +177,7 @@ pub fn arrow_button(id: impl Into<ElementId>, p: &Palette, on_click: Handler) ->
         .border_color(line)
         .flex()
         .items_center()
-        .child(icon(IconName::ChevronDown, 16., p.on_accent));
-    pressable(face, p, on_click)
+        .child(icon(IconName::ChevronDown, 16., p.on_accent))
 }
 
 /// A button with one of the [`Extra`] icons.

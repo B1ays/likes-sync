@@ -96,9 +96,18 @@ fn app_form(
             }
         }
     }));
+    let secret = app.with_secret.then(|| masked("Secret Key".into(), window, cx));
+    // the button to sign in follows what is typed
+    for field in [Some(&input), secret.as_ref()].into_iter().flatten() {
+        subs.push(cx.subscribe(field, |_, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                cx.notify();
+            }
+        }));
+    }
     AppForm {
         client_id: input,
-        secret: app.with_secret.then(|| masked("Secret Key".into(), window, cx)),
+        secret,
         callback: app.on_server.then(|| masked(format!("{}?…", app.redirect_uri), window, cx)),
         link: None,
         busy: false,
@@ -234,6 +243,15 @@ impl ServiceInputs {
     fn client_id(&self, pl: Platform, cx: &App) -> Option<String> {
         let input = &self.forms(pl)?.app.as_ref()?.client_id;
         Some(input.read(cx).value().trim().to_string())
+    }
+
+    /// Everything the official API needs from the user's app is typed.
+    fn app_filled(&self, pl: Platform, cx: &App) -> bool {
+        let Some(form) = self.forms(pl).and_then(|f| f.app.as_ref()) else { return false };
+        [Some(&form.client_id), form.secret.as_ref()]
+            .into_iter()
+            .flatten()
+            .all(|field| !field.read(cx).value().trim().is_empty())
     }
 }
 
@@ -495,7 +513,8 @@ pub(super) fn waiting(s: &Shell, pl: Platform) -> Option<&BrowserLogin> {
 }
 
 /// The button of the official API in the program's window: it opens the default browser,
-/// the arrow lists the others. While a browser is open, it stops waiting for it.
+/// the arrow lists the others. While a browser is open, it stops waiting for it. Until
+/// the keys of the app are typed, neither can be pressed.
 fn api_button(
     s: &Shell,
     pl: Platform,
@@ -511,6 +530,14 @@ fn api_button(
         let stop =
             Shell::on(cx, move |s, _, cx| s.send(Request::CancelBrowserOAuth { platform: pl }, cx));
         return ui::button(id, p, Kind::Cancel, None, t!(service.browser_cancel), stop)
+            .into_any_element();
+    }
+    if !s.service_inputs.app_filled(pl, cx) {
+        return div()
+            .flex_none()
+            .flex()
+            .child(ui::button_off(id, p, Kind::Primary, label).rounded_r(px(0.)))
+            .child(ui::arrow_button_off("browser-list", p))
             .into_any_element();
     }
     let list = Shell::on(cx, move |s, window, cx| list_browsers(s, pl, window, cx));
@@ -748,6 +775,9 @@ fn way_form(s: &Shell, pl: Platform, way: Way, p: &Palette, cx: &mut Context<She
                 .children(waiting_note(s, pl, p))
                 .child(div().flex().child(if s.caps.local {
                     api_button(s, pl, "way-api", t!(common.sign_in), p, login, cx)
+                } else if !s.service_inputs.app_filled(pl, cx) {
+                    ui::button_off("way-api", p, Kind::Primary, t!(common.sign_in))
+                        .into_any_element()
                 } else {
                     ui::button("way-api", p, Kind::Primary, None, t!(common.sign_in), login)
                         .into_any_element()
