@@ -160,7 +160,7 @@
 |---|---|---|
 | `GET /api/v1/accounts` | — | `[{"platform", "mode", "connected", "username", "last_error"}]` |
 | `PUT /api/v1/accounts/{platform}/cookies` | `{"cookies": {"name": "value"}}` или `{"cookie_header": "a=1; b=2"}` | 204 после проверки у сервиса |
-| `POST /api/v1/accounts/{platform}/login` | пусто или `{"link": "…"}` | 204; только на компьютере: открывает окно входа там, где запущена программа |
+| `POST /api/v1/accounts/{platform}/login` | пусто, `{"expected_mode":"cookie"}` или ссылка Reddit в поле `link` | 204, открывает окно на ПК с Likes Sync. Несовпадение `expected_mode` и выбранного способа прерывает вход |
 | `PUT /api/v1/accounts/bluesky/app-password` | `{"identifier": "name.bsky.social", "password": "xxxx-xxxx-xxxx-xxxx"}` | 204 после проверки у сервиса |
 | `POST /api/v1/accounts/tumblr/oauth/start` | `{"client_id":"…"}` | 200, `{"url":"…"}` для открытия в браузере |
 | `POST /api/v1/accounts/tumblr/oauth/finish` | `{"callback_url":"…","client_secret":"…"}` | 204, подключение Tumblr завершено |

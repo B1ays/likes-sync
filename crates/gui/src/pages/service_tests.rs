@@ -202,3 +202,106 @@ fn a_mailed_link_and_pasted_cookies_reach_the_daemon(cx: &mut TestAppContext) {
     });
     assert_eq!(cookies, Some(vec!["auth_token", "ct0", "twid"]));
 }
+
+#[gpui_kit::test]
+fn web_site_buttons_request_the_desktop_window_without_pasted_cookies(cx: &mut TestAppContext) {
+    let _same = SERVICES.read().unwrap();
+    let (shell, asked, cx) = open(cx, (false, false));
+    for pl in [Platform::X, Platform::REDDIT, Platform::PIXIV] {
+        cx.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                s.settings.platform_mut(pl).mode = AuthMode::Cookie;
+                super::sign_in(s, pl, window, cx);
+                super::copy_browser_link(s, pl, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(asked.borrow().contains(&Request::StartLogin {
+            platform: pl,
+            link: None,
+            expected_mode: Some(AuthMode::Cookie)
+        }));
+        assert!(!asked.borrow().iter().any(|r| matches!(
+            r,
+            Request::BrowserOAuth { .. } | Request::SignInWithCookies { .. }
+        )));
+    }
+}
+
+#[gpui_kit::test]
+fn alternate_browser_uses_only_desktop_oauth(cx: &mut TestAppContext) {
+    let _same = SERVICES.read().unwrap();
+    let (shell, asked, cx) = open(cx, (true, false));
+    for pl in [Platform::X, Platform::REDDIT, Platform::PIXIV] {
+        cx.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                s.settings.platform_mut(pl).mode = AuthMode::OAuth;
+                super::copy_browser_link(s, pl, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            asked.borrow().contains(&Request::BrowserOAuth { platform: pl, client_secret: None }),
+            pl != Platform::PIXIV
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn separate_account_marker_is_offered_in_the_server_form(cx: &mut TestAppContext) {
+    use likes_core::service::{manifest::Described, set_added};
+    let _alone = SERVICES.write().unwrap();
+    let service = Described {
+        manifest: toml::from_str(
+            r#"
+api = "0.1"
+id = "testsession"
+version = "1"
+site = "example.com"
+title = "Account"
+hosts = ["example.com","login.example.com"]
+[[feeds]]
+key = "posts"
+title = "Posts"
+[sign_in.site]
+note = "Sign in"
+login_url = "https://login.example.com/"
+cookie_url = "https://example.com/"
+cookies = ["session"]
+optional_cookies = ["ui"]
+account_cookie = {name = "login.example.com/account", pattern = "^user_", hint = "Use an account"}
+"#,
+        )
+        .unwrap(),
+        logo: include_str!("../../../../plugins/example/logo.svg").into(),
+    }
+    .service()
+    .unwrap();
+    set_added(vec![service], vec![], vec![]);
+    let pl = Platform::parse("testsession").unwrap();
+    let (shell, asked, cx) = open(cx, (false, true));
+    cx.update(|window, cx| {
+        shell.update(cx, |s, cx| {
+            for (p, name, input) in s.service_inputs.cookies.clone() {
+                if p == pl {
+                    let value = if name == "session" { "id" } else { "user_1" };
+                    input.update(cx, |i, cx| i.set_value(value, window, cx));
+                }
+            }
+            sign_in_with_cookies(s, pl, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    set_added(vec![], vec![], vec![]);
+    let keys = asked
+        .borrow()
+        .iter()
+        .find_map(|r| match r {
+            Request::SignInWithCookies { platform, cookies } if *platform == pl => {
+                Some(cookies.keys().cloned().collect::<Vec<_>>())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(keys, ["login.example.com/account", "session"]);
+}

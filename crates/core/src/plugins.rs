@@ -476,4 +476,39 @@ mod tests {
         assert!(store.install(stage, "example").is_err());
         assert_eq!(store.read_all().1.len(), 1);
     }
+    #[test]
+    fn site_session_is_scoped_to_the_plugin_and_waits_for_every_origin() {
+        let sample = TOML.split_once("\n[sign_in.app_password]").unwrap().0;
+        let spec = format!(
+            r#"{sample}
+[sign_in.site]
+note = "Sign in"
+login_url = "https://api.example.com/login"
+cookie_url = "https://api.example.com/"
+cookies = ["session","media.cdn.example.com/session"]
+optional_cookies = ["ui"]
+account_cookie = {{name = "session", pattern = "^user_", hint = "Use an account"}}
+"#
+        );
+        let service = service(&spec).unwrap();
+        let service::SignIn::Site(site) = &service.sign_in[0] else { panic!("no site login") };
+        let mut jar = std::collections::BTreeMap::from([
+            ("unrelated".to_owned(), "x".to_owned()),
+            ("session".to_owned(), "guest".to_owned()),
+            ("ui".to_owned(), "en".to_owned()),
+            ("other.cdn.example.com/session".to_owned(), "not declared".to_owned()),
+        ]);
+        assert_eq!(site.waiting_host(&jar), None);
+        assert!(!site.signed_in(&jar));
+        jar.insert("session".into(), "user_test".into());
+        assert_eq!(site.waiting_host(&jar), Some("media.cdn.example.com"));
+        assert!(!site.signed_in(&jar));
+        jar.insert("media.cdn.example.com/session".into(), "second".into());
+        site.restrict_session(&mut jar);
+        assert_eq!(jar.len(), 3);
+        assert!(site.signed_in(&jar) && jar.contains_key("ui"));
+        assert_eq!(site.waiting_host(&jar), None);
+        jar.remove("session");
+        assert!(!site.signed_in(&jar));
+    }
 }

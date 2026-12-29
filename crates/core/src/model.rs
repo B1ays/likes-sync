@@ -220,6 +220,9 @@ pub struct ComponentDownload {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DaemonStatus {
+    /// Waiting for an authorization link opened in another browser. No URL or state here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_login: Option<Platform>,
     #[serde(default)]
     pub components: Option<ComponentStatus>,
     pub version: String,

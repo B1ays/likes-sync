@@ -21,11 +21,19 @@ pub fn start_login(
     platform: Platform,
     link: Option<String>,
     keys: Option<(String, String)>,
+    expected_mode: Option<AuthMode>,
 ) -> Result<()> {
+    let _change =
+        app.changing_plugins.try_lock().map_err(|_| anyhow::anyhow!(t!(error.window_open)))?;
+    let settings = app.settings();
     let (title, key) = (platform.title(), platform.as_str());
-    let Some(way) = app.settings().sign_in(platform) else {
+    let Some(way) = settings.sign_in(platform) else {
         bail!(t!(error.unknown_service, service = platform.as_str()));
     };
+    if expected_mode.is_some_and(|expected| way.mode() != expected) {
+        bail!(t!(error.sign_in_interrupted));
+    }
+    let chosen_id = settings.platform(platform).client_id.clone();
     match way {
         SignIn::AppPassword(_) => bail!(t!(error.use_app_password, title = title, key = key)),
         SignIn::OAuth(o) if o.on_server && app.is_server() => {
@@ -68,41 +76,109 @@ pub fn start_login(
         let mode = way.mode();
         let result = match way {
             SignIn::Site(_) => cookie_login(platform, link).await,
-            SignIn::OAuth(_) | SignIn::AppPassword(_) => oauth_login(&app, platform, keys).await,
+            SignIn::OAuth(_) | SignIn::AppPassword(_) => {
+                oauth_login(&app, platform, keys, &chosen_id).await
+            }
         };
+        complete(&app, platform, mode, result, &chosen_id).await;
         *app.login_running.lock().unwrap() = None;
-        match result {
-            Ok(Some(cred)) => match finish(&app, platform, mode, cred).await {
-                Ok(name) => {
-                    app.set_account_error(platform, None);
-                    app.log(
-                        LogLevel::Info,
-                        t!(log.signed_in, platform = platform.title(), name = name),
-                    );
-                }
-                Err(e) => {
-                    app.log(
-                        LogLevel::Error,
-                        t!(
-                            log.sign_in_unchecked,
-                            platform = platform.title(),
-                            e = format_args!("{e:#}")
-                        ),
-                    );
-                }
-            },
-            Ok(None) => {
-                app.log(LogLevel::Info, t!(log.sign_in_cancelled, platform = platform.title()))
+    });
+    Ok(())
+}
+
+/// A separate browser or container on this same machine. The user selects
+/// the browser, never a path or command from a plugin. No HTTP API for the URL.
+pub(crate) fn browser_oauth(
+    app: &Arc<App>,
+    platform: Platform,
+    secret: Option<String>,
+) -> Result<String> {
+    if app.is_server() {
+        bail!(t!(error.not_in_browser));
+    }
+    let _change =
+        app.changing_plugins.try_lock().map_err(|_| anyhow::anyhow!(t!(error.window_open)))?;
+    let settings = app.settings();
+    let Some(SignIn::OAuth(spec)) = settings.sign_in(platform) else {
+        bail!(t!(error.browser_needs_oauth));
+    };
+    if spec.with_secret != secret.is_some() || secret.as_ref().is_some_and(|s| s.trim().is_empty())
+    {
+        bail!(t!(error.keys_in_window));
+    }
+    let id = settings.platform(platform).client_id.trim();
+    let mut running = app.login_running.lock().unwrap();
+    if running.is_some() {
+        bail!(t!(error.window_open));
+    }
+    let login = oauth::begin(platform, id)?;
+    let result = app.callback.prepare(&login)?;
+    *running = Some(platform);
+    let url = login.url.clone();
+    app.update_status(|s| s.browser_login = Some(platform));
+    let app = app.clone();
+    tokio::spawn(async move {
+        let answer = app.callback.wait(&login, result).await;
+        app.update_status(|s| s.browser_login = None);
+        let result = async {
+            let Some(code) = answer? else { return Ok(None) };
+            let current = app.settings();
+            if !matches!(current.sign_in(platform), Some(SignIn::OAuth(_)))
+                || current.platform(platform).client_id.trim() != login.client_id
+            {
+                bail!(t!(error.sign_in_interrupted));
+            }
+            Ok(Some(oauth::exchange_code(&login, &code, secret).await?))
+        }
+        .await;
+        complete(&app, platform, AuthMode::OAuth, result, &login.client_id).await;
+        *app.login_running.lock().unwrap() = None;
+    });
+    Ok(url)
+}
+
+pub(crate) fn cancel_browser_oauth(app: &App, platform: Platform) -> Result<()> {
+    if app.status().browser_login != Some(platform) || !app.callback.cancel(platform) {
+        bail!(t!(error.attempt_expired));
+    }
+    Ok(())
+}
+
+async fn complete(
+    app: &App,
+    platform: Platform,
+    mode: AuthMode,
+    result: Result<Option<Credential>>,
+    chosen_id: &str,
+) {
+    match result {
+        Ok(Some(cred)) => match finish_current(app, platform, mode, cred, Some(chosen_id)).await {
+            Ok(name) => {
+                app.set_account_error(platform, None);
+                app.log(
+                    LogLevel::Info,
+                    t!(log.signed_in, platform = platform.title(), name = name),
+                );
             }
             Err(e) => {
                 app.log(
                     LogLevel::Error,
-                    t!(log.sign_in_failed, platform = platform.title(), e = format_args!("{e:#}")),
+                    t!(
+                        log.sign_in_unchecked,
+                        platform = platform.title(),
+                        e = format_args!("{e:#}")
+                    ),
                 );
             }
+        },
+        Ok(None) => app.log(LogLevel::Info, t!(log.sign_in_cancelled, platform = platform.title())),
+        Err(e) => {
+            app.log(
+                LogLevel::Error,
+                t!(log.sign_in_failed, platform = platform.title(), e = format_args!("{e:#}")),
+            );
         }
-    });
-    Ok(())
+    }
 }
 
 /// Verifies the credential with the API and stores it with the account name.
@@ -110,7 +186,17 @@ pub(crate) async fn finish(
     app: &App,
     platform: Platform,
     mode: AuthMode,
+    cred: Credential,
+) -> Result<String> {
+    finish_current(app, platform, mode, cred, None).await
+}
+
+async fn finish_current(
+    app: &App,
+    platform: Platform,
+    mode: AuthMode,
     mut cred: Credential,
+    chosen_id: Option<&str>,
 ) -> Result<String> {
     let provider = likes_providers::build(platform, mode, cred.clone())?;
     // Only a session the service rejects is a failed login; any other error while
@@ -124,7 +210,18 @@ pub(crate) async fn finish(
         }
     };
     cred.username = name.clone();
+    // The selection can change while the provider checks the account. Hold
+    // the settings lock for the final comparison and write, never over I/O to the site.
+    let settings = app.settings.lock().unwrap();
+    if let Some(id) = chosen_id
+        && (settings.sign_in(platform).is_none_or(|s| s.mode() != mode)
+            || (mode == AuthMode::OAuth
+                && settings.platform(platform).client_id.trim() != id.trim()))
+    {
+        bail!(t!(error.sign_in_interrupted));
+    }
     app.secrets.set(platform, mode, cred)?;
+    drop(settings);
     Ok(name.unwrap_or_else(|| t!(log.name_unknown).into()))
 }
 
@@ -157,8 +254,10 @@ pub async fn sign_in_with_cookies(
         }
         clean.insert(name.to_string(), value.to_string());
     }
-    let missing: Vec<&str> =
-        site.cookies.iter().copied().filter(|n| !clean.contains_key(*n)).collect();
+    if platform.is_plugin() {
+        site.restrict_session(&mut clean);
+    }
+    let missing: Vec<&str> = site.required().filter(|n| !clean.contains_key(*n)).collect();
     if !missing.is_empty() {
         bail!(t!(error.cookies_missing, names = missing.join(", ")));
     }
@@ -246,7 +345,14 @@ async fn cookie_login(platform: Platform, link: Option<String>) -> Result<Option
     let _ = child.wait().await;
     let Some(line) = line else { return Ok(None) };
     let v: serde_json::Value = serde_json::from_str(&line)?;
-    let cookies: BTreeMap<String, String> = serde_json::from_value(v["cookies"].clone())?;
+    let mut cookies: BTreeMap<String, String> = serde_json::from_value(v["cookies"].clone())?;
+    let site = platform.site_login().context(t!(error.sign_in_interrupted))?;
+    if platform.is_plugin() {
+        site.restrict_session(&mut cookies);
+    }
+    if v["platform"].as_str() != Some(platform.as_str()) || !site.signed_in(&cookies) {
+        bail!(t!(error.sign_in_interrupted));
+    }
     Ok(Some(Credential { cookies, ..Default::default() }))
 }
 
@@ -254,10 +360,11 @@ async fn oauth_login(
     app: &App,
     platform: Platform,
     keys: Option<(String, String)>,
+    chosen_id: &str,
 ) -> Result<Option<Credential>> {
     let (client_id, secret) = match keys {
         Some((id, secret)) => (id, Some(secret)),
-        None => (app.settings().platform(platform).client_id.clone(), None),
+        None => (chosen_id.to_string(), None),
     };
     let login = oauth::begin(platform, &client_id)?;
     let Some(code) = app.callback.authorize(&login).await? else { return Ok(None) };
@@ -265,7 +372,12 @@ async fn oauth_login(
 }
 
 pub fn logout(app: &App, platform: Platform) -> Result<()> {
+    let running = app.login_running.lock().unwrap();
+    if *running == Some(platform) {
+        bail!(t!(error.window_open));
+    }
     forget(app, platform)?;
+    drop(running);
     app.log(LogLevel::Info, t!(log.signed_out, platform = platform.title()));
     Ok(())
 }

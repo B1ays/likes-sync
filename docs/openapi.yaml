@@ -784,6 +784,9 @@ paths:
               type: object
               properties:
                 link: { type: string, format: uri }
+                expected_mode:
+                  description: Refuse the request if the sign-in method has changed.
+                  $ref: "#/components/schemas/AuthMode"
       responses:
         "204": { description: The window is open; the result arrives as accounts_changed }
         "400": { $ref: "#/components/responses/BadRequest" }
@@ -1037,6 +1040,9 @@ components:
       properties:
         version: { type: string }
         phase: { $ref: "#/components/schemas/SyncPhase" }
+        browser_login:
+          description: Service awaiting browser confirmation on this computer. Omitted while idle.
+          $ref: "#/components/schemas/Platform"
         sync_cancelling: { type: boolean, description: The sync was told to stop and is finishing }
         current_source:
           oneOf: [{ $ref: "#/components/schemas/Source" }, { type: "null" }]

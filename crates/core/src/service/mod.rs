@@ -252,13 +252,43 @@ impl SignIn {
 impl SiteLogin {
     /// The other hosts whose cookies belong to the session.
     pub fn other_hosts(&self) -> BTreeSet<&'static str> {
-        let all = self.cookies.iter().chain(self.optional_cookies);
-        all.filter_map(|c| Some(c.split_once('/')?.0)).collect()
+        self.declared().filter_map(|c| Some(c.split_once('/')?.0)).collect()
+    }
+
+    /// The complete allowlist for a plugin's own sign-in window. Nothing from a
+    /// browser profile outside Likes Sync participates in sign-in.
+    fn declared(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.required().chain(self.optional_cookies.iter().copied())
+    }
+
+    /// The window, the manual form and the server must agree about markers
+    /// that are declared separately from the other required names.
+    pub fn required(&self) -> impl Iterator<Item = &'static str> + Clone + '_ {
+        self.cookies.iter().copied().chain(
+            self.account_cookie.as_ref().map(|a| a.name).filter(|k| !self.cookies.contains(k)),
+        )
+    }
+
+    pub fn restrict_session(&self, jar: &mut BTreeMap<String, String>) {
+        jar.retain(|name, value| !value.is_empty() && self.declared().any(|k| k == name));
+    }
+
+    /// An extra origin can require an action (e.g. opening a picture).
+    /// Only show this hint after the main site is ready.
+    pub fn waiting_host(&self, jar: &BTreeMap<String, String>) -> Option<&'static str> {
+        let needed = self.required();
+        let missing = |key: &str| jar.get(key).is_none_or(String::is_empty);
+        if self.visitor(jar).is_some()
+            || needed.clone().any(|key| !key.contains('/') && missing(key))
+        {
+            return None;
+        }
+        needed.filter(|key| missing(key)).find_map(|key| Some(key.split_once('/')?.0))
     }
 
     /// The cookies belong to a signed-in account.
     pub fn signed_in(&self, jar: &BTreeMap<String, String>) -> bool {
-        self.cookies.iter().all(|k| jar.get(*k).is_some_and(|v| !v.is_empty()))
+        self.required().all(|k| jar.get(k).is_some_and(|v| !v.is_empty()))
             && self.visitor(jar).is_none()
     }
 

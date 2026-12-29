@@ -194,8 +194,12 @@ pub async fn call(req: Request) -> Result<Response, String> {
         }
         Request::CancelSync => post_ok("/api/v1/sync/cancel", None).await?,
         Request::Accounts => Response::Accounts(get("/api/v1/accounts").await?),
-        Request::StartLogin { platform, link } => {
-            post_ok(&account(platform, "/login"), link.map(|l| json!({ "link": l }))).await?
+        Request::StartLogin { platform, link, expected_mode } => {
+            post_ok(
+                &account(platform, "/login"),
+                Some(json!({ "link":link, "expected_mode":expected_mode })),
+            )
+            .await?
         }
         Request::Logout { platform } => {
             send("DELETE", &account(platform, ""), None).await?;
@@ -291,6 +295,8 @@ pub async fn call(req: Request) -> Result<Response, String> {
             post_ok(&format!("/api/v1/plugins/removed/{}/hide", platform.as_str()), None).await?
         }
         Request::StartOAuthLogin { .. }
+        | Request::BrowserOAuth { .. }
+        | Request::CancelBrowserOAuth { .. }
         | Request::SetWebPassword { .. }
         | Request::Subscribe
         | Request::Shutdown => {

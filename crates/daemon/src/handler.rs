@@ -18,6 +18,8 @@ impl Handler for IpcHandler {
         if let Request::SyncPlatform { platform }
         | Request::StartLogin { platform, .. }
         | Request::StartOAuthLogin { platform, .. }
+        | Request::BrowserOAuth { platform, .. }
+        | Request::CancelBrowserOAuth { platform }
         | Request::Logout { platform }
         | Request::SignInWithCookies { platform, .. }
         | Request::SignInWithAppPassword { platform, .. } = &req
@@ -42,14 +44,32 @@ impl Handler for IpcHandler {
                 Response::Ok
             }
             Request::Accounts => Response::Accounts(app.accounts()),
-            Request::StartLogin { platform, link } => {
-                match accounts::start_login(app, platform, link, None) {
+            Request::StartLogin { platform, link, expected_mode } => {
+                match accounts::start_login(app, platform, link, None, expected_mode) {
                     Ok(()) => Response::Ok,
                     Err(e) => Response::error(e),
                 }
             }
             Request::StartOAuthLogin { platform, client_id, client_secret } => {
-                match accounts::start_login(app, platform, None, Some((client_id, client_secret))) {
+                match accounts::start_login(
+                    app,
+                    platform,
+                    None,
+                    Some((client_id, client_secret)),
+                    Some(likes_core::model::AuthMode::OAuth),
+                ) {
+                    Ok(()) => Response::Ok,
+                    Err(e) => Response::error(e),
+                }
+            }
+            Request::BrowserOAuth { platform, client_secret } => {
+                match accounts::browser_oauth(app, platform, client_secret) {
+                    Ok(url) => Response::BrowserOAuth { url },
+                    Err(e) => Response::error(e),
+                }
+            }
+            Request::CancelBrowserOAuth { platform } => {
+                match accounts::cancel_browser_oauth(app, platform) {
                     Ok(()) => Response::Ok,
                     Err(e) => Response::error(e),
                 }

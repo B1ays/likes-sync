@@ -1,6 +1,6 @@
 # Plugins
 
-[Русская версия](PLUGINS.ru.md)
+[Русская версия](PLUGINS.ru.md) · [Browser sign-in (RU)](BROWSER_LOGIN.ru.md) · [Sign-in templates](https://github.com/Ruslik31/likes-sync-plugins/tree/master/auth-kit)
 
 A plugin adds a service to Likes Sync. It is a `.zip` with three files:
 

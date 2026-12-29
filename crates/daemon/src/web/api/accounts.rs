@@ -22,6 +22,7 @@ use crate::web::{Ctx, error};
 #[derive(Deserialize, Default)]
 struct LoginBody {
     link: Option<String>,
+    expected_mode: Option<likes_core::model::AuthMode>,
 }
 
 pub(super) async fn start_login(
@@ -30,7 +31,13 @@ pub(super) async fn start_login(
     body: Bytes,
 ) -> Response {
     match body_or_default::<LoginBody>(&body) {
-        Ok(b) => call(&ctx, IpcRequest::StartLogin { platform, link: b.link }).await,
+        Ok(b) => {
+            call(
+                &ctx,
+                IpcRequest::StartLogin { platform, link: b.link, expected_mode: b.expected_mode },
+            )
+            .await
+        }
         Err(r) => r,
     }
 }

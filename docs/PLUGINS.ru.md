@@ -1,6 +1,6 @@
 # Плагины
 
-[English version](PLUGINS.md)
+[English version](PLUGINS.md) · [Вход через браузер и примеры для плагинов](BROWSER_LOGIN.ru.md)
 
 Плагин добавляет в Likes Sync ещё один сервис. Это файл `.zip`, в котором три файла:
 
