@@ -1,6 +1,6 @@
 # Plugins
 
-[Русская версия](PLUGINS.ru.md) · [Browser sign-in (RU)](BROWSER_LOGIN.ru.md) · [Sign-in templates](https://github.com/Ruslik31/likes-sync-plugins/tree/master/auth-kit)
+[Русская версия](PLUGINS.ru.md) · [Signing in through a browser](BROWSER_LOGIN.md)
 
 A plugin adds a service to Likes Sync. It is a `.zip` with three files:
 
@@ -66,6 +66,8 @@ app passwords, how to sign in and renew the session.
 - Every call starts with empty memory. Keep what you need later in `data` of the session.
 - Files that are not public: `file-requests` gets the session and may add headers, such as
   cookies. A cookie of a second host is named `"host/NAME"` in `plugin.toml`.
+- From the sign-in window a plugin gets only the cookies that `plugin.toml` lists in
+  `cookies`, `optional_cookies` and `account_cookie`, and no others.
 - The logo is drawn on a badge of `look.color`; `look.scale` is its share of the badge. On
   the cards of the library only its shape is seen, in one quiet color, so it has to read
   without colors or a background of its own. Any size and way to write the white will do.

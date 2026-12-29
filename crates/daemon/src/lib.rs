@@ -5,6 +5,7 @@
 pub mod accounts;
 pub mod app;
 pub mod autostart;
+mod browsers;
 mod callback;
 mod cancel;
 mod components;

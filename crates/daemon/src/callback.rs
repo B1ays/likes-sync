@@ -74,15 +74,6 @@ impl Receiver {
     ) -> Result<Option<String>> {
         wait_for(&self.pending, login, result).await
     }
-
-    pub async fn authorize(&self, login: &PendingLogin) -> Result<Option<String>> {
-        let result = self.prepare(login)?;
-        if let Err(e) = open::that_detached(&login.url) {
-            self.cancel(login.platform);
-            return Err(e).context("open browser");
-        }
-        self.wait(login, result).await
-    }
 }
 
 fn reserve(pending: &Pending, login: &PendingLogin) -> Result<oneshot::Receiver<Option<String>>> {

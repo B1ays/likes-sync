@@ -75,6 +75,7 @@ pub struct Shell {
     stats_refresh_queued: bool,
     pub(crate) settings_page: Option<Entity<SettingsPage>>,
     pub(crate) service_inputs: crate::pages::service::ServiceInputs,
+    pub(crate) browser_menu: crate::pages::service::BrowserMenu,
     /// Enter pressed in the sign-in link field; handled in render, which has the window.
     pub(crate) pending_link_login: Option<Platform>,
     pub lib: crate::pages::library::Library,
@@ -180,6 +181,7 @@ impl Shell {
             stats_refresh_queued: false,
             settings_page: None,
             service_inputs,
+            browser_menu: Default::default(),
             pending_link_login: None,
             lib,
             top_characters: Vec::new(),

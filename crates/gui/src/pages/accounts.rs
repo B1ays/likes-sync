@@ -29,6 +29,9 @@ pub fn connection(s: &Shell, pl: Platform) -> Conn {
 }
 
 pub fn status_line(s: &Shell, pl: Platform, p: &Palette) -> Div {
+    if super::service::waiting(s, pl).is_some() {
+        return dot_line(p.switch_off, p.muted, t!(accounts.waiting_browser).to_string());
+    }
     let (dot, color, text) = match connection(s, pl) {
         Conn::Connected(u) if u.is_empty() => (p.ok_dot, p.ok, t!(accounts.connected).to_string()),
         Conn::Connected(u) => (p.ok_dot, p.ok, t!(accounts.connected_as, name = u)),

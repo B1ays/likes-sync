@@ -38,7 +38,8 @@ serde.workspace = true
 rand.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_System_Threading", "Win32_Foundation"] }
+windows = { workspace = true, features = ["Win32_System_Threading", "Win32_Foundation", "Win32_UI_Shell"] }
+windows-registry = "0.101"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

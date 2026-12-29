@@ -9,6 +9,25 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 
+/// A browser of this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Browser {
+    /// Stands for the browser in [`OpenIn`].
+    pub id: String,
+    pub name: String,
+    pub default: bool,
+}
+
+/// Where a sign-in through the official API goes on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenIn {
+    /// The id of a [`Browser`].
+    Browser(String),
+    /// Nowhere: the user gets the link.
+    Link,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)] // one message per call; boxing buys nothing
@@ -42,11 +61,13 @@ pub enum Request {
         client_id: String,
         client_secret: String,
     },
-    /// Desktop IPC only. Prepare the same local OAuth callback without launching
-    /// the default browser. The URL is for an explicit clipboard action.
+    /// The browsers of this computer. Desktop IPC only.
+    Browsers,
+    /// Desktop IPC only. Sign in through the official API in a place the user picked.
     BrowserOAuth {
         platform: Platform,
         client_secret: Option<String>,
+        open: OpenIn,
     },
     CancelBrowserOAuth {
         platform: Platform,
@@ -268,7 +289,9 @@ pub enum Response {
     },
     Status(DaemonStatus),
     Accounts(Vec<AccountStatus>),
-    /// Read by the desktop window only. Never publish in the event stream.
+    Browsers(Vec<Browser>),
+    /// The answer to [`OpenIn::Link`]. Read by the desktop window only. Never publish in
+    /// the event stream.
     BrowserOAuth {
         url: String,
     },

@@ -295,6 +295,7 @@ pub async fn call(req: Request) -> Result<Response, String> {
             post_ok(&format!("/api/v1/plugins/removed/{}/hide", platform.as_str()), None).await?
         }
         Request::StartOAuthLogin { .. }
+        | Request::Browsers
         | Request::BrowserOAuth { .. }
         | Request::CancelBrowserOAuth { .. }
         | Request::SetWebPassword { .. }

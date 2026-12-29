@@ -7,8 +7,8 @@ use std::rc::Rc;
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::{AppContext as _, Entity, ImageSource, Task, TestAppContext, VisualTestContext};
 use likes_core::config::{LanguageChoice, Settings};
-use likes_core::model::{AccountStatus, AuthMode, MediaRecord, Platform};
-use likes_core::protocol::{Request, Response};
+use likes_core::model::{AccountStatus, AuthMode, BrowserLogin, MediaRecord, Platform};
+use likes_core::protocol::{Browser, OpenIn, Request, Response};
 
 use super::{login_with_link, password_sign_in, sign_in_with_cookies, ways};
 use crate::backend::{Backend, Caps, Msg, Reply};
@@ -204,27 +204,15 @@ fn a_mailed_link_and_pasted_cookies_reach_the_daemon(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn web_site_buttons_request_the_desktop_window_without_pasted_cookies(cx: &mut TestAppContext) {
+fn a_browser_client_never_gets_a_sign_in_link(cx: &mut TestAppContext) {
     let _same = SERVICES.read().unwrap();
-    let (shell, asked, cx) = open(cx, (false, false));
-    for pl in [Platform::X, Platform::REDDIT, Platform::PIXIV] {
+    for place in [(false, false), (false, true)] {
+        let (shell, asked, cx) = open(cx, place);
         cx.update(|window, cx| {
-            shell.update(cx, |s, cx| {
-                s.settings.platform_mut(pl).mode = AuthMode::Cookie;
-                super::sign_in(s, pl, window, cx);
-                super::copy_browser_link(s, pl, window, cx);
-            });
+            shell.update(cx, |s, cx| super::open_in(s, Platform::X, OpenIn::Link, window, cx));
         });
         cx.run_until_parked();
-        assert!(asked.borrow().contains(&Request::StartLogin {
-            platform: pl,
-            link: None,
-            expected_mode: Some(AuthMode::Cookie)
-        }));
-        assert!(!asked.borrow().iter().any(|r| matches!(
-            r,
-            Request::BrowserOAuth { .. } | Request::SignInWithCookies { .. }
-        )));
+        assert!(asked.borrow().is_empty());
     }
 }
 
@@ -236,12 +224,16 @@ fn alternate_browser_uses_only_desktop_oauth(cx: &mut TestAppContext) {
         cx.update(|window, cx| {
             shell.update(cx, |s, cx| {
                 s.settings.platform_mut(pl).mode = AuthMode::OAuth;
-                super::copy_browser_link(s, pl, window, cx);
+                super::open_in(s, pl, OpenIn::Link, window, cx);
             });
         });
         cx.run_until_parked();
         assert_eq!(
-            asked.borrow().contains(&Request::BrowserOAuth { platform: pl, client_secret: None }),
+            asked.borrow().contains(&Request::BrowserOAuth {
+                platform: pl,
+                client_secret: None,
+                open: OpenIn::Link
+            }),
             pl != Platform::PIXIV
         );
     }
@@ -304,4 +296,74 @@ account_cookie = {name = "login.example.com/account", pattern = "^user_", hint =
         })
         .unwrap();
     assert_eq!(keys, ["login.example.com/account", "session"]);
+}
+
+#[gpui_kit::test]
+fn a_browser_is_picked_from_the_list_with_the_keys(cx: &mut TestAppContext) {
+    let _same = SERVICES.read().unwrap();
+    let (shell, asked, cx) = open(cx, (true, false));
+    draw(&shell, cx, |s| {
+        s.page = Page::Service(Platform::X);
+        s.settings.platform_mut(Platform::X).mode = AuthMode::OAuth;
+    });
+    let browser = |id: &str, default| Browser { id: id.into(), name: id.into(), default };
+    let show = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                let found = vec![browser("first", true), browser("second", false)];
+                super::show_browsers(s, Platform::X, found, window, cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    let opened =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| shell.read(cx).browser_menu.open.is_some());
+    let requests = || {
+        let asked = asked.borrow();
+        let open = asked.iter().filter_map(|r| match r {
+            Request::BrowserOAuth { open, .. } => Some(open.clone()),
+            _ => None,
+        });
+        open.collect::<Vec<_>>()
+    };
+    show(cx);
+    assert!(opened(cx));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!opened(cx) && requests().is_empty());
+
+    show(cx);
+    cx.simulate_keystrokes("down down enter");
+    cx.run_until_parked();
+    assert!(!opened(cx));
+    assert_eq!(requests(), [OpenIn::Browser("second".into())]);
+
+    show(cx);
+    cx.simulate_keystrokes("down down down enter");
+    cx.run_until_parked();
+    assert_eq!(requests().last(), Some(&OpenIn::Link));
+}
+
+#[gpui_kit::test]
+fn a_waiting_sign_in_draws_everywhere(cx: &mut TestAppContext) {
+    let _same = SERVICES.read().unwrap();
+    for place in PLACES {
+        let (shell, _, cx) = open(cx, place);
+        for (browser, link) in [(None, false), (Some("Browser".to_string()), false), (None, true)] {
+            for page in [Page::Service(Platform::X), Page::Accounts] {
+                draw(&shell, cx, |s| {
+                    s.page = page;
+                    s.settings.platform_mut(Platform::X).mode = AuthMode::OAuth;
+                    s.status = Some(likes_core::model::DaemonStatus {
+                        browser_login: Some(BrowserLogin {
+                            platform: Platform::X,
+                            browser: browser.clone(),
+                            link,
+                        }),
+                        ..crate::eta::tests::status(likes_core::model::SyncPhase::Idle, 0)
+                    });
+                });
+            }
+        }
+    }
 }

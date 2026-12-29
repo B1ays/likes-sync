@@ -1,12 +1,13 @@
 use crate::ui::TabStop as _;
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::config::Settings;
-use likes_core::model::{AuthMode, Platform};
-use likes_core::protocol::{LogLevel, Request, Response};
+use likes_core::model::{AuthMode, BrowserLogin, Platform};
+use likes_core::protocol::{Browser, LogLevel, OpenIn, Request, Response};
 use likes_core::service::{AppPasswordLogin, MailLink, OAuthLogin, SignIn, SiteLogin};
 use likes_core::t;
 
@@ -15,7 +16,7 @@ use super::brand::badge;
 use crate::fmt;
 use crate::palette::Palette;
 use crate::shell::{Page, Shell};
-use crate::ui::{self, Kind};
+use crate::ui::{self, Handler, Kind};
 
 /// What is typed into the services' sign-in forms.
 pub struct ServiceInputs {
@@ -336,9 +337,25 @@ fn sign_in(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Context<Sh
     }
 }
 
-/// The user explicitly requests a URL to open on this machine. Only the
-/// authorization URL goes to the clipboard. OAuth secrets stay in the app.
-fn copy_browser_link(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Context<Shell>) {
+/// The browsers to open a sign-in in, while their list is open.
+#[derive(Default)]
+pub(crate) struct BrowserMenu {
+    open: Option<(Entity<PopupMenu>, Subscription)>,
+    /// The mouse is over the button that opens the list.
+    over_arrow: bool,
+    /// The press that closed the list was on that button: its click opens nothing.
+    pressed_shut: bool,
+}
+
+/// Signs in through the official API in a browser the user picked, or gives them the
+/// link. Only the link goes to the clipboard; the app's secret stays in the program.
+fn open_in(
+    s: &mut Shell,
+    pl: Platform,
+    open: OpenIn,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) {
     if !s.caps.local || pl.oauth_login().is_none() {
         return;
     }
@@ -350,40 +367,191 @@ fn copy_browser_link(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut 
         text
     });
     with_way(s, pl, AuthMode::OAuth, cx, move |s, cx| {
-        let req = Request::BrowserOAuth { platform: pl, client_secret: secret };
-        s.try_request(req, cx, move |s, result, cx| {
-            let copied = match result {
-                Ok(Response::BrowserOAuth { url }) => {
-                    let result = s.backend.copy_text(&url, cx);
-                    if result.is_err() {
-                        s.send(Request::CancelBrowserOAuth { platform: pl }, cx);
-                    }
-                    result
+        let req = Request::BrowserOAuth { platform: pl, client_secret: secret, open };
+        s.try_request(req, cx, move |s, result, cx| match result {
+            Ok(Response::BrowserOAuth { url }) => {
+                let copied = s.backend.copy_text(&url, cx);
+                if copied.is_err() {
+                    s.send(Request::CancelBrowserOAuth { platform: pl }, cx);
                 }
-                Ok(_) => Err(t!(error.sign_in_interrupted).into()),
-                Err(e) => Err(e),
-            };
-            s.notify_copied(copied, t!(service.browser_copied), cx);
+                s.notify_copied(copied, t!(service.browser_copied), cx);
+            }
+            Ok(_) => {}
+            Err(message) => s.push_log(LogLevel::Error, message),
         });
     });
 }
 
-fn browser_action(s: &Shell, pl: Platform, p: &Palette, cx: &mut Context<Shell>) -> Div {
-    let line = div().flex().flex_col().items_start().gap(px(6.));
-    if s.status.as_ref().and_then(|st| st.browser_login) == Some(pl) {
-        return line.child(ui::sub(p, t!(service.browser_wait))).child(ui::link(
-            "oauth-cancel-browser",
-            p,
-            t!(service.browser_cancel),
-            Shell::on(cx, move |s, _, cx| s.send(Request::CancelBrowserOAuth { platform: pl }, cx)),
-        ));
+/// Asks for the browsers of this computer and lists them.
+fn list_browsers(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Context<Shell>) {
+    if std::mem::take(&mut s.browser_menu.pressed_shut) {
+        return;
     }
-    line.child(ui::link(
-        "oauth-other-browser",
-        p,
-        t!(service.browser_link),
-        Shell::on(cx, move |s, w, cx| copy_browser_link(s, pl, w, cx)),
-    ))
+    let task = s.backend.call(Request::Browsers, cx);
+    cx.spawn_in(window, async move |this, cx| {
+        let found = match task.await {
+            Ok(Response::Browsers(found)) => found,
+            // the link needs no browser
+            _ => Vec::new(),
+        };
+        let _ = this.update_in(cx, |s, window, cx| show_browsers(s, pl, found, window, cx));
+    })
+    .detach();
+}
+
+fn show_browsers(
+    s: &mut Shell,
+    pl: Platform,
+    found: Vec<Browser>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) {
+    let before = window.focused(cx);
+    let shell = cx.entity().downgrade();
+    let pick = move |open: OpenIn| {
+        let shell = shell.clone();
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            let _ = shell.update(cx, |s, cx| open_in(s, pl, open.clone(), window, cx));
+        }
+    };
+    let menu = PopupMenu::build(window, cx, |menu, _, _| {
+        let mut menu = menu.min_w(px(288.)).max_w(px(288.)).label(t!(service.browser_where));
+        for browser in found {
+            let name = SharedString::from(browser.name);
+            let label = name.clone();
+            let row = PopupMenuItem::element(move |_, cx| {
+                let p = Shell::palette(cx);
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(32.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(13.))
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .when(browser.default, |d| {
+                        d.child(
+                            ui::sub(&p, t!(service.browser_default)).flex_none().text_size(px(12.)),
+                        )
+                    })
+            });
+            let open = pick(OpenIn::Browser(browser.id));
+            menu = menu.item(row.accessibility_label(label).on_click(open));
+        }
+        let copy = PopupMenuItem::element(|_, cx| {
+            let p = Shell::palette(cx);
+            div()
+                .flex_1()
+                .min_w_0()
+                .py(px(6.))
+                .flex()
+                .gap(px(10.))
+                .text_size(px(13.))
+                .child(ui::icon(IconName::Copy, 15., p.muted).mt(px(2.)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(t!(service.browser_copy))
+                        .child(ui::sub(&p, t!(service.browser_copy_note)).text_size(px(12.))),
+                )
+        });
+        menu.separator()
+            .item(copy.accessibility_label(t!(service.browser_copy)).on_click(pick(OpenIn::Link)))
+    });
+    let closed = cx.subscribe_in(&menu, window, move |s, _, _: &DismissEvent, window, cx| {
+        s.browser_menu.open = None;
+        s.browser_menu.pressed_shut =
+            s.browser_menu.over_arrow && !window.last_input_was_keyboard();
+        if let Some(before) = &before {
+            before.focus(window, cx);
+        }
+        cx.notify();
+    });
+    menu.focus_handle(cx).focus(window, cx);
+    s.browser_menu.open = Some((menu, closed));
+    cx.notify();
+}
+
+/// The sign-in that waits for a browser, if it is this service's.
+pub(super) fn waiting(s: &Shell, pl: Platform) -> Option<&BrowserLogin> {
+    s.status.as_ref()?.browser_login.as_ref().filter(|b| b.platform == pl)
+}
+
+/// The button of the official API in the program's window: it opens the default browser,
+/// the arrow lists the others. While a browser is open, it stops waiting for it.
+fn api_button(
+    s: &Shell,
+    pl: Platform,
+    id: &'static str,
+    label: &'static str,
+    p: &Palette,
+    login: Handler,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    // the first steps have their button at the left edge
+    let left = id == "way-api";
+    if waiting(s, pl).is_some() {
+        let stop =
+            Shell::on(cx, move |s, _, cx| s.send(Request::CancelBrowserOAuth { platform: pl }, cx));
+        return ui::button(id, p, Kind::Cancel, None, t!(service.browser_cancel), stop)
+            .into_any_element();
+    }
+    let list = Shell::on(cx, move |s, window, cx| list_browsers(s, pl, window, cx));
+    let over = cx.listener(|s: &mut Shell, over: &bool, _, _| {
+        s.browser_menu.over_arrow = *over;
+        s.browser_menu.pressed_shut &= *over;
+    });
+    let menu = s.browser_menu.open.as_ref().map(|(menu, _)| menu.clone());
+    div()
+        .relative()
+        .flex_none()
+        .flex()
+        .child(ui::button(id, p, Kind::Primary, None, label, login).rounded_r(px(0.)))
+        .child(
+            ui::arrow_button("browser-list", p, list)
+                .aria_label(t!(service.browser_pick))
+                .on_hover(over),
+        )
+        .children(menu.map(|menu| {
+            // over the button there: it is near the bottom of the window
+            let (corner, spot) = if left {
+                (Anchor::BottomLeft, div().top(px(-6.)).left_0())
+            } else {
+                (Anchor::TopRight, div().top(px(40.)).right_0())
+            };
+            spot.absolute().child(deferred(
+                anchored().anchor(corner).snap_to_window_with_margin(px(8.)).child(menu),
+            ))
+        }))
+        .into_any_element()
+}
+
+/// What to do in the browser, while the program waits for it.
+fn waiting_note(s: &Shell, pl: Platform, p: &Palette) -> Option<Div> {
+    let login = waiting(s, pl)?;
+    let (title, note): (SharedString, SharedString) = if login.link {
+        (t!(service.browser_copied).into(), t!(service.browser_copied_note).into())
+    } else {
+        let title = match &login.browser {
+            Some(name) => t!(service.browser_open_in, browser = name).into(),
+            None => t!(service.browser_open).into(),
+        };
+        (title, t!(service.browser_open_note, service = pl.title()).into())
+    };
+    Some(
+        div()
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(px(8.))
+            .bg(p.seg)
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(title))
+            .child(ui::sub(p, note).text_size(px(12.))),
+    )
 }
 
 /// A way to sign in as the first-run steps list it.
@@ -400,16 +568,14 @@ pub(super) enum Way {
     AppPassword,
 }
 
-/// A browser connected to a desktop can request its site window. A headless server cannot.
+/// The ways that work from here: a browser cannot open the program's windows.
 pub(super) fn ways(pl: Platform, local: bool, server: bool) -> Vec<Way> {
     let mut out = Vec::new();
     for way in pl.service().sign_in {
         match way {
             SignIn::Site(site) => {
-                if !server {
-                    out.push(Way::Window);
-                }
                 if local {
+                    out.push(Way::Window);
                     out.extend(site.mail_link.as_ref().map(|_| Way::Link));
                 }
                 out.push(Way::Cookies);
@@ -454,9 +620,6 @@ pub(super) fn first_run_ways(s: &Shell, pl: Platform, p: &Palette, cx: &mut Cont
     let title = pl.title();
     block.children(ways.into_iter().map(|way| {
         let (name, note): (&'static str, String) = match way {
-            Way::Window if !s.caps.local => {
-                (t!(service.desktop_sign_in), t!(service.desktop_window, service = title))
-            }
             Way::Window => {
                 (t!(onboarding.way_window), t!(onboarding.way_window_note, service = title))
             }
@@ -549,32 +712,31 @@ fn way_form(s: &Shell, pl: Platform, way: Way, p: &Palette, cx: &mut Context<She
             if app.on_server && s.caps.server {
                 return block.child(server_oauth_form(s, pl, app, p, cx));
             }
+            let login = Shell::on(cx, move |s, window, cx| {
+                // the only way there is, with the secret typed above
+                if app.with_secret {
+                    return sign_in(s, pl, window, cx);
+                }
+                with_way(s, pl, AuthMode::OAuth, cx, move |s, cx| {
+                    s.send(
+                        Request::StartLogin {
+                            platform: pl,
+                            link: None,
+                            expected_mode: Some(AuthMode::OAuth),
+                        },
+                        cx,
+                    )
+                });
+            });
             block
                 .children(oauth_app_fields(s, pl, app, across, p, cx))
-                .child(div().flex().child(ui::button(
-                    "way-api",
-                    p,
-                    Kind::Primary,
-                    None,
-                    t!(common.sign_in),
-                    Shell::on(cx, move |s, window, cx| {
-                        // the only way there is, with the secret typed above
-                        if app.with_secret {
-                            return sign_in(s, pl, window, cx);
-                        }
-                        with_way(s, pl, AuthMode::OAuth, cx, move |s, cx| {
-                            s.send(
-                                Request::StartLogin {
-                                    platform: pl,
-                                    link: None,
-                                    expected_mode: Some(AuthMode::OAuth),
-                                },
-                                cx,
-                            )
-                        });
-                    }),
-                )))
-                .when(s.caps.local, |d| d.child(browser_action(s, pl, p, cx)))
+                .children(waiting_note(s, pl, p))
+                .child(div().flex().child(if s.caps.local {
+                    api_button(s, pl, "way-api", t!(common.sign_in), p, login, cx)
+                } else {
+                    ui::button("way-api", p, Kind::Primary, None, t!(common.sign_in), login)
+                        .into_any_element()
+                }))
         }
     }
 }
@@ -626,23 +788,22 @@ pub fn render(
     let login = move |cx: &mut Context<Shell>| {
         Shell::on(cx, move |s, window, cx| sign_in(s, pl, window, cx))
     };
-    // Site sign-in is completed on the computer running the desktop daemon.
-    let window_login = s.caps.local || (!s.caps.server && matches!(way, SignIn::Site(_)));
+    // the sign-in window opens on the computer that runs the program: only from its own window
+    let window_login = s.caps.local;
     // an app password is typed into the form below, here and in a browser alike
     let login_button = window_login && !matches!(way, SignIn::AppPassword(_));
 
+    // other browsers can be picked only on this computer
+    let api = s.caps.local && matches!(way, SignIn::OAuth(_));
+
     let actions: Vec<AnyElement> = match conn {
         Conn::Disconnected if !login_button => vec![],
+        Conn::Disconnected if api => {
+            vec![api_button(s, pl, "login", t!(common.sign_in), p, login(cx), cx)]
+        }
         Conn::Disconnected => vec![
-            ui::button(
-                "login",
-                p,
-                Kind::Primary,
-                None,
-                if s.caps.local { t!(common.sign_in) } else { t!(service.desktop_sign_in) },
-                login(cx),
-            )
-            .into_any_element(),
+            ui::button("login", p, Kind::Primary, None, t!(common.sign_in), login(cx))
+                .into_any_element(),
         ],
         _ => vec![
             ui::button(
@@ -704,14 +865,13 @@ pub fn render(
                 _ => t!(service.expired_elsewhere, service = pl.title()),
             }))
             .when(login_button, |d| {
-                d.child(ui::button(
-                    "relogin",
-                    p,
-                    Kind::Primary,
-                    None,
-                    t!(service.sign_in_again),
-                    login(cx),
-                ))
+                let label = t!(service.sign_in_again);
+                d.child(if api {
+                    api_button(s, pl, "relogin", label, p, login(cx), cx)
+                } else {
+                    ui::button("relogin", p, Kind::Primary, None, label, login(cx))
+                        .into_any_element()
+                })
             })
     });
 
@@ -750,7 +910,7 @@ pub fn render(
                 .text_size(px(12.))
                 .text_color(p.muted)
                 .line_height(relative(1.5))
-                .child(connection_note(pl, way, connected, s.caps.local, s.caps.server)),
+                .child(connection_note(pl, way, connected, window_login, s.caps.server)),
         );
     match way {
         SignIn::AppPassword(_) if !connected => {
@@ -758,26 +918,21 @@ pub fn render(
         }
         SignIn::AppPassword(_) => {}
         SignIn::Site(site) => {
-            if !s.caps.local && !s.caps.server && !connected {
-                conn_card = conn_card.child(ui::sub(p, site.note.get()));
-            }
             conn_card = conn_card.child(cookie_form(s, pl, site, p, cx));
             if let Some(mail) = &site.mail_link
-                && s.caps.local
+                && window_login
             {
                 conn_card = conn_card.child(mail_link_form(s, pl, mail, p, cx));
             }
         }
         SignIn::OAuth(app) => {
+            conn_card = conn_card.children(waiting_note(s, pl, p).filter(|_| s.caps.local));
             if app.on_server && s.caps.server && !connected {
                 conn_card = conn_card.child(server_oauth_form(s, pl, app, p, cx));
             }
             // an id is kept in the settings; a secret is typed for each sign-in
             if !app.with_secret || window_login && !connected {
                 conn_card = conn_card.children(oauth_app_fields(s, pl, app, false, p, cx));
-                if s.caps.local {
-                    conn_card = conn_card.child(browser_action(s, pl, p, cx));
-                }
             }
         }
     }
@@ -936,9 +1091,6 @@ fn connection_note(
     match way {
         SignIn::OAuth(app) if app.on_server && server => {
             t!(service.set_redirect, title = title, url = app.redirect_uri).into()
-        }
-        SignIn::Site(_) if !window_login && !server => {
-            t!(service.desktop_window, service = title).into()
         }
         SignIn::Site(_) if !window_login => t!(service.no_window_here).into(),
         SignIn::OAuth(_) if !window_login && pl.site_login().is_none() => {
@@ -1329,7 +1481,7 @@ fn cookie_form(
     p: &Palette,
     cx: &mut Context<Shell>,
 ) -> Div {
-    let open = s.caps.server || s.service_inputs.cookies_open;
+    let open = !s.caps.local || s.service_inputs.cookies_open;
     let result = s.service_inputs.cookie_result.as_ref().filter(|r| r.0 == pl).map(|r| r.1.clone());
     let block = ui::row_divider(p).pt(px(12.)).flex().flex_col().gap(px(8.));
     if !open {
@@ -1422,9 +1574,8 @@ mod tests {
             (Platform::BLUESKY, true, false, vec![AppPassword]),
             (Platform::TUMBLR, true, false, vec![Api]),
             // a browser: the desktop program, then a server
-            (Platform::REDDIT, false, false, vec![Window, Cookies]),
-            (Platform::PIXIV, false, false, vec![Window, Cookies]),
-            (Platform::X, false, false, vec![Window, Cookies]),
+            (Platform::REDDIT, false, false, vec![Cookies]),
+            (Platform::X, false, false, vec![Cookies]),
             (Platform::TUMBLR, false, false, vec![]),
             (Platform::X, false, true, vec![Cookies]),
             (Platform::TUMBLR, false, true, vec![Api]),
@@ -1459,7 +1610,7 @@ mod tests {
             ),
             (note(Platform::PIXIV, Cookie, true, true, false), "Pixiv подключён через сайт"),
             // a browser: the desktop program, then a server
-            (note(Platform::X, Cookie, false, false, false), "Окно X откроется на компьютере"),
+            (note(Platform::X, Cookie, false, false, false), "Отсюда окно для входа не открыть"),
             (note(Platform::PIXIV, Cookie, false, false, true), "Отсюда окно для входа не открыть"),
             (
                 note(Platform::REDDIT, OAuth, false, false, false),

@@ -218,11 +218,23 @@ pub struct ComponentDownload {
     pub total: Option<u64>,
 }
 
+/// A sign-in that goes on in a browser of this computer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrowserLogin {
+    pub platform: Platform,
+    /// The browser the user picked; none for the default one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser: Option<String>,
+    /// The user took the link to open it themselves.
+    #[serde(default)]
+    pub link: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DaemonStatus {
-    /// Waiting for an authorization link opened in another browser. No URL or state here.
+    /// A sign-in waits for the user's browser. No URL or state here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub browser_login: Option<Platform>,
+    pub browser_login: Option<BrowserLogin>,
     #[serde(default)]
     pub components: Option<ComponentStatus>,
     pub version: String,

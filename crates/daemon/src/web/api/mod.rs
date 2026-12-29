@@ -137,7 +137,7 @@ fn reply(r: IpcResponse) -> Response {
         IpcResponse::ApiTokenCreated { token, info } => {
             (StatusCode::CREATED, Json(json!({ "token": token, "info": info }))).into_response()
         }
-        IpcResponse::BrowserOAuth { .. } | IpcResponse::Event(_) => {
+        IpcResponse::Browsers(_) | IpcResponse::BrowserOAuth { .. } | IpcResponse::Event(_) => {
             error(StatusCode::INTERNAL_SERVER_ERROR, "unexpected answer")
         }
     }

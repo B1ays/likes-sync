@@ -1041,8 +1041,13 @@ components:
         version: { type: string }
         phase: { $ref: "#/components/schemas/SyncPhase" }
         browser_login:
-          description: Service awaiting browser confirmation on this computer. Omitted while idle.
-          $ref: "#/components/schemas/Platform"
+          description: A sign-in awaiting confirmation in a browser of this computer. Omitted while idle.
+          type: object
+          required: [platform, link]
+          properties:
+            platform: { $ref: "#/components/schemas/Platform" }
+            browser: { type: string, description: The browser the user picked; omitted for the default one }
+            link: { type: boolean, description: The user took the link to open it themselves }
         sync_cancelling: { type: boolean, description: The sync was told to stop and is finishing }
         current_source:
           oneOf: [{ $ref: "#/components/schemas/Source" }, { type: "null" }]

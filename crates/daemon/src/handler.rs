@@ -62,9 +62,14 @@ impl Handler for IpcHandler {
                     Err(e) => Response::error(e),
                 }
             }
-            Request::BrowserOAuth { platform, client_secret } => {
-                match accounts::browser_oauth(app, platform, client_secret) {
-                    Ok(url) => Response::BrowserOAuth { url },
+            Request::Browsers => match tokio::task::spawn_blocking(crate::browsers::list).await {
+                Ok(list) => Response::Browsers(list),
+                Err(e) => Response::error(anyhow::Error::from(e)),
+            },
+            Request::BrowserOAuth { platform, client_secret, open } => {
+                match accounts::browser_oauth(app, platform, client_secret, open) {
+                    Ok(Some(url)) => Response::BrowserOAuth { url },
+                    Ok(None) => Response::Ok,
                     Err(e) => Response::error(e),
                 }
             }

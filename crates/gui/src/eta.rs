@@ -84,10 +84,10 @@ impl Eta {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn status(phase: SyncPhase, done: u64) -> DaemonStatus {
+    pub(crate) fn status(phase: SyncPhase, done: u64) -> DaemonStatus {
         let mut s: DaemonStatus = serde_json::from_value(serde_json::json!({
             "version": "0", "phase": "idle", "current_source": null,
             "progress_done": 0, "progress_total": 0, "last_sync": null, "next_sync": null,

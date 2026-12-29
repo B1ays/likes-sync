@@ -154,6 +154,24 @@ pub fn button(
     pressable(button_face(id, p, kind, ic, label), p, on_click)
 }
 
+/// The narrow right part of a primary button, for the other ways to do the same.
+pub fn arrow_button(id: impl Into<ElementId>, p: &Palette, on_click: Handler) -> Stateful<Div> {
+    let line = p.on_accent.opacity(0.35);
+    let face = div()
+        .id(id.into())
+        .flex_none()
+        .h(px(34.))
+        .px(px(9.))
+        .rounded_r(px(7.))
+        .bg(p.accent)
+        .border_l_1()
+        .border_color(line)
+        .flex()
+        .items_center()
+        .child(icon(IconName::ChevronDown, 16., p.on_accent));
+    pressable(face, p, on_click)
+}
+
 /// A button with one of the [`Extra`] icons.
 pub fn extra_button(
     id: impl Into<ElementId>,

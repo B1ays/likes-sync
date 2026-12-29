@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use likes_core::model::*;
+use likes_core::protocol::OpenIn;
 use likes_core::secrets::Credential;
 use likes_core::service::SignIn;
 use likes_ipc::LogLevel;
@@ -13,6 +14,7 @@ use likes_providers::oauth;
 use tokio::io::AsyncBufReadExt;
 
 use crate::app::App;
+use crate::browsers;
 
 /// Starts an interactive login in the background. `link` is a Reddit one-time
 /// sign-in link; it is a credential, so it is never logged.
@@ -23,8 +25,7 @@ pub fn start_login(
     keys: Option<(String, String)>,
     expected_mode: Option<AuthMode>,
 ) -> Result<()> {
-    let _change =
-        app.changing_plugins.try_lock().map_err(|_| anyhow::anyhow!(t!(error.window_open)))?;
+    let _change = plugins_still(app)?;
     let settings = app.settings();
     let (title, key) = (platform.title(), platform.as_str());
     let Some(way) = settings.sign_in(platform) else {
@@ -64,6 +65,13 @@ pub fn start_login(
             Some((mail.check)(&l).with_context(|| t!(error.not_mail_link, title = title))?)
         }
     };
+    if let SignIn::OAuth(_) = way {
+        let (id, secret) = match keys {
+            Some((id, secret)) => (id, Some(secret)),
+            None => (chosen_id, None),
+        };
+        return browser_login(app, platform, &id, secret, Place::Default).map(drop);
+    }
     {
         let mut running = app.login_running.lock().unwrap();
         if running.is_some() {
@@ -73,31 +81,30 @@ pub fn start_login(
     }
     let app = app.clone();
     tokio::spawn(async move {
-        let mode = way.mode();
-        let result = match way {
-            SignIn::Site(_) => cookie_login(platform, link).await,
-            SignIn::OAuth(_) | SignIn::AppPassword(_) => {
-                oauth_login(&app, platform, keys, &chosen_id).await
-            }
-        };
-        complete(&app, platform, mode, result, &chosen_id).await;
+        let result = cookie_login(platform, link).await;
+        complete(&app, platform, way.mode(), result, &chosen_id).await;
         *app.login_running.lock().unwrap() = None;
     });
     Ok(())
 }
 
-/// A separate browser or container on this same machine. The user selects
-/// the browser, never a path or command from a plugin. No HTTP API for the URL.
+/// Nothing installs or removes a plugin while the answer is held.
+fn plugins_still(app: &App) -> Result<tokio::sync::MutexGuard<'_, ()>> {
+    app.changing_plugins.try_lock().map_err(|_| anyhow::anyhow!(t!(error.plugins_changing)))
+}
+
+/// Signs in through the official API in a place the user picked in the program's own
+/// window. The answer is the link, when the user takes it. No HTTP API for this.
 pub(crate) fn browser_oauth(
     app: &Arc<App>,
     platform: Platform,
     secret: Option<String>,
-) -> Result<String> {
+    open: OpenIn,
+) -> Result<Option<String>> {
     if app.is_server() {
         bail!(t!(error.not_in_browser));
     }
-    let _change =
-        app.changing_plugins.try_lock().map_err(|_| anyhow::anyhow!(t!(error.window_open)))?;
+    let _change = plugins_still(app)?;
     let settings = app.settings();
     let Some(SignIn::OAuth(spec)) = settings.sign_in(platform) else {
         bail!(t!(error.browser_needs_oauth));
@@ -106,16 +113,52 @@ pub(crate) fn browser_oauth(
     {
         bail!(t!(error.keys_in_window));
     }
-    let id = settings.platform(platform).client_id.trim();
+    let place = match open {
+        OpenIn::Browser(id) => Place::Browser(browsers::by_id(&id)?),
+        OpenIn::Link => Place::Link,
+    };
+    browser_login(app, platform, &settings.platform(platform).client_id, secret, place)
+}
+
+enum Place {
+    Default,
+    Browser(browsers::Found),
+    Link,
+}
+
+/// Opens the service's page and waits for its answer in the background.
+fn browser_login(
+    app: &Arc<App>,
+    platform: Platform,
+    client_id: &str,
+    secret: Option<String>,
+    place: Place,
+) -> Result<Option<String>> {
+    let chosen_id = app.settings().platform(platform).client_id.clone();
     let mut running = app.login_running.lock().unwrap();
     if running.is_some() {
         bail!(t!(error.window_open));
     }
-    let login = oauth::begin(platform, id)?;
+    let login = oauth::begin(platform, client_id.trim())?;
     let result = app.callback.prepare(&login)?;
+    let opened = match &place {
+        Place::Default => open::that_detached(&login.url).context("open browser"),
+        Place::Browser(browser) => browser.open(&login.url),
+        Place::Link => Ok(()),
+    };
+    if let Err(e) = opened {
+        app.callback.cancel(platform);
+        return Err(e);
+    }
     *running = Some(platform);
-    let url = login.url.clone();
-    app.update_status(|s| s.browser_login = Some(platform));
+    drop(running);
+    let link = matches!(place, Place::Link);
+    let browser = match place {
+        Place::Browser(browser) => Some(browser.name),
+        Place::Default | Place::Link => None,
+    };
+    app.update_status(|s| s.browser_login = Some(BrowserLogin { platform, browser, link }));
+    let url = link.then(|| login.url.clone());
     let app = app.clone();
     tokio::spawn(async move {
         let answer = app.callback.wait(&login, result).await;
@@ -124,21 +167,23 @@ pub(crate) fn browser_oauth(
             let Some(code) = answer? else { return Ok(None) };
             let current = app.settings();
             if !matches!(current.sign_in(platform), Some(SignIn::OAuth(_)))
-                || current.platform(platform).client_id.trim() != login.client_id
+                || current.platform(platform).client_id != chosen_id
             {
                 bail!(t!(error.sign_in_interrupted));
             }
             Ok(Some(oauth::exchange_code(&login, &code, secret).await?))
         }
         .await;
-        complete(&app, platform, AuthMode::OAuth, result, &login.client_id).await;
+        complete(&app, platform, AuthMode::OAuth, result, &chosen_id).await;
         *app.login_running.lock().unwrap() = None;
     });
     Ok(url)
 }
 
 pub(crate) fn cancel_browser_oauth(app: &App, platform: Platform) -> Result<()> {
-    if app.status().browser_login != Some(platform) || !app.callback.cancel(platform) {
+    if app.status().browser_login.is_none_or(|b| b.platform != platform)
+        || !app.callback.cancel(platform)
+    {
         bail!(t!(error.attempt_expired));
     }
     Ok(())
@@ -354,21 +399,6 @@ async fn cookie_login(platform: Platform, link: Option<String>) -> Result<Option
         bail!(t!(error.sign_in_interrupted));
     }
     Ok(Some(Credential { cookies, ..Default::default() }))
-}
-
-async fn oauth_login(
-    app: &App,
-    platform: Platform,
-    keys: Option<(String, String)>,
-    chosen_id: &str,
-) -> Result<Option<Credential>> {
-    let (client_id, secret) = match keys {
-        Some((id, secret)) => (id, Some(secret)),
-        None => (chosen_id.to_string(), None),
-    };
-    let login = oauth::begin(platform, &client_id)?;
-    let Some(code) = app.callback.authorize(&login).await? else { return Ok(None) };
-    Ok(Some(oauth::exchange_code(&login, &code, secret).await?))
 }
 
 pub fn logout(app: &App, platform: Platform) -> Result<()> {
