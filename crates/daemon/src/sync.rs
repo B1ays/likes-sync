@@ -794,6 +794,7 @@ pub(crate) async fn analyze(
         return Ok(None);
     };
     if let Some(e) = tensorrt_error {
+        app.update_status(|s| s.classifier_runtime = Some(Component::DirectMl));
         app.log(LogLevel::Warn, t!(log.tensorrt_unavailable, e = e));
     }
     if let Some(e) = pixai_error {
@@ -847,6 +848,13 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
                 app.log(LogLevel::Warn, t!(log.pixai_unavailable, e = e));
             }
             let pixai = c.uses_pixai();
+            let runtime = if c.uses_tensorrt() {
+                Component::TensorRt
+            } else if c.gpu.is_some() {
+                Component::DirectMl
+            } else {
+                Component::Runtime
+            };
             if ANNOUNCED.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 tracing::info!("models loaded · {device}");
             } else {
@@ -859,6 +867,7 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
                 s.classifier_message = None;
                 s.classifier_device = Some(device);
                 s.classifier_pixai = pixai;
+                s.classifier_runtime = Some(runtime);
             });
         }
         Ok(Err(e)) => {
@@ -931,6 +940,7 @@ pub async fn reload_classifier(app: &Arc<App>) {
             s.classifier_ready = false;
             s.classifier_device = None;
             s.classifier_pixai = false;
+            s.classifier_runtime = None;
         });
     }
     let settings = app.settings();

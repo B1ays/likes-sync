@@ -1,13 +1,14 @@
 //! AI features, tags and folders.
 
+use gpui_kit::component::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::config::Settings;
+use likes_core::config::{ClassifierSettings, Settings};
 use likes_core::i18n::Msg;
-use likes_core::model::{AiLevel, Component, FolderKind};
+use likes_core::model::{AiLevel, Component, ComponentStatus, FolderKind};
 use likes_core::{msg, t};
 
 use super::{SettingsPage, section};
@@ -23,24 +24,73 @@ const FOLDER_HINTS: [(FolderKind, Msg); 6] = [
     (FolderKind::Other, msg!(sorting.other)),
 ];
 
+/// What the AI features setting changes: the name, whether it works with this level, and
+/// whether its own switch is on.
+fn feature_list(cls: &ClassifierSettings) -> [(Msg, bool, bool); 6] {
+    let (sorts, full) = (cls.ai != AiLevel::None, cls.ai == AiLevel::Full);
+    [
+        (msg!(ai.folders), sorts, cls.enabled),
+        (msg!(ai.comics), full, cls.enabled),
+        (msg!(ai.tags), full, true),
+        (msg!(ai.similar), full, true),
+        (msg!(ai.text), full, cls.read_text),
+        (msg!(ai.nsfw), full, cls.nsfw_from_image),
+    ]
+}
+
+fn features(p: &Palette, cls: &ClassifierSettings) -> Div {
+    let rows = feature_list(cls).into_iter().map(|(name, possible, on)| {
+        let works = possible && on;
+        let (icon, color) =
+            if works { (IconName::Check, p.ok) } else { (IconName::Close, p.muted) };
+        let name = name.get();
+        let text = if possible && !on { t!(ai.switched_off, name = name) } else { name.into() };
+        div()
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .child(div().flex_none().mt(px(3.)).child(ui::icon(icon, 15., color)))
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(px(13.5))
+                    .line_height(px(21.))
+                    .when(!works, |d| d.text_color(p.muted))
+                    .child(text),
+            )
+    });
+    div().flex().flex_col().gap(px(6.)).children(rows)
+}
+
+/// What will run the models on the graphics card once they are loaded; None without DirectML.
+fn runtime_for(level: AiLevel, c: &ComponentStatus) -> Option<Component> {
+    let used = level.components(Some(c.card()));
+    [Component::TensorRt, Component::DirectMl].into_iter().find(|x| {
+        used.contains(x) && c.installed.contains(x) && c.installed.contains(&Component::DirectMl)
+    })
+}
+
+fn gpu_note(runtime: Option<Component>) -> String {
+    match runtime {
+        Some(Component::Runtime) => t!(sorting.gpu_unused).into(),
+        Some(c) => t!(sorting.gpu_on, runtime = crate::components::title(c)),
+        None => t!(sorting.gpu_needs).into(),
+    }
+}
+
 impl SettingsPage {
     /// Which models are used, and where they run.
     pub(super) fn ai_section(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
         let cls = &self.draft.classifier;
         let status = self.shell.upgrade().and_then(|s| s.read(cx).status.clone());
-        let device = status.as_ref().and_then(|st| st.classifier_device.clone());
-        let pixai = status.as_ref().is_some_and(|st| st.classifier_pixai);
-        let directml = status
-            .as_ref()
-            .and_then(|st| st.components.as_ref())
-            .is_some_and(|c| c.installed.contains(&Component::DirectMl));
-        let gpu_note = match (&device, cls.gpu) {
-            (Some(dev), true) if pixai => t!(sorting.gpu_pixai, dev = dev),
-            (Some(dev), true) if dev != "CPU" => t!(sorting.gpu_on, dev = dev),
-            (Some(_), true) => t!(sorting.gpu_unused).to_string(),
-            // the models are loaded with the first picture
-            (None, true) if directml => t!(sorting.gpu_waits).to_string(),
-            _ => t!(sorting.gpu_needs).to_string(),
+        let changed = cls.ai != self.server.classifier.ai || cls.gpu != self.server.classifier.gpu;
+        let components = status.as_ref().and_then(|st| st.components.as_ref());
+        // the loaded models follow the saved settings, not the ones being changed
+        let loaded = status.as_ref().and_then(|st| st.classifier_runtime).filter(|_| !changed);
+        let gpu_note = if cls.gpu {
+            gpu_note(loaded.or_else(|| components.and_then(|c| runtime_for(cls.ai, c))))
+        } else {
+            String::new()
         };
         let item = |label: &str,
                     level: AiLevel,
@@ -60,17 +110,11 @@ impl SettingsPage {
             item(t!(ai.basic), AiLevel::Basic, cx),
             item(t!(ai.full), AiLevel::Full, cx),
         ];
-        let note = match cls.ai {
-            AiLevel::None => t!(ai.none_note),
-            AiLevel::Basic => t!(ai.basic_note),
-            AiLevel::Full => t!(ai.full_note),
-        };
         let small =
             |text: &str| div().text_size(px(12.)).text_color(p.muted).child(text.to_string());
         // only what this choice adds: files missing from before have their own buttons
-        let changed = cls.ai != self.server.classifier.ai || cls.gpu != self.server.classifier.gpu;
         let missing = changed
-            && status.and_then(|st| st.components).is_some_and(|c| {
+            && components.is_some_and(|c| {
                 cls.ai
                     .components((self.caps.windows && cls.gpu).then(|| c.card()))
                     .iter()
@@ -79,7 +123,8 @@ impl SettingsPage {
         section(p, t!(ai.title))
             .gap(px(12.))
             .child(ui::segmented(p, "ai-level", items))
-            .child(small(note))
+            .child(features(p, cls))
+            .child(small(t!(ai.copies_note)))
             // DirectML is Windows only; on Linux the models run on the processor
             .when(self.caps.windows && cls.ai != AiLevel::None, |d| {
                 d.child(self.toggle(
@@ -125,7 +170,9 @@ impl SettingsPage {
                             .font_weight(FontWeight::MEDIUM)
                             .child(title.to_string()),
                     )
-                    .child(div().text_size(px(12.)).text_color(p.muted).child(note)),
+                    .when(!note.is_empty(), |d| {
+                        d.child(div().text_size(px(12.)).text_color(p.muted).child(note))
+                    }),
             )
     }
 
@@ -265,5 +312,45 @@ impl SettingsPage {
                     })
                 },
             )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AiLevel, ClassifierSettings, Component, ComponentStatus};
+    use super::{feature_list, runtime_for};
+
+    #[test]
+    fn features_follow_the_level_and_their_switches() {
+        let works = |ai, on| {
+            let cls = ClassifierSettings {
+                ai,
+                enabled: on,
+                read_text: on,
+                nsfw_from_image: on,
+                ..Default::default()
+            };
+            feature_list(&cls).map(|(_, possible, on)| possible && on)
+        };
+        assert_eq!(works(AiLevel::None, true), [false; 6]);
+        assert_eq!(works(AiLevel::Basic, true), [true, false, false, false, false, false]);
+        assert_eq!(works(AiLevel::Full, true), [true; 6]);
+        assert_eq!(works(AiLevel::Full, false), [false, false, true, true, false, false]);
+    }
+
+    #[test]
+    fn names_what_runs_on_the_card() {
+        let with = |installed: &[Component]| ComponentStatus {
+            installed: installed.to_vec(),
+            tensor_rt_fits: true,
+            ..Default::default()
+        };
+        let both = with(&[Component::DirectMl, Component::TensorRt]);
+        assert_eq!(runtime_for(AiLevel::Full, &both), Some(Component::TensorRt));
+        assert_eq!(runtime_for(AiLevel::Basic, &both), Some(Component::DirectMl));
+        let one = with(&[Component::DirectMl]);
+        assert_eq!(runtime_for(AiLevel::Full, &one), Some(Component::DirectMl));
+        // it works only together with DirectML
+        assert_eq!(runtime_for(AiLevel::Full, &with(&[Component::TensorRt])), None);
     }
 }

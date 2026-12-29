@@ -305,6 +305,10 @@ pub struct DaemonStatus {
     /// PixAI finds the tags, not WD Tagger.
     #[serde(default)]
     pub classifier_pixai: bool,
+    /// What runs the loaded models: TensorRT RTX, if it finds the tags, DirectML or
+    /// ONNX Runtime on the processor.
+    #[serde(default)]
+    pub classifier_runtime: Option<Component>,
     /// Progress of a pass over stored files (analysis, re-sort), separate from the sync.
     #[serde(default)]
     pub sorting_done: u64,

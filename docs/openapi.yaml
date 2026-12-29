@@ -1069,6 +1069,10 @@ components:
           type: [string, "null"]
           description: What the models run on, the name of the video card or "CPU"
         classifier_pixai: { type: boolean, description: "PixAI finds the tags, not WD Tagger" }
+        classifier_runtime:
+          type: [string, "null"]
+          enum: [runtime, direct_ml, tensor_rt, null]
+          description: What runs the loaded models, runtime is ONNX Runtime on the processor; null until they are loaded
         sorting_done: { type: integer, description: Progress of a pass over stored files }
         sorting_total: { type: integer }
         sorting_cancellable: { type: boolean, description: The pass may be stopped }

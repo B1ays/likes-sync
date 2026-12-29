@@ -11,7 +11,7 @@ use crate::palette::Palette;
 use crate::shell::Shell;
 use crate::ui::{self, Kind};
 
-fn title(c: Component) -> &'static str {
+pub(crate) fn title(c: Component) -> &'static str {
     match c {
         Component::Siglip => "SigLIP 2 B/16",
         Component::Tagger => "WD ViT Tagger v3",
@@ -23,8 +23,10 @@ fn title(c: Component) -> &'static str {
     }
 }
 
-fn description(c: Component) -> &'static str {
+fn description(c: Component, level: AiLevel) -> &'static str {
     match c {
+        // similar pictures are found by the tagger's features too
+        Component::Siglip if level == AiLevel::Basic => t!(components.siglip_basic),
         Component::Siglip => t!(components.siglip),
         Component::Tagger => t!(components.tagger),
         Component::Ocr => t!(components.ocr),
@@ -184,7 +186,7 @@ pub fn settings(
                     .child(div().font_weight(FontWeight::MEDIUM).child(title(c)))
                     .child(div().text_size(px(12.)).text_color(color).child(label)),
             )
-            .child(ui::sub(p, description(c)))
+            .child(ui::sub(p, description(c, level)))
             .when(!installed && !busy, |row| {
                 row.child(div().flex().child(ui::link(
                     ("component", c as usize),
