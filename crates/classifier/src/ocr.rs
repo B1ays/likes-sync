@@ -100,6 +100,56 @@ pub struct TextReader {
     cyrillic: Reader,
 }
 
+/// A part of a picture made ready for the model that finds lines.
+struct View {
+    input: Array4<f32>,
+    size: (u32, u32),
+    /// From the model's pixels to those of the part.
+    scale: (f32, f32),
+}
+
+impl View {
+    fn new(img: &RgbImage, part: &Part) -> Result<Self> {
+        let cut;
+        let img = if (part.w, part.h) == img.dimensions() {
+            img
+        } else {
+            cut = image::imageops::crop_imm(img, part.x, part.y, part.w, part.h).to_image();
+            &cut
+        };
+        let (iw, ih) = (img.width() as f32, img.height() as f32);
+        let most = LONG_SIDE / iw.max(ih);
+        let mut scale = most.min(1.);
+        if iw.min(ih) * scale < SHORT_SIDE {
+            scale = scale.max((SHORT_SIDE / iw.min(ih)).min(most));
+        }
+        let side = |v: f32| (((v * scale / 32.).round() as u32) * 32).max(32);
+        let (w, h) = (side(iw), side(ih));
+        let small = resized(img, w, h)?;
+        const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
+        const STD: [f32; 3] = [0.229, 0.224, 0.225];
+        let input = bgr(&small, w, |c, v| (v / 255. - MEAN[c]) / STD[c]);
+        Ok(Self { input, size: (w, h), scale: (iw / w as f32, ih / h as f32) })
+    }
+}
+
+/// A picture made ready for reading. Needs no models: the next one can be prepared while
+/// they work.
+pub struct Page {
+    img: RgbImage,
+    /// Only the first part: all those of a long picture would take too much memory.
+    first: Option<View>,
+}
+
+impl Page {
+    /// An error means that the file is not a picture that can be read.
+    pub fn new(bytes: &[u8]) -> Result<Self> {
+        let img = on_white(&image::load_from_memory(bytes)?);
+        let first = parts(img.width(), img.height()).first().map(|p| View::new(&img, p));
+        Ok(Self { first: first.transpose()?, img })
+    }
+}
+
 struct Line {
     quad: Quad,
     text: String,
@@ -140,18 +190,10 @@ impl TextReader {
     }
 
     /// Everything readable in a picture, a block of text per line; empty when there is none.
-    /// A file that is not a picture has none either; an error is the models' own.
-    pub fn read(&mut self, bytes: &[u8]) -> Result<String> {
-        let img = match image::load_from_memory(bytes) {
-            Ok(img) => on_white(&img),
-            Err(e) => {
-                tracing::warn!("no text read: {e}");
-                return Ok(String::new());
-            }
-        };
+    pub fn read(&mut self, mut page: Page) -> Result<String> {
         let mut lines = Vec::new();
-        for quad in self.find_lines(&img)? {
-            let Some(crop) = cut_out(&img, &quad) else { continue };
+        for quad in self.find_lines(&mut page)? {
+            let Some(crop) = cut_out(&page.img, &quad) else { continue };
             if let Some(text) = self.read_line(&crop)? {
                 lines.push(Line { quad, text });
             }
@@ -159,16 +201,12 @@ impl TextReader {
         Ok(join(lines))
     }
 
-    fn find_lines(&mut self, img: &RgbImage) -> Result<Vec<Quad>> {
+    fn find_lines(&mut self, page: &mut Page) -> Result<Vec<Quad>> {
         let mut out = Vec::new();
-        for part in parts(img.width(), img.height()) {
-            let whole = part.w == img.width() && part.h == img.height();
-            let cut;
-            let view = if whole {
-                img
-            } else {
-                cut = image::imageops::crop_imm(img, part.x, part.y, part.w, part.h).to_image();
-                &cut
+        for part in parts(page.img.width(), page.img.height()) {
+            let view = match page.first.take() {
+                Some(v) => v,
+                None => View::new(&page.img, &part)?,
             };
             for mut q in self.lines_in(view)? {
                 q.0.iter_mut().for_each(|p| *p = P(p.0 + part.x as f32, p.1 + part.y as f32));
@@ -182,22 +220,10 @@ impl TextReader {
         Ok(out)
     }
 
-    fn lines_in(&mut self, img: &RgbImage) -> Result<Vec<Quad>> {
-        let (iw, ih) = (img.width() as f32, img.height() as f32);
-        let most = LONG_SIDE / iw.max(ih);
-        let mut scale = most.min(1.);
-        if iw.min(ih) * scale < SHORT_SIDE {
-            scale = scale.max((SHORT_SIDE / iw.min(ih)).min(most));
-        }
-        let side = |v: f32| (((v * scale / 32.).round() as u32) * 32).max(32);
-        let (w, h) = (side(iw), side(ih));
-        let small = resized(img, w, h)?;
-        const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
-        const STD: [f32; 3] = [0.229, 0.224, 0.225];
-        let input = bgr(&small, w, |c, v| (v / 255. - MEAN[c]) / STD[c]);
+    fn lines_in(&mut self, view: View) -> Result<Vec<Quad>> {
+        let View { input, size: (w, h), scale: (kx, ky) } = view;
         let (shape, map) = self.lines.run(input)?;
         ensure!(shape == [1, 1, h as usize, w as usize], "unexpected map of lines: {shape:?}");
-        let (kx, ky) = (iw / w as f32, ih / h as f32);
         let mut quads = boxes(&map, w as usize, h as usize);
         quads.iter_mut().flat_map(|q| &mut q.0).for_each(|p| *p = P(p.0 * kx, p.1 * ky));
         Ok(quads)

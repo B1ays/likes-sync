@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 pub use assets::OcrPaths;
 pub use assets::{AssetPaths, GpuRuntime, ensure_assets, ensure_gpu_runtime};
-pub use ocr::TextReader;
+pub use ocr::{Page, TextReader};
 pub use siglip::Siglip;
 pub use tensorrt::{TensorRt, fits as fits_tensorrt};
 

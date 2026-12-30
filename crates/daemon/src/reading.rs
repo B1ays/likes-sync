@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use likes_classifier::{AssetPaths, OcrPaths, TextReader, assets};
+use futures::StreamExt;
+use likes_classifier::{AssetPaths, OcrPaths, Page, TextReader, assets};
 use likes_core::model::{AiLevel, Component};
 use likes_core::t;
 use likes_ipc::LogLevel;
@@ -47,6 +48,10 @@ pub fn spawn(app: &Arc<App>) {
     });
 }
 
+/// The picture being taken and the one after it: preparing takes a fraction of what the
+/// models need, so more of them would only wait in memory.
+const PREPARED: usize = 2;
+
 /// Pictures the models may fail on in a row before the pass gives up.
 const GIVE_UP: u32 = 3;
 
@@ -83,12 +88,19 @@ async fn run(app: &Arc<App>) -> Result<()> {
     let total = targets.len() as u64;
     app.update_status(|s| (s.reading_done, s.reading_total) = (0, total));
     let (mut read, mut with_text, mut failed_in_a_row) = (0u64, 0u64, 0u32);
-    for id in targets {
+    // the next picture is prepared while the models work on this one
+    let mut pages = futures::stream::iter(targets)
+        .map(|id| {
+            let page = tokio::spawn(prepare(app.clone(), id));
+            async move { (id, page.await.context("preparing stopped").flatten()) }
+        })
+        .buffered(PREPARED);
+    while let Some((id, page)) = pages.next().await {
         wait_for_others(app).await;
         if !wanted(app) {
             break;
         }
-        match one(app, &reader, id).await {
+        match one(app, &reader, id, page).await {
             Ok(Some(has_text)) => {
                 read += 1;
                 with_text += u64::from(has_text);
@@ -118,19 +130,48 @@ async fn wait_for_others(app: &App) {
     }
 }
 
-/// Whether the picture has text; None when the file is not there now: it is tried again
-/// in the next pass.
-async fn one(app: &Arc<App>, reader: &Arc<Mutex<TextReader>>, id: i64) -> Result<Option<bool>> {
+enum Prepared {
+    Page(Page),
+    /// Not a picture: there is nothing to read in it.
+    Unreadable,
+    /// The file is not there now: it is tried again in the next pass.
+    Missing,
+}
+
+async fn prepare(app: Arc<App>, id: i64) -> Result<Prepared> {
     // the file may have moved since the list was made
     let path = app.db.lock().unwrap().media_by_id(id)?.and_then(|m| m.path);
-    let Some(path) = path else { return Ok(None) };
-    let Ok(bytes) = tokio::fs::read(&path).await else { return Ok(None) };
-    let reader = reader.clone();
-    let text = tokio::task::spawn_blocking(move || {
-        reader.lock().unwrap_or_else(|e| e.into_inner()).read(&bytes)
-    })
-    .await
-    .context("reading stopped")??;
+    let Some(path) = path else { return Ok(Prepared::Missing) };
+    let Ok(bytes) = tokio::fs::read(&path).await else { return Ok(Prepared::Missing) };
+    let page = tokio::task::spawn_blocking(move || Page::new(&bytes)).await?;
+    Ok(page.map_or_else(
+        |e| {
+            tracing::warn!("no text read from file {id}: {e:#}");
+            Prepared::Unreadable
+        },
+        Prepared::Page,
+    ))
+}
+
+/// Whether the picture has text; None when its file is not there now.
+async fn one(
+    app: &Arc<App>,
+    reader: &Arc<Mutex<TextReader>>,
+    id: i64,
+    page: Result<Prepared>,
+) -> Result<Option<bool>> {
+    let text = match page? {
+        Prepared::Missing => return Ok(None),
+        Prepared::Unreadable => String::new(),
+        Prepared::Page(page) => {
+            let reader = reader.clone();
+            tokio::task::spawn_blocking(move || {
+                reader.lock().unwrap_or_else(|e| e.into_inner()).read(page)
+            })
+            .await
+            .context("reading stopped")??
+        }
+    };
     app.db.lock().unwrap().set_text(id, &text)?;
     Ok(Some(!text.is_empty()))
 }

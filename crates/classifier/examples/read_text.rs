@@ -1,6 +1,6 @@
 //! Reads the text of pictures: read_text <models dir> [--gpu] <file>... ; a JSON line each.
 
-use likes_classifier::{Accel, AssetPaths, GpuRuntime, OcrPaths, TextReader};
+use likes_classifier::{Accel, AssetPaths, GpuRuntime, OcrPaths, Page, TextReader};
 
 fn main() -> anyhow::Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -14,7 +14,7 @@ fn main() -> anyhow::Result<()> {
     eprintln!("gpu: {}, error: {:?}", r.gpu, r.gpu_error);
     for f in args {
         let t = std::time::Instant::now();
-        let text = r.read(&std::fs::read(&f)?);
+        let text = Page::new(&std::fs::read(&f)?).and_then(|p| r.read(p));
         let ms = t.elapsed().as_millis() as u64;
         println!(
             "{}",
