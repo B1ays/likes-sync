@@ -410,6 +410,36 @@ fn descriptions_keep_the_part_of_the_tagger() {
 }
 
 #[test]
+fn pictures_read_before_are_read_again() {
+    let conn = Connection::open_in_memory().unwrap();
+    for sql in &SCHEMA[..13] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch("PRAGMA user_version = 13;").unwrap();
+    for (id, text) in [(1, Some("HUNGRY")), (2, Some("")), (3, None)] {
+        conn.execute(
+            "INSERT INTO posts (platform, post_id, author, title, permalink, first_seen)
+             VALUES ('reddit', ?1, '', '', '', '2026-12-01')",
+            [id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO media (id, platform, post_id, source, idx, url, kind, status, path, group_id, feed_order, text)
+             VALUES (?1, 'reddit', ?1, 'reddit_saved', 0, ?1, 'image', 'done', 'C:/x.jpg', ?1, -?1, ?2)",
+            rusqlite::params![id, text],
+        )
+        .unwrap();
+    }
+    let db = Db::init(conn).unwrap();
+    // never read ones go first
+    assert_eq!(db.without_text().unwrap(), [3, 1, 2]);
+    let q = MediaQuery { text: vec!["hungry".into()], ..Default::default() };
+    assert_eq!(found(&db, q), [1]);
+    db.set_text(1, "SO HUNGRY").unwrap();
+    assert_eq!(db.without_text().unwrap(), [3, 2]);
+}
+
+#[test]
 fn filter_by_platform_preserves_date_order() {
     let mut db = Db::open_in_memory().unwrap();
     for (order, (name, source)) in

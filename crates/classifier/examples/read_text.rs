@@ -14,7 +14,7 @@ fn main() -> anyhow::Result<()> {
     eprintln!("gpu: {}, error: {:?}", r.gpu, r.gpu_error);
     for f in args {
         let t = std::time::Instant::now();
-        let text = Page::new(&std::fs::read(&f)?).and_then(|p| r.read(p));
+        let text = Page::new(&std::fs::read(&f)?, r.gpu).and_then(|p| r.read(p));
         let ms = t.elapsed().as_millis() as u64;
         println!(
             "{}",

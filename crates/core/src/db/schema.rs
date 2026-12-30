@@ -166,6 +166,12 @@ pub(super) const SCHEMA: &[&str] = &[
     r"
     UPDATE media_looks SET look = substr(look, 1, length(look) - 512) WHERE length(look) IN (1280, 1536);
     ",
+    // v14: lines are read more precisely: every picture is read again, its present text
+    // serves until then.
+    r"
+    ALTER TABLE media ADD COLUMN text_old INTEGER NOT NULL DEFAULT 0;
+    UPDATE media SET text_old = 1 WHERE text IS NOT NULL;
+    ",
 ];
 
 /// Brings a database of any earlier version up to date.

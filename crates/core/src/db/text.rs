@@ -7,10 +7,12 @@ use super::Db;
 use crate::text;
 
 impl Db {
-    /// Stored files whose text has not been read yet, the newest in the feeds first.
+    /// Stored files whose text has not been read yet, then those to read again; the newest
+    /// in the feeds first.
     pub fn without_text(&self) -> Result<Vec<i64>> {
         let mut st = self.conn.prepare(
-            "SELECT id FROM media WHERE status = 'done' AND path IS NOT NULL AND text IS NULL ORDER BY feed_order DESC, id",
+            "SELECT id FROM media WHERE status = 'done' AND path IS NOT NULL AND (text IS NULL OR text_old = 1)
+             ORDER BY text IS NOT NULL, feed_order DESC, id",
         )?;
         let rows = st.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -18,7 +20,8 @@ impl Db {
 
     /// Keeps what was read; empty when the picture has no text.
     pub fn set_text(&self, id: i64, text: &str) -> Result<()> {
-        self.conn.execute("UPDATE media SET text = ?2 WHERE id = ?1", params![id, text])?;
+        self.conn
+            .execute("UPDATE media SET text = ?2, text_old = 0 WHERE id = ?1", params![id, text])?;
         Ok(())
     }
 

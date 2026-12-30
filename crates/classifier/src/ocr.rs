@@ -2,7 +2,7 @@
 //! reads them (Latin, Japanese and Chinese scripts), a small third one reads Cyrillic.
 //! Lines are joined into blocks, a speech bubble each, in reading order.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, ensure};
 use fast_image_resize as fir;
@@ -18,7 +18,7 @@ use crate::{Accel, GpuRuntime};
 
 /// Pictures are brought to this size for finding lines: the long side at most, the
 /// short side at least when the first allows it.
-const LONG_SIDE: f32 = 1600.;
+const LONG_SIDE: f32 = 1280.;
 const SHORT_SIDE: f32 = 736.;
 /// From the model's own configuration.
 const PIXEL_MIN: f32 = 0.2;
@@ -26,9 +26,12 @@ const BOX_MIN: f32 = 0.45;
 const UNCLIP: f32 = 1.4;
 /// Height of a line given to the reader.
 const LINE: u32 = 48;
+/// Widths lines are filled up to on the graphics card. The room to the right also helps:
+/// without it the main reader makes almost twice the mistakes in short words on photos.
+const WIDTHS: [u32; 6] = [224, 320, 448, 640, 1280, 2048];
 /// Pictures longer than this many widths are looked at in parts: scaled down whole,
 /// their text would be too small to read.
-const LONG_PICTURE: f32 = 2.5;
+const LONG_PICTURE: f32 = 2.;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct P(f32, f32);
@@ -59,25 +62,81 @@ impl Quad {
     }
 }
 
-struct Model {
+/// Sizes of the input that a model leaves open, by their place in its shape.
+type Open = &'static [usize];
+const OPEN_LINES: Open = &[0, 2, 3];
+const OPEN_READER: Open = &[0, 3];
+
+struct Loaded {
     session: Session,
     input: String,
     output: String,
 }
 
-impl Model {
-    fn load(env: &Environment, path: &Path, gpu: bool) -> Result<Self> {
-        let session = crate::session(env, path, gpu)?;
+impl Loaded {
+    fn new(session: Session) -> Result<Self> {
         let input = session.inputs().first().context("model has no input")?.name().to_string();
         let output = session.outputs().first().context("model has no output")?.name().to_string();
         Ok(Self { session, input, output })
     }
+}
+
+/// On the graphics card a model is loaded once for every size of its input: DirectML is
+/// many times slower with sizes other than the one it was prepared for.
+struct Model {
+    env: Environment,
+    path: PathBuf,
+    open: Open,
+    gpu: bool,
+    loaded: Vec<(Vec<usize>, Loaded)>,
+}
+
+impl Model {
+    /// `first` is a size it will be needed for: a model that cannot work is found at once.
+    fn load(
+        env: &Environment,
+        path: &Path,
+        open: Open,
+        gpu: bool,
+        first: &[usize],
+    ) -> Result<Self> {
+        let (env, path) = (env.clone(), path.to_path_buf());
+        let mut model = Self { env, path, open, gpu, loaded: Vec::new() };
+        model.fitting(first)?;
+        Ok(model)
+    }
+
+    fn fitting(&mut self, shape: &[usize]) -> Result<&mut Loaded> {
+        let known = self.loaded.iter().position(|(s, _)| !self.gpu || s == shape);
+        let i = match known {
+            Some(i) => i,
+            None => {
+                let mut b = crate::session_builder(&self.env, self.gpu)?;
+                if self.gpu {
+                    for (i, place) in self.open.iter().enumerate() {
+                        b = b
+                            .with_dimension_override(
+                                format!("DynamicDimension.{i}"),
+                                shape[*place] as i64,
+                            )
+                            .map_err(|e| anyhow!("{e}"))?;
+                    }
+                }
+                let session = b
+                    .commit_from_file(&self.path)
+                    .map_err(|e| anyhow!("load {}: {e}", self.path.display()))?;
+                self.loaded.push((shape.to_vec(), Loaded::new(session)?));
+                self.loaded.len() - 1
+            }
+        };
+        Ok(&mut self.loaded[i].1)
+    }
 
     /// The first output and its shape.
     fn run(&mut self, input: Array4<f32>) -> Result<(Vec<usize>, Vec<f32>)> {
-        let out =
-            self.session.run(ort::inputs![self.input.as_str() => Tensor::from_array(input)?])?;
-        let a = out[self.output.as_str()].try_extract_array::<f32>()?;
+        let Loaded { session, input: name, output } = self.fitting(input.shape())?;
+        let out = session.run(ort::inputs![name.as_str() => Tensor::from_array(input)?])?;
+        let a = out[output.as_str()].try_extract_array::<f32>()?;
         let values = a.as_slice().map_or_else(|| a.iter().copied().collect(), <[f32]>::to_vec);
         Ok((a.shape().to_vec(), values))
     }
@@ -109,7 +168,8 @@ struct View {
 }
 
 impl View {
-    fn new(img: &RgbImage, part: &Part) -> Result<Self> {
+    /// `square` fills it up to a square of the greatest size, always the same one.
+    fn new(img: &RgbImage, part: &Part, square: bool) -> Result<Self> {
         let cut;
         let img = if (part.w, part.h) == img.dimensions() {
             img
@@ -128,7 +188,9 @@ impl View {
         let small = resized(img, w, h)?;
         const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
         const STD: [f32; 3] = [0.229, 0.224, 0.225];
-        let input = bgr(&small, w, |c, v| (v / 255. - MEAN[c]) / STD[c]);
+        let full = if square { (LONG_SIDE as u32, LONG_SIDE as u32) } else { (w, h) };
+        let norm = |c: usize, v: f32| (v / 255. - MEAN[c]) / STD[c];
+        let input = bgr(&small, full, |c| norm(c, 0.), norm);
         Ok(Self { input, size: (w, h), scale: (iw / w as f32, ih / h as f32) })
     }
 }
@@ -137,16 +199,19 @@ impl View {
 /// they work.
 pub struct Page {
     img: RgbImage,
+    /// Made for the graphics card.
+    square: bool,
     /// Only the first part: all those of a long picture would take too much memory.
     first: Option<View>,
 }
 
 impl Page {
-    /// An error means that the file is not a picture that can be read.
-    pub fn new(bytes: &[u8]) -> Result<Self> {
+    /// `gpu` tells where the models work: [`TextReader::gpu`]. An error means that the file
+    /// is not a picture that can be read.
+    pub fn new(bytes: &[u8], gpu: bool) -> Result<Self> {
         let img = on_white(&image::load_from_memory(bytes)?);
-        let first = parts(img.width(), img.height()).first().map(|p| View::new(&img, p));
-        Ok(Self { first: first.transpose()?, img })
+        let first = parts(img.width(), img.height()).first().map(|p| View::new(&img, p, gpu));
+        Ok(Self { first: first.transpose()?, img, square: gpu })
     }
 }
 
@@ -168,9 +233,10 @@ impl TextReader {
             (_, Some(p)) => (crate::runtime(&p, None)?, false),
             (_, None) => (crate::runtime(&base.onnxruntime, None)?, false),
         };
+        const SIDE: usize = LONG_SIDE as usize;
         let load = |gpu| -> Result<_> {
             Ok((
-                Model::load(&env, &paths.lines, gpu)?,
+                Model::load(&env, &paths.lines, OPEN_LINES, gpu, &[1, 3, SIDE, SIDE])?,
                 Reader::load(&env, &paths.main, &paths.main_chars, gpu)?,
             ))
         };
@@ -184,21 +250,46 @@ impl TextReader {
             }
             r => r?,
         };
-        // small enough for the processor
+        // small enough for the processor, where it works next to the main one
         let cyrillic = Reader::load(&env, &paths.cyrillic, &paths.cyrillic_chars, false)?;
         Ok(Self { _env: env, gpu, gpu_error, lines, main, cyrillic })
     }
 
     /// Everything readable in a picture, a block of text per line; empty when there is none.
     pub fn read(&mut self, mut page: Page) -> Result<String> {
-        let mut lines = Vec::new();
-        for quad in self.find_lines(&mut page)? {
-            let Some(crop) = cut_out(&page.img, &quad) else { continue };
-            if let Some(text) = self.read_line(&crop)? {
-                lines.push(Line { quad, text });
-            }
+        let quads = self.find_lines(&mut page)?;
+        let crops: Vec<(Quad, RgbImage)> =
+            quads.into_iter().filter_map(|q| Some((q, cut_out(&page.img, &q)?))).collect();
+        if crops.is_empty() {
+            return Ok(String::new());
         }
-        Ok(join(lines))
+        let (gpu, main, cyrillic) = (self.gpu, &mut self.main, &mut self.cyrillic);
+        // the second reader follows the first one line by line
+        let texts = std::thread::scope(|s| -> Result<Vec<Option<String>>> {
+            let (tx, rx) = std::sync::mpsc::channel::<(&RgbImage, (String, f32))>();
+            let second = s.spawn(move || {
+                rx.into_iter()
+                    .map(|(crop, seen)| {
+                        // Cyrillic is never taken for these; Latin letters it is taken for, and surely
+                        if seen.1 > 0.8 && seen.0.chars().any(likes_core::text::is_wide) {
+                            return Ok(kept(seen));
+                        }
+                        let own = cyrillic.read(line_input(crop, tight(natural(crop))))?;
+                        Ok(kept(better(seen, own)))
+                    })
+                    .collect::<Result<Vec<_>>>()
+            });
+            for (_, crop) in &crops {
+                let seen = main.read(line_input(crop, roomy(natural(crop), gpu)))?;
+                if tx.send((crop, seen)).is_err() {
+                    break; // it failed: the error is below
+                }
+            }
+            drop(tx);
+            second.join().map_err(|_| anyhow!("reading Cyrillic stopped"))?
+        })?;
+        let lines = crops.into_iter().zip(texts);
+        Ok(join(lines.filter_map(|((quad, _), t)| Some(Line { quad, text: t? })).collect()))
     }
 
     fn find_lines(&mut self, page: &mut Page) -> Result<Vec<Quad>> {
@@ -206,7 +297,7 @@ impl TextReader {
         for part in parts(page.img.width(), page.img.height()) {
             let view = match page.first.take() {
                 Some(v) => v,
-                None => View::new(&page.img, &part)?,
+                None => View::new(&page.img, &part, page.square)?,
             };
             for mut q in self.lines_in(view)? {
                 q.0.iter_mut().for_each(|p| *p = P(p.0 + part.x as f32, p.1 + part.y as f32));
@@ -223,23 +314,36 @@ impl TextReader {
     fn lines_in(&mut self, view: View) -> Result<Vec<Quad>> {
         let View { input, size: (w, h), scale: (kx, ky) } = view;
         let (shape, map) = self.lines.run(input)?;
-        ensure!(shape == [1, 1, h as usize, w as usize], "unexpected map of lines: {shape:?}");
-        let mut quads = boxes(&map, w as usize, h as usize);
+        let (w, h) = (w as usize, h as usize);
+        let &[1, 1, rows, row] = shape.as_slice() else {
+            return Err(anyhow!("unexpected map of lines: {shape:?}"));
+        };
+        ensure!(rows >= h && row >= w, "the map of lines is too small: {shape:?}");
+        // without what the picture was filled up with
+        let map = if row == w {
+            map
+        } else {
+            map.chunks_exact(row).take(h).flat_map(|r| &r[..w]).copied().collect()
+        };
+        let mut quads = boxes(&map, w, h);
         quads.iter_mut().flat_map(|q| &mut q.0).for_each(|p| *p = P(p.0 * kx, p.1 * ky));
         Ok(quads)
     }
+}
 
-    fn read_line(&mut self, crop: &RgbImage) -> Result<Option<String>> {
-        let input = line_input(crop);
-        let (mut text, mut sure) = self.main.read(input.clone())?;
-        let (cyr, cyr_sure) = self.cyrillic.read(input)?;
-        let own = cyrillic_letters(&cyr);
-        if cyr_sure >= 0.7 && (own >= 2 && cyr_sure >= sure - 0.15 || own == 1 && cyr_sure > sure) {
-            (text, sure) = (cyr, cyr_sure);
-        }
-        let text = text.trim();
-        Ok(worth_keeping(text, sure).then(|| text.to_string()))
+/// What the main reader saw in a line or what the Cyrillic one did.
+fn better(main: (String, f32), cyr: (String, f32)) -> (String, f32) {
+    let own = cyrillic_letters(&cyr.0);
+    if cyr.1 >= 0.7 && (own >= 2 && cyr.1 >= main.1 - 0.15 || own == 1 && cyr.1 > main.1) {
+        cyr
+    } else {
+        main
     }
+}
+
+fn kept((text, sure): (String, f32)) -> Option<String> {
+    let text = text.trim();
+    worth_keeping(text, sure).then(|| text.to_string())
 }
 
 impl Reader {
@@ -247,7 +351,8 @@ impl Reader {
         let config = std::fs::read_to_string(config)
             .with_context(|| format!("read {}", config.display()))?;
         let chars = dictionary(&config)?;
-        Ok(Self { model: Model::load(env, model, gpu)?, chars })
+        let first = [1, 3, LINE as usize, WIDTHS[0] as usize];
+        Ok(Self { model: Model::load(env, model, OPEN_READER, gpu, &first)?, chars })
     }
 
     /// The text of a line and how sure the model is of it on average, 0 to 1.
@@ -339,13 +444,19 @@ fn on_white(img: &DynamicImage) -> RgbImage {
     })
 }
 
-/// NCHW, blue first, padded with zeros on the right up to `width`.
-fn bgr(img: &RgbImage, width: u32, norm: impl Fn(usize, f32) -> f32) -> Array4<f32> {
-    let (width, height) = (width as usize, img.height() as usize);
+/// NCHW, blue first, filled up to the given width and height on the right and below.
+fn bgr(
+    img: &RgbImage,
+    (width, height): (u32, u32),
+    empty: impl Fn(usize) -> f32,
+    norm: impl Fn(usize, f32) -> f32,
+) -> Array4<f32> {
+    let (width, height) = (width as usize, height as usize);
     let mut a = Array4::<f32>::zeros((1, 3, height, width));
     // indexing the array for every value takes many times longer
     let values = a.as_slice_mut().expect("a new array is in one piece");
     for (c, plane) in values.chunks_exact_mut(width * height).enumerate() {
+        plane.fill(empty(c));
         let rows = img.as_raw().chunks_exact(img.width() as usize * 3);
         for (to, from) in plane.chunks_exact_mut(width).zip(rows) {
             for (v, p) in to.iter_mut().zip(from.as_chunks::<3>().0) {
@@ -380,11 +491,31 @@ fn resized(img: &RgbImage, width: u32, height: u32) -> Result<RgbImage> {
     RgbImage::from_raw(width, height, narrow.collect()).context("a resized picture of a wrong size")
 }
 
-fn line_input(crop: &RgbImage) -> Array4<f32> {
-    let natural = (LINE as f32 * crop.width() as f32 / crop.height() as f32).ceil() as u32;
-    let w = natural.clamp(1, 3200);
-    let small = image::imageops::resize(crop, w, LINE, FilterType::Triangle);
-    bgr(&small, w.max(LINE).next_multiple_of(32), |_, v| (v / 255. - 0.5) / 0.5)
+/// Width of a line brought to the height the readers take.
+fn natural(crop: &RgbImage) -> u32 {
+    let w = (LINE as f32 * crop.width() as f32 / crop.height() as f32).ceil() as u32;
+    w.clamp(1, 3200)
+}
+
+/// Width given to the main reader. On the processor it is as small as does no harm.
+fn roomy(natural: u32, gpu: bool) -> u32 {
+    if gpu {
+        let last = WIDTHS[WIDTHS.len() - 1];
+        WIDTHS.into_iter().find(|w| *w >= natural).unwrap_or(last)
+    } else {
+        tight((natural * 5 / 4).clamp(WIDTHS[0], 3200))
+    }
+}
+
+/// Width given to the Cyrillic reader, which does not need the room.
+fn tight(natural: u32) -> u32 {
+    natural.max(LINE).next_multiple_of(32)
+}
+
+/// A line in `width` pixels: a shorter one is followed by grey, a longer one is squeezed.
+fn line_input(crop: &RgbImage, width: u32) -> Array4<f32> {
+    let small = image::imageops::resize(crop, natural(crop).min(width), LINE, FilterType::Triangle);
+    bgr(&small, (width, LINE), |_| 0., |_, v| (v / 255. - 0.5) / 0.5)
 }
 
 /// A piece of a picture looked at on its own.
@@ -411,8 +542,8 @@ fn parts(w: u32, h: u32) -> Vec<Part> {
     if long as f32 <= LONG_PICTURE * short as f32 {
         return vec![Part { x: 0, y: 0, w, h, core: ALL }];
     }
-    // twice as long as wide, sharing a quarter of the width with the next one
-    let (size, shared) = (short * 2, short / 4);
+    // half as long again as wide, sharing a quarter of the width with the next one
+    let (size, shared) = (short * 3 / 2, short / 4);
     let n = (long - shared).div_ceil(size - shared).max(1);
     let starts: Vec<u32> =
         (0..n).map(|i| ((long - size) as u64 * i as u64 / (n - 1).max(1) as u64) as u32).collect();
@@ -754,17 +885,35 @@ mod tests {
     #[test]
     fn gives_the_models_blue_first() {
         let img = RgbImage::from_fn(2, 2, |x, y| Rgb([1, 2, (10 * y + x) as u8]));
-        let a = bgr(&img, 3, |c, v| v + 100. * c as f32);
-        assert_eq!(a.shape(), [1, 3, 2, 3]);
+        let a = bgr(&img, (3, 3), |c| -(c as f32), |c, v| v + 100. * c as f32);
+        assert_eq!(a.shape(), [1, 3, 3, 3]);
         let v: Vec<f32> = a.iter().copied().collect();
-        assert_eq!(v[..6], [0., 1., 0., 10., 11., 0.]);
-        assert_eq!(v[6..], [102., 102., 0., 102., 102., 0., 201., 201., 0., 201., 201., 0.]);
+        assert_eq!(v[..9], [0., 1., 0., 10., 11., 0., 0., 0., 0.]);
+        assert_eq!(v[9..18], [102., 102., -1., 102., 102., -1., -1., -1., -1.]);
+        assert_eq!(v[18..], [201., 201., -2., 201., 201., -2., -2., -2., -2.]);
+    }
+
+    #[test]
+    fn lines_get_room_to_the_right() {
+        assert_eq!([1, 224, 225, 2000, 3200].map(|w| roomy(w, true)), [224, 224, 320, 2048, 2048]);
+        assert_eq!([1, 224, 400, 3200].map(|w| roomy(w, false)), [224, 288, 512, 3200]);
+        assert_eq!([1, 49, 3200].map(tight), [64, 64, 3200]);
+        let long = RgbImage::new(4800, 48);
+        assert_eq!(line_input(&long, 2048).shape(), [1, 3, 48, 2048]);
+    }
+
+    #[test]
+    fn cyrillic_is_taken_when_it_is_surely_there() {
+        let (main, cyr) = (("IIpuBeT".to_string(), 0.8), ("Привет".to_string(), 0.95));
+        assert_eq!(better(main, cyr).0, "Привет");
+        let (main, cyr) = (("COCA".to_string(), 0.9), ("СОСА".to_string(), 0.95));
+        assert_eq!(better(main, cyr).0, "COCA");
     }
 
     #[test]
     fn long_pictures_are_read_in_parts() {
-        assert_eq!(parts(1000, 2400).len(), 1);
-        for (w, h) in [(800, 8504), (800, 2100), (5000, 700)] {
+        assert_eq!(parts(1000, 2000).len(), 1);
+        for (w, h) in [(800, 8504), (1080, 2340), (800, 1601), (5000, 700)] {
             let p = parts(w, h);
             assert!(p.len() > 1);
             assert!(p.iter().all(|p| p.x + p.w <= w && p.y + p.h <= h));

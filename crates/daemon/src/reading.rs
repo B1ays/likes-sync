@@ -48,9 +48,9 @@ pub fn spawn(app: &Arc<App>) {
     });
 }
 
-/// The picture being taken and the one after it: preparing takes a fraction of what the
-/// models need, so more of them would only wait in memory.
-const PREPARED: usize = 2;
+/// The picture being taken and the two after it: preparing one takes almost as long as the
+/// models need, more of them would only wait in memory.
+const PREPARED: usize = 3;
 
 /// Pictures the models may fail on in a row before the pass gives up.
 const GIVE_UP: u32 = 3;
@@ -84,6 +84,7 @@ async fn run(app: &Arc<App>) -> Result<()> {
         app.log(LogLevel::Warn, t!(log.gpu_unavailable, e = e));
     }
     tracing::info!("reading the text of {} pictures, graphics card: {}", targets.len(), reader.gpu);
+    let gpu = reader.gpu;
     let reader = Arc::new(Mutex::new(reader));
     let total = targets.len() as u64;
     app.update_status(|s| (s.reading_done, s.reading_total) = (0, total));
@@ -91,7 +92,7 @@ async fn run(app: &Arc<App>) -> Result<()> {
     // the next picture is prepared while the models work on this one
     let mut pages = futures::stream::iter(targets)
         .map(|id| {
-            let page = tokio::spawn(prepare(app.clone(), id));
+            let page = tokio::spawn(prepare(app.clone(), id, gpu));
             async move { (id, page.await.context("preparing stopped").flatten()) }
         })
         .buffered(PREPARED);
@@ -138,12 +139,12 @@ enum Prepared {
     Missing,
 }
 
-async fn prepare(app: Arc<App>, id: i64) -> Result<Prepared> {
+async fn prepare(app: Arc<App>, id: i64, gpu: bool) -> Result<Prepared> {
     // the file may have moved since the list was made
     let path = app.db.lock().unwrap().media_by_id(id)?.and_then(|m| m.path);
     let Some(path) = path else { return Ok(Prepared::Missing) };
     let Ok(bytes) = tokio::fs::read(&path).await else { return Ok(Prepared::Missing) };
-    let page = tokio::task::spawn_blocking(move || Page::new(&bytes)).await?;
+    let page = tokio::task::spawn_blocking(move || Page::new(&bytes, gpu)).await?;
     Ok(page.map_or_else(
         |e| {
             tracing::warn!("no text read from file {id}: {e:#}");
