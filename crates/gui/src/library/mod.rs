@@ -13,7 +13,7 @@ use crate::ui::TabStop as _;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis};
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
 use gpui_kit::component::{IconName, IndexPath};
@@ -38,7 +38,8 @@ use grid::{columns, grid};
 mod keyboard_tests;
 pub(crate) use keys::keys;
 use search::{
-    add_tags, count_text, enter, pick, pick_text, remove_text, suggestions, text_suggestion,
+    Suggestion, add_tags, close_suggestions, count_text, enter, pick, pick_text, remove_text,
+    step_suggestion, suggestions, take_suggestion, text_suggestion,
 };
 
 pub use compact::overlay;
@@ -207,6 +208,13 @@ pub struct Library {
     pub pick: Option<TagRef>,
     /// The same for the typed phrase itself.
     pick_text: Option<String>,
+    /// The suggestion the arrows have reached in the search field: Enter takes it.
+    reached: Option<Suggestion>,
+    /// Escape or a click elsewhere has closed the list of suggestions; typing, an arrow or
+    /// a click on the field opens it again.
+    list_closed: bool,
+    /// Where the search field was on the last frame: a click there is not one elsewhere.
+    field_box: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) loading: bool,
     /// The picture open in the library's own viewer.
     pub viewer: Option<crate::viewer::Viewer>,
@@ -291,7 +299,13 @@ impl Library {
                     cx.notify();
                 }
                 InputEvent::Change => {
+                    s.lib_mut().reached = None;
+                    s.lib_mut().list_closed = false;
                     count_text(s, cx);
+                    cx.notify();
+                }
+                InputEvent::Blur => {
+                    s.lib_mut().reached = None;
                     cx.notify();
                 }
                 _ => {}
@@ -327,6 +341,9 @@ impl Library {
             pending: None,
             pick: None,
             pick_text: None,
+            reached: None,
+            list_closed: false,
+            field_box: Rc::default(),
             loading: false,
             viewer: None,
             generation: 0,
@@ -400,7 +417,7 @@ pub fn render<H: Host>(
         s.lib_mut().show_order(window, cx);
     }
     // the list is drawn over everything, the open picture included
-    let (sugg, text_sugg) = if s.lib().viewer.is_some() {
+    let (sugg, text_sugg) = if s.lib().viewer.is_some() || s.lib().list_closed {
         Default::default()
     } else {
         (suggestions(s, cx), text_suggestion(s, cx))
@@ -451,12 +468,26 @@ pub fn render<H: Host>(
                 )
         })
         .collect();
+    let reached = s.lib().reached.clone();
     let search_box = div()
         .relative()
+        // before the field itself, which has its own use for these keys
+        .capture_action(cx.listener(|s: &mut H, _: &MoveDown, _, cx| step_suggestion(s, true, cx)))
+        .capture_action(cx.listener(|s: &mut H, _: &MoveUp, _, cx| step_suggestion(s, false, cx)))
+        .capture_action(cx.listener(|s: &mut H, _: &Enter, _, cx| take_suggestion(s, cx)))
+        .capture_action(cx.listener(|s: &mut H, _: &Escape, _, cx| close_suggestions(s, cx)))
         .flex_1()
         .min_w_0()
+        .child({
+            let field_box = s.lib().field_box.clone();
+            canvas(move |b, _, _| field_box.set(b), |_, _, _, _| {}).absolute().size_full()
+        })
         .child(
             ui::card(p)
+                .capture_any_mouse_down(cx.listener(|s: &mut H, _: &MouseDownEvent, _, cx| {
+                    s.lib_mut().list_closed = false;
+                    cx.notify();
+                }))
                 .min_h(px(38.))
                 .px(px(10.))
                 .py(px(4.))
@@ -490,10 +521,19 @@ pub fn render<H: Host>(
                     .right_0()
                     // or the click also reaches what is under the list
                     .occlude()
+                    .on_mouse_down_out(cx.listener(|s: &mut H, e: &MouseDownEvent, _, cx| {
+                        let lib = s.lib_mut();
+                        if !lib.field_box.get().contains(&e.position) {
+                            lib.list_closed = true;
+                            lib.reached = None;
+                            cx.notify();
+                        }
+                    }))
                     .py(px(4.))
                     .shadow_md()
                     .children(text_sugg.map(|(phrase, n)| {
                         let t = phrase.clone();
+                        let here = reached == Some(Suggestion::Text(phrase.clone()));
                         div()
                             .when(!sugg.is_empty(), |d| {
                                 d.pb(px(4.)).mb(px(4.)).border_b_1().border_color(p.divider)
@@ -509,6 +549,7 @@ pub fn render<H: Host>(
                                     .tab_to(p, p.surf)
                                     .cursor_pointer()
                                     .hover(|d| d.bg(p.seg))
+                                    .when(here, |d| d.bg(p.seg))
                                     .child(ui::text_icon(p, 14.))
                                     .child(
                                         div()
@@ -544,6 +585,7 @@ pub fn render<H: Host>(
                             TagKind::General => t!(library.kind_tag),
                         };
                         let tt = t.clone();
+                        let here = reached == Some(Suggestion::Tag(t.clone()));
                         div()
                             .id(SharedString::from(format!("sugg-{i}")))
                             .px(px(12.))
@@ -553,6 +595,7 @@ pub fn render<H: Host>(
                             .tab_to(p, p.surf)
                             .cursor_pointer()
                             .hover(|d| d.bg(p.seg))
+                            .when(here, |d| d.bg(p.seg))
                             .child(div().text_size(px(13.)).child(t.name.clone()))
                             .child(div().text_size(px(12.)).text_color(p.muted).child(kind))
                             .on_click(on(cx, move |s: &mut H, _, _| {

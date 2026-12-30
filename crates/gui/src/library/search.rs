@@ -142,6 +142,70 @@ pub(super) fn text_suggestion<H: Host>(s: &H, cx: &App) -> Option<(String, u64)>
     s.lib().text_hits.clone().filter(|(q, n)| *n > 0 && *q == typed && !s.lib().texts.contains(q))
 }
 
+/// A line of the list under the search field.
+#[derive(Clone, PartialEq)]
+pub(super) enum Suggestion {
+    /// The typed phrase as text on the pictures.
+    Text(String),
+    Tag(TagRef),
+}
+
+/// The list under the search field, from the top down.
+fn listed<H: Host>(s: &H, cx: &App) -> Vec<Suggestion> {
+    let text = text_suggestion(s, cx).map(|(phrase, _)| Suggestion::Text(phrase));
+    text.into_iter().chain(suggestions(s, cx).into_iter().map(Suggestion::Tag)).collect()
+}
+
+/// An arrow in the search field: the next suggestion down or up. Past either end none is
+/// chosen, so Enter works on the typed text again.
+pub(super) fn step_suggestion<H: Host>(s: &mut H, down: bool, cx: &mut Context<H>) {
+    let list = listed(s, cx);
+    if list.is_empty() {
+        return;
+    }
+    let at = s.lib().reached.as_ref().and_then(|r| list.iter().position(|x| x == r));
+    let next = match (at, down) {
+        (None, true) => Some(0),
+        (None, false) => Some(list.len() - 1),
+        (Some(i), true) => Some(i + 1),
+        (Some(i), false) => i.checked_sub(1),
+    };
+    let lib = s.lib_mut();
+    lib.reached = next.and_then(|i| list.get(i).cloned());
+    lib.list_closed = false;
+    cx.stop_propagation();
+    cx.notify();
+}
+
+/// Escape in the search field: closes the list. With no list the key goes on and leaves
+/// the field.
+pub(super) fn close_suggestions<H: Host>(s: &mut H, cx: &mut Context<H>) {
+    if s.lib().list_closed || listed(s, cx).is_empty() {
+        return;
+    }
+    let lib = s.lib_mut();
+    lib.list_closed = true;
+    lib.reached = None;
+    cx.stop_propagation();
+    cx.notify();
+}
+
+/// Enter in the search field: takes the suggestion the arrows have reached. Without one
+/// the key goes on to the field.
+pub(super) fn take_suggestion<H: Host>(s: &mut H, cx: &mut Context<H>) {
+    let Some(reached) = s.lib_mut().reached.take() else { return };
+    // the list may have changed since
+    if !listed(s, cx).contains(&reached) {
+        return;
+    }
+    match reached {
+        Suggestion::Text(phrase) => s.lib_mut().pick_text = Some(phrase),
+        Suggestion::Tag(t) => s.lib_mut().pick = Some(t),
+    }
+    cx.stop_propagation();
+    cx.notify();
+}
+
 /// The last comma-separated part of the search field.
 fn phrase(text: &str) -> String {
     text.rsplit(',').next().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ")

@@ -33,8 +33,9 @@ pub(crate) fn keys<H: Host, E: InteractiveElement>(s: &H, el: E, cx: &mut Contex
                 && viewer.contains_focused(window, cx));
         if !here {
             if key == "escape" && !mods.modified() && s.lib().viewer.is_none() {
-                // closes the phone's filters too
+                // closes the phone's filters too, and the suggestions when Tab went into them
                 s.lib_mut().sheet = None;
+                s.lib_mut().list_closed = true;
                 page.focus(window, cx);
                 cx.stop_propagation();
                 cx.notify();

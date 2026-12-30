@@ -8,10 +8,10 @@ use gpui_kit::{
     TestAppContext, VisualTestContext, point, px, size,
 };
 use likes_core::config::{LanguageChoice, Settings};
-use likes_core::model::MediaRecord;
+use likes_core::model::{MediaRecord, TagCount, TagKind};
 use likes_core::protocol::{Request, Response};
 
-use super::{Action, Thumb};
+use super::{Action, Suggestion, Thumb};
 use crate::backend::{Backend, Caps, Msg, Reply};
 use crate::shell::{Page, Shell};
 use crate::viewer::Viewer;
@@ -167,6 +167,127 @@ fn escape_leaves_the_search_field(cx: &mut TestAppContext) {
     assert_eq!(selected(&shell, cx), None);
     cx.simulate_keystrokes("escape right");
     assert_eq!(selected(&shell, cx), Some(1));
+}
+
+#[gpui_kit::test]
+fn arrows_choose_a_suggestion(cx: &mut TestAppContext) {
+    let (shell, cx) = library(cx);
+    cx.update(|window, cx| {
+        shell.update(cx, |s, _| {
+            s.lib.facets[2] = [("rain", 9), ("rainbow", 5), ("raincoat", 2)]
+                .map(|(name, files)| TagCount { kind: TagKind::General, name: name.into(), files })
+                .into();
+        });
+        shell.read(cx).lib.input.clone().focus_handle(cx).focus(window, cx);
+    });
+    let filters = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| s.lib.filters.iter().map(|t| t.name.clone()).collect::<Vec<_>>())
+    };
+    let reached = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, _| match &s.lib.reached {
+            Some(Suggestion::Tag(t)) => t.name.clone(),
+            Some(Suggestion::Text(t)) => format!("«{t}»"),
+            None => String::new(),
+        })
+    };
+    cx.simulate_input("rai");
+    // through the list and out at either end
+    for (key, name) in [
+        ("down", "rain"),
+        ("down", "rainbow"),
+        ("down", "raincoat"),
+        ("down", ""),
+        ("up", "raincoat"),
+        ("up", "rainbow"),
+    ] {
+        cx.simulate_keystrokes(key);
+        assert_eq!(reached(cx), name, "after {key}");
+    }
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(filters(cx), ["rainbow"]);
+    shell.read_with(cx, |s, cx| assert_eq!(s.lib.input.read(cx).value().as_ref(), ""));
+
+    // the phrase found on pictures is the first line
+    cx.simulate_input("rai");
+    shell.update(cx, |s, cx| {
+        s.lib.text_hits = Some(("rai".into(), 3));
+        cx.notify();
+    });
+    cx.simulate_keystrokes("down");
+    assert_eq!(reached(cx), "«rai»");
+    // more typing forgets the choice, and Enter works on the text as before
+    cx.simulate_input("n");
+    assert_eq!(reached(cx), "");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(filters(cx), ["rainbow", "rain"]);
+    // no card was chosen by these keys
+    assert_eq!(selected(&shell, cx), None);
+}
+
+#[gpui_kit::test]
+fn escape_closes_the_suggestions_first(cx: &mut TestAppContext) {
+    let (shell, cx) = library(cx);
+    let input = shell.read_with(cx, |s, cx| s.lib.input.focus_handle(cx));
+    cx.update(|window, cx| {
+        shell.update(cx, |s, _| {
+            s.lib.facets[2] =
+                vec![TagCount { kind: TagKind::General, name: "rain".into(), files: 9 }];
+        });
+        input.focus(window, cx);
+    });
+    let state = |cx: &mut VisualTestContext| {
+        let (closed, reached) =
+            shell.read_with(cx, |s, _| (s.lib.list_closed, s.lib.reached.is_some()));
+        (closed, reached, cx.update(|window, _| input.is_focused(window)))
+    };
+    cx.simulate_input("ra");
+    cx.simulate_keystrokes("down");
+    assert_eq!(state(cx), (false, true, true));
+    // the list goes, the field keeps the focus and the text
+    cx.simulate_keystrokes("escape");
+    assert_eq!(state(cx), (true, false, true));
+    shell.read_with(cx, |s, cx| assert_eq!(s.lib.input.read(cx).value().as_ref(), "ra"));
+    // an arrow or typing brings it back
+    cx.simulate_keystrokes("down");
+    assert_eq!(state(cx), (false, true, true));
+    cx.simulate_keystrokes("escape");
+    cx.simulate_input("i");
+    assert_eq!(state(cx), (false, false, true));
+    // the second press leaves the field
+    cx.simulate_keystrokes("escape escape");
+    assert_eq!(state(cx), (true, false, false));
+}
+
+#[gpui_kit::test]
+fn a_click_elsewhere_closes_the_suggestions(cx: &mut TestAppContext) {
+    let (shell, cx) = library(cx);
+    cx.update(|window, cx| {
+        shell.update(cx, |s, _| {
+            s.lib.facets[2] =
+                vec![TagCount { kind: TagKind::General, name: "rain".into(), files: 9 }];
+        });
+        shell.read(cx).lib.input.clone().focus_handle(cx).focus(window, cx);
+    });
+    cx.simulate_input("ra");
+    let field = shell.read_with(cx, |s, _| s.lib.field_box.get());
+    let click = |cx: &mut VisualTestContext, x: f32, y: f32| {
+        cx.simulate_click(field.origin + point(px(x), px(y)), Modifiers::default());
+        cx.run_until_parked();
+        shell.read_with(cx, |s, _| s.lib.list_closed)
+    };
+    // the field itself keeps the list, the page under it and the sidebar do not
+    assert!(!click(cx, 60., 19.));
+    assert!(click(cx, 60., 300.));
+    assert!(!click(cx, 60., 19.));
+    assert!(click(cx, -100., 300.));
+    // a click on a suggestion still takes it
+    assert!(!click(cx, 60., 19.));
+    click(cx, 60., 58.);
+    shell.read_with(cx, |s, _| {
+        assert_eq!(s.lib.filters.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["rain"])
+    });
 }
 
 /// Presses Tab until the grid has the focus; how many presses that took.
