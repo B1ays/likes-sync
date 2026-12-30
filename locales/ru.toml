@@ -180,6 +180,10 @@ done = "Готово"
 open = "Открыть"
 
 [components]
+total_size = "Занимают {size}"
+ready = "Готово"
+prepared = "Подготовленные модели"
+prepared_note = "Созданы TensorRT"
 models = "Модели"
 runtimes = "Среда выполнения"
 ocr = "Распознавание текста на картинках"

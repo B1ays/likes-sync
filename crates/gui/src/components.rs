@@ -141,6 +141,35 @@ pub fn progress(p: &Palette, state: &ComponentStatus) -> Option<Div> {
     Some(block)
 }
 
+/// A row of the list: the name, what it takes on the disk, its state and what it is for.
+fn entry(p: &Palette, name: &str, size: u64, state: &str, color: Hsla, note: &str) -> Div {
+    let small = || div().text_size(px(12.));
+    ui::row_divider(p)
+        .pt(px(10.))
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_between()
+                .items_center()
+                .gap(px(6.))
+                .child(div().font_weight(FontWeight::MEDIUM).child(name.to_string()))
+                .child(
+                    div()
+                        .flex()
+                        .when(size > 0, |d| {
+                            let size = format!("{} ·\u{a0}", fmt::bytes(size));
+                            d.child(small().text_color(p.muted).child(size))
+                        })
+                        .child(small().text_color(color).child(state.to_string())),
+                ),
+        )
+        .child(ui::sub(p, note.to_string()))
+}
+
 /// The components the chosen AI features use; the graphics card's ones are optional.
 pub fn settings(
     p: &Palette,
@@ -149,17 +178,25 @@ pub fn settings(
     windows: bool,
     cx: &App,
 ) -> Div {
-    let mut card = ui::card(p)
-        .px(px(18.))
-        .py(px(16.))
-        .flex()
-        .flex_col()
-        .gap(px(12.))
-        .child(ui::h2(t!(components.title)));
+    let mut card = ui::card(p).px(px(18.)).py(px(16.)).flex().flex_col().gap(px(12.));
     let Some(state) = shell.upgrade().and_then(|s| s.read(cx).status.as_ref()?.components.clone())
     else {
-        return card.child(ui::sub(p, t!(components.no_data)));
+        return card.child(ui::h2(t!(components.title))).child(ui::sub(p, t!(components.no_data)));
     };
+    let total = state.total_size();
+    card = card.child(
+        div()
+            .flex()
+            .flex_wrap()
+            .justify_between()
+            .items_center()
+            .gap(px(6.))
+            .child(ui::h2(t!(components.title)))
+            .when(total > 0, |d| {
+                let text = t!(components.total_size, size = fmt::bytes(total));
+                d.child(div().text_size(px(12.)).text_color(p.muted).child(text))
+            }),
+    );
     let busy = state.download.is_some();
     let mut shown = level.components(windows.then(|| state.card()));
     if level == AiLevel::Full {
@@ -177,36 +214,33 @@ pub fn settings(
         } else {
             (t!(components.not_installed), p.warn)
         };
-        ui::row_divider(p)
-            .pt(px(10.))
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .justify_between()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(title(c)))
-                    .child(div().text_size(px(12.)).text_color(color).child(label)),
-            )
-            .child(ui::sub(p, description(c, level)))
-            .when(!installed && !busy, |row| {
+        let size = state.sizes.get(&c).copied().unwrap_or_default();
+        entry(p, title(c), size, label, color, description(c, level)).when(
+            !installed && !busy,
+            |row| {
                 row.child(div().flex().child(ui::link(
                     ("component", c as usize),
                     p,
                     t!(components.download_size, size = size_mb(c)),
                     action(shell.clone(), Some(c)),
                 )))
-            })
+            },
+        )
     };
+    // nothing to download here, so there is a row only when they are made
+    let mut prepared =
+        (state.prepared_size > 0 && shown.contains(&Component::TensorRt)).then(|| {
+            let (name, note) = (t!(components.prepared), t!(components.prepared_note));
+            entry(p, name, state.prepared_size, t!(components.ready), p.ok, note)
+        });
     for (title, runtime) in [(t!(components.models), false), (t!(components.runtimes), true)] {
         let mut rows = Component::ALL
             .into_iter()
             .filter(|c| shown.contains(c) && c.is_runtime() == runtime)
-            .map(&row)
+            .flat_map(|c| {
+                let made = if c == Component::Pixai { prepared.take() } else { None };
+                std::iter::once(row(c)).chain(made)
+            })
             .peekable();
         if rows.peek().is_some() {
             card = card.child(

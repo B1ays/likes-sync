@@ -14,6 +14,8 @@ use ort::session::builder::SessionBuilder;
 const NAME: &str = "NvTensorRTRTXExecutionProvider";
 const READY: &str = "model.onnx";
 const REFUSED: &str = "refused.txt";
+/// Written last: without it the prepared model is not used.
+pub(crate) const MADE_FOR: &str = "made-for.txt";
 /// RTX 30 and newer.
 const COMPUTE: (i32, i32) = (8, 0);
 /// The oldest driver the package works with.
@@ -195,7 +197,7 @@ impl TensorRt {
             std::fs::read_to_string(self.prepared.join(REFUSED)).ok().as_ref() != Some(&now),
             "it gave wrong numbers on this card before"
         );
-        let made_for = self.prepared.join("made-for.txt");
+        let made_for = self.prepared.join(MADE_FOR);
         if std::fs::read_to_string(&made_for).is_ok_and(|was| was == now) {
             match self.builder(env)?.commit_from_file(ascii(&self.prepared).join(READY)) {
                 Ok(s) => return Ok((s, false)),

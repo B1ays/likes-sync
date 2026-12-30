@@ -178,6 +178,10 @@ done = "Done"
 open = "Open"
 
 [components]
+total_size = "Take {size}"
+ready = "Ready"
+prepared = "Prepared models"
+prepared_note = "Made by TensorRT"
 models = "Models"
 runtimes = "Runtime"
 ocr = "Recognises text in pictures"

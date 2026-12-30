@@ -20,7 +20,7 @@ use futures::StreamExt;
 use likes_core::model::{AiLevel, Component, ComponentDownload};
 use sha2::{Digest, Sha256};
 
-use crate::tensorrt::TensorRt;
+use crate::tensorrt::{MADE_FOR, TensorRt};
 use tokio::io::AsyncWriteExt;
 
 struct Asset {
@@ -181,6 +181,8 @@ const DML_LIB: Packaged = Packaged {
 const TENSORRT: &str = "tensorrt-rtx-0.5.1";
 const TENSORRT_URL: &str = "https://files.pythonhosted.org/packages/95/f0/9e95f800336a33d74161a2a03c5130928c1150d77a4438e759952bc6c5d1/onnxruntime_ep_nv_tensorrt_rtx_cu13-0.5.1-py3-none-win_amd64.whl";
 const TENSORRT_SHA256: &str = "0c07ab437d27711f92bd7caa57f7a23659d6e71124743ccfe5463f5cdc8c708a";
+/// Where TensorRT RTX keeps what it has made of the models for the card.
+const PREPARED: &str = "pixai-tensorrt";
 const TENSORRT_LIBRARY: &str = "onnxruntime_providers_nv_tensorrt_rtx.dll";
 /// NVIDIA wants the libraries kept together, and its notices with them.
 const TENSORRT_FILES: [&str; 7] = [
@@ -228,7 +230,7 @@ impl GpuRuntime {
     pub fn with_tensorrt(mut self, models: &Path) -> Self {
         self.tensorrt = installed(models, Component::TensorRt).then(|| TensorRt {
             library: models.join(TENSORRT).join(TENSORRT_LIBRARY),
-            prepared: models.join("pixai-tensorrt"),
+            prepared: models.join(PREPARED),
             version: format!("{TENSORRT}\n{}", PIXAI.sha256),
         });
         self
@@ -413,6 +415,32 @@ pub fn installed(dir: &Path, component: Component) -> bool {
         Component::Runtime => present(&dir.join(ORT_DLL)),
         _ => model_files(component).iter().all(|a| present(&dir.join(a.file))),
     }
+}
+
+/// Bytes the files of a component take on the disk.
+pub fn size(dir: &Path, component: Component) -> u64 {
+    let len = |path: PathBuf| path.metadata().map_or(0, |m| m.len());
+    match component {
+        Component::DirectMl => {
+            let rt = GpuRuntime::in_dir(dir);
+            len(rt.onnxruntime) + len(rt.directml) + len(rt.siglip)
+        }
+        Component::TensorRt => folder_size(&dir.join(TENSORRT)),
+        Component::Runtime => len(dir.join(ORT_DLL)),
+        _ => model_files(component).iter().map(|a| len(dir.join(a.file))).sum(),
+    }
+}
+
+/// Bytes of the models made for the graphics card; 0 while they are not ready.
+pub fn prepared_size(dir: &Path) -> u64 {
+    let dir = dir.join(PREPARED);
+    if present(&dir.join(MADE_FOR)) { folder_size(&dir) } else { 0 }
+}
+
+/// Of the files right in the folder.
+fn folder_size(dir: &Path) -> u64 {
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    files.filter_map(|f| f.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
 }
 
 pub async fn ensure_component(
@@ -624,6 +652,16 @@ mod tests {
             fs::write(dir.join(TENSORRT).join(file), [1]).unwrap();
         }
         assert!(gpu.with_tensorrt(&dir).tensorrt.is_some());
+        assert_eq!(size(&dir, Component::Siglip), 1);
+        assert_eq!(size(&dir, Component::Tagger), 2);
+        assert_eq!(size(&dir, Component::Ocr), 0);
+        assert_eq!(size(&dir, Component::DirectMl), 3);
+        assert_eq!(size(&dir, Component::TensorRt), TENSORRT_FILES.len() as u64);
+        fs::create_dir(dir.join(PREPARED)).unwrap();
+        fs::write(dir.join(PREPARED).join("model.onnx"), [1; 5]).unwrap();
+        assert_eq!(prepared_size(&dir), 0);
+        fs::write(dir.join(PREPARED).join(MADE_FOR), [1]).unwrap();
+        assert_eq!(prepared_size(&dir), 6);
         fs::remove_dir_all(dir).unwrap();
     }
 

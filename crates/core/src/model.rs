@@ -1,6 +1,7 @@
 use crate::id::Id;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// A service posts come from. What the program knows about it is in
 /// [`crate::service`]; files of a service it no longer knows keep their name.
@@ -152,7 +153,7 @@ pub enum SyncPhase {
     Classifying,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Component {
     Siglip,
@@ -236,6 +237,12 @@ impl AiLevel {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ComponentStatus {
     pub installed: Vec<Component>,
+    /// Bytes on the disk of every installed one.
+    #[serde(default)]
+    pub sizes: BTreeMap<Component, u64>,
+    /// Bytes of the models TensorRT RTX has made for the graphics card, 0 if there are none.
+    #[serde(default)]
+    pub prepared_size: u64,
     /// What the chosen AI features and the graphics card setting need.
     #[serde(default)]
     pub required: Vec<Component>,
@@ -253,6 +260,11 @@ pub struct ComponentStatus {
 impl ComponentStatus {
     pub fn card(&self) -> Card {
         Card { pixai: self.pixai_fits, tensor_rt: self.tensor_rt_fits }
+    }
+
+    /// Bytes on the disk of everything, also of what the settings do not use now.
+    pub fn total_size(&self) -> u64 {
+        self.sizes.values().sum::<u64>() + self.prepared_size
     }
 
     pub fn missing(&self) -> impl Iterator<Item = Component> + '_ {

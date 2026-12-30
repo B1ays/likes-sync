@@ -869,6 +869,8 @@ pub async fn ensure_classifier_ready(app: &Arc<App>, settings: &Settings) {
                 s.classifier_pixai = pixai;
                 s.classifier_runtime = Some(runtime);
             });
+            // a model may have just been made for the graphics card
+            crate::components::refresh(app);
         }
         Ok(Err(e)) => {
             app.update_status(|s| {

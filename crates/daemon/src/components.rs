@@ -30,6 +30,10 @@ pub fn inventory(settings: &Settings) -> ComponentStatus {
                 .into_iter()
                 .filter(|&c| (cfg!(windows) || !for_card(c)) && assets::installed(&dir, c))
                 .collect();
+            state.sizes = state.installed.iter().map(|&c| (c, assets::size(&dir, c))).collect();
+            if cfg!(windows) {
+                state.prepared_size = assets::prepared_size(&dir);
+            }
         }
         Err(e) => state.error = Some(e.to_string()),
     }
@@ -76,7 +80,11 @@ pub fn status(app: &App) -> DaemonStatus {
         && state.download.is_none()
     {
         let fresh = inventory(&app.settings());
-        if state.installed != fresh.installed || state.required != fresh.required {
+        if state.installed != fresh.installed
+            || state.required != fresh.required
+            || state.sizes != fresh.sizes
+            || state.prepared_size != fresh.prepared_size
+        {
             refresh(app);
             s = app.status();
         }

@@ -1019,6 +1019,12 @@ components:
         installed:
           type: array
           items: { $ref: "#/components/schemas/Component" }
+        sizes:
+          type: object
+          additionalProperties: { type: integer }
+          description: Bytes on the disk of every installed component
+          examples: [{ siglip: 63267466 }]
+        prepared_size: { type: integer, description: "Bytes of the models TensorRT RTX has made for the video card, 0 if there are none" }
         required:
           type: array
           items: { $ref: "#/components/schemas/Component" }
