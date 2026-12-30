@@ -82,7 +82,7 @@ impl Db {
     }
 
     /// The shown file of a group: the one the user chose, else the largest.
-    fn pick_shown(tx: &Connection, id: i64) -> Result<()> {
+    pub(super) fn pick_shown(tx: &Connection, id: i64) -> Result<()> {
         tx.execute(
             "UPDATE media SET hidden = id <> (
                 SELECT g.id FROM media g WHERE g.group_id = media.group_id AND g.status = 'done'
@@ -113,9 +113,13 @@ impl Db {
     pub fn separate_copies(&self, id: i64) -> Result<bool> {
         let tx = self.conn.unchecked_transaction()?;
         let Some(group) = Self::group_of(&tx, id)? else { return Ok(false) };
+        let stored: Vec<i64> = tx
+            .prepare("SELECT id FROM media WHERE group_id = ?1 AND status = 'done'")?
+            .query_map([group], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
         tx.execute(
             "INSERT OR IGNORE INTO media_apart (a, b) SELECT m.id, n.id FROM media m JOIN media n ON n.id > m.id
-             WHERE m.group_id = ?1 AND n.group_id = ?1 AND m.status = 'done' AND n.status = 'done'",
+             WHERE m.group_id = ?1 AND n.group_id = ?1 AND m.status = 'done' AND n.status = 'done' AND m.hash IS NOT n.hash",
             [group],
         )?;
         tx.execute(
@@ -123,7 +127,15 @@ impl Db {
              WHERE group_id = ?1 AND status = 'duplicate'",
             [group],
         )?;
-        tx.execute("UPDATE media SET group_id = id, chosen = 0, hidden = 0 WHERE group_id = ?1 AND status = 'done'", [group])?;
+        // the same file in the folders of two services stays one card
+        tx.execute(
+            "UPDATE media SET chosen = 0, group_id = COALESCE((SELECT MIN(o.id) FROM media o WHERE o.hash = media.hash AND o.status = 'done'), id)
+             WHERE group_id = ?1 AND status = 'done'",
+            [group],
+        )?;
+        for id in stored {
+            Self::pick_shown(&tx, id)?;
+        }
         tx.commit()?;
         Ok(true)
     }
@@ -133,7 +145,9 @@ impl Db {
         let mut st = self.conn.prepare_cached(
             "SELECT m.id, m.platform, m.source, p.author, p.community, p.permalink,
                     COALESCE(m.width, o.width), COALESCE(m.height, o.height), COALESCE(m.size, o.size),
-                    m.status = 'done' AND m.hidden = 0, m.status = 'duplicate'
+                    m.status = 'done' AND m.hidden = 0,
+                    m.status = 'duplicate' OR m.hidden = 1 AND EXISTS (SELECT 1 FROM media x
+                        WHERE x.hash = m.hash AND x.group_id = m.group_id AND x.status = 'done' AND x.hidden = 0)
              FROM media m JOIN posts p ON p.platform = m.platform AND p.post_id = m.post_id
              LEFT JOIN media o ON m.status = 'duplicate'
                   AND o.id = (SELECT MIN(x.id) FROM media x WHERE x.hash = m.hash AND x.status = 'done')

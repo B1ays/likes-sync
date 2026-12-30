@@ -6,6 +6,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
+use likes_core::model::Platform;
 use likes_daemon::web::{self, IpNet, PublicUrl, ServerConfig};
 use likes_daemon::{App, Mode};
 use serde_json::{Value, json};
@@ -411,6 +412,26 @@ async fn api_flow() {
     let (s, _, e) = c.send("POST", folder, &me, to).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(e["error"], "В библиотеке нет папки gone");
+    // nor the folder of a service, not even through the settings
+    std::fs::create_dir_all(dir.join("pixiv")).unwrap();
+    let own = json!({ "platform": "pixiv", "path": dir.join("pixiv") });
+    for path in ["library/folders/plan", "library/folders/set", "library/files/move"] {
+        let path = format!("/api/v1/{path}");
+        for who in [&ro, &full] {
+            let (s, ..) = c.send("POST", &path, who, Some(own.clone())).await;
+            assert_eq!(s, StatusCode::FORBIDDEN, "{path}");
+        }
+    }
+    let patch = json!({ "services": { "pixiv": { "folder": dir.join("pixiv") } } });
+    c.send("PATCH", "/api/v1/settings", &full, Some(patch)).await;
+    let folder = || app.settings().platform(Platform::PIXIV).folder.clone();
+    assert_eq!(folder(), None);
+    let (s, _, plan) = c.send("POST", "/api/v1/library/folders/plan", &me, Some(own.clone())).await;
+    assert_eq!((s, &plan["files"]), (StatusCode::OK, &json!(0)));
+    let (s, ..) = c.send("POST", "/api/v1/library/folders/set", &me, Some(own)).await;
+    assert_eq!((s, folder()), (StatusCode::NO_CONTENT, Some(dir.join("pixiv"))));
+    let (s, ..) = c.send("POST", "/api/v1/library/files/move/cancel", &me, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
 
     // a file that is not a plugin is an answer when looked at, an error when installed
     let (s, _, e) = c.send("POST", "/api/v1/plugins/check", &me, Some(json!("text"))).await;

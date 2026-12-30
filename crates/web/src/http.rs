@@ -238,6 +238,19 @@ pub async fn call(req: Request) -> Result<Response, String> {
             let body = json!({ "old": old, "new": new });
             post_ok("/api/v1/library/folders/move", Some(body)).await?
         }
+        Request::PlanFolder { platform, path } => {
+            let body = json!({ "platform": platform, "path": path }).to_string();
+            let plan = send("POST", "/api/v1/library/folders/plan", Some(body)).await?;
+            Response::FolderPlan(parse(&plan)?)
+        }
+        Request::SetFolder { platform, path, move_files } => {
+            let body = json!({ "platform": platform, "path": path, "move_files": move_files });
+            post_ok("/api/v1/library/folders/set", Some(body)).await?
+        }
+        Request::MoveFiles { platform } => {
+            post_ok("/api/v1/library/files/move", Some(json!({ "platform": platform }))).await?
+        }
+        Request::CancelMoving => post_ok("/api/v1/library/files/move/cancel", None).await?,
         Request::DownloadComponents { component } => {
             post_ok("/api/v1/components/download", Some(json!({ "component": component }))).await?
         }

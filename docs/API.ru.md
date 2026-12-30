@@ -113,6 +113,10 @@
 | `POST /api/v1/components/download` | `{"component":"siglip"}` или `{}` | 204, скачать один компонент (`siglip`, `siglip_text`, `tagger`, `ocr`, `runtime`, `direct_ml`, `tensor_rt`, `pixai`) или все недостающие для текущих настроек. Состояние доступно в `components` ответа `/api/v1/status` и событий `status` |
 | `POST /api/v1/library/reclassify` | — | 204, заново разобрать и разложить все файлы |
 | `POST /api/v1/library/folders/move` (сессия) | `{"old": "C:\\Old", "new": "D:\\New"}` | 204, файлы папки `old` (см. `folders` в `/api/v1/stats`) теперь в `new`. Сами файлы не перемещаются; 400, если их там нет |
+| `POST /api/v1/library/folders/plan` (сессия) | `{"platform": "pixiv", "path": "D:\\Pixiv"}` | `{"path", "files", "bytes", "copies", "free"}`: что перенесёт такая папка. Без `platform` — общая папка, без `path` — возврат в общую |
+| `POST /api/v1/library/folders/set` (сессия) | то же и `"move_files": true` | 204, новые файлы сохраняются туда, прежние переносятся, если попросить. Состояние в `moving` ответа `/api/v1/status` |
+| `POST /api/v1/library/files/move` (сессия) | `{"platform": "pixiv"}` или `{}` | 204, перенести файлы, которые лежат не в папке своего сервиса (`misplaced` в `/api/v1/stats`) |
+| `POST /api/v1/library/files/move/cancel` | — | 204, остановить перенос после текущего файла |
 | `POST /api/v1/library/reclassify/cancel` | — | 204, остановить разбор после текущего файла. Перекладка файлов после смены настроек не прерывается |
 | `POST /api/v1/search` | `MediaQuery` | `{"total", "items": [MediaRecord]}` |
 | `GET /api/v1/tags?kind=character&limit=100` | — | `[{"kind", "name", "files"}]`; `kind`: `character`, `fandom`, `general` или нет |

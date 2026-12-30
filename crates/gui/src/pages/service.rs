@@ -1080,6 +1080,7 @@ pub fn render(
                     .flex_col()
                     .gap(px(16.))
                     .child(params)
+                    .child(super::home::card(s, pl, p, cx))
                     .child(statistics(s, pl, p)),
             ),
     );

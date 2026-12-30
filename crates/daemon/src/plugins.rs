@@ -120,7 +120,12 @@ pub async fn remove(app: &Arc<App>, name: &str) -> Result<()> {
             .flat_map(|d| d.manifest.feeds.iter().map(|f| d.manifest.feed_name(&f.key)))
             .filter_map(|name| Source::stored(&name))
             .collect();
-        app.settings.lock().unwrap().forget(id, &feeds);
+        let homes = {
+            let mut settings = app.settings.lock().unwrap();
+            settings.forget(id, &feeds);
+            settings.homes()
+        };
+        app.db.lock().unwrap().set_homes(&homes)?;
     }
     likes_plugins::reload(None);
     changed(app);

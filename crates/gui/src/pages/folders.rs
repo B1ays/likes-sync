@@ -142,6 +142,13 @@ fn field(s: &Shell, p: &Palette, folder: &str, kind: Kind, cx: &mut Context<Shel
     )
 }
 
+/// Everything to point a missing folder at its new place.
+pub(crate) fn point_at(s: &Shell, p: &Palette, folder: &str, cx: &mut Context<Shell>) -> Vec<Div> {
+    let local = s.caps.local.then(|| div().flex().child(button(s, p, folder, Kind::Primary, cx)));
+    let typed = field(s, p, folder, Kind::Primary, cx);
+    local.into_iter().chain(typed).chain(error(s, p, folder)).collect()
+}
+
 fn error(s: &Shell, p: &Palette, folder: &str) -> Option<Div> {
     let (_, message) = s.folders.error.as_ref().filter(|(of, _)| of == folder)?;
     Some(ui::sub(p, message.clone()).text_color(p.danger))
@@ -193,7 +200,8 @@ fn warning(s: &Shell, p: &Palette, f: &StorageFolder, cx: &mut Context<Shell>) -
 /// in its place.
 pub(crate) fn on_storage(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Vec<Div> {
     let folders = s.stats.as_ref().map(|st| st.folders.clone()).unwrap_or_default();
-    if folders.len() < 2 {
+    let misplaced = super::home::misplaced(s, p, cx);
+    if folders.len() < 2 && s.settings.homes().own.is_empty() && misplaced.is_none() {
         return warnings(s, p, cx);
     }
     let rows: Vec<_> = folders.iter().map(|f| row(s, p, f, cx)).collect();
@@ -205,14 +213,14 @@ pub(crate) fn on_storage(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Vec
         .gap(px(6.))
         .child(ui::h2(t!(storage.folders)))
         .child(ui::sub(p, t!(storage.folders_note)))
-        .children(rows);
+        .children(rows)
+        .children(misplaced);
     vec![list]
 }
 
 fn row(s: &Shell, p: &Palette, f: &StorageFolder, cx: &mut Context<Shell>) -> Div {
-    let current = s.settings.storage_root == std::path::Path::new(&f.path);
     let color = if f.present { p.muted } else { p.warn };
-    let small = |text: &'static str, color| div().text_size(px(12.)).text_color(color).child(text);
+    let small = |text: String, color| div().text_size(px(12.)).text_color(color).child(text);
     ui::row_divider(p)
         .min_h(px(44.))
         .py(px(6.))
@@ -231,25 +239,31 @@ fn row(s: &Shell, p: &Palette, f: &StorageFolder, cx: &mut Context<Shell>) -> Di
                         .flex_1()
                         .min_w_0()
                         .child(f.path.clone())
-                        .when(!f.present, |d| d.child(small(t!(storage.folder_lost), p.warn)))
-                        .when(current && s.compact, |d| {
-                            d.child(small(t!(storage.folder_for_new), p.muted))
+                        .child(small(super::home::owners(s, &f.path), p.muted))
+                        .when(!f.present, |d| {
+                            d.child(small(t!(storage.folder_lost).into(), p.warn))
                         }),
                 )
                 .child(ui::sub(p, fmt::files(f.files)).flex_none())
-                .when(!s.compact, |d| {
+                .when(!s.compact && s.caps.local, |d| {
                     d.child(
                         div()
                             .w(px(150.))
                             .flex_none()
                             .flex()
                             .justify_end()
-                            .when(current && f.present, |d| {
-                                d.child(small(t!(storage.folder_for_new), p.muted))
+                            .when(f.present, |d| {
+                                let path = f.path.clone();
+                                d.child(ui::button(
+                                    SharedString::from(format!("open-{path}")),
+                                    p,
+                                    Kind::Normal,
+                                    None,
+                                    t!(common.open),
+                                    Shell::on(cx, move |s, _, _| s.backend.open_folder(&path)),
+                                ))
                             })
-                            .when(!f.present && s.caps.local, |d| {
-                                d.child(button(s, p, &f.path, Kind::Normal, cx))
-                            }),
+                            .when(!f.present, |d| d.child(button(s, p, &f.path, Kind::Normal, cx))),
                     )
                 }),
         )

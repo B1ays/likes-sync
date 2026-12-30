@@ -96,6 +96,13 @@ pub(super) fn routes() -> Router<Ctx> {
             post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::CancelSorting).await }),
         )
         .route("/library/folders/move", post(library::move_folder))
+        .route("/library/folders/plan", post(library::plan_folder))
+        .route("/library/folders/set", post(library::set_folder))
+        .route("/library/files/move", post(library::move_files))
+        .route(
+            "/library/files/move/cancel",
+            post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::CancelMoving).await }),
+        )
         .route("/search", post(library::search))
         .route("/tags", get(library::tags))
         .route(
@@ -119,6 +126,7 @@ fn reply(r: IpcResponse) -> Response {
         IpcResponse::Status(s) => Json(s).into_response(),
         IpcResponse::Accounts(a) => Json(a).into_response(),
         IpcResponse::Stats(s) => Json(s).into_response(),
+        IpcResponse::FolderPlan(p) => Json(p).into_response(),
         IpcResponse::Media(m) => {
             Json(m.into_iter().map(for_client).collect::<Vec<_>>()).into_response()
         }

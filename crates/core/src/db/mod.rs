@@ -2,6 +2,7 @@
 //! methods are grouped by file.
 
 mod copies;
+mod homes;
 mod library;
 mod prints;
 mod queue;
@@ -15,12 +16,15 @@ mod tests;
 mod text;
 
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OpenFlags};
 
+use crate::config::Homes;
+
+pub use homes::{Member, Placed, Settled, Stored, settle};
 pub use queue::{MAX_ATTEMPTS, NSFW_IMAGE_SKIP, NSFW_SKIP, PendingMedia};
 pub use roots::folder_in_place;
 pub use runs::Scan;
@@ -34,8 +38,8 @@ pub struct Db {
     prints: RefCell<Option<prints::Prints>>,
     /// Read from the database when similar pictures are looked for the first time.
     looks: RefCell<Option<[similar::Looks; 2]>>,
-    /// Where new files go: they are stored relative to it.
-    storage_root: Option<PathBuf>,
+    /// Where new files go: they are stored relative to these folders.
+    homes: Homes,
 }
 
 impl Db {
@@ -81,7 +85,7 @@ impl Db {
             tag_min: 0.5,
             prints: RefCell::default(),
             looks: RefCell::default(),
-            storage_root: None,
+            homes: Homes::default(),
         })
     }
 }

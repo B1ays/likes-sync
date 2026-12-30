@@ -16,6 +16,8 @@ pub struct AnalysisTarget {
     pub id: i64,
     pub platform: Platform,
     pub path: String,
+    /// The storage folder it is in, if any.
+    pub root: Option<String>,
     pub category: Option<String>,
     /// Went through the full analysis: its tags and folder are the best there are.
     pub tagged: bool,
@@ -71,7 +73,8 @@ impl Db {
     /// Stored files to analyze.
     pub fn analysis_targets(&self, which: Targets) -> Result<Vec<AnalysisTarget>> {
         let mut st = self.conn.prepare(
-            "SELECT m.id, m.platform, full_path((SELECT path FROM roots WHERE id = m.root_id), m.path), m.category, m.analyzed_at IS NOT NULL AND m.untagged = 0
+            "SELECT m.id, m.platform, full_path((SELECT path FROM roots WHERE id = m.root_id), m.path), m.category, m.analyzed_at IS NOT NULL AND m.untagged = 0,
+                 (SELECT path FROM roots WHERE id = m.root_id)
              FROM media m
              WHERE m.status = 'done' AND m.path IS NOT NULL
                AND (?1 = 0 OR m.analyzed_at IS NULL OR (?1 >= 2 AND m.untagged = 1)
@@ -94,6 +97,7 @@ impl Db {
                 path: r.get(2)?,
                 category: r.get(3)?,
                 tagged: r.get(4)?,
+                root: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

@@ -12,7 +12,7 @@ use futures::StreamExt;
 use likes_classifier::Picture;
 use likes_core::config::Settings;
 use likes_core::db::{AnalysisTarget, Targets};
-use likes_core::model::{AiLevel, FolderKind};
+use likes_core::model::{AiLevel, FolderKind, Platform};
 use likes_ipc::LogLevel;
 
 use crate::app::App;
@@ -34,11 +34,16 @@ pub enum Pass {
     Place,
 }
 
-pub fn folder_dir(settings: &Settings, folder: FolderKind) -> PathBuf {
+/// Where a new file of the service goes.
+pub fn folder_dir(settings: &Settings, p: Platform, folder: FolderKind) -> PathBuf {
+    folder_in(settings, settings.homes().of(p), folder)
+}
+
+fn folder_in(settings: &Settings, home: &Path, folder: FolderKind) -> PathBuf {
     if settings.classifier.enabled && settings.ai() != AiLevel::None {
-        settings.storage_root.join(settings.classifier.folders.get(folder))
+        home.join(settings.classifier.folders.get(folder))
     } else {
-        settings.storage_root.clone()
+        home.to_path_buf()
     }
 }
 
@@ -127,6 +132,8 @@ async fn run(app: &Arc<App>, pass: Pass, cancel: &Cancel) -> Result<()> {
         s.sorting_done = 0;
         s.sorting_total = total;
     });
+    let roots: BTreeSet<PathBuf> =
+        targets.iter().filter_map(|t| t.root.as_ref()).map(PathBuf::from).collect();
     let mut left_dirs: BTreeSet<PathBuf> = BTreeSet::new();
     let (mut done, mut moved, mut failed) = (0u64, 0u64, 0u64);
     // the next files are prepared while the models work on this one
@@ -169,7 +176,10 @@ async fn run(app: &Arc<App>, pass: Pass, cancel: &Cancel) -> Result<()> {
         left_dirs.insert(settings.storage_root.join(name));
     }
     for dir in left_dirs {
-        if dir != settings.storage_root && dir.starts_with(&settings.storage_root) {
+        let homes = settings.homes();
+        let homes: Vec<&Path> =
+            homes.all().into_iter().chain(roots.iter().map(PathBuf::as_path)).collect();
+        if !homes.contains(&dir.as_path()) && homes.iter().any(|home| dir.starts_with(home)) {
             let _ = std::fs::remove_dir(&dir); // only succeeds when empty
         }
     }
@@ -313,7 +323,14 @@ async fn one(
         }
     }
 
-    let dir = folder_dir(settings, folder);
+    // sorted within the folder it is in: only the user moves files to another one
+    let Some(root) = &t.root else {
+        if t.category.as_deref() != Some(folder.key()) {
+            app.db.lock().unwrap().update_file(t.id, &t.path, folder.key())?;
+        }
+        return Ok(None);
+    };
+    let dir = folder_in(settings, Path::new(root), folder);
     let old_dir = path.parent().map(Path::to_path_buf);
     if old_dir.as_deref() == Some(dir.as_path()) {
         if t.category.as_deref() != Some(folder.key()) {

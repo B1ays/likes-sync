@@ -34,10 +34,13 @@ fn post_dedup_and_pipeline() {
     assert_eq!(pending.len(), 2);
 
     db.mark_done(pending[0].id, "h1", "C:/x/1.jpg", 100, Some("photo"), Some(0.9)).unwrap();
-    assert_eq!(db.find_by_hash("h1").unwrap(), Some((pending[0].id, "C:/x/1.jpg".into())));
+    assert_eq!(
+        db.find_by_hash("h1", Platform::REDDIT).unwrap(),
+        Some((pending[0].id, "C:/x/1.jpg".into()))
+    );
     db.mark_duplicate(pending[1].id, "h1", pending[0].id).unwrap();
 
-    let s = db.stats("C:/x").unwrap();
+    let s = db.stats(&Homes { shared: "C:/x".into(), ..Default::default() }).unwrap();
     assert_eq!(s.total_files, 1);
     assert_eq!(s.total_bytes, 100);
     assert_eq!(s.duplicates, 1);
@@ -167,8 +170,13 @@ fn exact_copies_are_listed() {
         (copies[1].id, copies[1].exact, copies[1].width, copies[1].size),
         (twin, true, Some(500), Some(100))
     );
-    let x =
-        db.stats("").unwrap().by_platform.into_iter().find(|p| p.platform == Platform::X).unwrap();
+    let x = db
+        .stats(&Homes::default())
+        .unwrap()
+        .by_platform
+        .into_iter()
+        .find(|p| p.platform == Platform::X)
+        .unwrap();
     assert_eq!((x.files, x.pictures), (0, 1));
     // nothing to separate: the same file cannot be two cards
     db.separate_copies(a).unwrap();
@@ -563,7 +571,7 @@ fn tags_and_search() {
 
     let top = db.top_tags(Some(TagKind::Character), 5).unwrap();
     assert_eq!((top[0].name.as_str(), top[0].files), ("White Rabbit", 2));
-    let s = db.stats("").unwrap();
+    let s = db.stats(&Homes::default()).unwrap();
     assert_eq!((s.characters, s.fandoms), (1, 1));
     assert!(db.analysis_targets(Targets::Untagged).unwrap().is_empty());
     assert_eq!(db.analysis_targets(Targets::All).unwrap().len(), 3);
@@ -588,7 +596,7 @@ fn retries_then_fails() {
         db.mark_attempt_failed(id, "boom").unwrap();
     }
     assert_eq!(db.pending_count().unwrap(), 0);
-    assert_eq!(db.stats("").unwrap().failed, 1);
+    assert_eq!(db.stats(&Homes::default()).unwrap().failed, 1);
     assert_eq!(db.reset_failed().unwrap(), 1);
     assert_eq!(db.pending_count().unwrap(), 1);
 }
@@ -682,7 +690,7 @@ fn a_reader_does_not_wait_for_a_write() {
     let mut db = Db::open(&path).unwrap();
     db.upsert_post(&post("a", &["u1"]), Source::REDDIT_SAVED, 0, false).unwrap();
     let reader = Db::open_reader(&path).unwrap();
-    let pending = |r: &Db| r.stats("").unwrap().pending;
+    let pending = |r: &Db| r.stats(&Homes::default()).unwrap().pending;
     assert_eq!(pending(&reader), 1);
 
     let started = std::time::Instant::now();

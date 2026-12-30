@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use likes_core::model::{MediaQuery, TagKind};
+use likes_core::model::{MediaQuery, Platform, TagKind};
 use likes_core::t;
 use likes_ipc::{Handler, Request as IpcRequest, Response as IpcResponse};
 use serde::Deserialize;
@@ -35,6 +35,53 @@ pub(super) async fn move_folder(
         return refused;
     }
     call(&ctx, IpcRequest::MoveFolder { old, new }).await
+}
+
+#[derive(Deserialize)]
+pub(super) struct ServiceFolder {
+    platform: Option<Platform>,
+    path: Option<String>,
+    #[serde(default)]
+    move_files: bool,
+}
+
+/// Not with a token, like the other two below: they decide where files of this computer go.
+pub(super) async fn plan_folder(
+    State(ctx): State<Ctx>,
+    Extension(access): Extension<Access>,
+    Json(ServiceFolder { platform, path, .. }): Json<ServiceFolder>,
+) -> Response {
+    if let Some(refused) = session_only(&access) {
+        return refused;
+    }
+    call(&ctx, IpcRequest::PlanFolder { platform, path }).await
+}
+
+pub(super) async fn set_folder(
+    State(ctx): State<Ctx>,
+    Extension(access): Extension<Access>,
+    Json(ServiceFolder { platform, path, move_files }): Json<ServiceFolder>,
+) -> Response {
+    if let Some(refused) = session_only(&access) {
+        return refused;
+    }
+    call(&ctx, IpcRequest::SetFolder { platform, path, move_files }).await
+}
+
+#[derive(Deserialize)]
+pub(super) struct MoveFiles {
+    platform: Option<Platform>,
+}
+
+pub(super) async fn move_files(
+    State(ctx): State<Ctx>,
+    Extension(access): Extension<Access>,
+    Json(MoveFiles { platform }): Json<MoveFiles>,
+) -> Response {
+    if let Some(refused) = session_only(&access) {
+        return refused;
+    }
+    call(&ctx, IpcRequest::MoveFiles { platform }).await
 }
 
 #[derive(Deserialize)]

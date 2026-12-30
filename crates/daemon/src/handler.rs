@@ -2,7 +2,7 @@ use likes_core::t;
 use std::sync::Arc;
 
 use likes_core::db::Db;
-use likes_core::model::AiLevel;
+use likes_core::model::{AiLevel, Platform};
 use likes_ipc::{Event, Handler, LogLevel, Request, Response};
 
 use crate::app::App;
@@ -22,7 +22,10 @@ impl Handler for IpcHandler {
         | Request::CancelBrowserOAuth { platform }
         | Request::Logout { platform }
         | Request::SignInWithCookies { platform, .. }
-        | Request::SignInWithAppPassword { platform, .. } = &req
+        | Request::SignInWithAppPassword { platform, .. }
+        | Request::PlanFolder { platform: Some(platform), .. }
+        | Request::SetFolder { platform: Some(platform), .. }
+        | Request::MoveFiles { platform: Some(platform) } = &req
             && !platform.is_known()
         {
             return Response::error(t!(error.unknown_service, service = platform.as_str()));
@@ -110,8 +113,8 @@ impl Handler for IpcHandler {
                 }
             }
             Request::Stats => {
-                let root = app.settings().storage_root.to_string_lossy().to_string();
-                match app.read_db(move |db| db.stats(&root)).await {
+                let homes = app.settings().homes();
+                match app.read_db(move |db| db.stats(&homes)).await {
                     Ok(mut s) => {
                         crate::folders::look(app, &mut s.folders).await;
                         Response::Stats(s)
@@ -205,6 +208,23 @@ impl Handler for IpcHandler {
                 Err(e) => Response::error(format!("{e:#}")),
             },
             Request::MoveFolder { old, new } => move_folder(app, old, new).await,
+            Request::PlanFolder { platform, path } => {
+                match crate::moving::plan(app, platform, path).await {
+                    Ok(plan) => Response::FolderPlan(plan),
+                    Err(e) => Response::error(format!("{e:#}")),
+                }
+            }
+            Request::SetFolder { platform, path, move_files } => {
+                set_folder(app, platform, path, move_files).await
+            }
+            Request::MoveFiles { platform } => {
+                crate::moving::spawn(app, platform);
+                Response::Ok
+            }
+            Request::CancelMoving => {
+                crate::moving::cancel(app);
+                Response::Ok
+            }
             Request::Plugins => Response::Plugins(likes_core::plugins::list()),
             Request::CheckPlugin { package } => {
                 Response::PluginCheck(plugins::check(package).await)
@@ -236,10 +256,7 @@ async fn move_folder(app: &Arc<App>, old: String, new: String) -> Response {
     let new = std::path::PathBuf::from(new.trim().trim_matches('"'));
     let mut settings = app.settings();
     // new files go on to the same library
-    let current = settings.storage_root == std::path::Path::new(&old);
-    if current {
-        settings.storage_root = new.clone();
-    }
+    let current = settings.folder_moved(std::path::Path::new(&old), &new);
     // both change or neither: the settings are saved before the database keeps its change
     let saved = settings.clone();
     let save = move || if current { saved.save() } else { Ok(()) };
@@ -253,9 +270,29 @@ async fn move_folder(app: &Arc<App>, old: String, new: String) -> Response {
     Response::Ok
 }
 
+async fn set_folder(
+    app: &Arc<App>,
+    platform: Option<Platform>,
+    path: Option<String>,
+    move_files: bool,
+) -> Response {
+    let settings = match crate::moving::choose(app, platform, path).await {
+        Ok(settings) => settings,
+        Err(e) => return Response::error(format!("{e:#}")),
+    };
+    let saved = set_settings(app, settings).await;
+    if move_files && matches!(saved, Response::Ok) {
+        crate::moving::spawn(app, platform);
+    }
+    saved
+}
+
 async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Response {
     let new = new.normalized();
     let old = app.settings();
+    if let Err(e) = crate::moving::check(app, &new, None) {
+        return Response::error(format!("{e:#}"));
+    }
     if let Err(e) = new.save() {
         return Response::error(format!("save settings: {e:#}"));
     }
@@ -269,8 +306,8 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
     {
         app.log(LogLevel::Error, format!("Autostart: {e:#}"));
     }
-    if new.storage_root != old.storage_root
-        && let Err(e) = app.db.lock().unwrap().set_storage_root(&new.storage_root)
+    if new.homes() != old.homes()
+        && let Err(e) = app.db.lock().unwrap().set_homes(&new.homes())
     {
         app.log(LogLevel::Error, format!("{e:#}"));
     }

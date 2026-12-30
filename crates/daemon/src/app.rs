@@ -45,6 +45,9 @@ pub struct App {
     pub(crate) resort_all: std::sync::atomic::AtomicBool,
     /// Stops the pass in progress, when it may be stopped.
     pub(crate) sorting_cancel: Mutex<Option<Cancel>>,
+    /// Stops the moving of files in progress; what is to be moved after it: files of one
+    /// service or all.
+    pub(crate) moving: Mutex<Option<(Cancel, Option<Option<Platform>>)>>,
     /// More components are needed than the download in progress brings.
     pub(crate) install_more: std::sync::atomic::AtomicBool,
     pub(crate) reading: crate::reading::State,
@@ -79,7 +82,7 @@ impl App {
         let db_file = likes_core::paths::db_file()?;
         let mut db = Db::open(&db_file)?;
         db.set_tag_threshold(settings.classifier.tag_threshold);
-        db.set_storage_root(&settings.storage_root)?;
+        db.set_homes(&settings.homes())?;
         let mut db_reader = Db::open_reader(&db_file)?;
         db_reader.set_tag_threshold(settings.classifier.tag_threshold);
         let secrets = SecretStore::default_location()?;
@@ -87,7 +90,7 @@ impl App {
             // no settings were ever saved: a new installation, or one used as it was
             let signed_in = Platform::all()
                 .any(|p| secrets.get(p, settings.platform(p).mode).ok().flatten().is_some());
-            if signed_in || db.stats("").is_ok_and(|s| s.total_files > 0) {
+            if signed_in || db.stats(&settings.homes()).is_ok_and(|s| s.total_files > 0) {
                 settings.onboarding = false;
             } else if let Err(e) = settings.save() {
                 // remembered from the start: signing in must not end the first-run steps
@@ -134,6 +137,7 @@ impl App {
                 sorting_total: 0,
                 sorting_cancellable: false,
                 sorting_cancelling: false,
+                moving: None,
                 reading_done: 0,
                 reading_total: 0,
                 looking_done: 0,
@@ -149,6 +153,7 @@ impl App {
             classifier: Arc::new(Mutex::new(None)),
             classifier_used: Mutex::new(std::time::Instant::now()),
             resort_running: Default::default(),
+            moving: Mutex::new(None),
             install_more: Default::default(),
             reading: Default::default(),
             looking: Default::default(),
@@ -197,6 +202,7 @@ impl App {
         let st = self.status.lock().unwrap();
         st.phase == likes_core::model::SyncPhase::Idle
             && st.sorting_total == 0
+            && st.moving.is_none()
             && !self.resort_running.load(std::sync::atomic::Ordering::SeqCst)
     }
 

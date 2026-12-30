@@ -34,7 +34,7 @@ fn open() -> Result<(Db, Settings)> {
     }
     let settings = Settings::load()?;
     let mut db = Db::open(&paths::db_file()?)?;
-    db.set_storage_root(&settings.storage_root)?;
+    db.set_homes(&settings.homes())?;
     Ok((db, settings))
 }
 
@@ -51,10 +51,9 @@ fn moved(old: &str, new: &str) -> Result<()> {
     let new = std::path::absolute(new)?;
     db.move_root(old, &new, || {
         // new files go on to the same library
-        if settings.storage_root != Path::new(old) {
+        if !settings.folder_moved(Path::new(old), &new) {
             return Ok(());
         }
-        settings.storage_root = new.clone();
         // settings never saved before: a library with files is past the first-run steps
         settings.onboarding &= paths::config_file()?.exists();
         settings.save()

@@ -144,6 +144,11 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The place of a file in its post.
+    pub fn index_of(&self, id: i64) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT idx FROM media WHERE id = ?1", [id], |r| r.get(0))?)
+    }
+
     pub fn pending_count(&self) -> Result<u64> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*) FROM media WHERE status = 'pending' AND attempts < ?1",
@@ -152,16 +157,21 @@ impl Db {
         )? as u64)
     }
 
-    /// Id and path of an already stored file with the same content hash.
-    pub fn find_by_hash(&self, hash: &str) -> Result<Option<(i64, String)>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT id, full_path((SELECT path FROM roots WHERE id = media.root_id), media.path) FROM media WHERE hash = ?1 AND status = 'done' AND path IS NOT NULL ORDER BY id LIMIT 1",
-                [hash],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?)
+    /// Id and path of an already stored file with the same content hash. Only among the
+    /// services that share a folder with this one: a folder has every file of its services.
+    pub fn find_by_hash(&self, hash: &str, p: Platform) -> Result<Option<(i64, String)>> {
+        let home = self.homes.of(p);
+        let mut st = self.conn.prepare_cached(
+            "SELECT id, full_path((SELECT path FROM roots WHERE id = media.root_id), media.path), platform
+             FROM media WHERE hash = ?1 AND status = 'done' AND path IS NOT NULL ORDER BY id",
+        )?;
+        let mut rows = st.query([hash])?;
+        while let Some(r) = rows.next()? {
+            if self.homes.of(r.get(2)?) == home {
+                return Ok(Some((r.get(0)?, r.get(1)?)));
+            }
+        }
+        Ok(None)
     }
 
     pub fn mark_done(
@@ -176,7 +186,9 @@ impl Db {
         let (root, path) = self.split(path)?;
         self.conn.execute(
             "UPDATE media SET status = 'done', hash = ?2, path = ?3, size = ?4, category = ?5, score = ?6,
-             error = NULL, downloaded_at = ?7, group_id = COALESCE(group_id, id), root_id = ?8 WHERE id = ?1",
+             error = NULL, downloaded_at = ?7, root_id = ?8, group_id = COALESCE(group_id,
+                (SELECT o.group_id FROM media o WHERE o.hash = ?2 AND o.status = 'done' AND o.id != ?1 ORDER BY o.id LIMIT 1), id)
+             WHERE id = ?1",
             params![id, hash, path, size as i64, category, score, ts(Utc::now()), root],
         )?;
         Ok(())

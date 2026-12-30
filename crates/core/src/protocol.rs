@@ -105,6 +105,25 @@ pub enum Request {
         old: String,
         new: String,
     },
+    /// What it would take to give a service this folder. `platform`: None for the folder
+    /// of all services; `path`: None to use that one.
+    PlanFolder {
+        platform: Option<Platform>,
+        path: Option<String>,
+    },
+    /// Give a service a folder of its own, take it away, or change the one of all
+    /// services. `move_files`: bring the files there, too.
+    SetFolder {
+        platform: Option<Platform>,
+        path: Option<String>,
+        move_files: bool,
+    },
+    /// Bring files to the folder they belong in: of one service or all.
+    MoveFiles {
+        platform: Option<Platform>,
+    },
+    /// Stop that after the file in progress.
+    CancelMoving,
     /// Re-analyze every stored file and sort it again.
     Reclassify,
     /// Stop the analysis of stored files after the file in progress.
@@ -296,6 +315,7 @@ pub enum Response {
         url: String,
     },
     Stats(StorageStats),
+    FolderPlan(FolderPlan),
     Media(Vec<MediaRecord>),
     Runs(Vec<SyncRun>),
     Settings(Settings),

@@ -5,6 +5,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use likes_core::config::Settings;
+use likes_core::model::Platform;
 use likes_core::t;
 use likes_ipc::Request as IpcRequest;
 use serde_json::Value;
@@ -12,11 +13,18 @@ use serde_json::Value;
 use super::call;
 use crate::web::{Ctx, error};
 
-/// Keeps what only this computer may change: web access and autostart.
+/// Keeps what only this computer may change, web access and autostart, and the folders of
+/// services: those have a request of their own, not open to tokens.
 fn keep_local(ctx: &Ctx, mut s: Settings) -> Settings {
     let cur = ctx.app.settings();
-    s.web = cur.web;
     s.autostart = cur.autostart;
+    for p in Platform::all() {
+        let folder = cur.platform(p).folder.clone();
+        if s.platform(p).folder != folder {
+            s.platform_mut(p).folder = folder;
+        }
+    }
+    s.web = cur.web;
     s
 }
 

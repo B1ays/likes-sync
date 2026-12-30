@@ -275,7 +275,7 @@ async fn download_pending(
     if cancel.is_cancelled() {
         return Ok((0, 0));
     }
-    let pending = {
+    let mut pending = {
         let db = app.db.lock().unwrap();
         for p in Platform::all() {
             db.set_nsfw_allowed(
@@ -290,6 +290,13 @@ async fn download_pending(
         pending
     };
     let incoming = Incoming::open(likes_core::paths::incoming_dir()?, &pending)?;
+    for (p, home) in &settings.homes().own {
+        if pending.iter().any(|m| m.platform == *p) && crate::moving::away(settings, *p) {
+            pending.retain(|m| m.platform != *p);
+            let path = home.display();
+            app.log(LogLevel::Warn, t!(log.folder_away, service = p.title(), path = path));
+        }
+    }
     if pending.is_empty() {
         return Ok((0, 0));
     }
@@ -454,7 +461,9 @@ impl Step<'_> {
     /// Sorts and stores a downloaded file: whether it was a new one, None when it failed.
     /// Those a cancelled sync has not begun wait for the next one.
     async fn sort_file(&self, f: Arrived) -> Option<bool> {
-        if self.cancel.is_cancelled() {
+        // a file whose folder is not there waits, too
+        if self.cancel.is_cancelled() || crate::moving::away(&self.app.settings(), f.media.platform)
+        {
             return Some(false);
         }
         let r = self.store(&f).await;
@@ -534,13 +543,15 @@ impl Step<'_> {
     async fn store(&self, f: &Arrived) -> Result<bool> {
         let Self { app, settings, .. } = *self;
         let m = &f.media;
-        let id = m.id;
+        let (id, platform) = (m.id, m.platform);
         let bytes = axum::body::Bytes::from(tokio::fs::read(&f.path).await?);
         let hash = blake3::hash(&bytes).to_hex().to_string();
         let same = hash.clone();
         let known = app.with_db(move |db| {
             // a stored file that is gone from the disk is stored again below
-            let Some((original, path)) = db.find_by_hash(&same)? else { return Ok(false) };
+            let Some((original, path)) = db.find_by_hash(&same, platform)? else {
+                return Ok(false);
+            };
             let there = std::path::Path::new(&path).is_file();
             if there {
                 db.mark_duplicate(id, &same, original)?;
@@ -600,14 +611,9 @@ impl Step<'_> {
             _ => bytes.to_vec(),
         };
 
-        let name = format!(
-            "{}_{}_{}_{}.{ext}",
-            m.platform.as_str(),
-            sanitize_component(&m.author),
-            sanitize_component(&m.post_id),
-            m.idx
-        );
-        let dir = library::folder_dir(settings, folder);
+        let name = file_name(platform, &m.author, &m.post_id, m.idx, ext);
+        // the folder may have been changed since the sync began
+        let dir = library::folder_dir(&app.settings(), platform, folder);
         tokio::fs::create_dir_all(&dir).await?;
         let path = unique_path(dir.join(name));
         let tmp = path.with_extension("part");
@@ -618,7 +624,7 @@ impl Step<'_> {
         let record = app.with_db(move |db| {
             let path_str = path.to_string_lossy();
             let mut id = id;
-            match db.find_by_hash(&hash)? {
+            match db.find_by_hash(&hash, platform)? {
                 // the same file came from another post while this one was being analyzed
                 Some((original, stored)) if std::path::Path::new(&stored).is_file() => {
                     let _ = std::fs::remove_file(&path);
@@ -715,6 +721,12 @@ pub fn sniff_ext(b: &[u8]) -> Option<&'static str> {
         [b'B', b'M', ..] => Some("bmp"),
         _ => None,
     }
+}
+
+/// The name a post's file is stored under.
+pub(crate) fn file_name(p: Platform, author: &str, post: &str, index: i64, ext: &str) -> String {
+    let (author, post) = (sanitize_component(author), sanitize_component(post));
+    format!("{}_{author}_{post}_{index}.{ext}", p.as_str())
 }
 
 pub fn unique_path(p: PathBuf) -> PathBuf {

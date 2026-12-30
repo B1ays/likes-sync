@@ -66,6 +66,7 @@ pub struct Shell {
     /// There are other services now: render, which has the window, makes their forms.
     pub(crate) services_changed: bool,
     pub(crate) folders: crate::pages::folders::Folders,
+    pub(crate) homes: crate::pages::home::Homes,
     pub accounts: Vec<AccountStatus>,
     pub stats: Option<StorageStats>,
     pub recent: Vec<MediaRecord>,
@@ -172,6 +173,7 @@ impl Shell {
             plugin_focus: cx.focus_handle(),
             services_changed: false,
             folders: Default::default(),
+            homes: Default::default(),
             accounts: Vec::new(),
             stats: None,
             recent: Vec::new(),
@@ -485,8 +487,14 @@ impl Shell {
 
     /// Saves settings to the daemon (which persists and broadcasts them).
     pub fn save_settings(&mut self, st: Settings, cx: &mut Context<Self>) {
-        self.request(Request::SetSettings { settings: st }, cx, |s, r, _| {
-            if let Response::Error { message } = r {
+        let moved = st.storage_root != self.settings.storage_root;
+        self.try_request(Request::SetSettings { settings: st }, cx, move |s, r, cx| match r {
+            Ok(_) if moved => crate::pages::home::offer_common(s, cx),
+            Ok(_) => {}
+            Err(message) => {
+                if moved {
+                    crate::pages::home::refused(s, message.clone());
+                }
                 s.push_log(LogLevel::Error, message);
             }
         });
@@ -746,6 +754,7 @@ impl Render for Shell {
                 crate::pages::service::ServiceInputs::new(&self.settings, window, cx);
         }
         crate::pages::folders::prepare(self, window, cx);
+        crate::pages::home::prepare(self, window, cx);
         // the service of this page may have come or gone with its plugin
         if let Page::Service(pl) = self.page
             && !pl.is_known()

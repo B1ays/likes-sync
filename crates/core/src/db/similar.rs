@@ -374,6 +374,28 @@ impl Db {
         Ok(())
     }
 
+    /// Another file has got this one's description, or this one is not a file any more:
+    /// what is kept in memory follows.
+    pub(super) fn reload_look(&self, id: i64) -> Result<()> {
+        let look: Option<Vec<u8>> = self
+            .conn
+            .query_row("SELECT look FROM media_looks WHERE media_id = ?1", [id], |r| r.get(0))
+            .optional()?;
+        match look {
+            Some(look) => self.store_look(id, &look.iter().map(|b| *b as i8).collect::<Vec<_>>()),
+            None => {
+                self.forget_look(id);
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn forget_look(&self, id: i64) {
+        for looks in self.looks.borrow_mut().iter_mut().flatten() {
+            looks.remove(id);
+        }
+    }
+
     /// The descriptions, read into the memory by the first who needs them.
     fn looks(&self) -> Result<RefMut<'_, [Looks; 2]>> {
         let mut looks = self.looks.borrow_mut();

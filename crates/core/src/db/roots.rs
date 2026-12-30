@@ -9,6 +9,7 @@ use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, params};
 
 use super::Db;
+use crate::config::Homes;
 use crate::model::StorageFolder;
 use crate::t;
 
@@ -56,23 +57,41 @@ pub fn folder_in_place(root: &str, files: &[String]) -> bool {
 }
 
 impl Db {
-    /// The folder new files go to. Files stored under it with their full path, as all
-    /// were before, are kept relative to it from now on.
-    pub fn set_storage_root(&mut self, root: &Path) -> Result<()> {
-        let before = self.storage_root.take();
-        let before = before.as_deref().and_then(Path::to_str).unwrap_or_default().to_string();
-        self.storage_root = root.is_absolute().then(|| root.to_path_buf());
+    /// The folders new files go to. Files stored under them with their full path, as all
+    /// were before, or as a part of a larger folder are kept relative to them from now on.
+    pub fn set_homes(&mut self, homes: &Homes) -> Result<()> {
+        let before = std::mem::replace(&mut self.homes, homes.clone());
+        let before: Vec<&str> = before.all().into_iter().filter_map(Path::to_str).collect();
         let tx = self.conn.unchecked_transaction()?;
-        // a sync that runs now goes on filling the folder it started with
-        if !before.is_empty() {
-            tx.execute("INSERT OR IGNORE INTO roots (path) VALUES (?1)", [&before])?;
+        // a sync that runs now may go on filling the folder it started with
+        for path in &before {
+            tx.execute("INSERT OR IGNORE INTO roots (path) VALUES (?1)", [path])?;
         }
-        let full: Vec<(i64, String)> = tx
-            .prepare("SELECT id, path FROM media WHERE root_id IS NULL AND path IS NOT NULL")?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        let around: Vec<i64> = tx
+            .prepare("SELECT id, path FROM roots")?
+            .query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|(_, root)| {
+                let root = Path::new(root);
+                homes.all().into_iter().any(|home| home != root && home.starts_with(root))
+            })
+            .map(|(id, _)| id)
+            .collect();
+        let full: Vec<(i64, Option<i64>, String)> = tx
+            .prepare(
+                "SELECT id, root_id, full_path((SELECT path FROM roots WHERE id = root_id), path)
+                 FROM media WHERE path IS NOT NULL
+                   AND (root_id IS NULL OR root_id IN (SELECT value FROM json_each(?1)))",
+            )?
+            .query_map([serde_json::to_string(&around)?], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
             .collect::<Result<_, _>>()?;
-        for (id, path) in full {
-            if let (Some(root_id), path) = self.split(&path)? {
+        for (id, root, path) in full {
+            if let (Some(root_id), path) = self.split(&path)?
+                && root != Some(root_id)
+            {
                 tx.execute(
                     "UPDATE media SET root_id = ?2, path = ?3 WHERE id = ?1",
                     params![id, root_id, path],
@@ -80,9 +99,9 @@ impl Db {
             }
         }
         tx.execute(
-            "DELETE FROM roots WHERE path != ?1
+            "DELETE FROM roots WHERE path NOT IN (SELECT value FROM json_each(?1))
              AND id NOT IN (SELECT root_id FROM media WHERE root_id IS NOT NULL)",
-            [&before],
+            [serde_json::to_string(&before)?],
         )?;
         tx.commit()?;
         Ok(())
@@ -90,10 +109,9 @@ impl Db {
 
     /// A full path as it is to be stored: folder and path inside it.
     pub(super) fn split(&self, full: &str) -> Result<(Option<i64>, String)> {
-        let current = self
-            .storage_root
-            .as_deref()
-            .and_then(|root| Some((root.to_str()?, inside(root, Path::new(full))?)));
+        let file = Path::new(full);
+        let current =
+            self.homes.at(file).and_then(|root| Some((root.to_str()?, inside(root, file)?)));
         if let Some((root, path)) = current {
             self.conn.execute("INSERT OR IGNORE INTO roots (path) VALUES (?1)", [root])?;
             let id = self
@@ -223,6 +241,10 @@ mod tests {
     use super::*;
     use crate::model::{MediaKind, MediaRef, Platform, Post, Source};
 
+    fn shared(path: &Path) -> Homes {
+        Homes { shared: path.to_path_buf(), ..Default::default() }
+    }
+
     fn files(db: &Db) -> Vec<String> {
         let mut st = db
             .conn
@@ -259,9 +281,9 @@ mod tests {
         let (old, new) = (dir.join("old"), dir.join("new"));
         let mut db = Db::open_in_memory().unwrap();
         let ids = queue(&mut db, 2);
-        db.set_storage_root(&old).unwrap();
+        db.set_homes(&shared(&old)).unwrap();
         // nothing was stored there yet
-        db.set_storage_root(&new).unwrap();
+        db.set_homes(&shared(&new)).unwrap();
         let file = |root: &Path, name: &str| root.join(name).to_string_lossy().into_owned();
         db.mark_done(ids[0], "h0", &file(&old, "a.png"), 1, None, None).unwrap();
         db.mark_done(ids[1], "h1", &file(&new, "b.png"), 1, None, None).unwrap();
@@ -275,7 +297,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("likes-roots-old-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut db = Db::open_in_memory().unwrap();
-        db.set_storage_root(&dir).unwrap();
+        db.set_homes(&shared(&dir)).unwrap();
         for (i, id) in queue(&mut db, 300).into_iter().enumerate() {
             let path = dir.join(format!("{i}.png"));
             // the first 120 were deleted by hand
@@ -318,7 +340,7 @@ mod tests {
         // as the earlier versions stored them: full paths, with no folder known
         db.mark_done(ids[0], "h0", &file(&old, "a.png"), 1, None, None).unwrap();
         db.mark_done(ids[1], "h1", &outside, 1, None, None).unwrap();
-        db.set_storage_root(&old).unwrap();
+        db.set_homes(&shared(&old)).unwrap();
         db.mark_done(ids[2], "h2", &file(&old, "c.png"), 1, None, None).unwrap();
         let kept: String = db
             .conn
@@ -326,7 +348,7 @@ mod tests {
             .unwrap();
         assert_eq!(kept, "art/a.png");
         assert_eq!(files(&db), [file(&old, "a.png"), outside.clone(), file(&old, "c.png")]);
-        assert_eq!(db.find_by_hash("h2").unwrap().unwrap().1, file(&old, "c.png"));
+        assert_eq!(db.find_by_hash("h2", Platform::X).unwrap().unwrap().1, file(&old, "c.png"));
         let root = old.to_string_lossy().into_owned();
         std::fs::write(file(&old, "a.png"), "a").unwrap();
         std::fs::write(file(&old, "c.png"), "c").unwrap();

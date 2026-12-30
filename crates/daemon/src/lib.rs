@@ -15,6 +15,7 @@ mod incoming;
 pub mod library;
 mod limits;
 mod looking;
+mod moving;
 mod plugins;
 mod reading;
 pub mod sync;

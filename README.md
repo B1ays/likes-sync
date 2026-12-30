@@ -150,7 +150,7 @@ The installer checks SHA-256 for the models, tag list and runtime packages.
 
 Files go to `<download folder>/<kind folder>/`; the default is `~/Pictures/LikesSync`.
 The kind folders (Art, Comics, Memes, Photos, Screenshots, Other) can be renamed in the
-settings.
+settings. A service can have a folder of its own, chosen on its page; its files are moved there.
 
 ### Library keys
 

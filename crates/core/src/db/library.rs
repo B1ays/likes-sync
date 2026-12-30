@@ -4,6 +4,7 @@ use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 
 use super::{Db, parse_ts};
+use crate::config::Homes;
 use crate::model::*;
 
 pub(super) const MEDIA_SELECT: &str = "SELECT m.id, m.platform, m.source, m.post_id, p.author, p.title, m.url,
@@ -156,7 +157,7 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    pub fn stats(&self, storage_root: &str) -> Result<StorageStats> {
+    pub fn stats(&self, homes: &Homes) -> Result<StorageStats> {
         let (total_files, total_bytes): (i64, i64) = self.conn.query_row(
             "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM media WHERE status = 'done'",
             [],
@@ -187,8 +188,9 @@ impl Db {
                  WHERE status = 'done' AND downloaded_at >= date('now', '-30 days')
                  GROUP BY 1 ORDER BY 1",
             )?,
-            storage_root: storage_root.to_string(),
+            storage_root: homes.shared.to_string_lossy().into_owned(),
             folders: self.folders()?,
+            misplaced: self.misplaced(homes)?,
             characters: self.distinct_tags(TagKind::Character)?,
             fandoms: self.distinct_tags(TagKind::Fandom)?,
             by_platform: self

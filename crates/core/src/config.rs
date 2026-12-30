@@ -1,6 +1,4 @@
-#[cfg(feature = "native")]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(feature = "native")]
 use anyhow::{Context, Result};
@@ -151,6 +149,38 @@ pub struct PlatformSettings {
     pub client_id: String,
     /// Download posts marked 18+ / sensitive.
     pub download_nsfw: bool,
+    /// Where its files go; None: to the folder of all services.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
+}
+
+/// The folder each service's files belong in.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Homes {
+    pub shared: PathBuf,
+    /// Only the services that have a folder of their own.
+    pub own: BTreeMap<Platform, PathBuf>,
+}
+
+impl Homes {
+    pub fn of(&self, p: Platform) -> &Path {
+        self.own.get(&p).unwrap_or(&self.shared)
+    }
+
+    /// Every folder once.
+    pub fn all(&self) -> std::collections::BTreeSet<&Path> {
+        std::iter::once(&self.shared)
+            .chain(self.own.values())
+            .map(PathBuf::as_path)
+            .filter(|p| p.is_absolute())
+            .collect()
+    }
+
+    /// The folder a file is in, the innermost one.
+    pub fn at(&self, file: &Path) -> Option<&Path> {
+        let around = self.all().into_iter().filter(|home| *home != file && file.starts_with(home));
+        around.max_by_key(|home| home.components().count())
+    }
 }
 
 impl PlatformSettings {
@@ -181,12 +211,14 @@ impl<'de> Deserialize<'de> for ServiceSettings {
             mode: Option<AuthMode>,
             client_id: Option<String>,
             download_nsfw: Option<bool>,
+            folder: Option<PathBuf>,
         }
         impl Table {
             fn over(self, mut base: PlatformSettings) -> PlatformSettings {
                 base.mode = self.mode.unwrap_or(base.mode);
                 base.client_id = self.client_id.unwrap_or(base.client_id);
                 base.download_nsfw = self.download_nsfw.unwrap_or(base.download_nsfw);
+                base.folder = self.folder.or(base.folder);
                 base
             }
         }
@@ -339,12 +371,33 @@ impl Settings {
             mode: AuthMode::Cookie,
             client_id: String::new(),
             download_nsfw: false,
+            folder: None,
         };
         self.services.0.get(&p).unwrap_or(&NONE)
     }
 
     pub fn platform_mut(&mut self, p: Platform) -> &mut PlatformSettings {
         self.services.0.entry(p).or_insert_with(|| PlatformSettings::new(p))
+    }
+
+    pub fn homes(&self) -> Homes {
+        let own = self.services.0.iter().filter_map(|(p, s)| Some((*p, s.folder.clone()?)));
+        Homes { shared: self.storage_root.clone(), own: own.collect() }
+    }
+
+    /// The folder `old` is at `new` now. False when new files do not go there anyway.
+    pub fn folder_moved(&mut self, old: &Path, new: &Path) -> bool {
+        let mut ours = self.storage_root == old;
+        if ours {
+            self.storage_root = new.to_path_buf();
+        }
+        for folder in self.services.0.values_mut().filter_map(|s| s.folder.as_mut()) {
+            if folder == old {
+                *folder = new.to_path_buf();
+                ours = true;
+            }
+        }
+        ours
     }
 
     /// Drops everything about a service and its feeds.
@@ -397,6 +450,12 @@ impl Settings {
             if let Some(way) = self.sign_in(p) {
                 self.platform_mut(p).mode = way.mode();
             }
+        }
+        let shared = self.storage_root.clone();
+        for s in self.services.0.values_mut() {
+            // with either slash and without a trailing one
+            let folder = s.folder.take().map(|f| f.components().collect::<PathBuf>());
+            s.folder = folder.filter(|f| f.is_absolute() && *f != shared);
         }
         self.max_parallel_downloads = self.max_parallel_downloads.clamp(1, 16);
         self.download_delay_ms = self.download_delay_ms.min(60_000);

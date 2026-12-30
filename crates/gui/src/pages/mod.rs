@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod brand;
 pub mod folders;
+pub mod home;
 pub mod library;
 pub(crate) mod onboarding;
 pub mod overview;

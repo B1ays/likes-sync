@@ -148,6 +148,7 @@ impl SettingsPage {
                     )
                 }),
             )
+            .children(crate::pages::home::common(&self.shell, p, cx))
             .when(self.caps.local, |g| {
                 g.child(
                     div()

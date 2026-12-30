@@ -335,6 +335,9 @@ pub struct DaemonStatus {
     /// The pass was told to stop and is finishing a file.
     #[serde(default)]
     pub sorting_cancelling: bool,
+    /// Files are being moved to the folder they belong in.
+    #[serde(default)]
+    pub moving: Option<MovingFiles>,
     /// Progress of reading the text of pictures; the total is 0 when nothing is being read.
     #[serde(default)]
     pub reading_done: u64,
@@ -501,6 +504,9 @@ pub struct StorageStats {
     /// The folders with files: more than one after the storage folder was changed.
     #[serde(default)]
     pub folders: Vec<StorageFolder>,
+    /// Files outside the folder they belong in, if there are any.
+    #[serde(default)]
+    pub misplaced: Vec<Misplaced>,
     pub by_platform: Vec<PlatformSummary>,
     /// Distinct characters and fandoms among stored files.
     #[serde(default)]
@@ -516,6 +522,37 @@ pub struct StorageFolder {
     pub files: u64,
     /// False: its files are not there, moved or on a drive that is not connected.
     pub present: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Misplaced {
+    /// A service with a folder of its own; None: all files.
+    pub platform: Option<Platform>,
+    pub files: u64,
+    pub bytes: u64,
+}
+
+/// What choosing a folder would move.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderPlan {
+    pub path: String,
+    pub files: u64,
+    pub bytes: u64,
+    /// Files of these that other folders have too: they are stored in both.
+    pub copies: u64,
+    /// Free space where the folder is, when it is known.
+    pub free: Option<u64>,
+}
+
+/// Files on the way to their folder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MovingFiles {
+    /// The service they are moved for; None: all.
+    pub platform: Option<Platform>,
+    pub done: u64,
+    pub total: u64,
+    /// Told to stop.
+    pub cancelling: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
