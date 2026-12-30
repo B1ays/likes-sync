@@ -8,12 +8,13 @@ mod ocr;
 mod siglip;
 pub mod tagger;
 mod tensorrt;
+pub mod words;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-pub use assets::OcrPaths;
 pub use assets::{AssetPaths, GpuRuntime, ensure_assets, ensure_gpu_runtime};
+pub use assets::{OcrPaths, WordsPaths};
 pub use ocr::{Page, TextReader};
 pub use siglip::Siglip;
 pub use tensorrt::{TensorRt, fits as fits_tensorrt};

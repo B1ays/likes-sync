@@ -156,6 +156,8 @@ pub enum SyncPhase {
 #[serde(rename_all = "snake_case")]
 pub enum Component {
     Siglip,
+    /// The other half of SigLIP: finds pictures by words. Only on request.
+    SiglipText,
     Tagger,
     Ocr,
     Runtime,
@@ -177,8 +179,9 @@ pub struct Card {
 
 impl Component {
     /// In the order they are shown: the models, then what runs them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Siglip,
+        Self::SiglipText,
         Self::Tagger,
         Self::Pixai,
         Self::Ocr,
@@ -629,7 +632,9 @@ pub struct MediaQuery {
     pub oldest_first: bool,
     /// Only pictures like this file, the closest first.
     pub similar_to: Option<i64>,
-    /// Similar pictures by date, as the others.
+    /// Only pictures that look like these words, the closest first. `similar_to` goes before it.
+    pub description: Option<String>,
+    /// Similar or described pictures by date, as the others.
     pub by_date: bool,
     pub limit: usize,
     pub offset: usize,
@@ -645,6 +650,7 @@ impl Default for MediaQuery {
             platforms: Vec::new(),
             oldest_first: false,
             similar_to: None,
+            description: None,
             by_date: false,
             limit: 60,
             offset: 0,
@@ -656,12 +662,15 @@ impl Default for MediaQuery {
 pub struct SearchResult {
     pub total: u64,
     pub items: Vec<MediaRecord>,
-    /// Given when similar pictures were asked for.
+    /// Given when similar or described pictures were asked for.
     #[serde(default)]
     pub similar: Option<SimilarFacets>,
+    /// Tags of the library that mean the same as the description, the closest first.
+    #[serde(default)]
+    pub suggested: Vec<TagCount>,
 }
 
-/// What all the similar pictures have, whatever filters are chosen among them.
+/// What all the similar or described pictures have, whatever filters are chosen among them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SimilarFacets {
     /// Most used first.

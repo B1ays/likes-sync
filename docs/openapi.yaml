@@ -1010,7 +1010,7 @@ components:
 
     Component:
       type: string
-      enum: [siglip, tagger, ocr, runtime, direct_ml, tensor_rt, pixai]
+      enum: [siglip, siglip_text, tagger, ocr, runtime, direct_ml, tensor_rt, pixai]
 
     ComponentStatus:
       type: object
@@ -1209,10 +1209,18 @@ components:
             Only pictures like this file, the closest first, at most 100. The other filters work
             among them. Needs the full set of AI features; a stored picture can be found once it
             has been prepared (see `looking_done` in DaemonStatus).
+        description:
+          type: [string, "null"]
+          description: >-
+            Only pictures that look like these words, the closest first, at most 100. Weak matches
+            are left out, so there may be none. The other
+            filters work among them. Ignored with `similar_to`. English and Russian work best.
+            Needs the full set of AI features and the component `siglip_text`; without them the
+            answer is 400.
         by_date:
           type: boolean
           default: false
-          description: With `similar_to`, order by date as in the library. `oldest_first` implies it.
+          description: With `similar_to` or `description`, order by date as in the library. `oldest_first` implies it.
         limit: { type: integer, minimum: 1, maximum: 200, default: 60 }
         offset: { type: integer, minimum: 0, default: 0 }
       example:
@@ -1231,12 +1239,18 @@ components:
           items: { $ref: "#/components/schemas/MediaRecord" }
         similar:
           oneOf: [{ $ref: "#/components/schemas/SimilarFacets" }, { type: "null" }]
-          description: Given when `similar_to` was.
+          description: Given when `similar_to` or `description` was.
+        suggested:
+          type: array
+          items: { $ref: "#/components/schemas/TagCount" }
+          description: >-
+            With `description`, up to three tags of the library that mean the same. Tags are
+            compared in the background after the first search, so at first there may be none.
 
     SimilarFacets:
       type: object
       required: [tags, platforms]
-      description: What all the similar pictures have, whatever filters are chosen among them
+      description: What all the similar or described pictures have, whatever filters are chosen among them
       properties:
         tags:
           type: array

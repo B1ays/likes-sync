@@ -274,6 +274,34 @@ fn similar_pictures_are_searched_like_the_library() {
     assert_eq!(found(&db, MediaQuery { similar_to: Some(close), ..Default::default() }), [version]);
     assert_eq!(to_pixai(&db), [close, version, other, new]);
 
+    // by words: what SigLIP sees counts, whichever tagger was there beside it
+    let words = |kind: usize| {
+        let mut v = vec![0.; 768];
+        v[kind] = 1.;
+        v
+    };
+    let described = |db: &Db, q: &MediaQuery, kind| {
+        let r = db.search_described(q, &words(kind)).unwrap();
+        assert!(r.similar.is_some());
+        r.items.iter().map(|m| (m.id, m.variants.len())).collect::<Vec<_>>()
+    };
+    let all = MediaQuery::default();
+    let first = described(&db, &all, 0);
+    assert_eq!(first[0], (source, 0));
+    // the two of another kind do not fit
+    assert_eq!(first.iter().map(|(_, more)| 1 + more).sum::<usize>(), 4);
+    let mut second: Vec<_> = described(&db, &all, 1).into_iter().map(|(id, _)| id).collect();
+    second.sort_unstable();
+    assert_eq!(second, [other, new]);
+    // these have only a little of it, but nothing has more
+    assert_eq!(described(&db, &all, 14), [(other, 0)]);
+    assert!(described(&db, &all, 700).is_empty());
+    let on_x = MediaQuery { platforms: vec![Platform::X], ..all.clone() };
+    assert!(described(&db, &on_x, 0).iter().all(|(id, _)| [far, version].contains(id)));
+    let by_date = MediaQuery { by_date: true, ..all.clone() };
+    assert_eq!(described(&db, &by_date, 1)[0].0, new);
+    assert!(db.search_described(&all, &[1.; 5]).is_err());
+
     // descriptions from before SigLIP: the tagger's part stays, and SigLIP's is added
     assert!(!db.lacks_only_siglip(far).unwrap());
     db.conn

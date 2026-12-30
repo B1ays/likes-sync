@@ -128,6 +128,7 @@ fn reply(r: IpcResponse) -> Response {
             total: r.total,
             items: r.items.into_iter().map(for_client).collect(),
             similar: r.similar,
+            suggested: r.suggested,
         })
         .into_response(),
         IpcResponse::Tags(t) => Json(t).into_response(),

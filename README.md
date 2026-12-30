@@ -42,6 +42,9 @@ icon, or on a headless server with a web interface.
   recompressed, is one card that lists every source.
 - **Similar pictures:** the **Similar** button finds pictures alike in content, with the same
   characters, scene or look. Needs the full set of AI features.
+- **Search by description:** type "a cat asleep on a window sill" and see the pictures that
+  look like it. Needs the full set of AI features and one more model (about 480 MB), which is
+  downloaded in Settings → Components.
 - **Account sign-in**, either:
   - through the site (a browser window, a Reddit one-time link, or pasted cookies);
   - through the official API (OAuth, with your own app).

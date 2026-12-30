@@ -24,27 +24,47 @@ const FOLDER_HINTS: [(FolderKind, Msg); 6] = [
     (FolderKind::Other, msg!(sorting.other)),
 ];
 
-/// What the AI features setting changes: the name, whether it works with this level, and
-/// whether its own switch is on.
-fn feature_list(cls: &ClassifierSettings) -> [(Msg, bool, bool); 6] {
+/// Whether a feature that this level has works.
+#[derive(Clone, Copy, PartialEq)]
+enum Ready {
+    Yes,
+    SwitchedOff,
+    /// Its model is downloaded only on request.
+    NoModel,
+}
+
+impl From<bool> for Ready {
+    fn from(on: bool) -> Self {
+        if on { Self::Yes } else { Self::SwitchedOff }
+    }
+}
+
+/// What the AI features setting changes: the name, whether this level has it, and whether
+/// nothing else stops it. `reads`: the model for descriptions is there.
+fn feature_list(cls: &ClassifierSettings, reads: bool) -> [(Msg, bool, Ready); 7] {
     let (sorts, full) = (cls.ai != AiLevel::None, cls.ai == AiLevel::Full);
     [
-        (msg!(ai.folders), sorts, cls.enabled),
-        (msg!(ai.comics), full, cls.enabled),
-        (msg!(ai.tags), full, true),
-        (msg!(ai.similar), full, true),
-        (msg!(ai.text), full, cls.read_text),
-        (msg!(ai.nsfw), full, cls.nsfw_from_image),
+        (msg!(ai.folders), sorts, cls.enabled.into()),
+        (msg!(ai.comics), full, cls.enabled.into()),
+        (msg!(ai.tags), full, Ready::Yes),
+        (msg!(ai.similar), full, Ready::Yes),
+        (msg!(ai.text), full, cls.read_text.into()),
+        (msg!(ai.description), full, if reads { Ready::Yes } else { Ready::NoModel }),
+        (msg!(ai.nsfw), full, cls.nsfw_from_image.into()),
     ]
 }
 
-fn features(p: &Palette, cls: &ClassifierSettings) -> Div {
-    let rows = feature_list(cls).into_iter().map(|(name, possible, on)| {
-        let works = possible && on;
+fn features(p: &Palette, cls: &ClassifierSettings, reads: bool) -> Div {
+    let rows = feature_list(cls, reads).into_iter().map(|(name, possible, ready)| {
+        let works = possible && ready == Ready::Yes;
         let (icon, color) =
             if works { (IconName::Check, p.ok) } else { (IconName::Close, p.muted) };
         let name = name.get();
-        let text = if possible && !on { t!(ai.switched_off, name = name) } else { name.into() };
+        let text = match ready {
+            Ready::SwitchedOff if possible => t!(ai.switched_off, name = name),
+            Ready::NoModel if possible => t!(ai.no_model, name = name),
+            _ => name.into(),
+        };
         div()
             .flex()
             .items_start()
@@ -120,10 +140,11 @@ impl SettingsPage {
                     .iter()
                     .any(|x| !c.installed.contains(x))
             });
+        let reads = components.is_some_and(|c| c.installed.contains(&Component::SiglipText));
         section(p, t!(ai.title))
             .gap(px(12.))
             .child(ui::segmented(p, "ai-level", items))
-            .child(features(p, cls))
+            .child(features(p, cls, reads))
             .child(small(t!(ai.copies_note)))
             // DirectML is Windows only; on Linux the models run on the processor
             .when(self.caps.windows && cls.ai != AiLevel::None, |d| {
@@ -318,7 +339,7 @@ impl SettingsPage {
 #[cfg(test)]
 mod tests {
     use super::{AiLevel, ClassifierSettings, Component, ComponentStatus};
-    use super::{feature_list, runtime_for};
+    use super::{Ready, feature_list, runtime_for};
 
     #[test]
     fn features_follow_the_level_and_their_switches() {
@@ -330,12 +351,12 @@ mod tests {
                 nsfw_from_image: on,
                 ..Default::default()
             };
-            feature_list(&cls).map(|(_, possible, on)| possible && on)
+            feature_list(&cls, on).map(|(_, possible, ready)| possible && ready == Ready::Yes)
         };
-        assert_eq!(works(AiLevel::None, true), [false; 6]);
-        assert_eq!(works(AiLevel::Basic, true), [true, false, false, false, false, false]);
-        assert_eq!(works(AiLevel::Full, true), [true; 6]);
-        assert_eq!(works(AiLevel::Full, false), [false, false, true, true, false, false]);
+        assert_eq!(works(AiLevel::None, true), [false; 7]);
+        assert_eq!(works(AiLevel::Basic, true), [true, false, false, false, false, false, false]);
+        assert_eq!(works(AiLevel::Full, true), [true; 7]);
+        assert_eq!(works(AiLevel::Full, false), [false, false, true, true, false, false, false]);
     }
 
     #[test]

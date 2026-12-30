@@ -89,6 +89,9 @@ fn main() -> anyhow::Result<()> {
                 similar_to: std::env::args()
                     .skip(2)
                     .find_map(|a| a.strip_prefix("similar:")?.parse().ok()),
+                description: std::env::args()
+                    .skip(2)
+                    .find_map(|a| a.strip_prefix("words:").map(String::from)),
                 limit: 5,
                 ..Default::default()
             },

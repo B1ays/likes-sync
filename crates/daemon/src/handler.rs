@@ -150,7 +150,9 @@ impl Handler for IpcHandler {
                 Response::Ok
             }
             Request::Search { query } => {
-                let found = if let Some(id) = query.similar_to {
+                let found = if let Some(text) = crate::words::asked(&query) {
+                    crate::words::search(app, query, text).await
+                } else if let Some(id) = query.similar_to {
                     crate::looking::wanted_first(app, id);
                     app.with_db(move |db| db.search(&query)).await
                 } else {

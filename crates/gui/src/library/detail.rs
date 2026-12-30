@@ -323,7 +323,7 @@ pub(crate) fn copies<H: Host>(
                             let Some(new) = new else { return };
                             // the card keeps its place, only the file behind it changes
                             let lib = s.lib_mut();
-                            let source = lib.similar.as_mut().map(|s| &mut s.source);
+                            let source = lib.similar.as_mut().and_then(|s| s.source.picture_mut());
                             if let Some(old) =
                                 lib.items.iter_mut().chain(source).find(|m| m.id == shown)
                             {

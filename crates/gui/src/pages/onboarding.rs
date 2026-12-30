@@ -1039,6 +1039,7 @@ mod tests {
         let best = Card { pixai: true, tensor_rt: true };
         let on_best = |level: AiLevel| level.components(Some(best)).len();
         assert_eq!(on_best(AiLevel::Basic), AiLevel::Basic.components(Some(Card::default())).len());
-        assert_eq!(on_best(AiLevel::Full), Component::ALL.len());
+        // all but the one downloaded only on request
+        assert_eq!(on_best(AiLevel::Full), Component::ALL.len() - 1);
     }
 }

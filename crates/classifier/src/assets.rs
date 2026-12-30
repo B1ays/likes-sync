@@ -1,6 +1,7 @@
 //! Model and runtime files, downloaded on first use:
 //! * the picture half of SigLIP 2 B/16 (onnx-community/siglip2-base-patch16-224-ONNX, pinned
 //!   commit) for the kind of a picture;
+//! * its text half, only on request, to find pictures by a description;
 //! * WD ViT Tagger v3 (SmilingWolf/wd-vit-tagger-v3, pinned commit) for tags and characters;
 //! * PixAI Tagger v1.0 (nocturna/pixai-tagger-v1.0-onnx, pinned commit) instead of it for
 //!   tags on graphics cards with enough memory;
@@ -46,6 +47,19 @@ const SIGLIP_GPU: Asset = Asset {
     url: "onnx/vision_model_fp16.onnx",
     file: "siglip2-vision-fp16.onnx",
     sha256: "a1959f7bd3993a607e48839f6d01e25b876fe76afda301b028b78eef68aabd95",
+};
+/// Half the size of fp16 and as good; the smaller int8 file understands Russian much worse.
+const SIGLIP_TEXT: Asset = Asset {
+    base: HF,
+    url: "onnx/text_model_q4f16.onnx",
+    file: "siglip2-text-q4f16.onnx",
+    sha256: "596e67924c3d4b15d30f7532d892da13cfe26fbc229b4442a911bfce16498154",
+};
+const SIGLIP_TOKENIZER: Asset = Asset {
+    base: HF,
+    url: "tokenizer.json",
+    file: "siglip2-tokenizer.json",
+    sha256: "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322",
 };
 /// CLIP did the same work before SigLIP 2.
 const REPLACED: &[&str] = &[
@@ -350,6 +364,19 @@ impl OcrPaths {
     }
 }
 
+/// Files of the text half of SigLIP.
+#[derive(Debug, Clone)]
+pub struct WordsPaths {
+    pub model: PathBuf,
+    pub tokenizer: PathBuf,
+}
+
+impl WordsPaths {
+    pub fn in_dir(dir: &Path) -> Self {
+        Self { model: dir.join(SIGLIP_TEXT.file), tokenizer: dir.join(SIGLIP_TOKENIZER.file) }
+    }
+}
+
 /// Downloads missing files into `dir`. `progress` receives human readable status lines.
 pub async fn ensure_assets(dir: &Path, progress: impl Fn(String)) -> Result<AssetPaths> {
     for component in [Component::Siglip, Component::Tagger, Component::Runtime] {
@@ -366,6 +393,7 @@ fn present(path: &Path) -> bool {
 fn model_files(component: Component) -> &'static [Asset] {
     match component {
         Component::Siglip => &[SIGLIP],
+        Component::SiglipText => &[SIGLIP_TOKENIZER, SIGLIP_TEXT],
         Component::Tagger => &[TAGGER_TAGS, TAGGER],
         Component::Pixai => &[PIXAI_TAGS, PIXAI],
         Component::Ocr => {

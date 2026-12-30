@@ -19,6 +19,7 @@ mod plugins;
 mod reading;
 pub mod sync;
 pub mod web;
+mod words;
 
 use std::sync::Arc;
 use std::time::Duration;

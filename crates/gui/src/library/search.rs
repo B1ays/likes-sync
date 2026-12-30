@@ -70,6 +70,7 @@ fn load<H: Host>(s: &mut H, offset: usize, limit: usize, cx: &mut Context<H>) {
         },
         platforms: lib.platforms.clone(),
         similar_to: lib.similar_to(),
+        description: lib.described().map(Into::into),
         by_date: lib.by_date,
         limit,
         offset,
@@ -92,7 +93,7 @@ fn load<H: Host>(s: &mut H, offset: usize, limit: usize, cx: &mut Context<H>) {
                 }
                 lib.total = res.total;
                 if let Some(similar) = &mut lib.similar {
-                    similar.found(res.similar.unwrap_or_default());
+                    similar.found(res.similar.unwrap_or_default(), res.suggested);
                     lib.items = similar.unfold(res.items);
                     lib.total = lib.items.len() as u64;
                 } else if more {
@@ -142,9 +143,19 @@ pub(super) fn text_suggestion<H: Host>(s: &H, cx: &App) -> Option<(String, u64)>
     s.lib().text_hits.clone().filter(|(q, n)| *n > 0 && *q == typed && !s.lib().texts.contains(q))
 }
 
+/// Everything typed, when pictures can be looked for by it as by a description.
+pub(super) fn words_suggestion<H: Host>(s: &H, cx: &App) -> Option<String> {
+    let words = words(&s.lib().input.read(cx).value());
+    let enough = words.chars().filter(|c| c.is_alphabetic()).nth(1).is_some()
+        || words.chars().any(likes_core::text::is_wide);
+    (s.finds_described() && enough && s.lib().described() != Some(&words)).then_some(words)
+}
+
 /// A line of the list under the search field.
 #[derive(Clone, PartialEq)]
 pub(super) enum Suggestion {
+    /// Everything typed as a description of the picture.
+    Words(String),
     /// The typed phrase as text on the pictures.
     Text(String),
     Tag(TagRef),
@@ -152,8 +163,13 @@ pub(super) enum Suggestion {
 
 /// The list under the search field, from the top down.
 fn listed<H: Host>(s: &H, cx: &App) -> Vec<Suggestion> {
+    let words = words_suggestion(s, cx).map(Suggestion::Words);
     let text = text_suggestion(s, cx).map(|(phrase, _)| Suggestion::Text(phrase));
-    text.into_iter().chain(suggestions(s, cx).into_iter().map(Suggestion::Tag)).collect()
+    words
+        .into_iter()
+        .chain(text)
+        .chain(suggestions(s, cx).into_iter().map(Suggestion::Tag))
+        .collect()
 }
 
 /// An arrow in the search field: the next suggestion down or up. Past either end none is
@@ -199,6 +215,7 @@ pub(super) fn take_suggestion<H: Host>(s: &mut H, cx: &mut Context<H>) {
         return;
     }
     match reached {
+        Suggestion::Words(words) => s.lib_mut().pick_words = Some(words),
         Suggestion::Text(phrase) => s.lib_mut().pick_text = Some(phrase),
         Suggestion::Tag(t) => s.lib_mut().pick = Some(t),
     }
@@ -206,22 +223,32 @@ pub(super) fn take_suggestion<H: Host>(s: &mut H, cx: &mut Context<H>) {
     cx.notify();
 }
 
+fn words(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The last comma-separated part of the search field.
 fn phrase(text: &str) -> String {
-    text.rsplit(',').next().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ")
+    words(text.rsplit(',').next().unwrap_or(""))
+}
+
+/// Whether pictures with this phrase are looked for while it is typed.
+fn counted(phrase: &str) -> bool {
+    let long_enough = phrase.chars().count() >= 2 || phrase.chars().any(likes_core::text::is_wide);
+    long_enough && likes_core::text::searchable(phrase)
 }
 
 /// Asks how many pictures have the typed phrase in their text.
 pub(super) fn count_text<H: Host>(s: &mut H, cx: &mut Context<H>) {
     let q = phrase(&s.lib().input.read(cx).value());
-    let long_enough = q.chars().count() >= 2 || q.chars().any(likes_core::text::is_wide);
-    if !long_enough || !likes_core::text::searchable(&q) {
+    if !counted(&q) {
         s.lib_mut().text_hits = None;
         return;
     }
     let query = MediaQuery {
         text: vec![q.clone()],
         similar_to: s.lib().similar_to(),
+        description: s.lib().described().map(Into::into),
         limit: 1,
         ..Default::default()
     };
@@ -230,8 +257,13 @@ pub(super) fn count_text<H: Host>(s: &mut H, cx: &mut Context<H>) {
         cx,
         Box::new(move |s, res, cx| {
             // the answer to an older phrase is of no use
-            if phrase(&s.lib().input.read(cx).value()) == q {
-                s.lib_mut().text_hits = res.map(|r| (q, r.total));
+            let typed = s.lib().input.read(cx).value().to_string();
+            if phrase(&typed) == q {
+                let n = res.map_or(0, |r| r.total);
+                s.lib_mut().text_hits = Some((q, n));
+                if std::mem::take(&mut s.lib_mut().entered) {
+                    enter(s, &typed);
+                }
                 cx.notify();
             }
         }),
@@ -239,13 +271,23 @@ pub(super) fn count_text<H: Host>(s: &mut H, cx: &mut Context<H>) {
 }
 
 /// Enter in the search field: the known tags in it, or the whole phrase as text on the
-/// pictures when it is there or no tag matches.
+/// pictures when it is there or no tag matches. When neither gives anything, it is a
+/// description of the picture.
 pub(super) fn enter<H: Host>(s: &mut H, text: &str) {
     let (tags, rest) = parse_query(s, text);
     let typed = phrase(text);
-    let on_pictures = s.lib().text_hits.as_ref().is_some_and(|(q, n)| *n > 0 && *q == typed);
+    let hits = s.lib().text_hits.as_ref().filter(|(q, _)| *q == typed).map(|(_, n)| *n);
+    let on_pictures = hits.is_some_and(|n| n > 0);
+    let described = s.finds_described() && tags.is_empty() && !rest.is_empty() && !on_pictures;
     let lib = s.lib_mut();
-    if !rest.is_empty() && (on_pictures || tags.is_empty()) && likes_core::text::searchable(&typed)
+    if described && hits.is_none() && counted(&typed) {
+        // not known yet whether pictures have this text: decided when the answer comes
+        lib.entered = true;
+    } else if described {
+        lib.pick_words = Some(words(text));
+    } else if !rest.is_empty()
+        && (on_pictures || tags.is_empty())
+        && likes_core::text::searchable(&typed)
     {
         lib.pick_text = Some(typed);
     } else if !tags.is_empty() {

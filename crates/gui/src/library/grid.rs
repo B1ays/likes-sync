@@ -32,7 +32,7 @@ pub(super) fn grid<H: Host>(
 ) -> Div {
     let lib = s.lib();
     if lib.none_similar() && s.preparing().is_none() {
-        return div().flex_1().min_w_0().child(similar::none_found(p, cx));
+        return div().flex_1().min_w_0().child(similar::none_found(s, p, cx));
     }
     div()
         .flex_1()

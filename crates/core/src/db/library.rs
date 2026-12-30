@@ -106,7 +106,7 @@ impl Db {
         ))?;
         let rows = st.query_map(rusqlite::params_from_iter(args.iter()), media_row)?;
         let items = self.with_details(rows.collect::<Result<_, _>>()?)?;
-        Ok(SearchResult { total: total as u64, items, similar: None })
+        Ok(SearchResult { total: total as u64, items, similar: None, suggested: Vec::new() })
     }
 
     pub fn recent_media(&self, limit: usize) -> Result<Vec<MediaRecord>> {

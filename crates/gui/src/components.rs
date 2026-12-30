@@ -14,6 +14,7 @@ use crate::ui::{self, Kind};
 pub(crate) fn title(c: Component) -> &'static str {
     match c {
         Component::Siglip => "SigLIP 2 B/16",
+        Component::SiglipText => t!(components.siglip_text_name),
         Component::Tagger => "WD ViT Tagger v3",
         Component::Ocr => "PP-OCRv6",
         Component::Runtime => "ONNX Runtime",
@@ -28,6 +29,7 @@ fn description(c: Component, level: AiLevel) -> &'static str {
         // similar pictures are found by the tagger's features too
         Component::Siglip if level == AiLevel::Basic => t!(components.siglip_basic),
         Component::Siglip => t!(components.siglip),
+        Component::SiglipText => t!(components.siglip_text),
         Component::Tagger => t!(components.tagger),
         Component::Ocr => t!(components.ocr),
         Component::Runtime => t!(components.runtime),
@@ -41,6 +43,7 @@ fn description(c: Component, level: AiLevel) -> &'static str {
 pub(crate) fn size_mb(c: Component) -> u32 {
     match c {
         Component::Siglip => 64,
+        Component::SiglipText => 480,
         Component::Tagger => 379,
         Component::Ocr => 147,
         Component::Runtime => 10,
@@ -158,7 +161,10 @@ pub fn settings(
         return card.child(ui::sub(p, t!(components.no_data)));
     };
     let busy = state.download.is_some();
-    let shown = level.components(windows.then(|| state.card()));
+    let mut shown = level.components(windows.then(|| state.card()));
+    if level == AiLevel::Full {
+        shown.push(Component::SiglipText);
+    }
     let row = |c: Component| {
         let installed = state.installed.contains(&c);
         let active = state.download.as_ref().is_some_and(|d| d.component == c);
@@ -166,7 +172,7 @@ pub fn settings(
             (t!(components.installed), p.ok)
         } else if active {
             (t!(components.loading), p.accent_text)
-        } else if for_card(c) && !state.gpu_required {
+        } else if c == Component::SiglipText || for_card(c) && !state.gpu_required {
             (t!(components.optional), p.muted)
         } else {
             (t!(components.not_installed), p.warn)

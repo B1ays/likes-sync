@@ -1,5 +1,6 @@
 //! Pictures alike in content: the nearest by what the tagger and SigLIP see in them.
 
+use std::cell::RefMut;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f32::consts::FRAC_1_SQRT_2;
 
@@ -43,6 +44,12 @@ const SIGLIP: usize = 768;
 /// Pictures at least this close are shown as similar (1 is the same, 0 is unrelated).
 /// Lower ones have only the kind of picture in common.
 const CLOSE: f32 = 0.3;
+/// Pictures that fit a description less than this are not what it is about: often there is no
+/// such picture at all. Tried on 53 phrases in two languages.
+const FITS: f32 = 0.03;
+/// How well pictures fit depends on the phrase: those with less than this part of what the
+/// best one has are left out too.
+const FITS_OF_BEST: f32 = 0.5;
 /// The most cards of similar pictures.
 const MAX_CARDS: usize = 100;
 /// The most pictures looked at to fill the cards; the rest are variants of the same few.
@@ -204,6 +211,16 @@ impl Looks {
         out
     }
 
+    /// All the pictures and how well SigLIP's half of each fits the words, given as the
+    /// direction in which they differ from other words.
+    fn fitting<'a>(&'a self, words: &'a [f32]) -> impl Iterator<Item = (i64, f32)> + 'a {
+        self.values.chunks_exact(self.dim).enumerate().map(move |(i, values)| {
+            let [_, siglip] = parts(values);
+            let fit: f32 = siglip.iter().zip(words).map(|(v, w)| *v as f32 * w).sum();
+            (self.ids[i], fit * self.scale[i][1])
+        })
+    }
+
     /// The other pictures close to this one, the closest first.
     fn near(&self, id: i64) -> Vec<(i64, f32)> {
         let Some(&at) = self.place.get(&id) else { return Vec::new() };
@@ -268,7 +285,12 @@ struct Candidate {
 
 impl Candidate {
     fn variant_of(&self, other: &Self) -> bool {
-        let close = dot(&self.look, &other.look);
+        let close = if self.look.len() == other.look.len() {
+            dot(&self.look, &other.look)
+        } else {
+            // from different taggers: SigLIP's half counts for both
+            2. * dot(parts(&self.look)[1], parts(&other.look)[1])
+        };
         let bits = self.print.zip(other.print).map(|(a, b)| fingerprint::distance(&a, &b));
         close >= VARIANT_CLOSE
             || close >= VARIANT_BITS_CLOSE && bits.is_some_and(|b| b <= VARIANT_BITS)
@@ -352,32 +374,61 @@ impl Db {
         Ok(())
     }
 
-    /// Pictures like this one, versions of one drawing together, the closest first.
-    fn similar_cards(&self, id: i64) -> Result<Vec<Vec<Candidate>>> {
+    /// The descriptions, read into the memory by the first who needs them.
+    fn looks(&self) -> Result<RefMut<'_, [Looks; 2]>> {
         let mut looks = self.looks.borrow_mut();
-        let looks = match &mut *looks {
-            Some(l) => l,
-            none => none.insert([Looks::load(&self.conn, &WD)?, Looks::load(&self.conn, &PIXAI)?]),
-        };
+        if looks.is_none() {
+            *looks = Some([Looks::load(&self.conn, &WD)?, Looks::load(&self.conn, &PIXAI)?]);
+        }
+        Ok(RefMut::map(looks, |l| l.as_mut().unwrap()))
+    }
+
+    /// Pictures like this one, the closest first.
+    fn similar_cards(&self, id: i64) -> Result<Vec<Vec<Candidate>>> {
+        let looks = self.looks()?;
         // while PixAI goes over the library: among those the same model described
         let Some(looks) = looks.iter().find(|l| l.place.contains_key(&id)) else {
             return Ok(Vec::new());
         };
-        let means = looks.means();
+        self.cards(std::slice::from_ref(looks), &looks.near(id), Some(id))
+    }
+
+    /// Pictures that fit the words, the best first.
+    fn described_cards(&self, words: &[f32]) -> Result<Vec<Vec<Candidate>>> {
+        let looks = self.looks()?;
+        let mut fitting: Vec<_> = looks.iter().flat_map(|l| l.fitting(words)).collect();
+        fitting.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        let least = fitting.first().map_or(FITS, |best| FITS.max(best.1 * FITS_OF_BEST));
+        fitting.truncate(fitting.partition_point(|(_, fit)| *fit >= least));
+        self.cards(&*looks, &fitting, None)
+    }
+
+    /// The first of these pictures, versions of one drawing together. Without the copies of
+    /// `source`.
+    fn cards(
+        &self,
+        looks: &[Looks],
+        near: &[(i64, f32)],
+        source: Option<i64>,
+    ) -> Result<Vec<Vec<Candidate>>> {
+        let means: Vec<_> = looks.iter().map(Looks::means).collect();
         let mut st = self.conn.prepare_cached(
             "SELECT group_id, pdq FROM media WHERE id = ?1 AND status = 'done' AND hidden = 0
                AND group_id IS NOT (SELECT group_id FROM media WHERE id = ?2)",
         )?;
         let mut cards: Vec<Vec<Candidate>> = Vec::new();
         let mut files = 0;
-        for (other, _) in looks.near(id) {
-            let mut rows = st.query([other, id])?;
+        for &(other, _) in near {
+            let mut rows = st.query(params![other, source])?;
             let Some(r) = rows.next()? else { continue };
+            let found =
+                looks.iter().zip(&means).find_map(|(l, m)| Some((l, *l.place.get(&other)?, m)));
+            let Some((from, place, means)) = found else { continue };
             let new = Candidate {
                 id: other,
                 group: r.get(0)?,
                 print: r.get::<_, Option<Vec<u8>>>(1)?.and_then(|b| b.try_into().ok()),
-                look: looks.centered(looks.place[&other], &means),
+                look: from.centered(place, means),
             };
             match cards.iter().position(|c| new.variant_of(&c[0])) {
                 Some(i) => cards[i].push(new),
@@ -394,7 +445,17 @@ impl Db {
 
     /// `search` among the pictures like the one named in the query.
     pub(super) fn search_similar(&self, q: &MediaQuery, id: i64) -> Result<SearchResult> {
-        let mut cards = self.similar_cards(id)?;
+        self.search_among(q, self.similar_cards(id)?)
+    }
+
+    /// `search` among the pictures that look like some words: `words` are what SigLIP makes
+    /// of them, less what it makes of any others.
+    pub fn search_described(&self, q: &MediaQuery, words: &[f32]) -> Result<SearchResult> {
+        anyhow::ensure!(words.len() == SIGLIP, "a description of {} numbers", words.len());
+        self.search_among(q, self.described_cards(words)?)
+    }
+
+    fn search_among(&self, q: &MediaQuery, mut cards: Vec<Vec<Candidate>>) -> Result<SearchResult> {
         let similar = Some(self.similar_facets(&cards)?);
 
         let (cond, mut args) = self.conditions(q)?;
@@ -427,7 +488,7 @@ impl Db {
             first.variants = files.collect();
             items.push(first);
         }
-        Ok(SearchResult { total, items, similar })
+        Ok(SearchResult { total, items, similar, suggested: Vec::new() })
     }
 
     fn media_by_ids(&self, ids: impl Iterator<Item = i64>) -> Result<Vec<MediaRecord>> {

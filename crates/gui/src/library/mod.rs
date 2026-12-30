@@ -28,7 +28,7 @@ use likes_core::{msg, t};
 
 use crate::page::{PADDING_Y, pinned, scrolling};
 use crate::palette::Palette;
-use crate::ui::{self, on};
+use crate::ui::{self, Extra, on};
 
 use compact::compact_page;
 use detail::detail;
@@ -39,7 +39,7 @@ mod keyboard_tests;
 pub(crate) use keys::keys;
 use search::{
     Suggestion, add_tags, close_suggestions, count_text, enter, pick, pick_text, remove_text,
-    step_suggestion, suggestions, take_suggestion, text_suggestion,
+    step_suggestion, suggestions, take_suggestion, text_suggestion, words_suggestion,
 };
 
 pub use compact::overlay;
@@ -48,7 +48,7 @@ pub(crate) use detail::{copies, file_name, origin, picture_text, place_of};
 pub(crate) use grid::reveal;
 pub use search::{refresh_facets, search, show_service, toggle};
 pub(crate) use similar::similar_button;
-pub use similar::{leave_similar, show_similar};
+pub use similar::{leave_similar, show_described, show_similar};
 
 /// Preview sizes a host is asked for.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -121,6 +121,10 @@ pub trait Host: Sized + 'static {
     fn finds_similar(&self) -> bool {
         false
     }
+    /// Pictures can be looked for by a description.
+    fn finds_described(&self) -> bool {
+        false
+    }
     /// Pictures that can be found as similar and all of them, while the rest are prepared.
     fn preparing(&self) -> Option<(u64, u64)> {
         None
@@ -158,9 +162,27 @@ const KINDS: [TagKind; 3] = [TagKind::Character, TagKind::Fandom, TagKind::Gener
 const FACET_TITLES: [Msg; 4] =
     [msg!(library.services), msg!(library.characters), msg!(library.fandoms), msg!(library.tags)];
 
-/// The first is for similar pictures only.
-const SORTS: [Msg; 3] =
-    [msg!(library.similar_first), msg!(library.newest_first), msg!(library.oldest_first)];
+const NEWEST: Msg = msg!(library.newest_first);
+const OLDEST: Msg = msg!(library.oldest_first);
+
+/// What is on the page: the list of orders depends on it.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    Library,
+    Similar,
+    Described,
+}
+
+impl Shown {
+    /// The order of likeness, where there is one.
+    fn closest(self) -> Option<Msg> {
+        match self {
+            Self::Library => None,
+            Self::Similar => Some(msg!(library.similar_first)),
+            Self::Described => Some(msg!(library.described_first)),
+        }
+    }
+}
 
 /// The block with the text of the selected picture.
 #[derive(Default)]
@@ -208,6 +230,10 @@ pub struct Library {
     pub pick: Option<TagRef>,
     /// The same for the typed phrase itself.
     pick_text: Option<String>,
+    /// The same for everything typed as a description.
+    pick_words: Option<String>,
+    /// Enter was pressed before it was known whether pictures have the typed text.
+    entered: bool,
     /// The suggestion the arrows have reached in the search field: Enter takes it.
     reached: Option<Suggestion>,
     /// Escape or a click elsewhere has closed the list of suggestions; typing, an arrow or
@@ -245,13 +271,13 @@ pub struct Library {
     pub(crate) viewer_focus: FocusHandle,
     input: Entity<InputState>,
     sort: Entity<SelectState<SearchableVec<SharedString>>>,
-    /// The list of orders has the one for similar pictures.
-    sorts_similar: bool,
+    /// What the list of orders is for.
+    sorts_for: Shown,
     _subs: Vec<Subscription>,
 }
 
-fn sort_labels(similar: bool) -> Vec<SharedString> {
-    SORTS[usize::from(!similar)..].iter().map(|s| s.get().into()).collect()
+fn sort_labels(shown: Shown) -> Vec<SharedString> {
+    shown.closest().into_iter().chain([NEWEST, OLDEST]).map(|s| s.get().into()).collect()
 }
 
 impl Library {
@@ -262,17 +288,26 @@ impl Library {
         self.show_order(window, cx);
     }
 
+    fn shown(&self) -> Shown {
+        match &self.similar {
+            None => Shown::Library,
+            Some(_) if self.described().is_some() => Shown::Described,
+            Some(_) => Shown::Similar,
+        }
+    }
+
     /// The hint in the search field and the list of orders for what is shown.
     fn show_order(&mut self, window: &mut Window, cx: &mut App) {
-        self.sorts_similar = self.similar.is_some();
+        self.sorts_for = self.shown();
+        let closest = self.sorts_for.closest();
         // beside the sign of similar pictures there is no room for the hint
-        let hint = if self.sorts_similar { "" } else { t!(library.search_hint) };
+        let hint = if closest.is_some() { "" } else { t!(library.search_hint) };
         self.input.update(cx, |i, cx| i.set_placeholder(hint, window, cx));
-        let labels = sort_labels(self.sorts_similar);
-        let order = match (self.oldest_first, self.by_date || !self.sorts_similar) {
-            (true, _) => SORTS[2],
-            (false, true) => SORTS[1],
-            (false, false) => SORTS[0],
+        let labels = sort_labels(self.sorts_for);
+        let order = match closest {
+            _ if self.oldest_first => OLDEST,
+            Some(closest) if !self.by_date => closest,
+            _ => NEWEST,
         };
         let i = labels.iter().position(|l| l.as_ref() == order.get()).unwrap_or(0);
         self.sort.update(cx, |s, cx| {
@@ -285,7 +320,7 @@ impl Library {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!(library.search_hint)));
         let sort = cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(sort_labels(false)),
+                SearchableVec::new(sort_labels(Shown::Library)),
                 Some(IndexPath::new(0)),
                 window,
                 cx,
@@ -301,6 +336,7 @@ impl Library {
                 InputEvent::Change => {
                     s.lib_mut().reached = None;
                     s.lib_mut().list_closed = false;
+                    s.lib_mut().entered = false;
                     count_text(s, cx);
                     cx.notify();
                 }
@@ -315,8 +351,9 @@ impl Library {
                 |s: &mut H, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
                     let SelectEvent::Confirm(Some(v)) = ev else { return };
                     let lib = s.lib_mut();
-                    lib.oldest_first = v.as_ref() == SORTS[2].get();
-                    lib.by_date = lib.similar.is_some() && v.as_ref() != SORTS[0].get();
+                    lib.oldest_first = v.as_ref() == OLDEST.get();
+                    let by_date = lib.oldest_first || v.as_ref() == NEWEST.get();
+                    lib.by_date = lib.similar.is_some() && by_date;
                     search(s, false, cx);
                 },
             ),
@@ -341,6 +378,8 @@ impl Library {
             pending: None,
             pick: None,
             pick_text: None,
+            pick_words: None,
+            entered: false,
             reached: None,
             list_closed: false,
             field_box: Rc::default(),
@@ -360,7 +399,7 @@ impl Library {
             grid_had_focus: Cell::new(false),
             input,
             sort,
-            sorts_similar: false,
+            sorts_for: Shown::Library,
             _subs: subs,
         }
     }
@@ -378,6 +417,33 @@ impl Library {
     }
 }
 
+/// A line of the list under the search field about the typed text itself.
+fn phrase_line(
+    p: &Palette,
+    id: &'static str,
+    here: bool,
+    icon: impl IntoElement,
+    phrase: &str,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(12.))
+        .py(px(6.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .tab_to(p, p.surf)
+        .cursor_pointer()
+        .hover(|d| d.bg(p.seg))
+        .when(here, |d| d.bg(p.seg))
+        .child(icon)
+        .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).child(format!("«{phrase}»")))
+}
+
+fn phrase_note(p: &Palette, text: impl Into<SharedString>) -> Div {
+    div().flex_none().text_size(px(12.)).text_color(p.muted).child(text.into())
+}
+
 pub fn render<H: Host>(
     s: &mut H,
     p: &Palette,
@@ -389,6 +455,11 @@ pub fn render<H: Host>(
     }
     if let Some(t) = s.lib_mut().pick_text.take() {
         pick_text(s, t, window, cx);
+    }
+    if let Some(words) = s.lib_mut().pick_words.take() {
+        let input = s.lib().input.clone();
+        input.update(cx, |i, cx| i.set_value("", window, cx));
+        show_described(s, &words);
     }
     if let Some((tags, rest)) = s.lib_mut().pending.take() {
         add_tags(s, tags, rest, window, cx);
@@ -413,14 +484,14 @@ pub fn render<H: Host>(
     if std::mem::take(&mut s.lib_mut().search_again) {
         search::reload(s, cx);
     }
-    if s.lib().sorts_similar != s.lib().similar.is_some() {
+    if s.lib().sorts_for != s.lib().shown() {
         s.lib_mut().show_order(window, cx);
     }
     // the list is drawn over everything, the open picture included
-    let (sugg, text_sugg) = if s.lib().viewer.is_some() || s.lib().list_closed {
+    let (sugg, text_sugg, words_sugg) = if s.lib().viewer.is_some() || s.lib().list_closed {
         Default::default()
     } else {
-        (suggestions(s, cx), text_suggestion(s, cx))
+        (suggestions(s, cx), text_suggestion(s, cx), words_suggestion(s, cx))
     };
     let compact = is_compact(s, window);
 
@@ -512,7 +583,8 @@ pub fn render<H: Host>(
                         .child(Input::new(&s.lib().input).appearance(false)),
                 ),
         )
-        .when(!sugg.is_empty() || text_sugg.is_some(), |d| {
+        .when(!sugg.is_empty() || text_sugg.is_some() || words_sugg.is_some(), |d| {
+            let phrases = text_sugg.is_some() || words_sugg.is_some();
             d.child(deferred(
                 ui::card(p)
                     .absolute()
@@ -531,53 +603,25 @@ pub fn render<H: Host>(
                     }))
                     .py(px(4.))
                     .shadow_md()
-                    .children(text_sugg.map(|(phrase, n)| {
-                        let t = phrase.clone();
-                        let here = reached == Some(Suggestion::Text(phrase.clone()));
-                        div()
-                            .when(!sugg.is_empty(), |d| {
-                                d.pb(px(4.)).mb(px(4.)).border_b_1().border_color(p.divider)
-                            })
-                            .child(
-                                div()
-                                    .id("sugg-text")
-                                    .px(px(12.))
-                                    .py(px(6.))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .tab_to(p, p.surf)
-                                    .cursor_pointer()
-                                    .hover(|d| d.bg(p.seg))
-                                    .when(here, |d| d.bg(p.seg))
-                                    .child(ui::text_icon(p, 14.))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(px(13.))
-                                            .child(format!("«{phrase}»")),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .text_size(px(12.))
-                                            .text_color(p.muted)
-                                            .child(t!(library.kind_text)),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .text_size(px(12.))
-                                            .text_color(p.muted)
-                                            .child(crate::fmt::num(n)),
-                                    )
-                                    .on_click(on(cx, move |s: &mut H, _, _| {
-                                        s.lib_mut().pick_text = Some(t.clone())
-                                    })),
-                            )
+                    .children(words_sugg.map(|words| {
+                        let here = reached == Some(Suggestion::Words(words.clone()));
+                        let icon = ui::extra_icon(Extra::Look, 14., p.muted);
+                        phrase_line(p, "sugg-words", here, icon.flex_none(), &words)
+                            .child(phrase_note(p, t!(library.kind_description)))
+                            .on_click(on(cx, move |s: &mut H, _, _| {
+                                s.lib_mut().pick_words = Some(words.clone())
+                            }))
                     }))
+                    .children(text_sugg.map(|(phrase, n)| {
+                        let here = reached == Some(Suggestion::Text(phrase.clone()));
+                        phrase_line(p, "sugg-text", here, ui::text_icon(p, 14.), &phrase)
+                            .child(phrase_note(p, t!(library.kind_text)))
+                            .child(phrase_note(p, crate::fmt::num(n)))
+                            .on_click(on(cx, move |s: &mut H, _, _| {
+                                s.lib_mut().pick_text = Some(phrase.clone())
+                            }))
+                    }))
+                    .when(phrases && !sugg.is_empty(), |d| d.child(ui::row_divider(p).my(px(4.))))
                     .children(sugg.into_iter().enumerate().map(|(i, t)| {
                         let kind = match t.kind {
                             TagKind::Character => t!(library.kind_character),

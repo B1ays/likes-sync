@@ -3,7 +3,7 @@
 use gpui_kit::*;
 use likes_core::config::FolderNames;
 use likes_core::model::{
-    AiLevel, MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind,
+    AiLevel, Component, MediaQuery, MediaRecord, Platform, SearchResult, TagCount, TagKind,
 };
 use likes_core::protocol::{Request, Response};
 use likes_core::t;
@@ -127,6 +127,12 @@ impl Host for Shell {
 
     fn finds_similar(&self) -> bool {
         self.settings.ai() == AiLevel::Full
+    }
+
+    fn finds_described(&self) -> bool {
+        let components = self.status.as_ref().and_then(|st| st.components.as_ref());
+        self.settings.ai() == AiLevel::Full
+            && components.is_some_and(|c| c.installed.contains(&Component::SiglipText))
     }
 
     fn preparing(&self) -> Option<(u64, u64)> {

@@ -8,7 +8,7 @@ use gpui_kit::{
     TestAppContext, VisualTestContext, point, px, size,
 };
 use likes_core::config::{LanguageChoice, Settings};
-use likes_core::model::{MediaRecord, TagCount, TagKind};
+use likes_core::model::{DaemonStatus, MediaRecord, TagCount, TagKind};
 use likes_core::protocol::{Request, Response};
 
 use super::{Action, Suggestion, Thumb};
@@ -187,6 +187,7 @@ fn arrows_choose_a_suggestion(cx: &mut TestAppContext) {
         shell.read_with(cx, |s, _| match &s.lib.reached {
             Some(Suggestion::Tag(t)) => t.name.clone(),
             Some(Suggestion::Text(t)) => format!("«{t}»"),
+            Some(Suggestion::Words(t)) => format!("like {t}"),
             None => String::new(),
         })
     };
@@ -224,6 +225,74 @@ fn arrows_choose_a_suggestion(cx: &mut TestAppContext) {
     assert_eq!(filters(cx), ["rainbow", "rain"]);
     // no card was chosen by these keys
     assert_eq!(selected(&shell, cx), None);
+}
+
+/// The model that finds pictures by a description is there.
+fn with_words(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    let status: DaemonStatus = serde_json::from_value(serde_json::json!({
+        "version": "0", "phase": "idle", "progress_done": 0, "progress_total": 0,
+        "classifier_ready": true,
+        "components": { "installed": ["siglip_text"], "gpu_required": false },
+    }))
+    .unwrap();
+    cx.update(|window, cx| {
+        shell.update(cx, |s, cx| {
+            s.status = Some(status);
+            cx.notify();
+        });
+        shell.read(cx).lib.input.clone().focus_handle(cx).focus(window, cx);
+    });
+    cx.run_until_parked();
+}
+
+fn described(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<String> {
+    shell.read_with(cx, |s, _| s.lib.described().map(String::from))
+}
+
+#[gpui_kit::test]
+fn a_description_is_chosen_from_the_list(cx: &mut TestAppContext) {
+    let (shell, cx) = library(cx);
+    with_words(&shell, cx);
+    cx.simulate_input("cat, at the window");
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(described(&shell, cx).as_deref(), Some("cat, at the window"));
+    shell.read_with(cx, |s, cx| assert_eq!(s.lib.input.read(cx).value().as_ref(), ""));
+
+    // another one replaces it, and there is one way back to the library
+    cx.simulate_input("a dog");
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(described(&shell, cx).as_deref(), Some("a dog"));
+    cx.simulate_keystrokes("escape escape");
+    cx.run_until_parked();
+    assert_eq!(described(&shell, cx), None);
+    shell.read_with(cx, |s, _| assert_eq!(s.lib.items.len(), 2));
+}
+
+#[gpui_kit::test]
+fn enter_describes_when_there_is_nothing_else(cx: &mut TestAppContext) {
+    let (shell, cx) = library(cx);
+    with_words(&shell, cx);
+    let hits = |n, cx: &mut VisualTestContext| {
+        shell.update(cx, |s, cx| {
+            let typed = s.lib.input.read(cx).value().to_string();
+            s.lib.text_hits = Some((typed, n));
+        });
+    };
+    // some pictures have this text
+    cx.simulate_input("hello");
+    hits(3, cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(described(&shell, cx), None);
+    shell.read_with(cx, |s, _| assert_eq!(s.lib.texts, ["hello"]));
+    // none has
+    cx.simulate_input("sleeping cat");
+    hits(0, cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(described(&shell, cx).as_deref(), Some("sleeping cat"));
 }
 
 #[gpui_kit::test]
