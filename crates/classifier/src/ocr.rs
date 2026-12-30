@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, ensure};
+use fast_image_resize as fir;
 use image::imageops::FilterType;
 use image::{DynamicImage, Rgb, RgbImage};
 use ndarray::Array4;
@@ -77,7 +78,8 @@ impl Model {
         let out =
             self.session.run(ort::inputs![self.input.as_str() => Tensor::from_array(input)?])?;
         let a = out[self.output.as_str()].try_extract_array::<f32>()?;
-        Ok((a.shape().to_vec(), a.iter().copied().collect()))
+        let values = a.as_slice().map_or_else(|| a.iter().copied().collect(), <[f32]>::to_vec);
+        Ok((a.shape().to_vec(), values))
     }
 }
 
@@ -189,7 +191,7 @@ impl TextReader {
         }
         let side = |v: f32| (((v * scale / 32.).round() as u32) * 32).max(32);
         let (w, h) = (side(iw), side(ih));
-        let small = image::imageops::resize(img, w, h, FilterType::Triangle);
+        let small = resized(img, w, h)?;
         const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
         const STD: [f32; 3] = [0.229, 0.224, 0.225];
         let input = bgr(&small, w, |c, v| (v / 255. - MEAN[c]) / STD[c]);
@@ -313,13 +315,43 @@ fn on_white(img: &DynamicImage) -> RgbImage {
 
 /// NCHW, blue first, padded with zeros on the right up to `width`.
 fn bgr(img: &RgbImage, width: u32, norm: impl Fn(usize, f32) -> f32) -> Array4<f32> {
-    let mut a = Array4::<f32>::zeros((1, 3, img.height() as usize, width as usize));
-    for (x, y, p) in img.enumerate_pixels() {
-        for c in 0..3 {
-            a[[0, c, y as usize, x as usize]] = norm(c, p[2 - c] as f32);
+    let (width, height) = (width as usize, img.height() as usize);
+    let mut a = Array4::<f32>::zeros((1, 3, height, width));
+    // indexing the array for every value takes many times longer
+    let values = a.as_slice_mut().expect("a new array is in one piece");
+    for (c, plane) in values.chunks_exact_mut(width * height).enumerate() {
+        let rows = img.as_raw().chunks_exact(img.width() as usize * 3);
+        for (to, from) in plane.chunks_exact_mut(width).zip(rows) {
+            for (v, p) in to.iter_mut().zip(from.as_chunks::<3>().0) {
+                *v = norm(c, p[2 - c] as f32);
+            }
         }
     }
     a
+}
+
+/// The same as `imageops::resize` with the triangle filter, many times faster. Counted in
+/// 16 bits: with 8 every tenth value is off by one, enough to read some lines differently.
+fn resized(img: &RgbImage, width: u32, height: u32) -> Result<RgbImage> {
+    use fir::images::{TypedImage, TypedImageRef};
+    use fir::pixels::U16x3;
+    let wide: Vec<U16x3> = img
+        .as_raw()
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|p| U16x3::new(p.map(|v| v as u16 * 257)))
+        .collect();
+    let from = TypedImageRef::new(img.width(), img.height(), &wide)?;
+    let mut to = TypedImage::<U16x3>::new(width, height);
+    let filter = fir::ResizeAlg::Convolution(fir::FilterType::Bilinear);
+    fir::Resizer::new().resize_typed(
+        &from,
+        &mut to,
+        &fir::ResizeOptions::new().resize_alg(filter),
+    )?;
+    let narrow = to.pixels().iter().flat_map(|p| p.0.map(|v| ((v as u32 + 128) / 257) as u8));
+    RgbImage::from_raw(width, height, narrow.collect()).context("a resized picture of a wrong size")
 }
 
 fn line_input(crop: &RgbImage) -> Array4<f32> {
@@ -677,6 +709,30 @@ mod tests {
         assert!(q[0].thickness() < 35., "{}", q[0].thickness());
         // a dot is not a line
         assert!(boxes(&map(50, 50, |x, y| x == 5. && y == 5.), 50, 50).is_empty());
+    }
+
+    #[test]
+    fn resizes_like_the_image_crate() {
+        let img = RgbImage::from_fn(317, 203, |x, y| {
+            Rgb([(x * 7 + y * 3) as u8, (x * y / 5) as u8, (x ^ y) as u8])
+        });
+        for (w, h) in [(160, 96), (640, 416)] {
+            let want = image::imageops::resize(&img, w, h, FilterType::Triangle);
+            let got = resized(&img, w, h).unwrap();
+            let off: Vec<u8> = want.iter().zip(got.iter()).map(|(a, b)| a.abs_diff(*b)).collect();
+            assert!(off.iter().all(|d| *d <= 1));
+            assert!(off.iter().filter(|d| **d > 0).count() * 100 < off.len(), "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn gives_the_models_blue_first() {
+        let img = RgbImage::from_fn(2, 2, |x, y| Rgb([1, 2, (10 * y + x) as u8]));
+        let a = bgr(&img, 3, |c, v| v + 100. * c as f32);
+        assert_eq!(a.shape(), [1, 3, 2, 3]);
+        let v: Vec<f32> = a.iter().copied().collect();
+        assert_eq!(v[..6], [0., 1., 0., 10., 11., 0.]);
+        assert_eq!(v[6..], [102., 102., 0., 102., 102., 0., 201., 201., 0., 201., 201., 0.]);
     }
 
     #[test]
