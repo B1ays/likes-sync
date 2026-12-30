@@ -1,4 +1,4 @@
-//! Debug client: cargo run -p likes-ipc --example ctl -- <ping|status|accounts|stats|media|runs|settings|sync|cancel-sync|reclassify|cancel-sorting|retry|login-reddit|login-x|events|shutdown|gpu on|off|web on|off [lan]|web-password [--clear]|tags [character|fandom|general]|search [similar:id] kind:name...>
+//! Debug client: cargo run -p likes-ipc --example ctl -- <ping|status|sources|stats|media|runs|settings|sync|cancel-sync|reclassify|cancel-sorting|retry|login-reddit|login-x|events|shutdown|gpu on|off|web on|off [lan]|web-password [--clear]|tags [character|fandom|general]|search [similar:id] kind:name...>
 
 use likes_core::model::{MediaQuery, Platform, TagKind, TagRef};
 use likes_ipc::{Client, Request};
@@ -54,7 +54,7 @@ fn main() -> anyhow::Result<()> {
     let req = match cmd.as_str() {
         "ping" => Request::Ping,
         "status" => Request::Status,
-        "accounts" => Request::Accounts,
+        "sources" => Request::Sources,
         "stats" => Request::Stats,
         "media" => Request::RecentMedia { limit: 10 },
         "runs" => Request::RecentRuns { limit: 5 },

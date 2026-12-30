@@ -163,7 +163,7 @@ async fn post_ok(path: &str, body: Option<serde_json::Value>) -> Result<Response
 }
 
 fn account(p: Platform, rest: &str) -> String {
-    format!("/api/v1/accounts/{}{rest}", p.as_str())
+    format!("/api/v1/sources/{}{rest}", p.as_str())
 }
 
 /// `name`: a folder, which may have any characters in it.
@@ -193,7 +193,7 @@ pub async fn call(req: Request) -> Result<Response, String> {
             post_ok("/api/v1/sync", Some(json!({ "platform": platform }))).await?
         }
         Request::CancelSync => post_ok("/api/v1/sync/cancel", None).await?,
-        Request::Accounts => Response::Accounts(get("/api/v1/accounts").await?),
+        Request::Sources => Response::Sources(get("/api/v1/sources").await?),
         Request::StartLogin { platform, link, expected_mode } => {
             post_ok(
                 &account(platform, "/login"),

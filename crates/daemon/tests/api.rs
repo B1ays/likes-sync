@@ -205,7 +205,7 @@ async fn api_flow() {
     assert!(status["web"]["running"].is_boolean());
     let (_, _, info) = c.send("GET", "/api/v1/info", &me, None).await;
     assert_eq!(info["mode"], "server");
-    let (s, _, accounts) = c.send("GET", "/api/v1/accounts", &me, None).await;
+    let (s, _, accounts) = c.send("GET", "/api/v1/sources", &me, None).await;
     assert_eq!(s, StatusCode::OK);
     let accounts = accounts.as_array().unwrap();
     assert_eq!(accounts.len(), likes_core::model::Platform::all().count());
@@ -226,13 +226,13 @@ async fn api_flow() {
     assert_eq!(tumblr["mode"], "o_auth");
     assert_eq!(tumblr["connected"], false);
     assert_eq!(
-        c.send("POST", "/api/v1/accounts/tumblr/login", &me, None).await.0,
+        c.send("POST", "/api/v1/sources/tumblr/login", &me, None).await.0,
         StatusCode::BAD_REQUEST
     );
     assert_eq!(c.send("GET", "/api/v1/nope", &me, None).await.0, StatusCode::NOT_FOUND);
 
-    let start = "/api/v1/accounts/tumblr/oauth/start";
-    let finish = "/api/v1/accounts/tumblr/oauth/finish";
+    let start = "/api/v1/sources/tumblr/oauth/start";
+    let finish = "/api/v1/sources/tumblr/oauth/finish";
     let keys = Some(json!({"client_id":"test-app"}));
     assert_eq!(c.send("POST", start, &[], keys.clone()).await.0, StatusCode::UNAUTHORIZED);
     let (status, _, link) = c.send("POST", start, &me, keys.clone()).await;
@@ -287,17 +287,17 @@ async fn api_flow() {
 
     // cookie sign-in: checked before anything is stored
     let (s, _, e) = c
-        .send("PUT", "/api/v1/accounts/x/cookies", &me, Some(json!({ "cookie_header": "ct0=abc" })))
+        .send("PUT", "/api/v1/sources/x/cookies", &me, Some(json!({ "cookie_header": "ct0=abc" })))
         .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert!(e["error"].as_str().unwrap().contains("auth_token"), "{e}");
     // no login window on a server
-    let (s, _, e) = c.send("POST", "/api/v1/accounts/reddit/login", &me, None).await;
+    let (s, _, e) = c.send("POST", "/api/v1/sources/reddit/login", &me, None).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert!(e["error"].as_str().unwrap().contains("cookie"), "{e}");
 
     // Bluesky: a wrong kind of password is refused before any request, and never echoed
-    let path = "/api/v1/accounts/bluesky/app-password";
+    let path = "/api/v1/sources/bluesky/app-password";
     let main = Some(json!({ "identifier": "name.bsky.social", "password": "my-main-password" }));
     assert_eq!(c.send("PUT", path, &[], main.clone()).await.0, StatusCode::UNAUTHORIZED);
     let (s, _, e) = c.send("PUT", path, &me, main.clone()).await;
@@ -308,14 +308,14 @@ async fn api_flow() {
         "{e}"
     );
     assert_eq!(
-        c.send("PUT", "/api/v1/accounts/x/app-password", &me, main).await.0,
+        c.send("PUT", "/api/v1/sources/x/app-password", &me, main).await.0,
         StatusCode::BAD_REQUEST
     );
     assert_eq!(
-        c.send("POST", "/api/v1/accounts/bluesky/login", &me, None).await.0,
+        c.send("POST", "/api/v1/sources/bluesky/login", &me, None).await.0,
         StatusCode::BAD_REQUEST
     );
-    let (_, _, accounts) = c.send("GET", "/api/v1/accounts", &me, None).await;
+    let (_, _, accounts) = c.send("GET", "/api/v1/sources", &me, None).await;
     let bluesky = accounts.as_array().unwrap().iter().find(|a| a["platform"] == "bluesky").unwrap();
     assert_eq!(
         (bluesky["mode"].as_str(), bluesky["connected"].as_bool()),
@@ -324,7 +324,7 @@ async fn api_flow() {
 
     // X: without twid the account is unknown; refused before any request, values not echoed
     let no_twid = Some(json!({ "cookies": { "auth_token": "xsecret1", "ct0": "xsecret2" } }));
-    let (s, _, e) = c.send("PUT", "/api/v1/accounts/x/cookies", &me, no_twid).await;
+    let (s, _, e) = c.send("PUT", "/api/v1/sources/x/cookies", &me, no_twid).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert!(
         e["error"].as_str().unwrap().contains("twid") && !e.to_string().contains("xsecret"),
@@ -333,7 +333,7 @@ async fn api_flow() {
 
     // Pixiv: a visitor's cookie is refused before any request, and never echoed
     let guest = Some(json!({ "cookies": { "PHPSESSID": "guestvalue123" } }));
-    let (s, _, e) = c.send("PUT", "/api/v1/accounts/pixiv/cookies", &me, guest).await;
+    let (s, _, e) = c.send("PUT", "/api/v1/sources/pixiv/cookies", &me, guest).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert!(
         e["error"].as_str().unwrap().contains("PHPSESSID") && !e.to_string().contains("guestvalue"),
@@ -446,7 +446,7 @@ async fn api_flow() {
 
     // off: the service is not among the others, but its settings wait for it
     let is_there = async || {
-        let accounts = c.send("GET", "/api/v1/accounts", &me, None).await.2;
+        let accounts = c.send("GET", "/api/v1/sources", &me, None).await.2;
         accounts.as_array().unwrap().iter().any(|a| a["platform"] == "example")
     };
     let settings = async || c.send("GET", "/api/v1/settings", &me, None).await.2;

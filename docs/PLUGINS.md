@@ -14,7 +14,7 @@ The contract is version 0.1. Until 1.0 it may change, and then plugins have to b
 
 ## Installing
 
-Open Accounts → Plugins → "Install from a file…" and choose the `.zip`. The program shows
+Open Sources → Plugins → "Install from a file…" and choose the `.zip`. The program shows
 which domains the plugin will connect to, and only then installs it. The service appears next
 to the others at once. A new version is installed the same way: the sign-in and the settings
 stay. All of this works in a browser too, but not with an API token.

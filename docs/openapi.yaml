@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: Likes Sync API
   version: 0.2.0
-  summary: Web API of Likes Sync — sync, library, accounts, settings, tokens and events.
+  summary: Web API of Likes Sync — sync, library, sources, settings, tokens and events.
   description: |
     The same handler serves the program's window and this API, so everything the
     window can do is available here. The API runs:
@@ -43,8 +43,8 @@ tags:
     description: Synchronisation and the library
   - name: media
     description: Stored files and previews
-  - name: accounts
-    description: Reddit and X accounts
+  - name: sources
+    description: Services and signing in to them
   - name: settings
     description: Program settings
 
@@ -372,7 +372,7 @@ paths:
         | status | DaemonStatus |
         | media_saved | MediaRecord |
         | sync_finished | SyncRun |
-        | accounts_changed | null |
+        | sources_changed | null |
         | plugins_changed | null |
         | settings_changed | null |
         | log | LogEvent |
@@ -742,9 +742,9 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
-  /api/v1/accounts:
+  /api/v1/sources:
     get:
-      tags: [accounts]
+      tags: [sources]
       summary: Account states
       responses:
         "200":
@@ -753,12 +753,12 @@ paths:
             application/json:
               schema:
                 type: array
-                items: { $ref: "#/components/schemas/AccountStatus" }
+                items: { $ref: "#/components/schemas/SourceStatus" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
-  /api/v1/accounts/{platform}:
+  /api/v1/sources/{platform}:
     delete:
-      tags: [accounts]
+      tags: [sources]
       summary: Sign out of the service
       parameters:
         - $ref: "#/components/parameters/PlatformPath"
@@ -768,9 +768,9 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/v1/accounts/bluesky/app-password:
+  /api/v1/sources/bluesky/app-password:
     put:
-      tags: [accounts]
+      tags: [sources]
       summary: Sign in to Bluesky with an app password
       description: Checked with Bluesky first. The password is not stored; an account's main password is refused.
       requestBody:
@@ -789,9 +789,9 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/v1/accounts/tumblr/oauth/start:
+  /api/v1/sources/tumblr/oauth/start:
     post:
-      tags: [accounts]
+      tags: [sources]
       summary: Start a ten-minute Tumblr login in the current server session
       security: [{session: []}]
       requestBody:
@@ -817,9 +817,9 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/v1/accounts/tumblr/oauth/finish:
+  /api/v1/sources/tumblr/oauth/finish:
     post:
-      tags: [accounts]
+      tags: [sources]
       summary: Redeem a manually pasted Tumblr callback in the same server session
       security: [{session: []}]
       requestBody:
@@ -839,9 +839,9 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "502": { description: Failed to complete Tumblr sign-in }
 
-  /api/v1/accounts/{platform}/login:
+  /api/v1/sources/{platform}/login:
     post:
-      tags: [accounts]
+      tags: [sources]
       summary: Open the sign-in window on the program's computer
       description: |
         Desktop only: opens a browser window (site sign-in) or the system browser
@@ -861,14 +861,14 @@ paths:
                   description: Refuse the request if the sign-in method has changed.
                   $ref: "#/components/schemas/AuthMode"
       responses:
-        "204": { description: The window is open; the result arrives as accounts_changed }
+        "204": { description: The window is open; the result arrives as sources_changed }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
-  /api/v1/accounts/{platform}/cookies:
+  /api/v1/sources/{platform}/cookies:
     put:
-      tags: [accounts]
+      tags: [sources]
       summary: Sign in with cookies copied from a browser
       description: |
         Works in site sign-in mode (`mode: cookie`). Needed cookies — Reddit:
@@ -1171,7 +1171,7 @@ components:
         looking_total: { type: integer, description: 0 when no pictures are being prepared for that }
         web: { $ref: "#/components/schemas/WebStatus" }
 
-    AccountStatus:
+    SourceStatus:
       type: object
       required: [platform, mode, connected]
       properties:

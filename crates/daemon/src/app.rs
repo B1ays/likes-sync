@@ -271,10 +271,10 @@ impl App {
             None => m.remove(&p),
         };
         drop(m);
-        self.emit(Event::AccountsChanged);
+        self.emit(Event::SourcesChanged);
     }
 
-    pub fn accounts(&self) -> Vec<AccountStatus> {
+    pub fn sources(&self) -> Vec<SourceStatus> {
         let settings = self.settings();
         let errors = self.account_errors.lock().unwrap().clone();
         Platform::all()
@@ -283,7 +283,7 @@ impl App {
                 let cred = self.secrets.get(p, mode).ok().flatten();
                 let ways = p.service().sign_in.iter().map(SignIn::mode);
                 let kept = |way: &_| self.secrets.get(p, *way).is_ok_and(|c| c.is_some());
-                AccountStatus {
+                SourceStatus {
                     signed_in: ways.filter(kept).collect(),
                     platform: p,
                     mode,

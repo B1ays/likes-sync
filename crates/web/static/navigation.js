@@ -150,7 +150,7 @@ window.navigationFrame = (page, layer, value, y, max) => {
     } else {
         current.y = lastY;
         history.replaceState(current, "");
-        const parent = layer || isSimilar(page) || (current.page === "accounts" && !["overview", "library", "storage", "settings"].includes(page))
+        const parent = layer || isSimilar(page) || (current.page === "sources" && !["overview", "library", "storage", "settings"].includes(page))
             ? current.page + "/" + current.layer : null;
         current = entry(page, layer, value, y, parent);
         history.pushState(current, "");

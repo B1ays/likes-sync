@@ -15,9 +15,9 @@ use likes_core::protocol::{LogLevel, Request};
 use likes_core::service::SignIn;
 use likes_core::{msg, t};
 
-use super::accounts::{Conn, connection, status_line};
 use super::brand::badge;
 use super::service::{Way, first_run_ways};
+use super::sources::{Conn, connection, status_line};
 use crate::components::size_mb;
 use crate::palette::Palette;
 use crate::shell::{Page, Shell};
@@ -691,7 +691,7 @@ fn footer(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 go(cx, Step::Services),
             )),
         Step::Services => {
-            let (kind, label) = if s.accounts.iter().any(|a| a.connected) {
+            let (kind, label) = if s.sources.iter().any(|a| a.connected) {
                 (Kind::Primary, t!(onboarding.next))
             } else {
                 (Kind::Normal, t!(onboarding.skip))

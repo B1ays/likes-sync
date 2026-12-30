@@ -19,7 +19,7 @@ const NAME: usize = 23;
 /// Characters in a text.
 const TEXT: usize = 400;
 /// An `id` that would be mistaken for a page of the program.
-const PAGES: [&str; 6] = ["overview", "library", "accounts", "plugins", "storage", "settings"];
+const PAGES: [&str; 6] = ["overview", "library", "sources", "plugins", "storage", "settings"];
 
 /// Unknown fields are refused: a newer one may ask for something this program would not
 /// show to the user.

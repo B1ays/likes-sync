@@ -42,7 +42,7 @@ pub enum Request {
     /// Stop the sync in progress; what is left stays in the queue. Nothing to stop is
     /// not an error, here and in `CancelSorting`.
     CancelSync,
-    Accounts,
+    Sources,
     /// Start interactive login: the daemon opens a browser window (cookie mode)
     /// or the system browser (OAuth mode).
     /// `link`: a Reddit one-time sign-in link to open instead of the login page.
@@ -307,7 +307,7 @@ pub enum Response {
         message: String,
     },
     Status(DaemonStatus),
-    Accounts(Vec<AccountStatus>),
+    Sources(Vec<SourceStatus>),
     Browsers(Vec<Browser>),
     /// The answer to [`OpenIn::Link`]. Read by the desktop window only. Never publish in
     /// the event stream.
@@ -344,7 +344,7 @@ pub enum Event {
     Status(DaemonStatus),
     MediaSaved(MediaRecord),
     SyncFinished(SyncRun),
-    AccountsChanged,
+    SourcesChanged,
     /// A plugin was installed, removed, switched on or off.
     PluginsChanged,
     SettingsChanged,

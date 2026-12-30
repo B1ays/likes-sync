@@ -42,20 +42,20 @@ pub(super) fn routes() -> Router<Ctx> {
             post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::CancelSync).await }),
         )
         .route(
-            "/accounts",
-            get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Accounts).await }),
+            "/sources",
+            get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Sources).await }),
         )
         .route(
-            "/accounts/{platform}",
+            "/sources/{platform}",
             delete(|State(c): State<Ctx>, Path(platform): Path<Platform>| async move {
                 call(&c, IpcRequest::Logout { platform }).await
             }),
         )
-        .route("/accounts/{platform}/oauth/start", post(accounts::oauth_start))
-        .route("/accounts/{platform}/oauth/finish", post(accounts::oauth_finish))
-        .route("/accounts/{platform}/login", post(accounts::start_login))
-        .route("/accounts/{platform}/cookies", put(accounts::put_cookies))
-        .route("/accounts/{platform}/app-password", put(accounts::put_app_password))
+        .route("/sources/{platform}/oauth/start", post(accounts::oauth_start))
+        .route("/sources/{platform}/oauth/finish", post(accounts::oauth_finish))
+        .route("/sources/{platform}/login", post(accounts::start_login))
+        .route("/sources/{platform}/cookies", put(accounts::put_cookies))
+        .route("/sources/{platform}/app-password", put(accounts::put_app_password))
         .route(
             "/stats",
             get(|State(c): State<Ctx>| async move { call(&c, IpcRequest::Stats).await }),
@@ -124,7 +124,7 @@ fn reply(r: IpcResponse) -> Response {
         IpcResponse::Error { message } => error(StatusCode::BAD_REQUEST, &message),
         IpcResponse::Pong { version } => Json(json!({ "version": version })).into_response(),
         IpcResponse::Status(s) => Json(s).into_response(),
-        IpcResponse::Accounts(a) => Json(a).into_response(),
+        IpcResponse::Sources(a) => Json(a).into_response(),
         IpcResponse::Stats(s) => Json(s).into_response(),
         IpcResponse::FolderPlan(p) => Json(p).into_response(),
         IpcResponse::Media(m) => {

@@ -151,7 +151,7 @@ impl Shell {
                     .hover(|s| s.text_color(p.text))
                     .on_hover(Self::hover(cx, Spot::Nav(i)))
                     .on_click(Self::go(cx, page))
-                    .child(ui::icon(ic, 18., fg).flex_none());
+                    .child(ic.draw(18., fg).flex_none());
                 (row, label)
             })
             .collect();

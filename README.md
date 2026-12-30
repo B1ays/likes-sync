@@ -134,7 +134,7 @@ The installer checks SHA-256 for the models, tag list and runtime packages.
 
 ## Usage
 
-1. **Accounts** → choose a service → sign in. Reddit and X work through the
+1. **Sources** → choose a service → sign in. Reddit and X work through the
    site, or through the official API if you have your own app (client_id). See below for
    [Tumblr](#tumblr), [Bluesky](#bluesky) and [Pixiv](#pixiv).
 2. **Overview** → **Sync now**. After that the
@@ -184,12 +184,12 @@ not delete files. Edited versions of a picture stay separate.
 ### Tumblr
 
 [Register a Tumblr app](https://www.tumblr.com/oauth/apps) with the OAuth 2 redirect
-URL `http://localhost:65010/callback`. In the desktop app, open **Accounts → Tumblr**,
+URL `http://localhost:65010/callback`. In the desktop app, open **Sources → Tumblr**,
 enter the OAuth Consumer Key and Secret Key, click **Sign in** and approve access
 in the browser. The app requests `basic offline_access` to read likes and refresh
 access automatically. You can sync and filter the connected account from the web
 interface. Desktop OAuth requires a final confirmation on the local callback page.
-On a headless server, open **Accounts → Tumblr** in the web interface, enter
+On a headless server, open **Sources → Tumblr** in the web interface, enter
 the Consumer Key and click **Get the link → Open Tumblr**. Approve access,
 copy the entire callback URL (even if localhost fails to load), then paste it
 and the Secret Key into the original tab and click **Connect Tumblr**.
@@ -198,7 +198,7 @@ Use HTTPS or a local connection. The link expires after ten minutes.
 ### Bluesky
 
 Create an app password in Bluesky: Settings → Privacy and security →
-[App passwords](https://bsky.app/settings/app-passwords). Open **Accounts → Bluesky**
+[App passwords](https://bsky.app/settings/app-passwords). Open **Sources → Bluesky**
 and enter your handle and that password. It works the same in the window and in the web
 interface, also on a headless server. The password is not stored, and you can revoke it
 in Bluesky at any time. The program refuses your main account password.
@@ -206,7 +206,7 @@ in Bluesky at any time. The program refuses your main account password.
 ### Pixiv
 
 Pixiv has no official API for other programs, so the only way in is through the site.
-In the desktop app, open **Accounts → Pixiv** and click **Sign in**. In the web interface,
+In the desktop app, open **Sources → Pixiv** and click **Sign in**. In the web interface,
 also on a headless server, paste the `PHPSESSID` cookie from a browser where you are
 signed in. If the sign-in window refuses to sign in with Google, use the cookie too.
 

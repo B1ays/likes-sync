@@ -16,7 +16,7 @@ const KINDS: [&str; 7] = [
     "status",
     "media_saved",
     "sync_finished",
-    "accounts_changed",
+    "sources_changed",
     "plugins_changed",
     "settings_changed",
     "log",

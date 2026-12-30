@@ -5,7 +5,7 @@
 Server mode is the same `likes-sync` program started as `likes-sync server`: it has no
 window and no tray icon, so it needs no graphical environment. It syncs your likes on a
 schedule, sorts the pictures and serves a [web API](API.md) and a web interface with the
-same pages as the program's window (overview, library, accounts, storage, settings) and a
+same pages as the program's window (overview, library, sources, storage, settings) and a
 phone layout. The settings page in the browser also changes the password and creates
 tokens for scripts.
 
@@ -154,11 +154,11 @@ from a browser where you are already signed in:
    - Reddit: `reddit_session`;
    - X: `auth_token`, `ct0` and `twid`;
    - Pixiv: `PHPSESSID` (for a signed-in account it starts with a number and `_`).
-4. Paste them in the web interface: **Accounts** → the service → **Sign in with cookies
+4. Paste them in the web interface: **Sources** → the service → **Sign in with cookies
    from a browser**. Or send them to the program yourself:
 
 ```bash
-curl -X PUT https://likes.example.com/api/v1/accounts/x/cookies \
+curl -X PUT https://likes.example.com/api/v1/sources/x/cookies \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"cookies": {"auth_token": "…", "ct0": "…", "twid": "…"}}'
 ```
@@ -186,7 +186,7 @@ do not have to open port 65010 on it.
 1. In the [Tumblr app settings](https://www.tumblr.com/oauth/apps), set the OAuth 2
    redirect URL to `http://localhost:65010/callback`.
 2. Open the Likes Sync web interface over HTTPS or a local tunnel, sign in with the
-   password and go to **Accounts → Tumblr**.
+   password and go to **Sources → Tumblr**.
 3. Enter the OAuth Consumer Key, press **Get the link**, then **Open Tumblr**.
 4. Allow access. If an up-to-date Likes Sync is running on this computer, press
    **Copy the return URL**. If the browser could not open localhost, copy the whole

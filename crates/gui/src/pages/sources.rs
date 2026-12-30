@@ -30,13 +30,13 @@ pub fn connection(s: &Shell, pl: Platform) -> Conn {
 
 pub fn status_line(s: &Shell, pl: Platform, p: &Palette) -> Div {
     if super::service::waiting(s, pl).is_some() {
-        return dot_line(p.switch_off, p.muted, t!(accounts.waiting_browser).to_string());
+        return dot_line(p.switch_off, p.muted, t!(sources.waiting_browser).to_string());
     }
     let (dot, color, text) = match connection(s, pl) {
-        Conn::Connected(u) if u.is_empty() => (p.ok_dot, p.ok, t!(accounts.connected).to_string()),
-        Conn::Connected(u) => (p.ok_dot, p.ok, t!(accounts.connected_as, name = u)),
-        Conn::NeedsLogin => (p.warn, p.warn, t!(accounts.needs_login).to_string()),
-        Conn::Disconnected => (p.switch_off, p.muted, t!(accounts.disconnected).to_string()),
+        Conn::Connected(u) if u.is_empty() => (p.ok_dot, p.ok, t!(sources.connected).to_string()),
+        Conn::Connected(u) => (p.ok_dot, p.ok, t!(sources.connected_as, name = u)),
+        Conn::NeedsLogin => (p.warn, p.warn, t!(sources.needs_login).to_string()),
+        Conn::Disconnected => (p.switch_off, p.muted, t!(sources.disconnected).to_string()),
     };
     dot_line(dot, color, text)
 }
@@ -85,8 +85,8 @@ pub fn last_download_text(s: &Shell, pl: Platform) -> String {
         .and_then(|st| st.by_platform.iter().find(|x| x.platform == pl))
         .and_then(|x| x.last_download)
     {
-        Some(t) => t!(accounts.last_download, when = fmt::when_inside(t)),
-        None => t!(accounts.no_downloads).into(),
+        Some(t) => t!(sources.last_download, when = fmt::when_inside(t)),
+        None => t!(sources.no_downloads).into(),
     }
 }
 
@@ -189,7 +189,7 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
     }
 
     let head =
-        super::header(p, t!(nav.accounts), t!(accounts.subtitle), vec![plugins.into_any_element()]);
+        super::header(p, t!(nav.sources), t!(sources.subtitle), vec![plugins.into_any_element()]);
     super::screen(
         s.compact,
         s.framed,

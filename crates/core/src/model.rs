@@ -133,7 +133,7 @@ pub enum MediaKind {
 
 /// Account info visible to the UI (no secrets).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AccountStatus {
+pub struct SourceStatus {
     pub platform: Platform,
     pub mode: AuthMode,
     pub connected: bool,

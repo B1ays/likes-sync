@@ -7,7 +7,7 @@ use std::rc::Rc;
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::{AppContext as _, Entity, ImageSource, Task, TestAppContext, VisualTestContext};
 use likes_core::config::{LanguageChoice, Settings};
-use likes_core::model::{AccountStatus, AuthMode, BrowserLogin, MediaRecord, Platform};
+use likes_core::model::{AuthMode, BrowserLogin, MediaRecord, Platform, SourceStatus};
 use likes_core::protocol::{Browser, OpenIn, Request, Response};
 
 use super::{login_with_link, password_sign_in, sign_in_with_cookies, ways};
@@ -117,9 +117,9 @@ fn every_service_page_draws(cx: &mut TestAppContext) {
                     draw(&shell, cx, |s| {
                         s.page = Page::Service(pl);
                         s.settings.platform_mut(pl).mode = way.mode();
-                        s.accounts = account
+                        s.sources = account
                             .into_iter()
-                            .map(|last_error| AccountStatus {
+                            .map(|last_error| SourceStatus {
                                 platform: pl,
                                 mode: way.mode(),
                                 connected: true,
@@ -132,7 +132,7 @@ fn every_service_page_draws(cx: &mut TestAppContext) {
                 }
             }
         }
-        draw(&shell, cx, |s| s.page = Page::Accounts);
+        draw(&shell, cx, |s| s.page = Page::Sources);
         draw(&shell, cx, |s| s.page = Page::Storage);
     }
 }
@@ -384,7 +384,7 @@ fn a_way_only_looked_at_is_not_chosen(cx: &mut TestAppContext) {
     let _same = SERVICES.read().unwrap();
     let (shell, asked, cx) = open(cx, (true, false));
     let x = Platform::X;
-    let account = |signed_in: Vec<AuthMode>| AccountStatus {
+    let account = |signed_in: Vec<AuthMode>| SourceStatus {
         platform: x,
         mode: AuthMode::Cookie,
         connected: true,
@@ -405,13 +405,13 @@ fn a_way_only_looked_at_is_not_chosen(cx: &mut TestAppContext) {
     use AuthMode::{Cookie, OAuth};
     draw(&shell, cx, |s| {
         s.page = Page::Service(x);
-        s.accounts = vec![account(vec![Cookie])];
+        s.sources = vec![account(vec![Cookie])];
     });
     press(cx, OAuth);
     assert_eq!(shown(cx), (OAuth, Cookie));
     assert!(asked.borrow().iter().all(|r| !matches!(r, Request::SetSettings { .. })));
     // another page and back
-    draw(&shell, cx, |s| s.page = Page::Accounts);
+    draw(&shell, cx, |s| s.page = Page::Sources);
     draw(&shell, cx, |s| s.page = Page::Service(x));
     assert_eq!(shown(cx), (Cookie, Cookie));
 
@@ -425,7 +425,7 @@ fn a_way_only_looked_at_is_not_chosen(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), (OAuth, Cookie));
 
     // signed in both ways: a press is enough
-    draw(&shell, cx, |s| s.accounts = vec![account(vec![Cookie, OAuth])]);
+    draw(&shell, cx, |s| s.sources = vec![account(vec![Cookie, OAuth])]);
     press(cx, OAuth);
     assert_eq!(shown(cx), (OAuth, OAuth));
 }
@@ -487,7 +487,7 @@ fn a_waiting_sign_in_draws_everywhere(cx: &mut TestAppContext) {
     for place in PLACES {
         let (shell, _, cx) = open(cx, place);
         for (browser, link) in [(None, false), (Some("Browser".to_string()), false), (None, true)] {
-            for page in [Page::Service(Platform::X), Page::Accounts] {
+            for page in [Page::Service(Platform::X), Page::Sources] {
                 draw(&shell, cx, |s| {
                     s.page = page;
                     s.settings.platform_mut(Platform::X).mode = AuthMode::OAuth;

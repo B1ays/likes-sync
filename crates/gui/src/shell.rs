@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::config::{Settings, ThemeChoice};
 use likes_core::model::{
-    AccountStatus, AuthMode, DaemonStatus, MediaRecord, Platform, StorageStats, SyncPhase,
+    AuthMode, DaemonStatus, MediaRecord, Platform, SourceStatus, StorageStats, SyncPhase,
 };
 use likes_core::protocol::{Event, LogLevel, Request, Response};
 
@@ -23,13 +23,13 @@ use crate::frame;
 use crate::pages::plugins::Plugins;
 use crate::pages::settings::SettingsPage;
 use crate::palette::Palette;
-use crate::ui::{self, Handler};
+use crate::ui::{self, Handler, NavIcon};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     Overview,
     Library,
-    Accounts,
+    Sources,
     Service(Platform),
     Plugins,
     Storage,
@@ -67,7 +67,7 @@ pub struct Shell {
     pub(crate) services_changed: bool,
     pub(crate) folders: crate::pages::folders::Folders,
     pub(crate) homes: crate::pages::home::Homes,
-    pub accounts: Vec<AccountStatus>,
+    pub sources: Vec<SourceStatus>,
     pub stats: Option<StorageStats>,
     pub recent: Vec<MediaRecord>,
     pub journal: VecDeque<LogLine>,
@@ -174,7 +174,7 @@ impl Shell {
             services_changed: false,
             folders: Default::default(),
             homes: Default::default(),
-            accounts: Vec::new(),
+            sources: Vec::new(),
             stats: None,
             recent: Vec::new(),
             journal: VecDeque::new(),
@@ -268,7 +268,7 @@ impl Shell {
 
     fn refresh_all(&mut self, cx: &mut Context<Self>) {
         self.refresh_components(cx);
-        self.refresh_accounts(cx);
+        self.refresh_sources(cx);
         self.refresh_stats(cx);
         self.refresh_recent(cx);
         self.refresh_plugins(cx);
@@ -313,10 +313,10 @@ impl Shell {
         });
     }
 
-    pub fn refresh_accounts(&mut self, cx: &mut Context<Self>) {
-        self.request(Request::Accounts, cx, |s, r, _| {
-            if let Response::Accounts(a) = r {
-                s.accounts = a;
+    pub fn refresh_sources(&mut self, cx: &mut Context<Self>) {
+        self.request(Request::Sources, cx, |s, r, _| {
+            if let Response::Sources(a) = r {
+                s.sources = a;
             }
         });
     }
@@ -365,9 +365,9 @@ impl Shell {
                 self.lib.stale = true;
                 self.refresh_stats(cx);
                 self.refresh_recent(cx);
-                self.refresh_accounts(cx);
+                self.refresh_sources(cx);
             }
-            Event::AccountsChanged => self.refresh_accounts(cx),
+            Event::SourcesChanged => self.refresh_sources(cx),
             Event::PluginsChanged => self.refresh_plugins(cx),
             Event::SettingsChanged => {
                 // also sent when a re-sort finishes
@@ -538,8 +538,8 @@ impl Shell {
         }
     }
 
-    pub fn account(&self, p: Platform) -> Option<&AccountStatus> {
-        self.accounts.iter().find(|a| a.platform == p)
+    pub fn account(&self, p: Platform) -> Option<&SourceStatus> {
+        self.sources.iter().find(|a| a.platform == p)
     }
 
     pub fn is_busy(&self) -> bool {
@@ -588,7 +588,7 @@ impl Shell {
     /// The section highlighted in the navigation.
     pub fn nav_page(&self) -> Page {
         match self.page {
-            Page::Service(_) | Page::Plugins => Page::Accounts,
+            Page::Service(_) | Page::Plugins => Page::Sources,
             other => other,
         }
     }
@@ -665,7 +665,7 @@ impl Shell {
                     .text_size(px(label_size))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(fg)
-                    .child(ui::icon(ic, 20., fg))
+                    .child(ic.draw(20., fg))
                     .child(label.get())
                     .on_click(Self::go(cx, page))
             }))
@@ -698,20 +698,19 @@ impl TabBar {
     }
 }
 
-pub const NAV: [(Page, IconName, i18n::Msg); 5] = [
-    (Page::Overview, IconName::LayoutDashboard, msg!(nav.overview)),
-    (Page::Library, IconName::Search, msg!(nav.library)),
-    (Page::Accounts, IconName::User, msg!(nav.accounts)),
-    (Page::Storage, IconName::HardDrive, msg!(nav.storage)),
-    (Page::Settings, IconName::Settings, msg!(nav.settings)),
+pub const NAV: [(Page, NavIcon, i18n::Msg); 5] = [
+    (Page::Overview, NavIcon::Kit(IconName::LayoutDashboard), msg!(nav.overview)),
+    (Page::Library, NavIcon::Kit(IconName::Search), msg!(nav.library)),
+    (Page::Sources, NavIcon::Extra(ui::Extra::Plug, "icons/plug.svg"), msg!(nav.sources)),
+    (Page::Storage, NavIcon::Kit(IconName::HardDrive), msg!(nav.storage)),
+    (Page::Settings, NavIcon::Kit(IconName::Settings), msg!(nav.settings)),
 ];
 
 /// Icons the browser should fetch before they are needed: it does not redraw
 /// an icon that arrives after the frame that first asked for it.
-pub const PRELOAD_ICONS: [IconName; 30] = [
+pub const PRELOAD_ICONS: [IconName; 29] = [
     IconName::LayoutDashboard,
     IconName::Search,
-    IconName::User,
     IconName::HardDrive,
     IconName::Settings,
     IconName::ArrowLeft,
@@ -788,7 +787,7 @@ impl Render for Shell {
             _ if first_run => crate::pages::onboarding::render(self, &p, cx).into_any_element(),
             Page::Overview => crate::pages::overview::render(self, &p, cx).into_any_element(),
             Page::Library => crate::pages::library::render(self, &p, window, cx).into_any_element(),
-            Page::Accounts => crate::pages::accounts::render(self, &p, cx).into_any_element(),
+            Page::Sources => crate::pages::sources::render(self, &p, cx).into_any_element(),
             Page::Service(pl) if !pl.is_known() => {
                 crate::pages::plugins::removed(self, pl, &p, cx).into_any_element()
             }

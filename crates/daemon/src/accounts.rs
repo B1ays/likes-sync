@@ -214,7 +214,7 @@ pub(crate) fn go_back(app: &App, platform: Platform) {
     }
     *settings = new;
     drop(settings);
-    app.emit(Event::AccountsChanged);
+    app.emit(Event::SourcesChanged);
     app.emit(Event::SettingsChanged);
 }
 

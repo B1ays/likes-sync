@@ -2,7 +2,7 @@
 
 **English** · [Русский](API.ru.md)
 
-Everything the program does is available over HTTP: state, sync, accounts, library, files,
+Everything the program does is available over HTTP: state, sync, sources, library, files,
 settings, tokens and a stream of events. The API runs in two places:
 
 - **server mode** (`likes-sync server`, see [SERVER.md](SERVER.md)): always on;
@@ -168,17 +168,17 @@ has up to three tags of the library that mean the same. This also needs the comp
 `MediaRecord.path` holds only the file name: the API does not tell where
 the file is on the disk.
 
-### Accounts
+### Sources
 
 | Method and address | Body | Answer |
 |---|---|---|
-| `GET /api/v1/accounts` | — | `[{"platform", "mode", "connected", "username", "last_error", "signed_in"}]` |
-| `PUT /api/v1/accounts/{platform}/cookies` | `{"cookies": {"name": "value"}}` or `{"cookie_header": "a=1; b=2"}` | 204 after a check with the service |
-| `POST /api/v1/accounts/{platform}/login` | empty, `{"expected_mode":"cookie"}` or a Reddit link in `link` | 204, opens the sign-in window on the desktop running Likes Sync. Rejects a mismatched `expected_mode` |
-| `PUT /api/v1/accounts/bluesky/app-password` | `{"identifier": "name.bsky.social", "password": "xxxx-xxxx-xxxx-xxxx"}` | 204 after a check with the service |
-| `POST /api/v1/accounts/tumblr/oauth/start` | `{"client_id":"…"}` | 200, `{"url":"…"}` to open in a browser |
-| `POST /api/v1/accounts/tumblr/oauth/finish` | `{"callback_url":"…","client_secret":"…"}` | 204, Tumblr is connected |
-| `DELETE /api/v1/accounts/{platform}` | — | 204, signed out |
+| `GET /api/v1/sources` | — | `[{"platform", "mode", "connected", "username", "last_error", "signed_in"}]` |
+| `PUT /api/v1/sources/{platform}/cookies` | `{"cookies": {"name": "value"}}` or `{"cookie_header": "a=1; b=2"}` | 204 after a check with the service |
+| `POST /api/v1/sources/{platform}/login` | empty, `{"expected_mode":"cookie"}` or a Reddit link in `link` | 204, opens the sign-in window on the desktop running Likes Sync. Rejects a mismatched `expected_mode` |
+| `PUT /api/v1/sources/bluesky/app-password` | `{"identifier": "name.bsky.social", "password": "xxxx-xxxx-xxxx-xxxx"}` | 204 after a check with the service |
+| `POST /api/v1/sources/tumblr/oauth/start` | `{"client_id":"…"}` | 200, `{"url":"…"}` to open in a browser |
+| `POST /api/v1/sources/tumblr/oauth/finish` | `{"callback_url":"…","client_secret":"…"}` | 204, Tumblr is connected |
+| `DELETE /api/v1/sources/{platform}` | — | 204, signed out |
 
 `platform`: `reddit`, `x`, `tumblr`, `bluesky` or `pixiv`. `mode`: `cookie` (sign-in on the
 site) or `o_auth` (the official API). `signed_in` lists the ways with a sign-in kept. When
@@ -249,7 +249,7 @@ the others come as they happen:
 | `status` | `DaemonStatus` |
 | `media_saved` | `MediaRecord` |
 | `sync_finished` | `SyncRun` |
-| `accounts_changed` | `null` |
+| `sources_changed` | `null` |
 | `plugins_changed` | `null` |
 | `settings_changed` | `null` |
 | `log` | `{"level": "info"\|"warn"\|"error", "message"}` |
@@ -280,5 +280,5 @@ curl -N -H "$H" https://likes.example.com/api/v1/events
 # sign in to X with cookies from a browser
 curl -H "$H" -X PUT -H "Content-Type: application/json" \
   -d '{"cookie_header":"auth_token=…; ct0=…; twid=…"}' \
-  https://likes.example.com/api/v1/accounts/x/cookies
+  https://likes.example.com/api/v1/sources/x/cookies
 ```

@@ -11,8 +11,8 @@ use likes_core::protocol::{
 use likes_core::service::manifest::Described;
 use likes_core::t;
 
-use super::accounts::{dot_line, files_of};
 use super::brand::{badge, badge_of};
+use super::sources::{dot_line, files_of};
 use crate::fmt;
 use crate::palette::Palette;
 use crate::shell::{Page, Shell};
@@ -81,7 +81,7 @@ impl Shell {
             s.plugins.list = list;
             s.services_changed = true;
             s.lib.stale = true;
-            s.refresh_accounts(cx);
+            s.refresh_sources(cx);
             s.refresh_stats(cx);
             s.refresh_settings(cx);
         });
@@ -712,7 +712,7 @@ pub fn removed(s: &mut Shell, pl: Platform, p: &Palette, cx: &mut Context<Shell>
             t!(plugins.hide),
             Shell::on(cx, move |s, _, cx| {
                 s.try_request(Request::HideRemovedPlugin { platform: pl }, cx, |s, r, cx| match r {
-                    Ok(_) => s.page = Page::Accounts,
+                    Ok(_) => s.page = Page::Sources,
                     Err(e) => s.show_error(e, cx),
                 })
             }),

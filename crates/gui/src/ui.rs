@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::base::A11yDisabledExt as _;
-use gpui_kit::component::{Icon, IconName};
+use gpui_kit::component::{Icon, IconName, IconNamed as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -114,6 +114,7 @@ pub fn icon(name: IconName, size: f32, color: Hsla) -> Icon {
 /// Icons of the same set that the components do not bring along.
 #[derive(Clone, Copy)]
 pub enum Extra {
+    Plug,
     Puzzle,
     Shield,
     Key,
@@ -125,6 +126,7 @@ pub enum Extra {
 
 pub fn extra_icon(name: Extra, size: f32, color: Hsla) -> Icon {
     let svg: &[u8] = match name {
+        Extra::Plug => include_bytes!("../assets/icons/plug.svg"),
         Extra::Puzzle => include_bytes!("../assets/icons/puzzle.svg"),
         Extra::Shield => include_bytes!("../assets/icons/shield.svg"),
         Extra::Key => include_bytes!("../assets/icons/key.svg"),
@@ -133,6 +135,29 @@ pub fn extra_icon(name: Extra, size: f32, color: Hsla) -> Icon {
         Extra::Look => include_bytes!("../assets/icons/image-search.svg"),
     };
     Icon::default().data(svg).size(px(size)).text_color(color)
+}
+
+/// An icon of the menu.
+pub enum NavIcon {
+    Kit(IconName),
+    /// The name of its file, for the browser client: it draws the phone's tabs itself.
+    Extra(Extra, &'static str),
+}
+
+impl NavIcon {
+    pub fn draw(self, size: f32, color: Hsla) -> Icon {
+        match self {
+            Self::Kit(name) => icon(name, size, color),
+            Self::Extra(name, _) => extra_icon(name, size, color),
+        }
+    }
+
+    pub fn path(self) -> SharedString {
+        match self {
+            Self::Kit(name) => name.path(),
+            Self::Extra(_, path) => path.into(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]

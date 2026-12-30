@@ -47,8 +47,8 @@ async fn request_response_and_events() {
         s.next().unwrap().unwrap()
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
-    tx.send(Event::AccountsChanged).unwrap();
-    assert_eq!(sub.await.unwrap(), Event::AccountsChanged);
+    tx.send(Event::SourcesChanged).unwrap();
+    assert_eq!(sub.await.unwrap(), Event::SourcesChanged);
 }
 
 /// Clients that come together all get in, and a window that closed is forgotten without

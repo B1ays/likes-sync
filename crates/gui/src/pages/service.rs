@@ -11,8 +11,8 @@ use likes_core::protocol::{Browser, LogLevel, OpenIn, Request, Response};
 use likes_core::service::{AppPasswordLogin, MailLink, OAuthLogin, SignIn, SiteLogin};
 use likes_core::t;
 
-use super::accounts::{Conn, connection, last_download_text, status_line};
 use super::brand::badge;
+use super::sources::{Conn, connection, last_download_text, status_line};
 use crate::fmt;
 use crate::palette::Palette;
 use crate::shell::{Page, Shell};
@@ -1100,8 +1100,8 @@ pub(super) fn back(p: &Palette, cx: &mut Context<Shell>) -> Stateful<Div> {
         .cursor_pointer()
         .hover(|d| d.underline())
         .child(ui::icon(IconName::ArrowLeft, 14., p.accent_text))
-        .child(t!(nav.accounts))
-        .on_click(Shell::go(cx, Page::Accounts))
+        .child(t!(nav.sources))
+        .on_click(Shell::go(cx, Page::Sources))
 }
 
 /// How much has been downloaded from the service.
@@ -1324,7 +1324,7 @@ fn password_sign_in(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut C
                 form.busy = false;
                 form.error = r.err();
             }
-            s.refresh_accounts(cx);
+            s.refresh_sources(cx);
         },
     );
 }
@@ -1459,7 +1459,7 @@ fn oauth_finish(s: &mut Shell, pl: Platform, window: &mut Window, cx: &mut Conte
                 match result {
                     Ok(()) => {
                         form.link = None;
-                        s.refresh_accounts(cx);
+                        s.refresh_sources(cx);
                     }
                     Err(message) => form.error = Some(message),
                 }

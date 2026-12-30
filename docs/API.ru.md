@@ -2,7 +2,7 @@
 
 [English](API.md) · **Русский**
 
-Все возможности программы доступны по HTTP: состояние, синхронизация, аккаунты,
+Все возможности программы доступны по HTTP: состояние, синхронизация, источники,
 библиотека, файлы, настройки, токены и поток событий. API работает в двух местах:
 
 - **режим сервера** (`likes-sync server`, см. [SERVER.ru.md](SERVER.ru.md)): всегда включён;
@@ -164,17 +164,17 @@
 
 В `MediaRecord.path` только имя файла: где файл лежит на диске, API не сообщает.
 
-### Аккаунты
+### Источники
 
 | Метод и адрес | Тело | Ответ |
 |---|---|---|
-| `GET /api/v1/accounts` | — | `[{"platform", "mode", "connected", "username", "last_error", "signed_in"}]` |
-| `PUT /api/v1/accounts/{platform}/cookies` | `{"cookies": {"name": "value"}}` или `{"cookie_header": "a=1; b=2"}` | 204 после проверки у сервиса |
-| `POST /api/v1/accounts/{platform}/login` | пусто, `{"expected_mode":"cookie"}` или ссылка Reddit в поле `link` | 204, открывает окно на ПК с Likes Sync. Несовпадение `expected_mode` и выбранного способа прерывает вход |
-| `PUT /api/v1/accounts/bluesky/app-password` | `{"identifier": "name.bsky.social", "password": "xxxx-xxxx-xxxx-xxxx"}` | 204 после проверки у сервиса |
-| `POST /api/v1/accounts/tumblr/oauth/start` | `{"client_id":"…"}` | 200, `{"url":"…"}` для открытия в браузере |
-| `POST /api/v1/accounts/tumblr/oauth/finish` | `{"callback_url":"…","client_secret":"…"}` | 204, подключение Tumblr завершено |
-| `DELETE /api/v1/accounts/{platform}` | — | 204, выход |
+| `GET /api/v1/sources` | — | `[{"platform", "mode", "connected", "username", "last_error", "signed_in"}]` |
+| `PUT /api/v1/sources/{platform}/cookies` | `{"cookies": {"name": "value"}}` или `{"cookie_header": "a=1; b=2"}` | 204 после проверки у сервиса |
+| `POST /api/v1/sources/{platform}/login` | пусто, `{"expected_mode":"cookie"}` или ссылка Reddit в поле `link` | 204, открывает окно на ПК с Likes Sync. Несовпадение `expected_mode` и выбранного способа прерывает вход |
+| `PUT /api/v1/sources/bluesky/app-password` | `{"identifier": "name.bsky.social", "password": "xxxx-xxxx-xxxx-xxxx"}` | 204 после проверки у сервиса |
+| `POST /api/v1/sources/tumblr/oauth/start` | `{"client_id":"…"}` | 200, `{"url":"…"}` для открытия в браузере |
+| `POST /api/v1/sources/tumblr/oauth/finish` | `{"callback_url":"…","client_secret":"…"}` | 204, подключение Tumblr завершено |
+| `DELETE /api/v1/sources/{platform}` | — | 204, выход |
 
 `platform`: `reddit`, `x`, `tumblr`, `bluesky` или `pixiv`. Для Pixiv доступны ленты `pixiv_bookmarks` и `pixiv_private_bookmarks` (открытые и скрытые закладки); вход только через сайт, нужна cookie `PHPSESSID` вошедшего аккаунта. Для Bluesky доступны ленты `bluesky_likes` и `bluesky_bookmarks`; нужен пароль приложения, основной пароль аккаунта программа не принимает. Пароль не сохраняется, хранятся только токены сессии. Для Tumblr доступна лента `tumblr_likes`. Для входа на сервере используйте два запроса из одной сессии с паролем. Через 10 минут или при получении новой ссылки предыдущая попытка истекает. Передавайте адрес и секрет только в теле запроса по защищённому соединению. `mode`: `cookie` (вход через сайт) или `o_auth` (официальный API). `signed_in` — способы, вход по которым сохранён. Если вход другим способом не удался, снова выбирается тот, который работает.
 
@@ -229,7 +229,7 @@ curl -X PATCH https://likes.example.com/api/v1/settings \
 | `status` | `DaemonStatus` |
 | `media_saved` | `MediaRecord` |
 | `sync_finished` | `SyncRun` |
-| `accounts_changed` | `null` |
+| `sources_changed` | `null` |
 | `plugins_changed` | `null` |
 | `settings_changed` | `null` |
 | `log` | `{"level": "info"\|"warn"\|"error", "message"}` |
@@ -260,5 +260,5 @@ curl -N -H "$H" https://likes.example.com/api/v1/events
 # вход в X по cookie из браузера
 curl -H "$H" -X PUT -H "Content-Type: application/json" \
   -d '{"cookie_header":"auth_token=…; ct0=…; twid=…"}' \
-  https://likes.example.com/api/v1/accounts/x/cookies
+  https://likes.example.com/api/v1/sources/x/cookies
 ```

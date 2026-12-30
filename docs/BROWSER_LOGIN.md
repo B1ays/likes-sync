@@ -4,7 +4,7 @@
 
 ## Through the site
 
-Open **Accounts**, choose a service and press **Sign in**. Sign in in the Likes Sync window: the program waits for it and keeps the session by itself. It never reads the profiles of installed browsers.
+Open **Sources**, choose a service and press **Sign in**. Sign in in the Likes Sync window: the program waits for it and keeps the session by itself. It never reads the profiles of installed browsers.
 
 The window opens only from the program itself. In the web interface, paste cookies from a browser where you are signed in.
 

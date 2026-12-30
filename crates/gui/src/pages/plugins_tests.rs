@@ -71,7 +71,7 @@ fn everything_about_plugins_draws(cx: &mut TestAppContext) {
             s.services_changed = true;
             s.stats = Some(stats());
         });
-        draw(&shell, cx, |s| s.page = Page::Accounts);
+        draw(&shell, cx, |s| s.page = Page::Sources);
         draw(&shell, cx, |s| s.page = Page::Library);
         draw(&shell, cx, |s| s.page = Page::Service(gone));
         cx.update(|_, cx| assert!(shell.read(cx).page == Page::Service(gone)));

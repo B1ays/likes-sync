@@ -2,7 +2,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::component::{ActiveTheme as _, IconNamed as _};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, AsyncWindowContext, Entity, Hsla, Rgba, Window};
 use likes_core::i18n::{self, Lang};
 use likes_core::model::Platform;
@@ -28,7 +28,7 @@ fn route(page: &Page) -> &str {
     match page {
         Page::Overview => "overview",
         Page::Library => "library",
-        Page::Accounts => "accounts",
+        Page::Sources => "sources",
         Page::Service(platform) => platform.as_str(),
         Page::Plugins => "plugins",
         Page::Storage => "storage",
@@ -147,7 +147,7 @@ fn restore(s: &mut Shell, page: &str, layer: &str, value: &str) {
     s.page = match page {
         _ if similar.is_some() || described.is_some() => Page::Library,
         "library" => Page::Library,
-        "accounts" => Page::Accounts,
+        "sources" => Page::Sources,
         "plugins" => Page::Plugins,
         "storage" => Page::Storage,
         "settings" => Page::Settings,

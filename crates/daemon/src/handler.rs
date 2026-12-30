@@ -46,7 +46,7 @@ impl Handler for IpcHandler {
                 app.cancel_sync();
                 Response::Ok
             }
-            Request::Accounts => Response::Accounts(app.accounts()),
+            Request::Sources => Response::Sources(app.sources()),
             Request::StartLogin { platform, link, expected_mode } => {
                 match accounts::start_login(app, platform, link, None, expected_mode) {
                     Ok(()) => Response::Ok,
@@ -346,7 +346,7 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
     }
     if old.onboarding && !new.onboarding {
         // starts the schedule, with the services signed in to during the first steps
-        if app.accounts().iter().any(|a| a.connected) {
+        if app.sources().iter().any(|a| a.connected) {
             app.request_sync();
         } else {
             app.wake.notify_one();
@@ -366,7 +366,7 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
         crate::web::apply(app);
     }
     if likes_core::model::Platform::all().any(|p| new.platform(p).mode != old.platform(p).mode) {
-        app.emit(Event::AccountsChanged);
+        app.emit(Event::SourcesChanged);
     }
     app.emit(Event::SettingsChanged);
     Response::Ok

@@ -86,3 +86,5 @@ mkdirSync(join(out, "assets", "icons"), { recursive: true });
 for (const icon of readFileSync(join(iconCrate, "default-icons.txt"), "utf8").split(/\r?\n/).filter(Boolean)) {
     copyFileSync(join(iconCrate, "assets", icon), join(out, "assets", icon));
 }
+// The menu icon that set lacks: the browser client draws the phone's tabs from files.
+copyFileSync(fileURLToPath(new URL("../../crates/gui/assets/icons/plug.svg", import.meta.url)), join(out, "assets", "icons", "plug.svg"));
