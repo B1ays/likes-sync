@@ -71,7 +71,12 @@ fn stopped(s: &Shell) -> Vec<Platform> {
     let hidden = |id| plugins.removed.iter().any(|r| r.id == id && r.hidden);
     for row in s.stats.iter().flat_map(|st| &st.by_platform) {
         let id = row.platform;
-        if row.files > 0 && !id.is_known() && !out.contains(&id) && !hidden(id) {
+        if row.files > 0
+            && id != Platform::LOCAL
+            && !id.is_known()
+            && !out.contains(&id)
+            && !hidden(id)
+        {
             out.push(id);
         }
     }
@@ -108,6 +113,30 @@ fn card(s: &Shell, pl: Platform, p: &Palette, cx: &mut Context<Shell>) -> AnyEle
         count = t!(plugins.files_left, n = files);
         dot_line(p.switch_off, p.muted, t!(plugins.is_removed).into())
     };
+    card_of(pl, page, status, p, cx)
+        .child(facts(p).child(count).child(last_download_text(s, pl)))
+        .into_any_element()
+}
+
+/// The lines under the name.
+pub(super) fn facts(p: &Palette) -> Div {
+    ui::row_divider(p)
+        .pt(px(12.))
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .text_size(px(13.))
+        .text_color(p.muted)
+}
+
+/// The card of a source with its name and state; a click opens its page.
+pub(super) fn card_of(
+    pl: Platform,
+    page: Page,
+    status: Div,
+    p: &Palette,
+    cx: &mut Context<Shell>,
+) -> Stateful<Div> {
     ui::card(p)
         .id(SharedString::from(format!("svc-{}", pl.as_str())))
         .flex_1()
@@ -149,24 +178,13 @@ fn card(s: &Shell, pl: Platform, p: &Palette, cx: &mut Context<Shell>) -> AnyEle
                 )
                 .child(ui::icon(IconName::ChevronRight, 18., p.muted)),
         )
-        .child(
-            ui::row_divider(p)
-                .pt(px(12.))
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .text_size(px(13.))
-                .text_color(p.muted)
-                .child(count)
-                .child(last_download_text(s, pl)),
-        )
         .on_click(Shell::go(cx, page))
-        .into_any_element()
 }
 
 pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    let cards: Vec<AnyElement> =
+    let mut cards: Vec<AnyElement> =
         Platform::all().chain(stopped(s)).map(|pl| card(s, pl, p, cx)).collect();
+    cards.push(super::local::on_sources(s, p, cx));
     let plugins = ui::extra_button(
         "plugins",
         p,

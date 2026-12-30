@@ -53,7 +53,8 @@ pub(super) fn register(conn: &Connection) -> Result<()> {
 /// Whether any of the files is in the folder. A sync makes the folder anew when it is
 /// gone, so its being there says little.
 pub fn folder_in_place(root: &str, files: &[String]) -> bool {
-    Path::new(root).is_dir() && files.iter().any(|p| Path::new(&join(root, p)).is_file())
+    Path::new(root).is_dir()
+        && (files.is_empty() || files.iter().any(|p| Path::new(&join(root, p)).is_file()))
 }
 
 impl Db {
@@ -81,7 +82,7 @@ impl Db {
         let full: Vec<(i64, Option<i64>, String)> = tx
             .prepare(
                 "SELECT id, root_id, full_path((SELECT path FROM roots WHERE id = root_id), path)
-                 FROM media WHERE path IS NOT NULL
+                 FROM media WHERE path IS NOT NULL AND platform <> 'local'
                    AND (root_id IS NULL OR root_id IN (SELECT value FROM json_each(?1)))",
             )?
             .query_map([serde_json::to_string(&around)?], |r| {
@@ -100,7 +101,8 @@ impl Db {
         }
         tx.execute(
             "DELETE FROM roots WHERE path NOT IN (SELECT value FROM json_each(?1))
-             AND id NOT IN (SELECT root_id FROM media WHERE root_id IS NOT NULL)",
+             AND id NOT IN (SELECT root_id FROM media WHERE root_id IS NOT NULL)
+             AND id NOT IN (SELECT root_id FROM local_folders)",
             [serde_json::to_string(&before)?],
         )?;
         tx.commit()?;
@@ -149,7 +151,7 @@ impl Db {
     pub(super) fn folders(&self) -> Result<Vec<StorageFolder>> {
         let mut st = self.conn.prepare(
             "SELECT r.path, COUNT(*) FROM roots r JOIN media m ON m.root_id = r.id
-             WHERE m.status = 'done' GROUP BY r.id ORDER BY r.id",
+             WHERE m.status = 'done' AND m.platform <> 'local' GROUP BY r.id ORDER BY r.id",
         )?;
         let rows = st
             .query_map([], |r| {
@@ -212,7 +214,7 @@ impl Db {
         // what a sync has put in the old place since the move is still there
         if Path::new(&old).is_dir() {
             let all: Vec<(i64, String)> = tx
-                .prepare("SELECT id, path FROM media WHERE root_id = ?1 AND path IS NOT NULL")?
+                .prepare("SELECT id, path FROM media WHERE root_id = ?1 AND platform <> 'local' AND path IS NOT NULL")?
                 .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<Result<_, _>>()?;
             for (media, path) in all {
@@ -223,13 +225,12 @@ impl Db {
                 }
             }
         } else {
-            tx.execute("UPDATE media SET root_id = ?2 WHERE root_id = ?1", [id, to])?;
+            tx.execute(
+                "UPDATE media SET root_id = ?2 WHERE root_id = ?1 AND platform <> 'local'",
+                [id, to],
+            )?;
         }
-        tx.execute(
-            "DELETE FROM roots WHERE id = ?1 AND id NOT IN
-             (SELECT root_id FROM media WHERE root_id IS NOT NULL)",
-            [id],
-        )?;
+        Self::drop_root(&tx, id)?;
         save()?;
         tx.commit()?;
         Ok(())

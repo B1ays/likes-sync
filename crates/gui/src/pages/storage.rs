@@ -260,6 +260,8 @@ fn categories(
 }
 
 fn sources(rows: &[likes_core::model::CountBytes], p: &Palette, compact: bool) -> Div {
+    let own = Source::LOCAL_FOLDERS;
+    let own = rows.iter().any(|r| r.key == own.as_str()).then_some(own);
     ui::card(p)
         .px(px(18.))
         .py(px(14.))
@@ -267,11 +269,15 @@ fn sources(rows: &[likes_core::model::CountBytes], p: &Palette, compact: bool) -
         .flex_col()
         .child(ui::h2(t!(storage.by_sources)).mb(px(6.)))
         .when(!compact, |d| d.child(table_head(p, t!(storage.source), false)))
-        .children(Source::all().map(|src| {
+        // the user's own folders are listed once there are files from them
+        .children(Source::all().chain(own).map(|src| {
             let r = rows.iter().find(|r| r.key == src.as_str());
             table_row(
                 p,
-                format!("{} · {}", src.platform().map_or("", |p| p.service().title), src.title()),
+                match src.platform() {
+                    Some(p) => format!("{} · {}", p.title(), src.title()),
+                    None => src.title().to_string(),
+                },
                 None,
                 r.map(|r| r.files).unwrap_or(0),
                 r.map(|r| r.bytes).unwrap_or(0),

@@ -36,7 +36,7 @@ struct Chosen {
 
 /// Makes the field the page needs; only render has the window for that.
 pub(crate) fn prepare(s: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
-    let Page::Service(pl) = s.page else {
+    let Page::Service(pl) = s.page.of_service() else {
         // a question that was not answered is not asked again later
         if s.homes.chosen.as_ref().is_some_and(|c| c.whose.is_some()) {
             s.homes.chosen = None;

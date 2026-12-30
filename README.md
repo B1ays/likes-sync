@@ -23,6 +23,8 @@ icon, or on a headless server with a web interface.
 
 - **Sources:** Reddit (Upvoted, Saved), X (Likes, Bookmarks), Tumblr (Likes),
   Bluesky (Likes, Bookmarks) and Pixiv (public and private bookmarks).
+- **Local folders:** pictures from your own folders are in the same library, with tags, search,
+  copies and similar ones. The files stay where they are: the program only reads them.
 - **Sync** on a schedule and on demand. Posts already fetched are skipped, and
   identical files are stored once. The delay between downloads and the number of
   parallel downloads can be set.

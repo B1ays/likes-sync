@@ -5432,6 +5432,7 @@ dependencies = [
  "blake3",
  "chrono",
  "futures",
+ "image",
  "likes-classifier",
  "likes-core",
  "likes-ipc",

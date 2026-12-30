@@ -4,6 +4,7 @@
 mod copies;
 mod homes;
 mod library;
+mod local;
 mod prints;
 mod queue;
 mod roots;
@@ -25,6 +26,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::config::Homes;
 
 pub use homes::{Member, Placed, Settled, Stored, settle};
+pub use local::{FoundFile, KnownFile};
 pub use queue::{MAX_ATTEMPTS, NSFW_IMAGE_SKIP, NSFW_SKIP, PendingMedia};
 pub use roots::folder_in_place;
 pub use runs::Scan;

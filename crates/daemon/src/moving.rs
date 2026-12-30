@@ -62,7 +62,9 @@ pub(crate) fn check(app: &App, new: &Settings, platform: Option<Platform>) -> Re
     {
         bail!("{}", t!(storage.folder_taken, service = other.title()));
     }
+    let added = app.db.lock().unwrap().local_folders()?;
     for home in homes.all() {
+        crate::local::check_home(home, &added)?;
         // one of the folders that pictures are sorted into
         let inside_sorted = homes.all().into_iter().any(|h| {
             let first = home.strip_prefix(h).ok().and_then(|rest| rest.components().next());

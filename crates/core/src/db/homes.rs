@@ -263,7 +263,7 @@ impl Db {
     }
 
     /// Everything that was found out about a file goes to another one with the same content.
-    fn describe_as(&self, id: i64, from: i64) -> Result<()> {
+    pub(super) fn describe_as(&self, id: i64, from: i64) -> Result<()> {
         self.conn.execute(
             "UPDATE media SET chosen = 0,
                 (size, category, score, analyzed_at, rating, untagged, pdq, width, height, text, text_old) =
@@ -285,7 +285,7 @@ impl Db {
     }
 
     /// Puts a file's fingerprint and description among those kept in memory.
-    fn remember(&self, id: i64) -> Result<()> {
+    pub(super) fn remember(&self, id: i64) -> Result<()> {
         let pdq: Option<Vec<u8>> =
             self.conn.query_row("SELECT pdq FROM media WHERE id = ?1", [id], |r| r.get(0))?;
         if let Some(prints) = &mut *self.prints.borrow_mut()

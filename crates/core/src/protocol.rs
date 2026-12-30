@@ -124,6 +124,33 @@ pub enum Request {
     },
     /// Stop that after the file in progress.
     CancelMoving,
+    /// The folders of the user whose pictures are in the library.
+    LocalFolders,
+    /// What a folder has. Changes nothing.
+    PlanLocalFolder {
+        path: String,
+    },
+    /// Add the pictures of a folder. They stay where they are. `skipped`: what to leave
+    /// out, as in [`LocalFolder`].
+    AddLocalFolder {
+        path: String,
+        #[serde(default)]
+        skipped: Vec<String>,
+    },
+    /// Leave out other subfolders.
+    SetLocalSkipped {
+        id: i64,
+        skipped: Vec<String>,
+    },
+    /// The folder is at another place now.
+    MoveLocalFolder {
+        id: i64,
+        path: String,
+    },
+    /// Take the folder out of the library. Its files stay on the disk.
+    RemoveLocalFolder {
+        id: i64,
+    },
     /// Re-analyze every stored file and sort it again.
     Reclassify,
     /// Stop the analysis of stored files after the file in progress.
@@ -316,6 +343,8 @@ pub enum Response {
     },
     Stats(StorageStats),
     FolderPlan(FolderPlan),
+    LocalFolders(Vec<LocalFolder>),
+    LocalPlan(LocalPlan),
     Media(Vec<MediaRecord>),
     Runs(Vec<SyncRun>),
     Settings(Settings),

@@ -117,6 +117,12 @@
 | `POST /api/v1/library/folders/set` (сессия) | то же и `"move_files": true` | 204, новые файлы сохраняются туда, прежние переносятся, если попросить. Состояние в `moving` ответа `/api/v1/status` |
 | `POST /api/v1/library/files/move` (сессия) | `{"platform": "pixiv"}` или `{}` | 204, перенести файлы, которые лежат не в папке своего сервиса (`misplaced` в `/api/v1/stats`) |
 | `POST /api/v1/library/files/move/cancel` | — | 204, остановить перенос после текущего файла |
+| `GET /api/v1/local/folders` | — | `[{"id", "path", "files", "bytes", "skipped", "present", "checked_at"}]`: локальные папки пользователя. Файлы в них только читаются |
+| `POST /api/v1/local/folders/plan` (сессия) | `{"path": "D:\\Pictures"}` | `{"path", "parts": [{"key", "files", "bytes"}]}`: подпапки с картинками; `.` — файлы в самой папке. Ничего не меняет |
+| `POST /api/v1/local/folders` (сессия) | `{"path": "D:\\Pictures", "skipped": ["Drafts"]}` | 204, добавить картинки папки без указанных подпапок. Ход виден в `adding` ответа `/api/v1/status` |
+| `PUT /api/v1/local/folders/{id}/skipped` (сессия) | `{"skipped": []}` | 204, не брать другие подпапки |
+| `PUT /api/v1/local/folders/{id}/path` (сессия) | `{"path": "E:\\Pictures"}` | 204, папка теперь в другом месте; 400, если её файлов там нет |
+| `DELETE /api/v1/local/folders/{id}` (сессия) | — | 204, убрать папку из библиотеки. Файлы на диске остаются |
 | `POST /api/v1/library/reclassify/cancel` | — | 204, остановить разбор после текущего файла. Перекладка файлов после смены настроек не прерывается |
 | `POST /api/v1/search` | `MediaQuery` | `{"total", "items": [MediaRecord]}` |
 | `GET /api/v1/tags?kind=character&limit=100` | — | `[{"kind", "name", "files"}]`; `kind`: `character`, `fandom`, `general` или нет |

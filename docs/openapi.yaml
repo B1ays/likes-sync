@@ -499,6 +499,122 @@ paths:
         "204": { description: Told to stop }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /api/v1/local/folders:
+    get:
+      tags: [state]
+      summary: The user's own folders
+      responses:
+        "200":
+          description: Their files are only read, never changed, moved or deleted
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/LocalFolder" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [sync]
+      summary: Add the pictures of a folder (session only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: { type: string, description: Full path on the computer with the program }
+                skipped: { type: array, items: { type: string }, description: "Subfolders to leave out, with `/`; `.` stands for the files in the folder itself" }
+      responses:
+        "204": { description: Added; the progress is in `adding` of /api/v1/status }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/local/folders/plan:
+    post:
+      tags: [sync]
+      summary: What a folder has; changes nothing (session only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: { type: string, description: Full path on the computer with the program }
+      responses:
+        "200":
+          description: The subfolders with pictures
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [path, parts]
+                properties:
+                  path: { type: string }
+                  parts:
+                    type: array
+                    items: { $ref: "#/components/schemas/CountBytes" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/local/folders/{id}:
+    delete:
+      tags: [sync]
+      summary: Take a folder out of the library; its files stay on the disk (session only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "204": { description: Removed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/local/folders/{id}/skipped:
+    put:
+      tags: [sync]
+      summary: Leave out other subfolders (session only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [skipped]
+              properties:
+                skipped: { type: array, items: { type: string }, description: "Subfolders to leave out, with `/`; `.` stands for the files in the folder itself" }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/local/folders/{id}/path:
+    put:
+      tags: [sync]
+      summary: The folder is at another place now (session only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: { type: string, description: Full path on the computer with the program }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/v1/runs:
     get:
       tags: [state]
@@ -1016,11 +1132,11 @@ components:
 
     Platform:
       type: string
-      description: A built-in service or the id of a plugin
+      description: "A built-in service, the id of a plugin, or `local` for the user's own folders"
       examples: [reddit, x, tumblr, bluesky, pixiv]
     Source:
       type: string
-      enum: [reddit_upvoted, reddit_saved, x_likes, x_bookmarks, tumblr_likes, bluesky_likes, bluesky_bookmarks, pixiv_bookmarks, pixiv_private_bookmarks]
+      enum: [reddit_upvoted, reddit_saved, x_likes, x_bookmarks, tumblr_likes, bluesky_likes, bluesky_bookmarks, pixiv_bookmarks, pixiv_private_bookmarks, local_folders]
     AuthMode:
       type: string
       enum: [cookie, o_auth]
@@ -1165,6 +1281,14 @@ components:
             done: { type: integer }
             total: { type: integer }
             cancelling: { type: boolean }
+        adding:
+          description: New files of a local folder being added, a part of the sync. Null or omitted otherwise.
+          type: [object, "null"]
+          required: [folder, done, total]
+          properties:
+            folder: { type: integer }
+            done: { type: integer }
+            total: { type: integer }
         reading_done: { type: integer, description: Progress of reading the text of pictures }
         reading_total: { type: integer, description: 0 when nothing is being read }
         looking_done: { type: integer, description: Pictures that can already be found as similar }
@@ -1365,6 +1489,19 @@ components:
         new_files: { type: integer }
         errors: { type: integer }
         message: { type: [string, "null"], description: '"cancelled" when the user stopped the sync' }
+
+    LocalFolder:
+      type: object
+      description: A folder of the user. Its files are only read
+      required: [id, path, files, bytes, skipped, present]
+      properties:
+        id: { type: integer }
+        path: { type: string }
+        files: { type: integer }
+        bytes: { type: integer }
+        skipped: { type: array, items: { type: string }, description: "Subfolders left out; `.` stands for the files in the folder itself" }
+        present: { type: boolean, description: "False: the folder or its drive is not there now" }
+        checked_at: { type: [string, "null"], format: date-time }
 
     CountBytes:
       type: object

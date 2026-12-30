@@ -433,6 +433,33 @@ async fn api_flow() {
     let (s, ..) = c.send("POST", "/api/v1/library/files/move/cancel", &me, None).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
 
+    // the user's own folders: a token may only see which there are
+    let mine = dir.join("mine");
+    std::fs::create_dir_all(&mine).unwrap();
+    let mine = Some(json!({ "path": mine, "skipped": ["Drafts"] }));
+    let own = "/api/v1/local/folders";
+    for who in [&ro, &full] {
+        for (method, path) in [
+            ("POST", own.to_string()),
+            ("POST", format!("{own}/plan")),
+            ("PUT", format!("{own}/1/skipped")),
+            ("PUT", format!("{own}/1/path")),
+            ("DELETE", format!("{own}/1")),
+        ] {
+            let (s, ..) = c.send(method, &path, who, mine.clone()).await;
+            assert_eq!(s, StatusCode::FORBIDDEN, "{method} {path}");
+        }
+        assert_eq!(c.send("GET", own, who, None).await.2, json!([]));
+    }
+    let (s, _, plan) = c.send("POST", &format!("{own}/plan"), &me, mine.clone()).await;
+    assert_eq!((s, &plan["parts"]), (StatusCode::OK, &json!([])));
+    assert_eq!(c.send("POST", own, &me, mine).await.0, StatusCode::NO_CONTENT);
+    let (_, _, added) = c.send("GET", own, &me, None).await;
+    assert_eq!(added[0]["skipped"], json!(["Drafts"]));
+    let one = format!("{own}/{}", added[0]["id"]);
+    assert_eq!(c.send("DELETE", &one, &me, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(c.send("DELETE", &one, &me, None).await.0, StatusCode::BAD_REQUEST);
+
     // a file that is not a plugin is an answer when looked at, an error when installed
     let (s, _, e) = c.send("POST", "/api/v1/plugins/check", &me, Some(json!("text"))).await;
     assert_eq!(s, StatusCode::OK);

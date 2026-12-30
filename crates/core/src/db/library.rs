@@ -30,7 +30,7 @@ pub(super) fn media_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaRecord> 
         downloaded_at: parse_ts(r.get(13)?),
         tags: Vec::new(),
         community: r.get(14)?,
-        permalink: r.get(15)?,
+        permalink: r.get::<_, Option<String>>(15)?.filter(|p| !p.is_empty()),
         width: r.get(16)?,
         height: r.get(17)?,
         copies: Vec::new(),
@@ -185,7 +185,7 @@ impl Db {
             )?,
             by_day: self.grouped(
                 "SELECT substr(downloaded_at, 1, 10), COUNT(*), SUM(size) FROM media
-                 WHERE status = 'done' AND downloaded_at >= date('now', '-30 days')
+                 WHERE status = 'done' AND platform <> 'local' AND downloaded_at >= date('now', '-30 days')
                  GROUP BY 1 ORDER BY 1",
             )?,
             storage_root: homes.shared.to_string_lossy().into_owned(),

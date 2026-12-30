@@ -20,6 +20,9 @@ impl Platform {
     pub const TUMBLR: Platform = Platform(Id::literal("tumblr"));
     pub const BLUESKY: Platform = Platform(Id::literal("bluesky"));
     pub const PIXIV: Platform = Platform(Id::literal("pixiv"));
+    /// Folders of this computer. Not a service: it is not in [`Platform::all`], and its
+    /// files belong to the user. The program only reads them.
+    pub const LOCAL: Platform = Platform(Id::literal("local"));
 }
 
 impl Source {
@@ -32,6 +35,7 @@ impl Source {
     pub const BLUESKY_BOOKMARKS: Source = Source(Id::literal("bluesky_bookmarks"));
     pub const PIXIV_BOOKMARKS: Source = Source(Id::literal("pixiv_bookmarks"));
     pub const PIXIV_PRIVATE_BOOKMARKS: Source = Source(Id::literal("pixiv_private_bookmarks"));
+    pub const LOCAL_FOLDERS: Source = Source(Id::literal("local_folders"));
 }
 
 impl Platform {
@@ -338,6 +342,9 @@ pub struct DaemonStatus {
     /// Files are being moved to the folder they belong in.
     #[serde(default)]
     pub moving: Option<MovingFiles>,
+    /// New files of a local folder are being added; a part of the sync.
+    #[serde(default)]
+    pub adding: Option<AddingFiles>,
     /// Progress of reading the text of pictures; the total is 0 when nothing is being read.
     #[serde(default)]
     pub reading_done: u64,
@@ -553,6 +560,49 @@ pub struct MovingFiles {
     pub total: u64,
     /// Told to stop.
     pub cancelling: bool,
+}
+
+/// A folder of the user whose pictures are in the library. They stay where they are and
+/// are never changed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LocalFolder {
+    pub id: i64,
+    pub path: String,
+    pub files: u64,
+    pub bytes: u64,
+    /// What is left out, see [`left_out`].
+    pub skipped: Vec<String>,
+    /// False: it is not there now, or its drive is not connected.
+    pub present: bool,
+    pub checked_at: Option<DateTime<Utc>>,
+}
+
+/// Stands among the skipped subfolders for the files that lie in the folder itself.
+pub const OWN_FILES: &str = ".";
+
+/// Whether a file of a local folder is left out. `path` is inside the folder, with `/`;
+/// `skipped` has subfolders written the same way, and [`OWN_FILES`].
+pub fn left_out(skipped: &[String], path: &str) -> bool {
+    skipped.iter().any(|s| match path.strip_prefix(s.as_str()) {
+        Some(rest) => rest.starts_with('/'),
+        None => s == OWN_FILES && !path.contains('/'),
+    })
+}
+
+/// What a folder has, before its pictures are added.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LocalPlan {
+    pub path: String,
+    /// The folder itself ([`OWN_FILES`]) and its subfolders with pictures, by name.
+    pub parts: Vec<CountBytes>,
+}
+
+/// Progress of adding the files of a local folder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AddingFiles {
+    pub folder: i64,
+    pub done: u64,
+    pub total: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

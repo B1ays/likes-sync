@@ -126,7 +126,8 @@ the volumes `likes-data` (`/data`) and `likes-pictures` (`/pictures`). The port 
 only to this machine (`127.0.0.1:8790`): the proxy connects to it. In the container the
 program runs as the user with uid 10001. If you mount your own folder for the pictures,
 give this user write access to it. The same goes for a folder of a single service, which is
-chosen on the page of the service: mount it first, for example as `/pixiv`.
+chosen on the page of the service: mount it first, for example as `/pixiv`. A folder with
+your own pictures (**Sources → Local folders**) needs read access only: mount it with `:ro`.
 
 Tokens in Docker: `docker compose … exec likes-sync likes-sync server token create cron`.
 

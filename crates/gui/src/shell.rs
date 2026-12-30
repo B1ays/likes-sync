@@ -36,6 +36,13 @@ pub enum Page {
     Settings,
 }
 
+impl Page {
+    /// The page itself, except that the user's own folders are not a service's page.
+    pub(crate) fn of_service(self) -> Self {
+        if self == Page::Service(Platform::LOCAL) { Page::Sources } else { self }
+    }
+}
+
 pub struct LogLine {
     pub at: DateTime<Utc>,
     pub level: LogLevel,
@@ -67,6 +74,7 @@ pub struct Shell {
     pub(crate) services_changed: bool,
     pub(crate) folders: crate::pages::folders::Folders,
     pub(crate) homes: crate::pages::home::Homes,
+    pub(crate) local: crate::pages::local::Local,
     pub sources: Vec<SourceStatus>,
     pub stats: Option<StorageStats>,
     pub recent: Vec<MediaRecord>,
@@ -174,6 +182,7 @@ impl Shell {
             services_changed: false,
             folders: Default::default(),
             homes: Default::default(),
+            local: Default::default(),
             sources: Vec::new(),
             stats: None,
             recent: Vec::new(),
@@ -273,6 +282,7 @@ impl Shell {
         self.refresh_recent(cx);
         self.refresh_plugins(cx);
         self.refresh_settings(cx);
+        crate::pages::local::refresh(self, cx);
         if self.journal.is_empty() {
             self.request(Request::RecentRuns { limit: 8 }, cx, |s, r, _| {
                 if let Response::Runs(runs) = r {
@@ -366,6 +376,7 @@ impl Shell {
                 self.refresh_stats(cx);
                 self.refresh_recent(cx);
                 self.refresh_sources(cx);
+                crate::pages::local::refresh(self, cx);
             }
             Event::SourcesChanged => self.refresh_sources(cx),
             Event::PluginsChanged => self.refresh_plugins(cx),
@@ -375,6 +386,7 @@ impl Shell {
                 self.refresh_stats(cx);
                 self.refresh_recent(cx);
                 self.refresh_settings(cx);
+                crate::pages::local::refresh(self, cx);
             }
             Event::Log { level, message } => self.push_log(level, message),
             // the program was quit from the tray: the window on this computer closes too;
@@ -754,6 +766,7 @@ impl Render for Shell {
         }
         crate::pages::folders::prepare(self, window, cx);
         crate::pages::home::prepare(self, window, cx);
+        crate::pages::local::prepare(self, window, cx);
         // the service of this page may have come or gone with its plugin
         if let Page::Service(pl) = self.page
             && !pl.is_known()
@@ -788,6 +801,9 @@ impl Render for Shell {
             Page::Overview => crate::pages::overview::render(self, &p, cx).into_any_element(),
             Page::Library => crate::pages::library::render(self, &p, window, cx).into_any_element(),
             Page::Sources => crate::pages::sources::render(self, &p, cx).into_any_element(),
+            Page::Service(Platform::LOCAL) => {
+                crate::pages::local::render(self, &p, cx).into_any_element()
+            }
             Page::Service(pl) if !pl.is_known() => {
                 crate::pages::plugins::removed(self, pl, &p, cx).into_any_element()
             }

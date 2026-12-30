@@ -90,6 +90,10 @@ async fn run(app: &Arc<App>, pass: Pass, cancel: &Cancel) -> Result<()> {
         _ => Targets::All,
     };
     let mut targets = app.db.lock().unwrap().analysis_targets(which)?;
+    if pass == Pass::Place {
+        // the user's own files stay where they are and as they are
+        targets.retain(|t| t.platform != Platform::LOCAL);
+    }
     if which == Targets::NotPixai {
         // files that are gone would load the models after every sync
         targets = tokio::task::spawn_blocking(move || {
@@ -311,6 +315,11 @@ async fn one(
         Pass::Place => {}
     }
     let folder = folder.unwrap_or(FolderKind::Other);
+    if t.platform == Platform::LOCAL {
+        // only read: neither written to nor moved
+        app.db.lock().unwrap().set_category(t.id, folder.key())?;
+        return Ok(None);
+    }
 
     // tags into the file: keep the file's modification time
     if settings.classifier.write_tags && tagged {

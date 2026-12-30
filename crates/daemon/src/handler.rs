@@ -15,6 +15,10 @@ impl Handler for IpcHandler {
     async fn handle(&self, req: Request) -> Response {
         let app = &self.0;
         // the API takes any well-formed name: only the services the program has go on
+        if let Request::SyncPlatform { platform: Platform::LOCAL } = &req {
+            app.request_platform_sync(Platform::LOCAL);
+            return Response::Ok;
+        }
         if let Request::SyncPlatform { platform }
         | Request::StartLogin { platform, .. }
         | Request::StartOAuthLogin { platform, .. }
@@ -225,6 +229,24 @@ impl Handler for IpcHandler {
                 crate::moving::cancel(app);
                 Response::Ok
             }
+            Request::LocalFolders => match crate::local::list(app).await {
+                Ok(all) => Response::LocalFolders(all),
+                Err(e) => Response::error(format!("{e:#}")),
+            },
+            Request::PlanLocalFolder { path } => match crate::local::plan(app, path).await {
+                Ok(plan) => Response::LocalPlan(plan),
+                Err(e) => Response::error(format!("{e:#}")),
+            },
+            Request::AddLocalFolder { path, skipped } => {
+                done(crate::local::add(app, path, skipped).await)
+            }
+            Request::SetLocalSkipped { id, skipped } => {
+                done(crate::local::skip(app, id, skipped).await)
+            }
+            Request::MoveLocalFolder { id, path } => {
+                done(crate::local::relocate(app, id, path).await)
+            }
+            Request::RemoveLocalFolder { id } => done(crate::local::remove(app, id).await),
             Request::Plugins => Response::Plugins(likes_core::plugins::list()),
             Request::CheckPlugin { package } => {
                 Response::PluginCheck(plugins::check(package).await)

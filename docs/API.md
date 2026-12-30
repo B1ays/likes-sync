@@ -118,6 +118,12 @@ A sync in progress is stopped for a change and started again after it.
 | `POST /api/v1/library/folders/set` (session) | the same and `"move_files": true` | 204, new files go there; the stored ones are moved when asked. The state is in `moving` of `/api/v1/status` |
 | `POST /api/v1/library/files/move` (session) | `{"platform": "pixiv"}` or `{}` | 204, move files that are not in the folder of their service (`misplaced` in `/api/v1/stats`) |
 | `POST /api/v1/library/files/move/cancel` | — | 204, stop after the file in progress |
+| `GET /api/v1/local/folders` | — | `[{"id", "path", "files", "bytes", "skipped", "present", "checked_at"}]`: the user's own folders. Their files are only read |
+| `POST /api/v1/local/folders/plan` (session) | `{"path": "D:\\Pictures"}` | `{"path", "parts": [{"key", "files", "bytes"}]}`: the subfolders with pictures; `.` stands for the files in the folder itself. Changes nothing |
+| `POST /api/v1/local/folders` (session) | `{"path": "D:\\Pictures", "skipped": ["Drafts"]}` | 204, add the pictures of a folder without the named subfolders. The progress is in `adding` of `/api/v1/status` |
+| `PUT /api/v1/local/folders/{id}/skipped` (session) | `{"skipped": []}` | 204, leave out other subfolders |
+| `PUT /api/v1/local/folders/{id}/path` (session) | `{"path": "E:\\Pictures"}` | 204, the folder is at another place now; 400 when its files are not there |
+| `DELETE /api/v1/local/folders/{id}` (session) | — | 204, take the folder out of the library. Its files stay on the disk |
 | `POST /api/v1/library/reclassify/cancel` | — | 204, stop analysing after the file in progress. Moving files after a change of settings is not stopped |
 | `POST /api/v1/search` | `MediaQuery` | `{"total", "items": [MediaRecord]}` |
 | `GET /api/v1/tags?kind=character&limit=100` | — | `[{"kind", "name", "files"}]`; `kind`: `character`, `fandom`, `general` or none |

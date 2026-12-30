@@ -6,7 +6,7 @@ use crate::ui::TabStop as _;
 use gpui_kit::component::{FocusTrapElement as _, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::model::{MediaRecord, TagKind};
+use likes_core::model::{MediaRecord, Platform, TagKind};
 use likes_core::t;
 
 use crate::fmt;
@@ -673,7 +673,8 @@ pub fn render<H: Host>(
                 .map(|t| ui::tag_chip(p, t.kind, t.name.clone()).self_center()),
         );
     }
-    let mut meta = m.source.title().to_string();
+    let own = m.platform == Platform::LOCAL;
+    let mut meta = if own { m.author.clone() } else { m.source.title().to_string() };
     if let Some(t) = m.downloaded_at {
         meta += &format!(" · {}", fmt::short_date(t.with_timezone(&chrono::Local)));
     }
@@ -683,7 +684,10 @@ pub fn render<H: Host>(
     if let Some(b) = m.size {
         meta += &format!(" · {}", fmt::bytes(b));
     }
-    meta += &t!(viewer.folder_part, folder = ui::folder_label(s.folders(), m.category.as_deref()));
+    if !own {
+        let folder = ui::folder_label(s.folders(), m.category.as_deref());
+        meta += &t!(viewer.folder_part, folder = folder);
+    }
     let has_chips = !chips.is_empty();
     let chip_row =
         div().h(px(24.)).flex().flex_wrap().gap(px(6.)).overflow_hidden().children(chips);

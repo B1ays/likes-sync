@@ -172,6 +172,17 @@ pub(super) const SCHEMA: &[&str] = &[
     ALTER TABLE media ADD COLUMN text_old INTEGER NOT NULL DEFAULT 0;
     UPDATE media SET text_old = 1 WHERE text IS NOT NULL;
     ",
+    // v15: folders of the user (JSON list of the subfolders left out), and when a file of
+    // theirs was changed, in milliseconds since 1970.
+    r"
+    CREATE TABLE local_folders (
+        root_id    INTEGER PRIMARY KEY REFERENCES roots(id),
+        skipped    TEXT NOT NULL DEFAULT '[]',
+        checked_at TEXT
+    );
+    ALTER TABLE media ADD COLUMN modified INTEGER;
+    CREATE INDEX media_root ON media(root_id);
+    ",
 ];
 
 /// Brings a database of any earlier version up to date.

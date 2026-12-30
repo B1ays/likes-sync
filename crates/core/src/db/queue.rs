@@ -159,11 +159,12 @@ impl Db {
 
     /// Id and path of an already stored file with the same content hash. Only among the
     /// services that share a folder with this one: a folder has every file of its services.
+    /// The user's own files do not count: they may be deleted any time.
     pub fn find_by_hash(&self, hash: &str, p: Platform) -> Result<Option<(i64, String)>> {
         let home = self.homes.of(p);
         let mut st = self.conn.prepare_cached(
             "SELECT id, full_path((SELECT path FROM roots WHERE id = media.root_id), media.path), platform
-             FROM media WHERE hash = ?1 AND status = 'done' AND path IS NOT NULL ORDER BY id",
+             FROM media WHERE hash = ?1 AND status = 'done' AND path IS NOT NULL AND platform <> 'local' ORDER BY id",
         )?;
         let mut rows = st.query([hash])?;
         while let Some(r) = rows.next()? {

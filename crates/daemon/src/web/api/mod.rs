@@ -2,6 +2,7 @@
 
 pub(super) mod accounts;
 mod library;
+mod local;
 mod plugins;
 mod settings;
 mod sync;
@@ -103,6 +104,7 @@ pub(super) fn routes() -> Router<Ctx> {
             "/library/files/move/cancel",
             post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::CancelMoving).await }),
         )
+        .merge(local::routes())
         .route("/search", post(library::search))
         .route("/tags", get(library::tags))
         .route(
@@ -127,6 +129,8 @@ fn reply(r: IpcResponse) -> Response {
         IpcResponse::Sources(a) => Json(a).into_response(),
         IpcResponse::Stats(s) => Json(s).into_response(),
         IpcResponse::FolderPlan(p) => Json(p).into_response(),
+        IpcResponse::LocalFolders(l) => Json(l).into_response(),
+        IpcResponse::LocalPlan(p) => Json(p).into_response(),
         IpcResponse::Media(m) => {
             Json(m.into_iter().map(for_client).collect::<Vec<_>>()).into_response()
         }

@@ -250,6 +250,30 @@ pub async fn call(req: Request) -> Result<Response, String> {
         Request::MoveFiles { platform } => {
             post_ok("/api/v1/library/files/move", Some(json!({ "platform": platform }))).await?
         }
+        Request::LocalFolders => Response::LocalFolders(get("/api/v1/local/folders").await?),
+        Request::PlanLocalFolder { path } => {
+            let body = json!({ "path": path }).to_string();
+            let plan = send("POST", "/api/v1/local/folders/plan", Some(body)).await?;
+            Response::LocalPlan(parse(&plan)?)
+        }
+        Request::AddLocalFolder { path, skipped } => {
+            let body = json!({ "path": path, "skipped": skipped });
+            post_ok("/api/v1/local/folders", Some(body)).await?
+        }
+        Request::SetLocalSkipped { id, skipped } => {
+            let body = json!({ "skipped": skipped }).to_string();
+            send("PUT", &format!("/api/v1/local/folders/{id}/skipped"), Some(body)).await?;
+            Response::Ok
+        }
+        Request::MoveLocalFolder { id, path } => {
+            let body = json!({ "path": path }).to_string();
+            send("PUT", &format!("/api/v1/local/folders/{id}/path"), Some(body)).await?;
+            Response::Ok
+        }
+        Request::RemoveLocalFolder { id } => {
+            send("DELETE", &format!("/api/v1/local/folders/{id}"), None).await?;
+            Response::Ok
+        }
         Request::CancelMoving => post_ok("/api/v1/library/files/move/cancel", None).await?,
         Request::DownloadComponents { component } => {
             post_ok("/api/v1/components/download", Some(json!({ "component": component }))).await?

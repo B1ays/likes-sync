@@ -138,6 +138,7 @@ impl App {
                 sorting_cancellable: false,
                 sorting_cancelling: false,
                 moving: None,
+                adding: None,
                 reading_done: 0,
                 reading_total: 0,
                 looking_done: 0,
@@ -259,8 +260,12 @@ impl App {
     }
 
     pub fn request_platform_sync(&self, p: Platform) {
-        *self.sync_only.lock().unwrap() = Some(p);
-        self.sync_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+        {
+            // a sync of all that is asked for already covers this one
+            let mut only = self.sync_only.lock().unwrap();
+            let asked = self.sync_requested.swap(true, std::sync::atomic::Ordering::SeqCst);
+            *only = if asked && *only != Some(p) { None } else { Some(p) };
+        }
         self.wake.notify_one();
     }
 

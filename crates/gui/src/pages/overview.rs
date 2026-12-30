@@ -3,7 +3,7 @@ use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use likes_core::i18n::retell;
-use likes_core::model::{AiLevel, Component, MediaStatus, SyncPhase};
+use likes_core::model::{AiLevel, Component, MediaStatus, Platform, Source, SyncPhase};
 use likes_core::protocol::{LogLevel, Request};
 use likes_core::t;
 
@@ -111,9 +111,15 @@ fn status_card(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 ),
                 None => (t!(overview.idle), t!(overview.all_done).to_string(), None),
             },
+            SyncPhase::Fetching if let Some(a) = &st.adding => (
+                t!(local.title),
+                t!(local.progress, done = fmt::num(a.done), total = fmt::num(a.total)),
+                Some(a.done as f32 / a.total.max(1) as f32),
+            ),
             SyncPhase::Fetching => (
                 t!(overview.fetching),
                 match st.current_source {
+                    Some(Source::LOCAL_FOLDERS) => t!(local.looking).into(),
                     Some(src) => t!(
                         overview.posts_seen,
                         platform = src.platform().map_or("", |p| p.service().title),
@@ -355,6 +361,7 @@ fn kpis(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
     let st = s.stats.clone().unwrap_or_default();
     let week_start = (Local::now() - Duration::days(6)).format("%Y-%m-%d").to_string();
     let week: u64 = st.by_day.iter().filter(|d| d.key >= week_start).map(|d| d.files).sum();
+    let own = st.by_platform.iter().any(|x| x.platform == Platform::LOCAL && x.files > 0);
     // the daemon's path may be Windows-style while the browser is not
     let folder = st
         .storage_root
@@ -379,7 +386,11 @@ fn kpis(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
             p,
             t!(common.size),
             fmt::bytes(st.total_bytes),
-            note(t!(overview.in_folder, folder = folder)),
+            note(if own {
+                t!(overview.with_own).into()
+            } else {
+                t!(overview.in_folder, folder = folder)
+            }),
         ))
         .child(ui::kpi(
             p,
@@ -483,7 +494,10 @@ fn recent(s: &Shell, p: &Palette, cx: &mut Context<Shell>) -> Div {
                 Some(c) => format!("{}{c}", m.platform.service().community_prefix),
                 None => m.platform.title().to_string(),
             };
-            let mut meta = format!("{place} · {}", m.source.title());
+            let mut meta = match m.platform {
+                Platform::LOCAL => format!("{place} · {}", m.author),
+                _ => format!("{place} · {}", m.source.title()),
+            };
             if !when.is_empty() {
                 meta.push_str(&format!(" · {when}"));
             }

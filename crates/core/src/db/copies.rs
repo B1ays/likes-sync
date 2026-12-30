@@ -161,7 +161,7 @@ impl Db {
                 source: r.get(2)?,
                 author: r.get(3)?,
                 community: r.get(4)?,
-                permalink: r.get(5)?,
+                permalink: r.get::<_, Option<String>>(5)?.filter(|p| !p.is_empty()),
                 width: r.get(6)?,
                 height: r.get(7)?,
                 size: r.get::<_, Option<i64>>(8)?.map(|v| v as u64),

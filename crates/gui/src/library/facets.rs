@@ -135,7 +135,10 @@ pub(super) fn platform_rows<H: Host>(
                 p,
                 compact,
                 format!("facet-platform-{}", platform.as_str()),
-                platform.title().into(),
+                match platform {
+                    Platform::LOCAL => t!(local.filter).into(), // the whole name does not fit
+                    _ => platform.title().into(),
+                },
                 checked,
                 files_of(s, platform),
                 click,

@@ -102,14 +102,28 @@ pub(crate) async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>, c
         }
     }
 
-    match download_pending(app, &settings, cancel).await {
-        Ok((files, errs)) => {
-            c.new_files += files;
-            c.errors += errs;
+    if only != Some(Platform::LOCAL) {
+        match download_pending(app, &settings, cancel).await {
+            Ok((files, errs)) => {
+                c.new_files += files;
+                c.errors += errs;
+            }
+            Err(e) => {
+                c.errors += 1;
+                app.log(LogLevel::Error, t!(log.downloads_failed, e = format_args!("{e:#}")));
+            }
         }
-        Err(e) => {
-            c.errors += 1;
-            app.log(LogLevel::Error, t!(log.downloads_failed, e = format_args!("{e:#}")));
+    }
+    if only.is_none_or(|o| o == Platform::LOCAL) && !cancel.is_cancelled() {
+        match crate::local::check_all(app, cancel).await {
+            Ok((files, errs)) => {
+                c.new_files += files;
+                c.errors += errs;
+            }
+            Err(e) => {
+                c.errors += 1;
+                app.log(LogLevel::Error, format!("{}: {e:#}", Platform::LOCAL.title()));
+            }
         }
     }
 
@@ -138,6 +152,7 @@ pub(crate) async fn run(app: &Arc<App>, trigger: &str, only: Option<Platform>, c
         s.phase = SyncPhase::Idle;
         s.sync_cancelling = false;
         s.current_source = None;
+        s.adding = None;
         s.progress_done = 0;
         s.progress_total = 0;
         if !cancelled {
@@ -696,7 +711,7 @@ async fn download(
 }
 
 /// Far above any picture; what is larger would only fill the memory.
-const MAX_FILE: usize = 512 << 20;
+pub(crate) const MAX_FILE: usize = 512 << 20;
 
 async fn read_file(mut resp: reqwest::Response) -> Result<axum::body::Bytes> {
     let mut all = Vec::with_capacity(resp.content_length().unwrap_or(0).min(64 << 20) as usize);

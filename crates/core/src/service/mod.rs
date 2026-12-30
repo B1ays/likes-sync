@@ -5,6 +5,7 @@
 //! The services of plugins come from their [`manifest`]s.
 
 mod bluesky;
+mod local;
 pub mod manifest;
 mod pixiv;
 mod reddit;
@@ -100,7 +101,7 @@ fn all() -> impl Iterator<Item = &'static Service> {
 
 /// The names the program itself uses.
 fn is_built_in(platform: &str) -> bool {
-    BUILT_IN.iter().any(|s| s.key == platform)
+    BUILT_IN.iter().any(|s| s.key == platform) || platform == local::SERVICE.key
 }
 
 /// Stands for a service whose files are kept but which the program no longer has.
@@ -319,6 +320,9 @@ impl Platform {
 
     /// The service, also when its plugin is switched off.
     fn described(&self) -> Option<&'static Service> {
+        if *self == Platform::LOCAL {
+            return Some(&local::SERVICE);
+        }
         let is_it = |s: &&'static Service| s.key == self.as_str();
         all().find(is_it).or_else(|| added().off.iter().copied().find(is_it))
     }
@@ -334,6 +338,9 @@ impl Platform {
 
     /// The service's title; its name when nothing better is known.
     pub fn title(&self) -> &str {
+        if *self == Platform::LOCAL {
+            return crate::t!(local.title);
+        }
         let gone = || added().gone.iter().find(|g| g.0 == *self).map(|g| g.1);
         self.described().map(|s| s.title).or_else(gone).unwrap_or(self.as_str())
     }
@@ -398,7 +405,8 @@ impl Source {
             let off = added().off.clone();
             off.into_iter().flat_map(|s| s.feeds).find(|f| f.source == *self)
         };
-        match self.feed().or_else(off) {
+        let local = || local::SERVICE.feeds.iter().find(|f| f.source == *self);
+        match self.feed().or_else(off).or_else(local) {
             Some(f) => f.title.get(),
             None => self.as_str(),
         }

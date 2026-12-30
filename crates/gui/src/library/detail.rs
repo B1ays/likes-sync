@@ -5,7 +5,7 @@ use gpui_kit::component::IconName;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use likes_core::model::{MediaCopy, MediaRecord, Platform, TagKind};
+use likes_core::model::{MediaRecord, Platform, TagKind};
 use likes_core::t;
 
 use super::search::{refresh_facets, reload};
@@ -110,15 +110,35 @@ fn file_info<H: Host>(
             .child(name),
     ];
     let copies = copies(p, m, false, cx);
+    let mut own = None;
     if copies.is_none() {
-        out.push(origin(p, m, false, cx));
+        if m.platform == Platform::LOCAL {
+            own = Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t!(local.origin)),
+                    )
+                    .child(origin(p, m, false, cx)),
+            );
+        } else {
+            out.push(origin(p, m, false, cx));
+        }
     }
-    out.push(div().text_size(px(12.)).text_color(p.muted).child(facts).child(
-        div().child(t!(
-            library.folder,
-            folder = ui::folder_label(s.folders(), m.category.as_deref())
-        )),
-    ));
+    let kind = ui::folder_label(s.folders(), m.category.as_deref());
+    // the user's own files are not sorted into folders
+    let sorted = match m.platform {
+        Platform::LOCAL => m.category.is_some().then(|| t!(local.kind, kind = kind)),
+        _ => Some(t!(library.folder, folder = kind)),
+    };
+    let facts = div().text_size(px(12.)).text_color(p.muted).child(facts);
+    out.push(facts.children(sorted.map(|text| div().child(text))));
+    out.extend(own);
     out.extend(copies);
     out.extend(picture_text(s, p, m, false, cx));
     out.extend(group(t!(library.characters), TagKind::Character, 12));
@@ -357,7 +377,10 @@ pub(crate) fn copies<H: Host>(
                     )
                     .into_any_element()
             };
-            let facts = format!("{} · {}", c.source.title(), dimensions(c));
+            let size = dimensions(c.width, c.height, c.size);
+            let from =
+                if c.platform == Platform::LOCAL { c.author.as_str() } else { c.source.title() };
+            let facts = format!("{from} · {size}");
             let place = place_of(c.platform, c.community.as_deref(), &c.author);
             let link = link_of(c.platform, c.permalink.as_deref());
             let who = (id, c.platform);
@@ -416,8 +439,12 @@ pub(crate) fn origin<H: Host>(
     cx: &mut Context<H>,
 ) -> Div {
     let place = place_of(m.platform, m.community.as_deref(), &m.author);
-    let feed = m.source.title().to_string();
-    div().child(post_row(p, (m.id, m.platform), place, feed, post_url(m), compact, None, cx))
+    let facts = if m.platform == Platform::LOCAL {
+        format!("{}\n{}", folder_of(m), dimensions(m.width, m.height, m.size))
+    } else {
+        m.source.title().to_string()
+    };
+    div().child(post_row(p, (m.id, m.platform), place, facts, post_url(m), compact, None, cx))
 }
 
 /// A service with the place and feed a picture came from; a click opens the post.
@@ -470,6 +497,9 @@ fn post_row<H: Host>(
 
 /// "Reddit · r/pictures", "X · @artist_name"
 pub(crate) fn place_of(platform: Platform, community: Option<&str>, author: &str) -> String {
+    if platform == Platform::LOCAL {
+        return t!(local.one).to_string();
+    }
     let service = platform.title();
     match community {
         Some(c) => format!("{service} · {}{c}", platform.service().community_prefix),
@@ -479,9 +509,16 @@ pub(crate) fn place_of(platform: Platform, community: Option<&str>, author: &str
 }
 
 /// "3750×5000, 8,7 МБ"
-fn dimensions(c: &MediaCopy) -> String {
-    let pixels = c.width.zip(c.height).map(|(w, h)| format!("{w}×{h}"));
-    pixels.into_iter().chain(c.size.map(fmt::bytes)).collect::<Vec<_>>().join(", ")
+fn dimensions(width: Option<u32>, height: Option<u32>, size: Option<u64>) -> String {
+    let pixels = width.zip(height).map(|(w, h)| format!("{w}×{h}"));
+    pixels.into_iter().chain(size.map(fmt::bytes)).collect::<Vec<_>>().join(", ")
+}
+
+/// The folder of a file: whole on the computer with the program, elsewhere from the one
+/// that was added.
+fn folder_of(m: &MediaRecord) -> &str {
+    let path = m.path.as_deref().unwrap_or_default();
+    path.rsplit_once(['/', '\\']).map_or(m.author.as_str(), |(dir, _)| dir)
 }
 
 /// Link to the post a file came from.

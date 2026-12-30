@@ -1106,8 +1106,15 @@ pub(super) fn back(p: &Palette, cx: &mut Context<Shell>) -> Stateful<Div> {
 
 /// How much has been downloaded from the service.
 pub(super) fn statistics(s: &Shell, pl: Platform, p: &Palette) -> Div {
-    let summary =
-        s.stats.as_ref().and_then(|st| st.by_platform.iter().find(|x| x.platform == pl).cloned());
+    let of = |st: &likes_core::model::StorageStats| {
+        st.by_platform.iter().find(|x| x.platform == pl).map(|x| (x.files, x.bytes))
+    };
+    let sum = s.stats.as_ref().and_then(of).unwrap_or_default();
+    numbers(p, sum, last_download_text(s, pl))
+}
+
+/// Files and their size with a note under them.
+pub(super) fn numbers(p: &Palette, (files, bytes): (u64, u64), note: String) -> Div {
     let stat = |label: &str, value: String| {
         div()
             .flex_1()
@@ -1120,22 +1127,10 @@ pub(super) fn statistics(s: &Shell, pl: Platform, p: &Palette) -> Div {
             div()
                 .flex()
                 .gap(px(12.))
-                .child(stat(
-                    t!(common.files_label),
-                    fmt::num(summary.as_ref().map(|x| x.files).unwrap_or(0)),
-                ))
-                .child(stat(
-                    t!(common.size),
-                    fmt::bytes(summary.as_ref().map(|x| x.bytes).unwrap_or(0)),
-                )),
+                .child(stat(t!(common.files_label), fmt::num(files)))
+                .child(stat(t!(common.size), fmt::bytes(bytes))),
         )
-        .child(
-            ui::row_divider(p)
-                .pt(px(10.))
-                .text_size(px(13.))
-                .text_color(p.muted)
-                .child(last_download_text(s, pl)),
-        )
+        .child(ui::row_divider(p).pt(px(10.)).text_size(px(13.)).text_color(p.muted).child(note))
 }
 
 /// How the service is connected, or how to connect it from here.
