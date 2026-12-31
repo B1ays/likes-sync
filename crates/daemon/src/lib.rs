@@ -106,6 +106,7 @@ pub async fn scheduler(app: Arc<App>) {
 /// Starts this program again in the same mode (`args`) with `--after <pid>`; the new
 /// copy waits until this one has exited.
 pub fn respawn(args: &[&str]) -> std::io::Result<()> {
+    let_go_of_image();
     std::process::Command::new(self_exe()?)
         .args(args)
         .arg("--after")
@@ -114,14 +115,37 @@ pub fn respawn(args: &[&str]) -> std::io::Result<()> {
         .map(|_| ())
 }
 
+/// The AppImage this program runs from. The variables alone do not tell: everything that
+/// was started from another AppImage, a terminal say, has them too.
+pub(crate) fn app_image() -> Option<std::path::PathBuf> {
+    let mount = std::path::PathBuf::from(std::env::var_os("APPDIR")?).canonicalize().ok()?;
+    let own = std::env::current_exe().ok()?.starts_with(mount);
+    std::env::var_os("APPIMAGE").filter(|_| own && cfg!(unix)).map(Into::into)
+}
+
 /// The program to start again: the AppImage itself when running from one (its
 /// mount goes away with this process), else this executable.
 pub fn self_exe() -> std::io::Result<std::path::PathBuf> {
+    app_image().map_or_else(std::env::current_exe, Ok)
+}
+
+/// An AppImage stays mounted while a pipe it gave to the program is open. Without this the
+/// copy started next would inherit the pipe and hold the mount of this one.
+pub(crate) fn let_go_of_image() {
     #[cfg(unix)]
-    if let Some(image) = std::env::var_os("APPIMAGE") {
-        return Ok(image.into());
+    if app_image().is_some() {
+        use rustix::io::{FdFlags, fcntl_getfd, fcntl_setfd};
+        // the program itself opens everything this way: only what is inherited changes
+        for fd in std::fs::read_dir("/proc/self/fd").into_iter().flatten().flatten() {
+            let number = fd.file_name().to_str().and_then(|n| n.parse().ok());
+            let Some(number) = number.filter(|n| *n > 2) else { continue };
+            // SAFETY: used only for these two calls; one that is closed by now is an error
+            let fd = unsafe { std::os::fd::BorrowedFd::borrow_raw(number) };
+            if let Ok(flags) = fcntl_getfd(fd) {
+                fcntl_setfd(fd, flags | FdFlags::CLOEXEC).ok();
+            }
+        }
     }
-    std::env::current_exe()
 }
 
 /// `--after <pid>` on the command line: wait until that process has exited.

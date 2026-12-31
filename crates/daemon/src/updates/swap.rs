@@ -4,6 +4,9 @@
 //!
 //! `.update` holds `new` (what is unpacked), `old` (what was replaced), `plan.json` while
 //! a replacement is not finished, and `started`, which the new version writes.
+//!
+//! An AppImage is the same with a single file, which keeps its name: menus and the
+//! autostart lead to it.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -17,7 +20,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{Kept, THIS};
 
-pub(super) const EXE: &str = "likes-sync.exe";
 /// Held by the helper while it works.
 const HELPER: &str = "likes-sync-update";
 /// Of these folders a package has only some files: models that were put there stay.
@@ -27,9 +29,10 @@ const START: Duration = Duration::from_secs(15 * 60);
 /// A program that ends with an error this soon after its start does not work.
 const WATCH: Duration = Duration::from_secs(20);
 
-/// The folder of the program and the folder for the update in it.
+/// The folder of the program, the file that is started, and the folder for the update.
 pub(super) struct Place {
     pub(super) program: PathBuf,
+    pub(super) exe: PathBuf,
     pub(super) work: PathBuf,
 }
 
@@ -41,12 +44,21 @@ struct Plan {
 }
 
 impl Place {
-    fn at(program: &Path) -> Self {
-        Self { program: program.into(), work: program.join(".update") }
+    fn at(program: &Path, exe: &Path) -> Self {
+        let work = match exe.extension() {
+            Some(e) if e == "exe" => ".update".into(),
+            // there may be anything next to an AppImage
+            _ => format!(".{}.update", exe.display()),
+        };
+        Self { program: program.into(), exe: exe.into(), work: program.join(work) }
     }
 
     pub(super) fn of_this() -> Option<Self> {
-        Some(Self::at(std::env::current_exe().ok()?.parent()?))
+        let file = match crate::app_image() {
+            Some(image) => image.canonicalize().ok()?,
+            None => std::env::current_exe().ok()?,
+        };
+        Some(Self::at(file.parent()?, Path::new(file.file_name()?)))
     }
 
     pub(super) fn new_files(&self) -> PathBuf {
@@ -71,8 +83,8 @@ impl Place {
                 files.push(name);
             }
         }
-        files.sort_by_key(|f| f == Path::new(EXE));
-        ensure!(files.last().is_some_and(|f| f == Path::new(EXE)), "no program");
+        files.sort_by_key(|f| *f == self.exe);
+        ensure!(files.last() == Some(&self.exe), "no program");
         let plan = Plan { version: version.into(), files };
         Ok(std::fs::write(self.plan_file(), serde_json::to_vec(&plan)?)?)
     }
@@ -91,7 +103,7 @@ impl Place {
             for path in [&here, &old] {
                 std::fs::create_dir_all(path.parent().context("no folder")?)?;
             }
-            if file == Path::new(EXE) {
+            if *file == self.exe {
                 // replaced in one step: there is a program to start at any moment
                 std::fs::copy(&here, &old)?;
             } else if here.exists() {
@@ -160,8 +172,8 @@ pub fn finish(window: bool) -> i32 {
 
 fn replace(window: bool) -> Result<()> {
     // this copy is in the folder for the update already
-    let work = Place::of_this().context("no folder")?.program;
-    let place = Place::at(work.parent().context("no folder")?);
+    let helper = Place::of_this().context("no folder")?;
+    let place = Place::at(helper.program.parent().context("no folder")?, &helper.exe);
     let plan = place.read_plan()?;
     let stopped = take("likes-sync-daemon", Duration::from_secs(60));
     let stopped = stopped.context("the program has not stopped")?;
@@ -202,8 +214,21 @@ fn replace(window: bool) -> Result<()> {
 }
 
 fn start(place: &Place, args: &[&str]) -> Result<Child> {
-    let mut command = Command::new(place.program.join(EXE));
+    crate::let_go_of_image();
+    let mut command = Command::new(place.program.join(&place.exe));
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     command.args(args).current_dir(&place.program).spawn().context("start the program")
+}
+
+fn stop(mut child: Child) {
+    // an AppImage that cannot be mounted unpacks itself and runs the program as a child
+    #[cfg(unix)]
+    if let Ok(Some(group)) = i32::try_from(child.id()).map(rustix::process::Pid::from_raw) {
+        rustix::process::kill_process_group(group, rustix::process::Signal::KILL).ok();
+    }
+    child.kill().ok();
+    child.wait().ok();
 }
 
 /// Starts the new version and waits until it says that it works.
@@ -230,10 +255,7 @@ fn start_new(place: &Place, plan: &Plan, window: bool) -> Result<()> {
         std::thread::sleep(Duration::from_millis(100));
     };
     if result.is_err() {
-        for mut child in [Some(service), shown].into_iter().flatten() {
-            child.kill().ok();
-            child.wait().ok();
-        }
+        [Some(service), shown].into_iter().flatten().for_each(stop);
     }
     result
 }
@@ -273,11 +295,13 @@ mod tests {
 
     use super::*;
 
+    const EXE: &str = "likes-sync.exe";
+
     fn files(dir: &Path) -> BTreeMap<String, String> {
         let mut found = BTreeMap::new();
         for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let name = entry.file_name().into_string().unwrap();
-            if name == ".update" {
+            if name.starts_with('.') && name.ends_with("update") {
                 continue;
             }
             if entry.path().is_dir() {
@@ -302,7 +326,7 @@ mod tests {
     fn place(name: &str) -> (Place, Plan) {
         let dir = std::env::temp_dir().join(format!("likes-swap-{name}-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
-        let place = Place::at(&dir);
+        let place = Place::at(&dir, Path::new(EXE));
         fill(
             &dir,
             &[
@@ -363,5 +387,23 @@ mod tests {
             assert_eq!(files(&place.program), start, "again after {done} files");
             std::fs::remove_dir_all(&place.program).unwrap();
         }
+    }
+
+    #[test]
+    fn an_app_image_is_replaced_alone() {
+        let dir = std::env::temp_dir().join(format!("likes-swap-image-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let place = Place::at(&dir, Path::new("Likes Sync"));
+        assert_eq!(place.work, dir.join(".Likes Sync.update"));
+        fill(&dir, &[("Likes Sync", "old"), ("components/a.txt", "of the user")]);
+        let start = files(&dir);
+        fill(&place.new_files(), &[("Likes Sync", "new")]);
+        place.plan("9.9.9").unwrap();
+        let plan = place.read_plan().unwrap();
+        place.put_in_place(&plan).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("Likes Sync")).unwrap(), "new");
+        place.undo(&plan).unwrap();
+        assert_eq!(files(&dir), start);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

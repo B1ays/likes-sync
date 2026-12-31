@@ -257,11 +257,12 @@ Once a day the program asks GitHub whether a new version is out and tells you ab
 How often, and whether at all, is set in **Settings → Updates**. The request has nothing
 about you or your library in it.
 
-On Windows the **Update** button downloads the new version, checks the signature of the
-author, waits for the sync to end and restarts the program. If the new version does not
-start, the old one comes back together with the library as it was. Nothing is installed
-without the button. Elsewhere, and in a folder the program may not write to, the button
-opens the download page.
+On Windows and in the AppImage the **Update** button downloads the new version, checks the
+signature of the author, waits for the sync to end and restarts the program. If the new
+version does not start, the old one comes back together with the library as it was. Nothing
+is installed without the button. The AppImage file keeps its name. For the .deb package and
+the archive for Linux, and in a folder the program may not write to, the button opens the
+download page.
 
 ## Please note
 

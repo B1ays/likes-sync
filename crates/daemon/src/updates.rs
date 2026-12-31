@@ -182,7 +182,7 @@ fn package_end(way: UpdateWay) -> &'static str {
         "-win-x64.zip"
     } else if way == UpdateWay::Package {
         "_amd64.deb"
-    } else if std::env::var_os("APPIMAGE").is_some() {
+    } else if crate::app_image().is_some() {
         "-x86_64.AppImage"
     } else {
         "-linux-x64.tar.gz"

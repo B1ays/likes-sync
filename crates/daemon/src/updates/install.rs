@@ -13,7 +13,7 @@ use likes_signature::{SIGNATURE, SUMS, is_signed, keys, sum_of};
 use sha2::{Digest as _, Sha256};
 use tokio::io::AsyncWriteExt as _;
 
-use super::swap::{EXE, Place};
+use super::swap::Place;
 use super::{Asset, PAGE, Release, THIS, show};
 use crate::app::App;
 
@@ -22,19 +22,38 @@ const MAX_PACKAGE: u64 = 1 << 30;
 const MAX_UNPACKED: u64 = 4 << 30;
 const PROGRESS: Duration = Duration::from_millis(250);
 
-/// Whether this copy of the program can replace itself: the unpacked package in a folder it
-/// may write to, not a build to work on the program.
+/// Whether this copy of the program can replace itself: the unpacked package or an AppImage
+/// in a folder it may write to, not a build to work on the program.
 pub(super) fn possible(app: &App) -> bool {
     let can = || {
         let place = Place::of_this()?;
-        let own = place.program.join("licenses/Likes-Sync.txt").is_file()
-            && place.program.join(EXE).is_file();
-        let probe = place.program.join(".update-check");
+        let own = if cfg!(windows) {
+            place.program.join("licenses/Likes-Sync.txt").is_file()
+                && place.exe == Path::new("likes-sync.exe")
+        } else {
+            crate::app_image().is_some() && !has_models()
+        };
+        let probe = place.program.join(".likes-sync-update-check");
         let writable = std::fs::write(&probe, "").is_ok();
         std::fs::remove_file(probe).ok();
         Some(own && writable)
     };
-    cfg!(windows) && !app.is_server() && !keys().is_empty() && can() == Some(true)
+    !app.is_server() && !keys().is_empty() && can() == Some(true)
+}
+
+/// The models are inside this AppImage: the one from the release page has none.
+fn has_models() -> bool {
+    let dir = likes_core::paths::bundled_dir().and_then(|d| std::fs::read_dir(d).ok());
+    dir.is_some_and(|mut d| d.any(|e| e.is_ok_and(|e| e.path().is_dir())))
+}
+
+/// The package of a version that installs itself.
+fn package_name(version: &str) -> String {
+    if cfg!(windows) {
+        format!("LikesSync-{version}-win-x64.zip")
+    } else {
+        format!("LikesSync-{version}-x86_64.AppImage")
+    }
 }
 
 /// The files of a release that installing it takes.
@@ -46,7 +65,7 @@ pub(super) struct Files<'a> {
 
 impl Release {
     pub(super) fn files(&self) -> Option<Files<'_>> {
-        let name = format!("LikesSync-{}-win-x64.zip", self.number());
+        let name = package_name(self.number());
         let find = |name: &str| {
             self.assets.iter().find(|a| a.name == name && !a.browser_download_url.is_empty())
         };
@@ -180,7 +199,7 @@ async fn small(asset: &Asset) -> Result<Vec<u8>> {
 async fn large(app: &App, asset: &Asset) -> Result<(PathBuf, String)> {
     let dir = download_dir()?;
     tokio::fs::create_dir_all(&dir).await?;
-    let path = dir.join("package.zip");
+    let path = dir.join("package");
     let mut file = tokio::fs::File::create(&path).await?;
     let mut answer = get(asset).await?;
     let total = asset.size;
@@ -199,18 +218,28 @@ async fn large(app: &App, asset: &Asset) -> Result<(PathBuf, String)> {
     Ok((path, hash.finalize().iter().map(|b| format!("{b:02x}")).collect()))
 }
 
-/// Unpacks the package next to the program and sees that what is in it runs here.
+/// Puts what is in the package next to the program and sees that it runs here.
 fn prepare(package: &Path, version: &str) -> Result<()> {
     let place = Place::of_this().context("no folder")?;
     if place.work.exists() {
         std::fs::remove_dir_all(&place.work).context("the last update is still there")?;
     }
     let new = place.new_files();
-    unpack(std::fs::File::open(package)?, &new)?;
-    ensure!(new.join(EXE).is_file(), "no {EXE} in the package");
-    let said = answer(&new.join(EXE), Duration::from_secs(60))?;
+    let program = new.join(&place.exe);
+    if cfg!(windows) {
+        unpack(std::fs::File::open(package)?, &new)?;
+        ensure!(program.is_file(), "no program in the package");
+    } else {
+        std::fs::create_dir_all(&new)?;
+        std::fs::copy(package, &program)?;
+        // to be started by the same users
+        let rights = std::fs::metadata(place.program.join(&place.exe))?.permissions();
+        std::fs::set_permissions(&program, rights)?;
+        std::fs::File::open(&program)?.sync_all()?;
+    }
+    let said = answer(&program, Duration::from_secs(60))?;
     ensure!(said.trim().ends_with(&format!(" {version}")), "it says {said:?}");
-    std::fs::copy(place.program.join(EXE), place.work.join(EXE))?;
+    std::fs::copy(place.program.join(&place.exe), place.work.join(&place.exe))?;
     place.plan(version)
 }
 
@@ -289,8 +318,9 @@ async fn quiet(app: &App) -> tokio::sync::MutexGuard<'_, ()> {
 
 /// Starts the copy of this program that waits for this one to stop and does the rest.
 fn hand_over() -> Result<()> {
+    crate::let_go_of_image();
     let place = Place::of_this().context("no folder")?;
-    let mut command = std::process::Command::new(place.work.join(EXE));
+    let mut command = std::process::Command::new(place.work.join(&place.exe));
     command.arg("--finish-update").arg("--after").arg(std::process::id().to_string());
     // the window holds this while it is open; it closes with the program
     if SingleInstance::acquire("likes-sync-ui").is_none() {
@@ -340,7 +370,7 @@ mod tests {
         };
         let mut r = Release {
             tag_name: "v0.4.0".into(),
-            assets: vec![asset("LikesSync-0.4.0-win-x64.zip"), asset(SUMS)],
+            assets: vec![asset(&package_name("0.4.0")), asset(SUMS)],
             ..Default::default()
         };
         assert!(r.files().is_none());

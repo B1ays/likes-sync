@@ -138,7 +138,10 @@ pub fn runtime(dll: &Path, directml: Option<&Path>) -> Result<Environment> {
 
 /// Where the models run.
 #[derive(Debug, Clone, PartialEq)]
-#[expect(clippy::large_enum_variant, reason = "there is one for each load of the models")]
+#[cfg_attr(
+    windows,
+    expect(clippy::large_enum_variant, reason = "there is one for each load of the models")
+)]
 pub enum Accel {
     Cpu,
     Gpu(GpuRuntime),

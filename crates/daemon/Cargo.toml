@@ -45,7 +45,7 @@ windows = { workspace = true, features = ["Win32_System_Threading", "Win32_Found
 windows-registry = "0.101"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

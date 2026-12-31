@@ -68,6 +68,12 @@ The whole program in a browser, with a password. Turn it on under "Settings",
 network is a separate switch; the connection is not encrypted. If a firewall is
 on, open port 8790 in it.
 </web>
+New versions
+------------
+The program tells you when a new version is out ("Settings", "Updates"). The
+AppImage updates itself with the "Update" button and keeps its file name; for the
+package and the archive the button opens the download page.
+
 Removing the program
 --------------------
 1. If it starts when you sign in to the system, turn that off in the settings.
