@@ -246,6 +246,23 @@ tokens are kept in `secrets.bin`, which only its owner can read. How it is encry
 
 Secrets never go into the logs.
 
+Before a new version of the program changes the database, a copy of it is put into
+`backup` in the data folder. To go back to the earlier version, quit the program and
+put the copy in place of `likes.sqlite3`; delete `likes.sqlite3-wal` and
+`likes.sqlite3-shm` next to it. Only the last copy is kept.
+
+## New versions
+
+Once a day the program asks GitHub whether a new version is out and tells you about it.
+How often, and whether at all, is set in **Settings → Updates**. The request has nothing
+about you or your library in it.
+
+On Windows the **Update** button downloads the new version, checks the signature of the
+author, waits for the sync to end and restarts the program. If the new version does not
+start, the old one comes back together with the library as it was. Nothing is installed
+without the button. Elsewhere, and in a folder the program may not write to, the button
+opens the download page.
+
 ## Please note
 
 - Site sign-in talks to the internal endpoints of Reddit, X and Pixiv the way a browser does.
@@ -293,7 +310,9 @@ GitHub Actions check the formatting, run clippy and the tests on Windows and Lin
 build the web client for every push and pull request ([ci.yml](.github/workflows/ci.yml)); dependencies are checked
 for known vulnerabilities weekly. To release, set the version in `Cargo.toml` and push the
 tag `v<version>`: [release.yml](.github/workflows/release.yml) builds all the packages and
-puts them into a draft release.
+puts them into a draft release with a signature. The program installs only what is signed
+with a key from [update-keys.txt](crates/signature/update-keys.txt); the key itself and its
+password are secrets of the `release` environment on GitHub.
 
 ### Layout
 
@@ -306,6 +325,7 @@ puts them into a draft release.
 | `crates/core` | data model, settings, SQLite database, secrets, previews, XMP |
 | `crates/providers` | Reddit and X (site and API), Tumblr and Bluesky (API), Pixiv (site) |
 | `crates/classifier` | WD Tagger, SigLIP and PP-OCR on ONNX Runtime |
+| `crates/signature` | signature of the releases: checking it and the tool that signs |
 | `crates/ipc` | protocol between the window and the background part (named pipe / Unix socket) |
 | `crates/login` | the sign-in window (WebView2 / WebKitGTK); on Linux the separate `likes-login` |
 

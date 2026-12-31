@@ -214,6 +214,16 @@ pub enum Request {
     HideRemovedPlugin {
         platform: Platform,
     },
+    /// Look for a new version of the program now. The result is in the status.
+    CheckUpdates,
+    /// Download the new version and restart with it, once nothing else is being done.
+    InstallUpdate,
+    /// Until the program starts to restart.
+    CancelUpdate,
+    /// What is new in the versions after this one; right after an update, in this one.
+    ReleaseNotes,
+    /// Put away the message about the new version, or about the update that was made.
+    HideUpdate,
     Subscribe,
     Shutdown,
 }
@@ -352,6 +362,8 @@ pub enum Response {
     Tags(Vec<TagCount>),
     Plugins(PluginList),
     PluginCheck(PluginCheck),
+    /// The newest first.
+    ReleaseNotes(Vec<ReleaseNotes>),
     ApiTokens(Vec<ApiTokenInfo>),
     /// The token itself is in this answer only.
     ApiTokenCreated {
@@ -369,6 +381,7 @@ impl Response {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // as in `Request`
 pub enum Event {
     Status(DaemonStatus),
     MediaSaved(MediaRecord),

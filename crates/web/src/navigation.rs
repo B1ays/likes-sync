@@ -52,6 +52,9 @@ fn publish(s: &Shell, y: f32, max: f32) {
     if s.plugins.dialog.is_some() {
         return frame(page, "plugin", "", y, max);
     }
+    if s.news.is_some() {
+        return frame(page, "news", "", y, max);
+    }
     if s.page == Page::Library {
         if let Some(v) = &s.lib.viewer {
             return frame(
@@ -135,6 +138,9 @@ fn restore(s: &mut Shell, page: &str, layer: &str, value: &str) {
             .is_some_and(|c| c.missing().next().is_some());
     if layer != "plugin" {
         s.plugins.close();
+    }
+    if layer != "news" {
+        s.news = None;
     }
     let described = page.strip_prefix(DESCRIBED);
     let similar = page.strip_prefix(SIMILAR).and_then(|id| id.parse().ok());

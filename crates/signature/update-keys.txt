@@ -1,0 +1,4 @@
+# The keys whose signature an update must have, a line each: made by
+#   cargo run -p likes-signature --example sign_release -- new <file>
+# Without a key here the program only tells about new versions and installs nothing.
+2fCSbXojiU/Wp/OYlbu9pD/EcTavchnecnNQ38g8c1Q=

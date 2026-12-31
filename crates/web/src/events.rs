@@ -34,6 +34,21 @@ thread_local! {
     static CURRENT: RefCell<Option<Open>> = const { RefCell::new(None) };
 }
 
+/// The program was updated while the page was open: the page is of the old version.
+async fn reload_if_updated() {
+    const DONE: &str = "reloaded-for";
+    let Ok(info) = http::get::<http::Info>("/api/v1/info").await else { return };
+    // once for a version: the page may come from a cache in between
+    if info.version != env!("CARGO_PKG_VERSION")
+        && http::stored(DONE).as_ref() != Some(&info.version)
+    {
+        http::store(DONE, Some(&info.version));
+        if let Some(window) = web_sys::window() {
+            let _ = window.location().reload();
+        }
+    }
+}
+
 fn parse(kind: &str, data: &str) -> Option<Event> {
     let json = if data.is_empty() || data == "null" {
         format!(r#"{{"type":"{kind}"}}"#)
@@ -65,6 +80,7 @@ pub fn listen(tx: UnboundedSender<Msg>) {
         let tx = tx.clone();
         Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
             let _ = tx.unbounded_send(Msg::Connected);
+            wasm_bindgen_futures::spawn_local(reload_if_updated());
         })
     };
     source.set_onopen(Some(on_open.as_ref().unchecked_ref()));

@@ -691,6 +691,60 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /api/v1/updates/notes:
+    get:
+      tags: [state]
+      summary: What is new in the versions after this one
+      description: The newest first; right after an update, what is new in this version. In the language of the request.
+      responses:
+        "200":
+          description: Descriptions of the versions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ReleaseNotes" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/updates/check:
+    post:
+      tags: [state]
+      summary: Look for a new version of the program now
+      description: The result is in DaemonStatus.updates.
+      responses:
+        "204": { description: Started }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/updates/install:
+    post:
+      tags: [state]
+      summary: Download the new version and restart with it once nothing else is being done
+      description: Needs a session, not a token. Works when DaemonStatus.updates.way is install; how far it has got is in updates.step.
+      responses:
+        "204": { description: Started }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/updates/cancel:
+    post:
+      tags: [state]
+      summary: Stop the update, until the program starts to restart
+      description: Needs a session, not a token.
+      responses:
+        "204": { description: Done }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/updates/hide:
+    post:
+      tags: [state]
+      summary: Put away the message about the new version, or about the update that was made
+      responses:
+        "204": { description: Done }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /api/v1/library/reclassify:
     post:
       tags: [sync]
@@ -1295,6 +1349,56 @@ components:
         looking_done: { type: integer, description: Pictures that can already be found as similar }
         looking_total: { type: integer, description: 0 when no pictures are being prepared for that }
         web: { $ref: "#/components/schemas/WebStatus" }
+        updates: { $ref: "#/components/schemas/UpdateStatus" }
+
+    UpdateStatus:
+      type: object
+      description: What is known about new versions of the program
+      properties:
+        checked_at:
+          oneOf: [{ $ref: "#/components/schemas/DateTime" }, { type: "null" }]
+        checking: { type: boolean }
+        failed: { type: boolean, description: The last attempt gave nothing; checked_at is of an earlier one }
+        release:
+          description: The newest version when it is newer than this one, otherwise null
+          type: [object, "null"]
+          required: [version, url]
+          properties:
+            version: { type: string }
+            published:
+              oneOf: [{ $ref: "#/components/schemas/DateTime" }, { type: "null" }]
+            size: { type: [integer, "null"], description: Bytes of the package for this system }
+            url: { type: string }
+        hidden: { type: boolean, description: The message about the release was put away }
+        updated: { type: boolean, description: The program was updated and the message about it was not put away }
+        way:
+          type: string
+          enum: [download, install, package, image]
+          description: "How this copy is updated: by downloading the files, by the program itself, a .deb package or a container image"
+        step:
+          description: An update is being installed, otherwise null
+          type: [object, "null"]
+          required: [kind]
+          properties:
+            kind: { type: string, enum: [downloading, preparing, waiting, restarting] }
+            done: { type: integer, description: "Bytes, while downloading" }
+            total: { type: integer, description: "Bytes, while downloading" }
+        failure:
+          description: Why the last update did not work out, otherwise null
+          type: [object, "null"]
+          required: [version, why]
+          properties:
+            version: { type: string }
+            why: { type: string, enum: [download, signature, files, start] }
+
+    ReleaseNotes:
+      type: object
+      required: [version, text]
+      properties:
+        version: { type: string }
+        published:
+          oneOf: [{ $ref: "#/components/schemas/DateTime" }, { type: "null" }]
+        text: { type: string, description: Markdown }
 
     SourceStatus:
       type: object
@@ -1645,6 +1749,12 @@ components:
             True on a new installation until the first steps are finished. Until then nothing is
             downloaded by itself and the schedule does not run.
         sync_interval_minutes: { type: integer, minimum: 0, default: 60, description: 0 turns the schedule off }
+        updates:
+          type: object
+          description: Looking for new versions of the program on GitHub
+          properties:
+            check: { type: boolean, default: true }
+            every_hours: { type: integer, minimum: 1, maximum: 8760, default: 24 }
         storage_root: { type: string }
         max_parallel_downloads: { type: integer, minimum: 1, maximum: 16, default: 4 }
         download_delay_ms: { type: integer, minimum: 0, maximum: 60000, default: 0 }

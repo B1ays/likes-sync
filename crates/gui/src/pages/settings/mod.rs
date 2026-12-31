@@ -5,6 +5,7 @@ mod access;
 mod classifier;
 mod general;
 mod sync;
+mod updates;
 mod web;
 
 use likes_core::t;
@@ -27,6 +28,7 @@ use crate::ui::{self, Kind};
 
 use general::{LANGUAGES, language_index};
 use sync::{DELAYS, INITIAL, INTERVALS, PARALLEL, delay_index};
+use updates::{PERIODS, period_index};
 
 type TextSelect = Entity<SelectState<SearchableVec<SharedString>>>;
 
@@ -42,6 +44,8 @@ pub struct SettingsPage {
     initial: TextSelect,
     parallel: TextSelect,
     delay: TextSelect,
+    /// How often to look for a new version of the program.
+    period: TextSelect,
     root: Entity<InputState>,
     threshold: Entity<SliderState>,
     folders: Vec<(FolderKind, Entity<InputState>)>,
@@ -114,6 +118,12 @@ impl SettingsPage {
             window,
             cx,
         );
+        let period = text_select(
+            PERIODS.iter().map(|x| SharedString::from(x.1.get())).collect(),
+            period_index(st.updates.every_hours),
+            window,
+            cx,
+        );
         let root_value = st.storage_root.to_string_lossy().into_owned();
         let root = cx.new(|cx| InputState::new(window, cx).default_value(root_value));
         let threshold = cx.new(|_| {
@@ -176,6 +186,13 @@ impl SettingsPage {
                 let SelectEvent::Confirm(Some(v)) = ev else { return };
                 if let Some((ms, _)) = DELAYS.iter().find(|x| x.1.get() == v.as_ref()) {
                     this.draft.download_delay_ms = *ms;
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&period, |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, cx| {
+                let SelectEvent::Confirm(Some(v)) = ev else { return };
+                if let Some((hours, _)) = PERIODS.iter().find(|x| x.1.get() == v.as_ref()) {
+                    this.draft.updates.every_hours = *hours;
                     cx.notify();
                 }
             }),
@@ -246,6 +263,7 @@ impl SettingsPage {
             initial,
             parallel,
             delay,
+            period,
             root,
             threshold,
             folders,
@@ -322,6 +340,8 @@ impl SettingsPage {
         self.parallel.update(cx, |s, cx| s.set_selected_index(Some(IndexPath::new(i)), window, cx));
         let i = delay_index(d.download_delay_ms);
         self.delay.update(cx, |s, cx| s.set_selected_index(Some(IndexPath::new(i)), window, cx));
+        let i = period_index(d.updates.every_hours);
+        self.period.update(cx, |s, cx| s.set_selected_index(Some(IndexPath::new(i)), window, cx));
         let root = d.storage_root.to_string_lossy().into_owned();
         if self.root.read(cx).value().as_ref() != root {
             self.root.update(cx, |s, cx| s.set_value(root, window, cx));
@@ -410,6 +430,7 @@ impl Render for SettingsPage {
                         .child(self.viewing_section(&p, compact, cx))
                         .child(self.sync_section(&p, compact))
                         .child(self.general_section(&p, compact, cx))
+                        .child(self.updates_section(&p, cx))
                         .child(self.ai_section(&p, cx))
                         .when(ai != AiLevel::None, |d| d.child(self.tags_section(&p, cx))),
                 )
@@ -461,6 +482,7 @@ pub fn with_page_fields(server: &Settings, draft: &Settings) -> Settings {
         viewer: draft.viewer,
         classifier: draft.classifier.clone(),
         web: draft.web.clone(),
+        updates: draft.updates.clone(),
         ..server.clone()
     }
 }

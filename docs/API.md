@@ -113,6 +113,11 @@ A sync in progress is stopped for a change and started again after it.
 | `POST /api/v1/media/retry-failed` | — | 204, retry the failed downloads |
 | `POST /api/v1/components/download` | `{"component":"siglip"}` or `{}` | 204, download one component (`siglip`, `siglip_text`, `tagger`, `ocr`, `runtime`, `direct_ml`, `tensor_rt`, `pixai`) or everything the current settings still need. `folders`, the classifier of folders, comes with the program: if it is in `required` but not in `installed`, its file is lost and pictures are not sorted. The state is in `components` of `/api/v1/status` and of the `status` events |
 | `POST /api/v1/library/reclassify` | — | 204, analyse and sort all files again |
+| `GET /api/v1/updates/notes` | — | what is new in the versions after this one: `[{"version", "published", "text"}]`, the text is Markdown. Which version is out is in `updates` of `/api/v1/status` |
+| `POST /api/v1/updates/check` | — | 204, look for a new version now |
+| `POST /api/v1/updates/install` (session) | — | 204, download the new version and restart with it once nothing else is being done; works when `updates.way` in the status is `install` |
+| `POST /api/v1/updates/cancel` (session) | — | 204, stop the update, until the program starts to restart |
+| `POST /api/v1/updates/hide` | — | 204, put away the message about the new version |
 | `POST /api/v1/library/folders/move` (session) | `{"old": "C:\\Old", "new": "D:\\New"}` | 204, the files of the storage folder `old` (see `folders` in `/api/v1/stats`) are in `new` now. Moves no files; 400 when they are not there |
 | `POST /api/v1/library/folders/plan` (session) | `{"platform": "pixiv", "path": "D:\\Pixiv"}` | `{"path", "files", "bytes", "copies", "free"}`: what this folder would move. Without `platform` for the folder of all services, without `path` for going back to it |
 | `POST /api/v1/library/folders/set` (session) | the same and `"move_files": true` | 204, new files go there; the stored ones are moved when asked. The state is in `moving` of `/api/v1/status` |

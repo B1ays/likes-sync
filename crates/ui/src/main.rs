@@ -55,6 +55,10 @@ fn main() {
             console::attach();
             library::main(&args[1..])
         }
+        // the helper that puts a new version in place, started by the old one
+        Some("--finish-update") => {
+            likes_daemon::updates::finish(args.iter().any(|a| a == "--window"))
+        }
         #[cfg(windows)]
         Some("--login") => match likes_login::run(&args[1..]) {
             Ok(()) => 0,

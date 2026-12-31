@@ -19,6 +19,7 @@ likes-ipc.workspace = true
 likes-providers.workspace = true
 likes-plugins.workspace = true
 likes-classifier.workspace = true
+likes-signature.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
@@ -34,6 +35,8 @@ open = "5"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 tower-http = { version = "0.7", features = ["fs", "compression-gzip"] }
 argon2 = { version = "0.5", features = ["std"] }
+sha2.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate"] }
 serde.workspace = true
 rand.workspace = true
 

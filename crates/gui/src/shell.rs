@@ -70,6 +70,8 @@ pub struct Shell {
     pub plugins: Plugins,
     /// A dialog about a plugin holds the focus while it is open.
     pub(crate) plugin_focus: FocusHandle,
+    /// What is new in the next versions, in a dialog.
+    pub news: Option<crate::updates::News>,
     /// There are other services now: render, which has the window, makes their forms.
     pub(crate) services_changed: bool,
     pub(crate) folders: crate::pages::folders::Folders,
@@ -179,6 +181,7 @@ impl Shell {
             component_dialog: false,
             plugins: Default::default(),
             plugin_focus: cx.focus_handle(),
+            news: None,
             services_changed: false,
             folders: Default::default(),
             homes: Default::default(),
@@ -878,7 +881,8 @@ impl Render for Shell {
         let corners = frame::radii(window, cx);
         let dialog = match crate::components::dialog(self, &p, cx) {
             Some(d) => Some(d.into_any_element()),
-            None => crate::pages::plugins::dialog(self, &p, window, cx),
+            None => crate::pages::plugins::dialog(self, &p, window, cx)
+                .or_else(|| crate::updates::dialog(self, &p, window, cx)),
         };
         let root = div()
             .image_cache(self.images.clone())

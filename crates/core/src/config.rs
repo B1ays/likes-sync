@@ -37,9 +37,24 @@ pub struct Settings {
     pub autostart: bool,
     /// Experimental: the library in a browser.
     pub web: WebSettings,
+    pub updates: UpdateSettings,
     /// The first-run steps are still to be shown. Until then nothing is analyzed,
     /// installed or synced on schedule. Off in files written before it existed.
     pub onboarding: bool,
+}
+
+/// Looking for new versions of the program.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    pub check: bool,
+    pub every_hours: u32,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self { check: true, every_hours: 24 }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -103,6 +118,7 @@ impl Default for Settings {
             viewer: ViewerChoice::Builtin,
             autostart: false,
             web: WebSettings::default(),
+            updates: UpdateSettings::default(),
             onboarding: false,
         }
     }
@@ -460,6 +476,7 @@ impl Settings {
         }
         self.max_parallel_downloads = self.max_parallel_downloads.clamp(1, 16);
         self.download_delay_ms = self.download_delay_ms.min(60_000);
+        self.updates.every_hours = self.updates.every_hours.clamp(1, 365 * 24);
         let c = &mut self.classifier;
         c.tag_threshold =
             if c.tag_threshold.is_finite() { c.tag_threshold.clamp(0.2, 0.95) } else { 0.5 };

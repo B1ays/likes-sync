@@ -8,6 +8,18 @@ use crate::{desktop, placement};
 
 const TITLE: &str = "Likes Sync";
 
+/// Says why there is no window.
+fn tell(text: &str) {
+    eprintln!("{text}");
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MessageBoxW};
+        use windows::core::HSTRING;
+        // SAFETY: both strings live until the call returns
+        unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(TITLE), MB_ICONWARNING) };
+    }
+}
+
 pub fn main() -> i32 {
     #[cfg(target_os = "linux")]
     if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
@@ -18,6 +30,11 @@ pub fn main() -> i32 {
         focus_existing();
         return 0;
     };
+    // the background service will not start, so the window would have nothing to show
+    if likes_core::paths::db_file().is_ok_and(|f| likes_core::db::Db::is_newer(&f)) {
+        tell(likes_core::t!(error.newer_library));
+        return 1;
+    }
     #[cfg(target_os = "linux")]
     use_x11_without_wayland();
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {

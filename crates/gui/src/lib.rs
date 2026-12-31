@@ -13,4 +13,5 @@ pub mod palette;
 pub mod shell;
 mod sidebar;
 pub mod ui;
+pub mod updates;
 pub mod viewer;

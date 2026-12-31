@@ -72,6 +72,7 @@ pub async fn sign_out() {
 
 #[derive(Deserialize)]
 pub struct Info {
+    pub version: String,
     pub mode: String,
     #[serde(default)]
     pub os: String,
@@ -331,6 +332,11 @@ pub async fn call(req: Request) -> Result<Response, String> {
         Request::HideRemovedPlugin { platform } => {
             post_ok(&format!("/api/v1/plugins/removed/{}/hide", platform.as_str()), None).await?
         }
+        Request::CheckUpdates => post_ok("/api/v1/updates/check", None).await?,
+        Request::InstallUpdate => post_ok("/api/v1/updates/install", None).await?,
+        Request::CancelUpdate => post_ok("/api/v1/updates/cancel", None).await?,
+        Request::ReleaseNotes => Response::ReleaseNotes(get("/api/v1/updates/notes").await?),
+        Request::HideUpdate => post_ok("/api/v1/updates/hide", None).await?,
         Request::StartOAuthLogin { .. }
         | Request::Browsers
         | Request::BrowserOAuth { .. }

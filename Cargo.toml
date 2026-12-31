@@ -19,6 +19,7 @@ likes-providers = { path = "crates/providers" }
 likes-plugins = { path = "crates/plugins" }
 likes-classifier = { path = "crates/classifier" }
 likes-gui = { path = "crates/gui" }
+likes-signature = { path = "crates/signature" }
 
 anyhow = "1"
 thiserror = "2"
@@ -26,7 +27,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
 tokio = { version = "1", features = ["full"] }
-rusqlite = { version = "0.44", features = ["bundled", "functions"] }
+rusqlite = { version = "0.44", features = ["backup", "bundled", "functions"] }
 directories = "6"
 blake3 = "1"
 tracing = "0.1"

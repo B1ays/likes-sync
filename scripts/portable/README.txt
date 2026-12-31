@@ -37,7 +37,7 @@ nuget.org. You can change the choice in the settings.
 
 Where the data is
 -----------------
-The program does not write to its own folder, so you can move it or replace it
+The program keeps no data in its own folder, so you can move it or replace it
 with a new version without losing anything:
 * settings:              %APPDATA%\likes-sync
 * database, models, log: %LOCALAPPDATA%\likes-sync
@@ -57,7 +57,9 @@ the connection is not encrypted.
 </web>
 Updating
 --------
-Close the program (icon by the clock, "Quit") and replace likes-sync.exe and the
+The program tells about a new version and installs it with the "Update" button; how often
+it looks is set in Settings, "Updates". By hand:
+close the program (icon by the clock, "Quit") and replace likes-sync.exe and the
 components and web folders with the new ones. Without the components folder
 pictures are not sorted. The files likes-syncd.exe and likes-login.exe from
 old versions are no longer needed and can be deleted. Settings and data stay.

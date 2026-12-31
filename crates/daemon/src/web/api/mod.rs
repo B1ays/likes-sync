@@ -6,6 +6,7 @@ mod local;
 mod plugins;
 mod settings;
 mod sync;
+mod updates;
 
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
@@ -105,6 +106,7 @@ pub(super) fn routes() -> Router<Ctx> {
             post(|State(c): State<Ctx>| async move { call(&c, IpcRequest::CancelMoving).await }),
         )
         .merge(local::routes())
+        .merge(updates::routes())
         .route("/search", post(library::search))
         .route("/tags", get(library::tags))
         .route(
@@ -144,6 +146,7 @@ fn reply(r: IpcResponse) -> Response {
         })
         .into_response(),
         IpcResponse::Tags(t) => Json(t).into_response(),
+        IpcResponse::ReleaseNotes(n) => Json(n).into_response(),
         IpcResponse::Plugins(p) => Json(p).into_response(),
         IpcResponse::PluginCheck(p) => Json(p).into_response(),
         IpcResponse::ApiTokens(t) => Json(t).into_response(),

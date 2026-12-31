@@ -28,6 +28,13 @@ pub fn short_date(t: DateTime<Local>) -> String {
     t!(format.short_date, day = t.day(), month = month)
 }
 
+/// "15 января"
+pub fn day(t: DateTime<Utc>) -> String {
+    let t = t.with_timezone(&Local);
+    let month = t!(format.full_months).split(' ').nth(t.month0() as usize).unwrap_or_default();
+    t!(format.short_date, day = t.day(), month = month)
+}
+
 /// "Сегодня, 13:29" / "Вчера, 09:10" / "16 дек, 21:04"
 pub fn when(t: DateTime<Utc>) -> String {
     day_and_time(t, t!(format.today), t!(format.yesterday))

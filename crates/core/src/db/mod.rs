@@ -19,11 +19,12 @@ mod text;
 use std::cell::RefCell;
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OpenFlags};
 
 use crate::config::Homes;
+use crate::t;
 
 pub use homes::{Member, Placed, Settled, Stored, settle};
 pub use local::{FoundFile, KnownFile};
@@ -49,7 +50,29 @@ impl Db {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        Self::init(Connection::open(path)?)
+        let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        // without a copy the program still has to work: a full disk must not lock the library
+        if let Err(e) = schema::back_up(&conn, &path.with_file_name("backup")) {
+            tracing::warn!("no copy of the database before its update: {e:#}");
+        }
+        Self::init(conn)
+    }
+
+    /// Whether a newer version of the program has changed the database, so that this one
+    /// will not open it.
+    pub fn is_newer(path: &Path) -> bool {
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .is_ok_and(|conn| schema::is_newer(&conn).unwrap_or(false))
+    }
+
+    /// After a newer version of the program did not work: puts back the copy made before it
+    /// changed the database. What it left stays next to the copy.
+    pub fn go_back(path: &Path) -> Result<()> {
+        if !Self::is_newer(path) {
+            return Ok(());
+        }
+        schema::go_back(path)
     }
 
     /// A second connection to a database that is open already, only for reading: it does
@@ -73,6 +96,9 @@ impl Db {
     }
 
     fn init(conn: Connection) -> Result<Self> {
+        if schema::is_newer(&conn)? {
+            bail!(t!(error.newer_library));
+        }
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;

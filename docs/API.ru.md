@@ -112,6 +112,11 @@
 | `POST /api/v1/media/retry-failed` | — | 204, повторить неудачные загрузки |
 | `POST /api/v1/components/download` | `{"component":"siglip"}` или `{}` | 204, скачать один компонент (`siglip`, `siglip_text`, `tagger`, `ocr`, `runtime`, `direct_ml`, `tensor_rt`, `pixai`) или все недостающие для текущих настроек. `folders`, классификатор папок, поставляется с программой: если он есть в `required`, но не в `installed`, его файл потерян и картинки не сортируются. Состояние доступно в `components` ответа `/api/v1/status` и событий `status` |
 | `POST /api/v1/library/reclassify` | — | 204, заново разобрать и разложить все файлы |
+| `GET /api/v1/updates/notes` | — | что нового в версиях после этой: `[{"version", "published", "text"}]`, текст в Markdown. Какая версия вышла, видно в `updates` ответа `/api/v1/status` |
+| `POST /api/v1/updates/check` | — | 204, проверить новую версию сейчас |
+| `POST /api/v1/updates/install` (сессия) | — | 204, скачать новую версию и перезапуститься с ней, когда закончится другая работа; действует, если `updates.way` в состоянии равно `install` |
+| `POST /api/v1/updates/cancel` (сессия) | — | 204, остановить обновление, пока программа не начала перезапуск |
+| `POST /api/v1/updates/hide` | — | 204, убрать сообщение о новой версии |
 | `POST /api/v1/library/folders/move` (сессия) | `{"old": "C:\\Old", "new": "D:\\New"}` | 204, файлы папки `old` (см. `folders` в `/api/v1/stats`) теперь в `new`. Сами файлы не перемещаются; 400, если их там нет |
 | `POST /api/v1/library/folders/plan` (сессия) | `{"platform": "pixiv", "path": "D:\\Pixiv"}` | `{"path", "files", "bytes", "copies", "free"}`: что перенесёт такая папка. Без `platform` — общая папка, без `path` — возврат в общую |
 | `POST /api/v1/library/folders/set` (сессия) | то же и `"move_files": true` | 204, новые файлы сохраняются туда, прежние переносятся, если попросить. Состояние в `moving` ответа `/api/v1/status` |

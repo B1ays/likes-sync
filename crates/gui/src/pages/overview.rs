@@ -56,6 +56,7 @@ pub fn render(s: &mut Shell, p: &Palette, cx: &mut Context<Shell>) -> impl IntoE
 
     let head = div().child(super::header(p, t!(nav.overview), t!(overview.subtitle), actions));
     let body = div()
+        .children(crate::updates::banner(s, p, cx))
         .children(super::folders::warnings(s, p, cx))
         .children(s.status.as_ref().and_then(|st| st.components.as_ref()).and_then(|state| {
             let block = crate::components::progress(p, state).or_else(|| {

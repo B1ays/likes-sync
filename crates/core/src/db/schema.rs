@@ -1,7 +1,9 @@
 //! Tables and their changes since the first version. A step that has shipped is never
 //! edited: a change is a new step at the end.
 
-use anyhow::Result;
+use std::path::Path;
+
+use anyhow::{Context as _, Result};
 use rusqlite::Connection;
 
 pub(super) const SCHEMA: &[&str] = &[
@@ -185,11 +187,71 @@ pub(super) const SCHEMA: &[&str] = &[
     ",
 ];
 
+/// The version of the database: how many steps of `SCHEMA` it went through.
+fn version(conn: &Connection) -> Result<usize> {
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    Ok(usize::try_from(version)?)
+}
+
+/// Whether a newer version of the program has changed the database: this one does not
+/// know its structure.
+pub(super) fn is_newer(conn: &Connection) -> Result<bool> {
+    Ok(version(conn)? > SCHEMA.len())
+}
+
 /// Brings a database of any earlier version up to date.
 pub(super) fn migrate(conn: &Connection) -> Result<()> {
-    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    for (i, sql) in SCHEMA.iter().enumerate().skip(version as usize) {
+    for (i, sql) in SCHEMA.iter().enumerate().skip(version(conn)?) {
         conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", i + 1))?;
     }
     Ok(())
+}
+
+/// Copies the database to `dir` if `migrate` is about to change it: with the copy one can
+/// go back to the earlier version of the program. Only the last copy is kept.
+pub(super) fn back_up(conn: &Connection, dir: &Path) -> Result<()> {
+    let version = version(conn)?;
+    if version == 0 || version >= SCHEMA.len() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir)?;
+    let copy = dir.join(format!("likes-v{version}.sqlite3"));
+    let part = dir.join("likes.part");
+    // left by a copy that was cut short
+    std::fs::remove_file(&part).ok();
+    conn.backup("main", &part, None::<fn(rusqlite::backup::Progress)>)?;
+    std::fs::rename(&part, &copy)?;
+    for old in std::fs::read_dir(dir)?.flatten().map(|e| e.path()) {
+        let ours = old
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("likes-v") && n.ends_with(".sqlite3"));
+        if ours && old != copy {
+            std::fs::remove_file(old).ok();
+        }
+    }
+    Ok(())
+}
+
+/// Puts the newest copy this version can open in place of the database.
+pub(super) fn go_back(path: &Path) -> Result<()> {
+    let dir = path.parent().context("no folder")?.join("backup");
+    let copies = (1..=SCHEMA.len()).rev().map(|v| dir.join(format!("likes-v{v}.sqlite3")));
+    let copy = copies.into_iter().find(|c| c.is_file()).context("no copy of the database")?;
+    let part = dir.join("likes.part");
+    std::fs::copy(&copy, &part)?;
+    // the database and what is not written into it yet belong together
+    for end in ["-wal", "-shm", ""] {
+        let with = |file: &Path| {
+            let mut name = file.as_os_str().to_owned();
+            name.push(end);
+            std::path::PathBuf::from(name)
+        };
+        let (from, to) = (with(path), with(&dir.join("failed.sqlite3")));
+        std::fs::remove_file(&to).ok();
+        if from.exists() {
+            std::fs::rename(from, to)?;
+        }
+    }
+    Ok(std::fs::rename(part, path)?)
 }

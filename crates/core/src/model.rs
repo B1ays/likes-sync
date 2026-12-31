@@ -373,6 +373,97 @@ pub struct DaemonStatus {
     /// The library in a browser (experimental).
     #[serde(default)]
     pub web: WebStatus,
+    /// New versions of the program.
+    #[serde(default)]
+    pub updates: UpdateStatus,
+}
+
+/// What is known about new versions of the program.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateStatus {
+    /// The last time the list of versions was read.
+    pub checked_at: Option<DateTime<Utc>>,
+    pub checking: bool,
+    /// The last attempt gave nothing; `checked_at` is of an earlier one.
+    pub failed: bool,
+    /// The newest version, when it is newer than this one.
+    pub release: Option<NewRelease>,
+    /// The user has put the message about `release` away.
+    pub hidden: bool,
+    /// The program was updated, and the user has not put the message about it away.
+    pub updated: bool,
+    pub way: UpdateWay,
+    /// An update is being installed.
+    pub step: Option<UpdateStep>,
+    /// The last update did not work out.
+    pub failure: Option<UpdateFailure>,
+}
+
+/// How far the installation of an update has got.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum UpdateStep {
+    Downloading {
+        done: u64,
+        total: u64,
+    },
+    Preparing,
+    /// Until the sync and other work end.
+    Waiting,
+    Restarting,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpdateFailure {
+    pub version: String,
+    pub why: UpdateTrouble,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateTrouble {
+    Download,
+    /// The package is not what the author signed.
+    Signature,
+    /// The files could not be unpacked or replaced.
+    Files,
+    /// The new version did not start, and the old one is back.
+    Start,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewRelease {
+    pub version: String,
+    pub published: Option<DateTime<Utc>>,
+    /// Bytes of the package for this system.
+    pub size: Option<u64>,
+    /// Its page.
+    pub url: String,
+}
+
+/// How this copy of the program is updated.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateWay {
+    /// The user downloads the new files.
+    #[default]
+    Download,
+    /// The program does it by itself when told to.
+    Install,
+    /// It was installed from a .deb.
+    Package,
+    /// It runs in a container.
+    Image,
+}
+
+/// What is new in a version.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReleaseNotes {
+    pub version: String,
+    pub published: Option<DateTime<Utc>>,
+    /// Markdown.
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

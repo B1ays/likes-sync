@@ -22,6 +22,7 @@ pub mod protocol;
 pub mod secrets;
 pub mod service;
 pub mod text;
+pub mod updates;
 #[cfg(feature = "native")]
 pub mod xmp;
 

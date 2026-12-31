@@ -30,6 +30,7 @@ const STATUS_MAX: f32 = 110.;
 pub(crate) enum Spot {
     Logo,
     Nav(usize),
+    Update,
     Status,
     SignOut,
 }
@@ -155,6 +156,26 @@ impl Shell {
                 (row, label)
             })
             .collect();
+        let update = crate::updates::in_sidebar(self).map(|text| {
+            let row = ui::card(&p)
+                .id("sidebar-update")
+                .h(px(ITEM))
+                .flex_none()
+                .mb(px(GAP))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .overflow_hidden()
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.accent_text)
+                .tab_to(&p, p.side)
+                .cursor_pointer()
+                .on_hover(Self::hover(cx, Spot::Update))
+                .on_click(Self::on(cx, |s, _, cx| crate::updates::open(s, cx)))
+                .child(ui::icon(IconName::ArrowDown, 16., p.accent_text).flex_none());
+            (row, text)
+        });
         let status_hover = Self::hover(cx, Spot::Status);
         let sign_out = (!self.caps.local).then(|| {
             div()
@@ -220,6 +241,10 @@ impl Shell {
                     )
                     .children(nav.into_iter().map(|(row, text)| row.child(label(text.get()))))
                     .child(div().flex_1())
+                    .children(update.map(|(row, text)| {
+                        let text = div().flex_none().whitespace_nowrap().opacity(words).child(text);
+                        row.pl(px(11.)).child(text)
+                    }))
                     .child(
                         ui::card(&p)
                             .id("sidebar-status")
@@ -274,6 +299,7 @@ impl Shell {
         let lines: Vec<SharedString> = match spot {
             Spot::Logo => vec![t!(sidebar.expand).into()],
             Spot::Nav(i) => vec![NAV.get(i)?.2.get().into()],
+            Spot::Update => vec![crate::updates::in_sidebar(self)?.into()],
             Spot::Status => {
                 let (_, title, note) = self.service_state(p);
                 vec![title.into(), note.into()]
@@ -285,6 +311,7 @@ impl Shell {
         let row = match spot {
             Spot::Logo => row.top(px(PAD_Y + 2.)).h(px(LOGO)),
             Spot::Nav(i) => row.top(px(PAD_Y + HEAD + GAP + i as f32 * (ITEM + GAP))).h(px(ITEM)),
+            Spot::Update => row.bottom(px(PAD_Y + sign_out + ITEM + 2. * GAP)).h(px(ITEM)),
             Spot::Status => row.bottom(px(PAD_Y + sign_out)).h(px(ITEM)),
             Spot::SignOut => row.bottom(px(PAD_Y)).h(px(SIGN_OUT)),
         };

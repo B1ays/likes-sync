@@ -60,6 +60,7 @@ pub struct App {
     /// Held by a sync from its start to its end.
     pub(crate) syncing: tokio::sync::Mutex<()>,
     pub(crate) changing_plugins: tokio::sync::Mutex<()>,
+    pub(crate) updates: crate::updates::Updates,
     /// Signals the main thread to quit (tray / IPC shutdown).
     pub quit: Box<dyn Fn() + Send + Sync>,
     /// Starts the process again (to load another onnxruntime).
@@ -144,6 +145,7 @@ impl App {
                 looking_done: 0,
                 looking_total: 0,
                 web: Default::default(),
+                updates: Default::default(),
             }),
             wake: Notify::new(),
             sync_requested: Default::default(),
@@ -165,6 +167,7 @@ impl App {
             folders: Default::default(),
             syncing: Default::default(),
             changing_plugins: Default::default(),
+            updates: Default::default(),
             quit,
             restart,
         }))

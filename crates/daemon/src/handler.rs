@@ -257,6 +257,24 @@ impl Handler for IpcHandler {
             }
             Request::RemovePlugin { name } => done(plugins::remove(app, &name).await),
             Request::HideRemovedPlugin { platform } => done(plugins::hide(app, platform).await),
+            Request::CheckUpdates => {
+                let app = app.clone();
+                tokio::spawn(async move { crate::updates::check(&app).await });
+                Response::Ok
+            }
+            Request::InstallUpdate => {
+                tokio::spawn(crate::updates::install(app.clone()));
+                Response::Ok
+            }
+            Request::CancelUpdate => {
+                app.updates.cancel.notify_one();
+                Response::Ok
+            }
+            Request::ReleaseNotes => Response::ReleaseNotes(crate::updates::release_notes(app)),
+            Request::HideUpdate => {
+                crate::updates::hide(app);
+                Response::Ok
+            }
             Request::Subscribe => Response::error("subscribe is handled by the transport"),
             Request::Shutdown => {
                 app.quit_all();
@@ -332,6 +350,9 @@ async fn set_settings(app: &Arc<App>, new: likes_core::config::Settings) -> Resp
         && let Err(e) = app.db.lock().unwrap().set_homes(&new.homes())
     {
         app.log(LogLevel::Error, format!("{e:#}"));
+    }
+    if (new.updates != old.updates) || (new.onboarding != old.onboarding) {
+        app.updates.wake.notify_one();
     }
     if new.sync_interval_minutes != old.sync_interval_minutes {
         app.update_status(|s| s.next_sync = None);

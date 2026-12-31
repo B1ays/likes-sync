@@ -708,3 +708,62 @@ fn a_reader_does_not_wait_for_a_write() {
     drop((db, reader));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn an_update_of_the_database_leaves_a_copy() {
+    let dir = std::env::temp_dir().join(format!("likes-copy-test-{}", std::process::id()));
+    let (path, copies) = (dir.join("likes.sqlite3"), dir.join("backup"));
+    std::fs::create_dir_all(&copies).unwrap();
+    std::fs::write(copies.join("likes-v3.sqlite3"), "older").unwrap();
+    let old = SCHEMA.len() - 1;
+    let conn = Connection::open(&path).unwrap();
+    for sql in &SCHEMA[..old] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.pragma_update(None, "user_version", old as i64).unwrap();
+    drop(conn);
+
+    drop(Db::open(&path).unwrap());
+    let names = || {
+        let files = std::fs::read_dir(&copies).unwrap().flatten();
+        files.map(|e| e.file_name().into_string().unwrap()).collect::<Vec<_>>()
+    };
+    let copy = format!("likes-v{old}.sqlite3");
+    assert_eq!(names(), [copy.as_str()], "only the last copy is kept");
+    let version = |p: &Path| {
+        let conn = Connection::open(p).unwrap();
+        conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap() as usize
+    };
+    assert_eq!((version(&copies.join(&copy)), version(&path)), (old, SCHEMA.len()));
+
+    // nothing to update: the copy stays as it is
+    drop(Db::open(&path).unwrap());
+    assert_eq!((names(), version(&copies.join(&copy))), (vec![copy.clone()], old));
+
+    // a newer version has changed it and did not work
+    Db::go_back(&path).unwrap();
+    assert_eq!(version(&path), SCHEMA.len(), "nothing to go back from");
+    let conn = Connection::open(&path).unwrap();
+    conn.pragma_update(None, "user_version", SCHEMA.len() as i64 + 1).unwrap();
+    drop(conn);
+    Db::go_back(&path).unwrap();
+    assert_eq!(version(&path), old);
+    assert_eq!(version(&copies.join("failed.sqlite3")), SCHEMA.len() + 1);
+    drop(Db::open(&path).unwrap());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_database_of_a_newer_version_is_left_alone() {
+    let dir = std::env::temp_dir().join(format!("likes-newer-test-{}", std::process::id()));
+    let path = dir.join("likes.sqlite3");
+    assert!(!Db::is_newer(&path));
+    drop(Db::open(&path).unwrap());
+    assert!(!Db::is_newer(&path));
+    let conn = Connection::open(&path).unwrap();
+    conn.pragma_update(None, "user_version", SCHEMA.len() as i64 + 1).unwrap();
+    drop(conn);
+    assert!(Db::is_newer(&path));
+    assert!(Db::open(&path).is_err());
+    std::fs::remove_dir_all(&dir).ok();
+}
