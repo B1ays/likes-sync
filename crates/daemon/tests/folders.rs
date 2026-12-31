@@ -173,6 +173,33 @@ async fn a_service_gets_a_folder_and_gives_it_back() {
     assert_eq!(files(&next), ["Drawings/x.png"]);
     assert_eq!(files(&all), [""; 0]);
     assert!(stats().await.misplaced.is_empty(), "nothing is left to ask about");
+
+    // each service has the picture in its folder, and one of the two was deleted by hand:
+    // the other is the last and is not removed
+    ask(set(text(&new), true)).await;
+    moved(&app).await;
+    assert_eq!(files(&new), ["Drawings/pixiv_a_twin_0.png"]);
+    std::fs::remove_file(next.join("Drawings/x.png")).unwrap();
+    ask(set(None, true)).await;
+    moved(&app).await;
+    assert_eq!(files(&next), ["Drawings/pixiv_a_twin_0.png"]);
+    assert_eq!(files(&new), [""; 0]);
+    assert_eq!(path(x), path(twin));
+
+    // moving stops half way when the new place holds a folder of the user; nothing changes
+    let around = dir.join("around");
+    std::fs::create_dir_all(around.join("Mine")).unwrap();
+    std::fs::create_dir_all(around.join("Drawings")).unwrap();
+    std::fs::copy(path(x), around.join("Drawings/pixiv_a_twin_0.png")).unwrap();
+    let mine = around.join("Mine").to_string_lossy().into_owned();
+    let add = Request::AddLocalFolder { path: mine, skipped: vec![] };
+    assert!(matches!(ask(add).await, Response::Ok));
+    let before = path(x);
+    let to = around.to_string_lossy().into_owned();
+    let request = Request::MoveFolder { old: next.to_string_lossy().into_owned(), new: to };
+    assert!(matches!(ask(request).await, Response::Error { .. }));
+    assert_eq!(path(x), before);
+    assert_eq!(app.settings().storage_root, next);
     drop(app);
     let _ = std::fs::remove_dir_all(&dir);
 }

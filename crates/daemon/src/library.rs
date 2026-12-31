@@ -53,6 +53,9 @@ pub fn spawn(app: &Arc<App>, pass: Pass) {
     if pass == Pass::All && app.resort_all.swap(true, Ordering::SeqCst) {
         return;
     }
+    if pass == Pass::Place {
+        app.placing.fetch_add(1, Ordering::SeqCst);
+    }
     let app = app.clone();
     tokio::spawn(async move {
         while app.resort_running.swap(true, Ordering::SeqCst) {
@@ -68,6 +71,9 @@ pub fn spawn(app: &Arc<App>, pass: Pass) {
         app.end_sorting();
         if pass == Pass::All {
             app.resort_all.store(false, Ordering::SeqCst);
+        }
+        if pass == Pass::Place {
+            app.placing.fetch_sub(1, Ordering::SeqCst);
         }
         app.resort_running.store(false, Ordering::SeqCst);
         if let Err(e) = r {
@@ -290,12 +296,8 @@ async fn one(
                 Some(p) => p,
                 None => crate::sync::picture(bytes.clone().into(), settings).await?,
             };
-            let a = match picture {
-                Ok(p) => crate::sync::analyze(app, p).await?.context("model unloaded")?,
-                Err(e) => Err(e),
-            };
-            let a = match a {
-                Ok(a) => a,
+            let picture = match picture {
+                Ok(p) => p,
                 Err(e) => {
                     // don't retry an undecodable file after every sync
                     if pass == Pass::Missing && !t.tagged {
@@ -304,6 +306,8 @@ async fn one(
                     return Err(e);
                 }
             };
+            // when the models fail, the file keeps what is known of it until the next pass
+            let a = crate::sync::analyze(app, picture).await?.context("model unloaded")??;
             if pass == Pass::Missing && t.tagged && !a.pixai {
                 // PixAI stopped meanwhile: the tags are from WD already
                 return Ok(None);

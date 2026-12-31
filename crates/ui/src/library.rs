@@ -49,9 +49,12 @@ fn folders() -> Result<()> {
 fn moved(old: &str, new: &str) -> Result<()> {
     let (db, mut settings) = open()?;
     let new = std::path::absolute(new)?;
+    let now = settings.homes();
+    // new files go on to the same library
+    let current = settings.folder_moved(Path::new(old), &new);
+    likes_daemon::check_folders(&db, &now, &settings.clone().normalized(), None)?;
     db.move_root(old, &new, || {
-        // new files go on to the same library
-        if !settings.folder_moved(Path::new(old), &new) {
+        if !current {
             return Ok(());
         }
         // settings never saved before: a library with files is past the first-run steps

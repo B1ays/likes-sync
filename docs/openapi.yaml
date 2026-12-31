@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Likes Sync API
-  version: 0.2.0
+  version: 0.3.0
   summary: Web API of Likes Sync — sync, library, sources, settings, tokens and events.
   description: |
     The same handler serves the program's window and this API, so everything the
@@ -389,7 +389,7 @@ paths:
               schema: { type: string }
               example: |
                 event: status
-                data: {"version":"0.2.0","phase":"idle",…}
+                data: {"version":"0.3.0","phase":"idle",…}
 
         "401": { $ref: "#/components/responses/Unauthorized" }
 
@@ -449,7 +449,7 @@ paths:
                   files: { type: integer }
                   bytes: { type: integer }
                   copies: { type: integer, description: Of them, files that services with another folder have too }
-                  free: { type: integer, description: Free bytes on the drive; omitted when unknown }
+                  free: { type: [integer, "null"], description: Free bytes on the drive; null when unknown }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -1083,7 +1083,7 @@ paths:
     put:
       tags: [settings]
       summary: Replace the settings
-      description: "`web` and `autostart` cannot be changed through the API and keep their values."
+      description: "`web` and `autostart` cannot be changed through the API and keep their values. So does `storage_root` when a token is used."
       requestBody:
         required: true
         content:
@@ -1097,7 +1097,7 @@ paths:
     patch:
       tags: [settings]
       summary: Change some settings (JSON Merge Patch, RFC 7396)
-      description: Objects merge, null removes (the default comes back), anything else replaces. `web` and `autostart` are kept.
+      description: Objects merge, null removes (the default comes back), anything else replaces. `web` and `autostart` are kept, with a token `storage_root` too.
       requestBody:
         required: true
         content:
@@ -1328,11 +1328,13 @@ components:
         sorting_cancellable: { type: boolean, description: The pass may be stopped }
         sorting_cancelling: { type: boolean, description: The pass was told to stop and is finishing a file }
         moving:
-          description: Files on their way to the folders of their services. Omitted while idle.
-          type: object
+          description: Files on their way to the folders of their services. Null or omitted while idle.
+          type: [object, "null"]
           required: [done, total]
           properties:
-            platform: { $ref: "#/components/schemas/Platform" }
+            platform:
+              oneOf: [{ $ref: "#/components/schemas/Platform" }, { type: "null" }]
+              description: Null when the files of all services are moved
             done: { type: integer }
             total: { type: integer }
             cancelling: { type: boolean }
@@ -1652,12 +1654,13 @@ components:
               present: { type: boolean, description: "False: its files are not there" }
         misplaced:
           type: array
-          description: Files outside the folder of their service, per service and in total (without `platform`)
+          description: Files outside the folder of their service, per service and in total (`platform` is null)
           items:
             type: object
             required: [files, bytes]
             properties:
-              platform: { $ref: "#/components/schemas/Platform" }
+              platform:
+                oneOf: [{ $ref: "#/components/schemas/Platform" }, { type: "null" }]
               files: { type: integer }
               bytes: { type: integer }
         by_platform: { type: array, items: { $ref: "#/components/schemas/PlatformSummary" } }

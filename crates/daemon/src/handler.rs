@@ -297,6 +297,9 @@ async fn move_folder(app: &Arc<App>, old: String, new: String) -> Response {
     let mut settings = app.settings();
     // new files go on to the same library
     let current = settings.folder_moved(std::path::Path::new(&old), &new);
+    if let Err(e) = crate::moving::check(app, &settings.clone().normalized(), None) {
+        return Response::error(format!("{e:#}"));
+    }
     // both change or neither: the settings are saved before the database keeps its change
     let saved = settings.clone();
     let save = move || if current { saved.save() } else { Ok(()) };

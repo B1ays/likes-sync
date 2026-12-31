@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 
 use anyhow::{Context, Result, bail};
 use likes_core::config::Homes;
-use likes_core::db::{Member, Placed, settle};
+use likes_core::db::{Db, Member, Placed, Stored, settle};
 use likes_core::model::{FolderKind, FolderPlan, MovingFiles, Platform};
 use likes_core::{Settings, t};
 use likes_ipc::LogLevel;
@@ -52,8 +52,19 @@ fn with_folder(app: &App, platform: Option<Platform>, path: Option<&str>) -> Res
 
 /// Whether the folders of these settings can be told apart.
 pub(crate) fn check(app: &App, new: &Settings, platform: Option<Platform>) -> Result<()> {
+    let now = app.settings().homes();
+    check_folders(&app.db.lock().unwrap(), &now, new, platform)
+}
+
+/// The same for a program that does not run. `now`: the folders in use.
+pub fn check_folders(
+    db: &Db,
+    now: &Homes,
+    new: &Settings,
+    platform: Option<Platform>,
+) -> Result<()> {
     let homes = new.homes();
-    if homes == app.settings().homes() {
+    if homes == *now {
         return Ok(());
     }
     if let Some(p) = platform
@@ -62,7 +73,7 @@ pub(crate) fn check(app: &App, new: &Settings, platform: Option<Platform>) -> Re
     {
         bail!("{}", t!(storage.folder_taken, service = other.title()));
     }
-    let added = app.db.lock().unwrap().local_folders()?;
+    let added = db.local_folders()?;
     for home in homes.all() {
         crate::local::check_home(home, &added)?;
         // one of the folders that pictures are sorted into
@@ -73,7 +84,7 @@ pub(crate) fn check(app: &App, new: &Settings, platform: Option<Platform>) -> Re
                 first.is_some_and(|part| part.as_os_str() == name)
             })
         });
-        if inside_sorted || app.db.lock().unwrap().others_inside(home, &homes)? {
+        if inside_sorted || db.others_inside(home, &homes)? {
             bail!("{}", t!(storage.folder_of_others, path = home.display()));
         }
     }
@@ -268,11 +279,20 @@ fn one(app: &App, hash: &str, only: Option<Platform>) -> Result<()> {
         let settings = app.settings();
         let homes = settings.homes();
         let before = app.db.lock().unwrap().members(hash)?;
-        let plan = settle(&before, &homes, only);
+        if before.is_empty() {
+            // its service has gone with the plugin
+            return Ok(());
+        }
+        let on_disk = |path: &String| Path::new(path).is_file();
+        let away = |f: &Stored| f.root.as_ref().is_some_and(|root| !Path::new(root).is_dir());
+        let plan = settle(&before, &homes, only, &|f| on_disk(&f.path) || away(f));
         // a file that cannot be removed now would be left for good
         let mut leaving = before.iter().filter_map(|m| m.file.as_ref());
-        let away = |root: &String| !Path::new(root).is_dir();
-        if leaving.any(|f| plan.gone.contains(&f.path) && f.root.as_ref().is_some_and(away)) {
+        if leaving.any(|f| plan.gone.contains(&f.path) && away(f)) {
+            return Err(Away.into());
+        }
+        // nor is one removed for the sake of a file that cannot be seen
+        if plan.gone.iter().any(on_disk) && !plan.keep.iter().all(|(_, path)| on_disk(path)) {
             return Err(Away.into());
         }
         let mut copied = Vec::new();

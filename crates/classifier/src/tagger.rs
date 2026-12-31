@@ -38,6 +38,18 @@ pub(crate) enum Device<'a> {
     TensorRt(&'a TensorRt),
 }
 
+/// A card that answers, but not what it should.
+#[derive(Debug)]
+struct WrongNumbers(f32);
+
+impl std::fmt::Display for WrongNumbers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "wrong numbers for the test picture ({:.3})", self.0)
+    }
+}
+
+impl std::error::Error for WrongNumbers {}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TagDef {
     pub name: String,
@@ -53,6 +65,8 @@ pub struct Tagger {
     pub pixai: bool,
     /// Runs with TensorRT RTX.
     pub tensorrt: bool,
+    /// Runs on the graphics card, with TensorRT RTX or DirectML.
+    pub(crate) gpu: bool,
     pub tags: Vec<TagDef>,
 }
 
@@ -96,8 +110,12 @@ impl Tagger {
             _ => (crate::session(env, model, matches!(device, Device::DirectMl))?, true),
         };
         let tagger = Self::new(env, session, tags, true, device);
-        if let (Err(_), Device::TensorRt(t)) = (&tagger, device) {
-            t.wrong(new);
+        if let (Err(e), Device::TensorRt(t)) = (&tagger, device) {
+            let wrong = e.is::<WrongNumbers>();
+            // the card may only have been busy: a model made just now is kept for another try
+            if wrong || !new {
+                t.wrong(wrong && new);
+            }
         }
         tagger
     }
@@ -113,8 +131,10 @@ impl Tagger {
         let output = session.outputs().first().context("tagger has no output")?.name().to_string();
         let features = if pixai { PIXAI_FEATURES } else { FEATURES };
         let tensorrt = matches!(device, Device::TensorRt(_));
+        let gpu = !matches!(device, Device::Processor);
         let _env = env.clone();
-        let mut tagger = Self { _env, session, input, output, features, pixai, tensorrt, tags };
+        let mut tagger =
+            Self { _env, session, input, output, features, pixai, tensorrt, gpu, tags };
         if tensorrt {
             tagger.check()?;
         }
@@ -136,10 +156,9 @@ impl Tagger {
         crate::normalize(&mut seen);
         crate::normalize(&mut known);
         let alike: f32 = seen.iter().zip(&known).map(|(a, b)| a * b).sum();
-        anyhow::ensure!(
-            seen.len() == known.len() && alike > 0.99,
-            "wrong numbers for the test picture ({alike:.3})"
-        );
+        if seen.len() != known.len() || alike <= 0.99 || alike.is_nan() {
+            return Err(WrongNumbers(alike).into());
+        }
         Ok(())
     }
 

@@ -746,8 +746,12 @@ fn an_update_of_the_database_leaves_a_copy() {
     let conn = Connection::open(&path).unwrap();
     conn.pragma_update(None, "user_version", SCHEMA.len() as i64 + 1).unwrap();
     drop(conn);
+    assert!(Db::go_back(&path).is_err(), "the copy is from long ago");
+    assert_eq!(version(&path), SCHEMA.len() + 1);
+    let last = copies.join(format!("likes-v{}.sqlite3", SCHEMA.len()));
+    drop(Db::open(&last).unwrap());
     Db::go_back(&path).unwrap();
-    assert_eq!(version(&path), old);
+    assert_eq!(version(&path), SCHEMA.len());
     assert_eq!(version(&copies.join("failed.sqlite3")), SCHEMA.len() + 1);
     drop(Db::open(&path).unwrap());
     std::fs::remove_dir_all(&dir).ok();

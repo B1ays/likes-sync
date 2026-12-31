@@ -4,6 +4,7 @@
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -142,7 +143,10 @@ async fn install(app: &Arc<App>, release: &Release) -> Step<bool> {
         _ = app.updates.cancel.notified() => return Ok(false),
     };
     show(app, |s| s.step = Some(UpdateStep::Restarting));
-    because(UpdateTrouble::Files, hand_over())?;
+    if let Err(e) = hand_over() {
+        app.resort_running.store(false, Ordering::SeqCst);
+        return Err((UpdateTrouble::Files, e));
+    }
     // nothing starts any more: the lock goes away with the process
     std::mem::forget(quiet);
     app.quit_all();
@@ -291,25 +295,36 @@ fn unpack(package: impl std::io::Read + std::io::Seek, to: &Path) -> Result<()> 
             continue;
         }
         std::fs::create_dir_all(path.parent().context("no folder")?)?;
-        let mut file = std::fs::File::create_new(path)?;
+        let mut file = std::fs::File::create_new(&path)?;
         let written = std::io::copy(&mut (&mut entry).take(left + 1), &mut file)?;
         left = left.checked_sub(written).context("the package is too large")?;
+        file.sync_all()?;
     }
     Ok(())
 }
 
-/// Waits until the program does nothing that a restart would cut short, and keeps a sync
-/// from starting.
+/// Waits until the program does nothing that a restart would cut short, and keeps syncs and
+/// sorting from starting.
 async fn quiet(app: &App) -> tokio::sync::MutexGuard<'_, ()> {
     loop {
         let running = app.syncing.lock().await;
+        // nobody would go on with these after the restart
+        let wanted =
+            app.resort_all.load(Ordering::SeqCst) || app.placing.load(Ordering::SeqCst) > 0;
+        let signing_in = app.login_running.lock().unwrap().is_some();
         let s = app.status();
         let busy = s.phase != SyncPhase::Idle
             || s.moving.is_some()
             || s.adding.is_some()
-            || s.components.as_ref().is_some_and(|c| c.download.is_some());
-        if !busy {
+            || s.components.as_ref().is_some_and(|c| c.download.is_some())
+            || signing_in
+            || wanted;
+        if !busy && !app.resort_running.swap(true, Ordering::SeqCst) {
             return running;
+        }
+        // the analysis of new files goes on by itself after the restart
+        if !busy && s.sorting_cancellable && !s.sorting_cancelling {
+            app.cancel_sorting();
         }
         drop(running);
         tokio::time::sleep(Duration::from_secs(1)).await;

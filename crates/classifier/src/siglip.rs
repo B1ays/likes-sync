@@ -8,7 +8,7 @@ use image::DynamicImage;
 use ndarray::Array4;
 use ort::environment::Environment;
 use ort::session::Session;
-use ort::value::Tensor;
+use ort::value::TensorRef;
 
 use crate::normalize;
 
@@ -17,17 +17,19 @@ const SIZE: u32 = 224;
 pub struct Siglip {
     _env: Environment,
     vision: Session,
+    /// Runs on the graphics card.
+    pub(crate) gpu: bool,
 }
 
 impl Siglip {
     pub fn load(env: &Environment, model: &Path, gpu: bool) -> Result<Self> {
-        Ok(Self { vision: crate::session(env, model, gpu)?, _env: env.clone() })
+        Ok(Self { vision: crate::session(env, model, gpu)?, _env: env.clone(), gpu })
     }
 
     /// `input` comes from `preprocess`.
-    pub fn embed(&mut self, input: Array4<f32>) -> Result<Vec<f32>> {
-        let outputs =
-            self.vision.run(ort::inputs!["pixel_values" => Tensor::from_array(input)?])?;
+    pub fn embed(&mut self, input: &Array4<f32>) -> Result<Vec<f32>> {
+        let input = TensorRef::from_array_view(input.view())?;
+        let outputs = self.vision.run(ort::inputs!["pixel_values" => input])?;
         let out = outputs.get("pooler_output").context("SigLIP has no pooler_output")?;
         let mut v: Vec<f32> = out.try_extract_array::<f32>()?.iter().copied().collect();
         normalize(&mut v);

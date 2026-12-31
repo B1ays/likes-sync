@@ -1,7 +1,7 @@
 //! Changing the settings, whole or in part.
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use likes_core::config::Settings;
@@ -11,14 +11,20 @@ use likes_ipc::Request as IpcRequest;
 use serde_json::Value;
 
 use super::call;
+use crate::web::auth::Access;
 use crate::web::{Ctx, error};
 
 /// Keeps what only this computer may change, web access and autostart, and the folders of
-/// services: those have a request of their own, not open to tokens.
-fn keep_local(ctx: &Ctx, mut s: Settings) -> Settings {
+/// services: those have a request of their own. A token changes no folder at all.
+fn keep_local(ctx: &Ctx, access: &Access, mut s: Settings) -> Settings {
     let cur = ctx.app.settings();
     s.autostart = cur.autostart;
-    for p in Platform::all() {
+    if !matches!(access, Access::Session(_)) {
+        s.storage_root = cur.storage_root.clone();
+    }
+    // those of plugins that are off, too
+    let own = [s.homes(), cur.homes()].into_iter().flat_map(|h| h.own.into_keys());
+    for p in own.chain(Platform::all()).collect::<Vec<_>>() {
         let folder = cur.platform(p).folder.clone();
         if s.platform(p).folder != folder {
             s.platform_mut(p).folder = folder;
@@ -28,8 +34,12 @@ fn keep_local(ctx: &Ctx, mut s: Settings) -> Settings {
     s
 }
 
-pub(super) async fn put_settings(State(ctx): State<Ctx>, Json(s): Json<Settings>) -> Response {
-    let settings = keep_local(&ctx, s);
+pub(super) async fn put_settings(
+    State(ctx): State<Ctx>,
+    Extension(access): Extension<Access>,
+    Json(s): Json<Settings>,
+) -> Response {
+    let settings = keep_local(&ctx, &access, s);
     call(&ctx, IpcRequest::SetSettings { settings }).await
 }
 
@@ -52,12 +62,16 @@ fn merge(target: &mut Value, patch: &Value) {
     }
 }
 
-pub(super) async fn patch_settings(State(ctx): State<Ctx>, Json(patch): Json<Value>) -> Response {
+pub(super) async fn patch_settings(
+    State(ctx): State<Ctx>,
+    Extension(access): Extension<Access>,
+    Json(patch): Json<Value>,
+) -> Response {
     let mut cur = serde_json::to_value(ctx.app.settings()).unwrap_or_default();
     merge(&mut cur, &patch);
     match serde_json::from_value::<Settings>(cur) {
         Ok(s) => {
-            let settings = keep_local(&ctx, s);
+            let settings = keep_local(&ctx, &access, s);
             call(&ctx, IpcRequest::SetSettings { settings }).await
         }
         Err(e) => error(StatusCode::BAD_REQUEST, &t!(error.bad_settings, e = e)),

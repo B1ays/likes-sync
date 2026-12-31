@@ -11,7 +11,7 @@ use image::{DynamicImage, Rgb, RgbImage};
 use ndarray::Array4;
 use ort::environment::Environment;
 use ort::session::Session;
-use ort::value::Tensor;
+use ort::value::TensorRef;
 
 use crate::assets::{AssetPaths, OcrPaths};
 use crate::{Accel, GpuRuntime};
@@ -132,10 +132,23 @@ impl Model {
         Ok(&mut self.loaded[i].1)
     }
 
-    /// The first output and its shape.
-    fn run(&mut self, input: Array4<f32>) -> Result<(Vec<usize>, Vec<f32>)> {
+    /// The first output and its shape. The processor takes over when the card fails.
+    fn run(&mut self, input: &Array4<f32>) -> Result<(Vec<usize>, Vec<f32>)> {
+        match self.run_once(input) {
+            Err(e) if self.gpu => {
+                tracing::warn!("{} runs on the processor: {e:#}", self.path.display());
+                self.gpu = false;
+                self.loaded.clear();
+                self.run_once(input)
+            }
+            done => done,
+        }
+    }
+
+    fn run_once(&mut self, input: &Array4<f32>) -> Result<(Vec<usize>, Vec<f32>)> {
         let Loaded { session, input: name, output } = self.fitting(input.shape())?;
-        let out = session.run(ort::inputs![name.as_str() => Tensor::from_array(input)?])?;
+        let input = TensorRef::from_array_view(input.view())?;
+        let out = session.run(ort::inputs![name.as_str() => input])?;
         let a = out[output.as_str()].try_extract_array::<f32>()?;
         let values = a.as_slice().map_or_else(|| a.iter().copied().collect(), <[f32]>::to_vec);
         Ok((a.shape().to_vec(), values))
@@ -313,7 +326,7 @@ impl TextReader {
 
     fn lines_in(&mut self, view: View) -> Result<Vec<Quad>> {
         let View { input, size: (w, h), scale: (kx, ky) } = view;
-        let (shape, map) = self.lines.run(input)?;
+        let (shape, map) = self.lines.run(&input)?;
         let (w, h) = (w as usize, h as usize);
         let &[1, 1, rows, row] = shape.as_slice() else {
             return Err(anyhow!("unexpected map of lines: {shape:?}"));
@@ -357,7 +370,7 @@ impl Reader {
 
     /// The text of a line and how sure the model is of it on average, 0 to 1.
     fn read(&mut self, input: Array4<f32>) -> Result<(String, f32)> {
-        let (shape, probs) = self.model.run(input)?;
+        let (shape, probs) = self.model.run(&input)?;
         let &[1, _, classes] = shape.as_slice() else {
             return Err(anyhow!("unexpected reading: {shape:?}"));
         };

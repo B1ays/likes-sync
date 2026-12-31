@@ -60,6 +60,7 @@ impl App {
         match &*self.sync_cancel.lock().unwrap() {
             Some(c) => {
                 c.cancel();
+                self.sync_requested.store(false, std::sync::atomic::Ordering::SeqCst);
                 self.update_status(|s| s.sync_cancelling = true);
             }
             None => self.sync_requested.store(false, std::sync::atomic::Ordering::SeqCst),

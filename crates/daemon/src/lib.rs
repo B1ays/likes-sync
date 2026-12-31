@@ -30,6 +30,7 @@ use std::time::Duration;
 use anyhow::Result;
 
 pub use app::{App, Mode};
+pub use moving::check_folders;
 
 /// Starts the background work on the current Tokio runtime: the scheduler,
 /// the web server, the classifier; the IPC server for the window on desktops.
@@ -63,7 +64,6 @@ async fn ipc_server(app: Arc<App>) {
 
 /// Runs a sync every `sync_interval_minutes` or when requested.
 pub async fn scheduler(app: Arc<App>) {
-    use std::sync::atomic::Ordering;
     // first automatic sync shortly after start
     let mut next = Some(tokio::time::Instant::now() + Duration::from_secs(20));
     loop {
@@ -98,7 +98,7 @@ pub async fn scheduler(app: Arc<App>) {
         let running = app.syncing.lock().await;
         sync::run(&app, if manual { "manual" } else { "schedule" }, only, &cancel).await;
         drop(running);
-        app.sync_requested.store(false, Ordering::SeqCst);
+        // one asked for meanwhile comes next: a local folder may have been added
         next = None;
     }
 }

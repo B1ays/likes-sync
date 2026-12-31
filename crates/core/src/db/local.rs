@@ -1,7 +1,7 @@
 //! Pictures in the user's own folders. A file has a row while it is there; the program
 //! writes only to the database.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
@@ -197,21 +197,14 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// The files of the services that lie in this folder: they are in the library already.
-    pub fn stored_inside(&self, folder: &Path) -> Result<HashSet<PathBuf>> {
+    /// Where the files of the services are.
+    pub fn stored_files(&self) -> Result<Vec<PathBuf>> {
         let mut st = self.conn.prepare(
             "SELECT full_path((SELECT path FROM roots WHERE id = media.root_id), path) FROM media
              WHERE status = 'done' AND platform <> 'local' AND path IS NOT NULL",
         )?;
-        let mut rows = st.query([])?;
-        let mut out = HashSet::new();
-        while let Some(r) = rows.next()? {
-            let path = PathBuf::from(r.get::<_, String>(0)?);
-            if path.starts_with(folder) {
-                out.insert(path);
-            }
-        }
-        Ok(out)
+        let rows = st.query_map([], |r| Ok(PathBuf::from(r.get::<_, String>(0)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Whether a new file is still wanted: the folder may have been removed, or a

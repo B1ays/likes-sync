@@ -417,6 +417,7 @@ more_versions = { one = "{n} more version", other = "{n} more versions" }
 hide_versions = "Hide versions"
 
 [log]
+unchecked_wait = "Files waiting for the AI models, which check them for 18+: {n}"
 moving_done = "Files moved: {done}"
 moving_stopped = "Moving stopped, files moved: {done} of {total}"
 moving_partly = "Files moved: {done}, failed: {failed}. The last error: {e}"

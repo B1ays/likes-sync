@@ -233,11 +233,12 @@ pub(super) fn back_up(conn: &Connection, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Puts the newest copy this version can open in place of the database.
+/// Puts the copy made of this version's database in its place. An older copy is no
+/// replacement: everything added since then would be gone.
 pub(super) fn go_back(path: &Path) -> Result<()> {
     let dir = path.parent().context("no folder")?.join("backup");
-    let copies = (1..=SCHEMA.len()).rev().map(|v| dir.join(format!("likes-v{v}.sqlite3")));
-    let copy = copies.into_iter().find(|c| c.is_file()).context("no copy of the database")?;
+    let copy = dir.join(format!("likes-v{}.sqlite3", SCHEMA.len()));
+    anyhow::ensure!(copy.is_file(), "no copy of the database");
     let part = dir.join("likes.part");
     std::fs::copy(&copy, &part)?;
     // the database and what is not written into it yet belong together

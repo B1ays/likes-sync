@@ -419,6 +419,7 @@ more_versions = { one = "Ещё {n} вариант", few = "Ещё {n} вари�
 hide_versions = "Скрыть варианты"
 
 [log]
+unchecked_wait = "Ждут моделей ИИ для проверки на 18+, файлов: {n}"
 moving_done = "Перенос завершён, файлов: {done}"
 moving_stopped = "Перенос остановлен, перенесено файлов: {done} из {total}"
 moving_partly = "Перенос: перемещено файлов {done}, не удалось {failed}. Последняя ошибка: {e}"

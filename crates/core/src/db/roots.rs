@@ -122,7 +122,12 @@ impl Db {
             return Ok((Some(id), path));
         }
         // an earlier folder, the innermost one
-        let mut st = self.conn.prepare_cached("SELECT id, path FROM roots")?;
+        // one of the user's own folders only if files of the services were left in it: the
+        // others are not sorted
+        let mut st = self.conn.prepare_cached(
+            "SELECT id, path FROM roots WHERE id NOT IN (SELECT root_id FROM local_folders)
+             OR EXISTS (SELECT 1 FROM media WHERE root_id = roots.id AND platform <> 'local')",
+        )?;
         let known = st
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<Vec<(i64, String)>, _>>()?;

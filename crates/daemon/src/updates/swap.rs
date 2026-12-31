@@ -39,6 +39,8 @@ pub(super) struct Place {
 #[derive(Serialize, Deserialize)]
 struct Plan {
     version: String,
+    /// The version that is replaced.
+    from: String,
     /// What is replaced, from the folder of the program; the program itself is the last.
     files: Vec<PathBuf>,
 }
@@ -85,8 +87,9 @@ impl Place {
         }
         files.sort_by_key(|f| *f == self.exe);
         ensure!(files.last() == Some(&self.exe), "no program");
-        let plan = Plan { version: version.into(), files };
-        Ok(std::fs::write(self.plan_file(), serde_json::to_vec(&plan)?)?)
+        let plan = Plan { version: version.into(), from: THIS.into(), files };
+        std::fs::write(self.plan_file(), serde_json::to_vec(&plan)?)?;
+        on_disk(&self.plan_file())
     }
 
     fn read_plan(&self) -> Result<Plan> {
@@ -106,6 +109,7 @@ impl Place {
             if *file == self.exe {
                 // replaced in one step: there is a program to start at any moment
                 std::fs::copy(&here, &old)?;
+                on_disk(&old)?;
             } else if here.exists() {
                 rename(&here, &old)?;
             }
@@ -129,6 +133,11 @@ impl Place {
         std::fs::remove_file(self.plan_file())?;
         Ok(())
     }
+}
+
+/// Waits until a file is written for good: the power may fail any moment.
+pub(super) fn on_disk(file: &Path) -> Result<()> {
+    Ok(std::fs::File::options().write(true).open(file)?.sync_all()?)
 }
 
 /// A file that was in use a moment ago may still be held, by an antivirus too.
@@ -265,7 +274,8 @@ fn has_started(place: &Place, version: &str) -> bool {
 }
 
 /// At the start of the program: tells the helper that this version works, then removes what
-/// is left of the update. One that was cut short, by a power failure say, is undone.
+/// is left of the update. One that was cut short, by a power failure say, is undone, unless
+/// yet another version was put here by hand.
 pub(super) async fn settle() {
     let Some(place) = Place::of_this().filter(|p| p.work.is_dir()) else { return };
     if let Err(e) = std::fs::write(place.work.join("started"), THIS) {
@@ -275,7 +285,7 @@ pub(super) async fn settle() {
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
     if let Ok(plan) = place.read_plan()
-        && plan.version != THIS
+        && plan.from == THIS
     {
         tracing::warn!("the update to {} was cut short", plan.version);
         if let Err(e) = place.undo(&plan) {
@@ -377,7 +387,11 @@ mod tests {
         std::fs::remove_dir_all(&before.program).unwrap();
         for done in 0..=plan.files.len() {
             let (place, plan) = place("undo");
-            let part = Plan { version: String::new(), files: plan.files[..done].to_vec() };
+            let part = Plan {
+                version: String::new(),
+                from: String::new(),
+                files: plan.files[..done].to_vec(),
+            };
             place.put_in_place(&part).unwrap();
             place.undo(&plan).unwrap();
             assert_eq!(files(&place.program), start, "after {done} files");

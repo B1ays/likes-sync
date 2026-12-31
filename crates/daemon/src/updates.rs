@@ -197,11 +197,17 @@ fn way(app: &App) -> UpdateWay {
     } else if ["/.dockerenv", "/run/.containerenv"].iter().any(|f| std::path::Path::new(f).exists())
     {
         UpdateWay::Image
-    } else if std::env::current_exe().is_ok_and(|e| e.starts_with("/usr")) {
+    } else if from_deb() {
         UpdateWay::Package
     } else {
         UpdateWay::Download
     }
+}
+
+/// The archive may be unpacked to the same folder, so the folder alone says little.
+fn from_deb() -> bool {
+    std::env::current_exe().is_ok_and(|e| e.starts_with("/opt/likes-sync"))
+        && std::path::Path::new("/var/lib/dpkg/info/likes-sync.list").exists()
 }
 
 fn show(app: &App, change: impl FnOnce(&mut UpdateStatus)) {

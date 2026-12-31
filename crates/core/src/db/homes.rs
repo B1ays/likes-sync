@@ -41,9 +41,24 @@ pub struct Settled {
     pub gone: Vec<String>,
 }
 
-/// `only`: the service whose folder is to be put in order; None: all folders.
-pub fn settle(members: &[Member], homes: &Homes, only: Option<Platform>) -> Settled {
+/// `only`: the service whose folder is to be put in order; None: all folders. `there`:
+/// whether a file is on the disk. One deleted by hand does not stand for another that is
+/// left: that one may be the last.
+pub fn settle(
+    members: &[Member],
+    homes: &Homes,
+    only: Option<Platform>,
+    there: &dyn Fn(&Stored) -> bool,
+) -> Settled {
     let mut out = Settled::default();
+    let all: HashMap<i64, &Stored> =
+        members.iter().filter_map(|m| Some((m.id, m.file.as_ref()?))).collect();
+    let mut files = all.clone();
+    files.retain(|_, f| there(f));
+    if files.is_empty() {
+        files = all;
+    }
+    let file = |m: &Member| files.get(&m.id).copied();
     let home = |m: &Member| homes.of(m.platform);
     let here = |home: &Path| only.is_none_or(|p| homes.of(p) == home);
     let folders = homes.all();
@@ -54,24 +69,24 @@ pub fn settle(members: &[Member], homes: &Homes, only: Option<Platform>) -> Sett
     }
     // the files that may go: those of the folders put in order
     let mut free: Vec<&Stored> =
-        members.iter().filter(|m| here(home(m))).filter_map(|m| m.file.as_ref()).collect();
+        members.iter().filter(|m| here(home(m))).filter_map(file).collect();
     let mut keep = |free: &mut Vec<&Stored>, id: i64, file: &Stored| {
         free.retain(|f| f.path != file.path);
         out.keep.push((id, file.path.clone()));
     };
     let mut owners: HashMap<&Path, i64> = HashMap::new();
     for (home, group) in &groups {
-        let files = group.iter().filter_map(|m| Some((m.id, m.file.as_ref()?)));
+        let mut files = group.iter().filter_map(|m| Some((m.id, file(m)?)));
         if here(home)
-            && let Some((id, file)) = files.into_iter().find(|(_, f)| lies_in(f) == Some(home))
+            && let Some((id, file)) = files.find(|(_, f)| lies_in(f) == Some(home))
         {
             keep(&mut free, id, file);
             owners.insert(home, id);
         }
     }
     for (home, group) in &groups {
-        let owner = group.iter().find(|m| m.file.is_some()).unwrap_or(&group[0]);
-        if owners.contains_key(home) || (!here(home) && owner.file.is_some()) {
+        let owner = group.iter().find(|m| file(m).is_some()).unwrap_or(&group[0]);
+        if owners.contains_key(home) || (!here(home) && file(owner).is_some()) {
             continue;
         }
         // a file that lies here already, or one from an earlier folder, while others move
@@ -362,6 +377,11 @@ mod tests {
         Member { id, platform, file }
     }
 
+    /// With every file on the disk.
+    fn settle(members: &[Member], homes: &Homes, only: Option<Platform>) -> Settled {
+        super::settle(members, homes, only, &|_| true)
+    }
+
     const X: Platform = Platform::X;
     const PIXIV: Platform = Platform::PIXIV;
 
@@ -416,6 +436,20 @@ mod tests {
         let mut found = settle(&old, &own, None);
         found.copy.sort_by_key(|id| -id);
         assert_eq!(found, all);
+    }
+
+    #[::std::prelude::v1::test]
+    fn the_last_file_on_the_disk_is_not_given_up() {
+        let both = [member(1, X, Some(("all", "a"))), member(2, PIXIV, Some(("pixiv", "b")))];
+        let left = |name: &'static str| move |f: &Stored| f.path.ends_with(name);
+        // X's was deleted by hand: Pixiv's takes its place, and X refers to it
+        let found = super::settle(&both, &homes(&[]), Some(PIXIV), &left("b"));
+        let gone = vec![file("pixiv", "b")];
+        let taken = Settled { copy: vec![2], join: vec![(1, 2)], gone, ..Default::default() };
+        assert_eq!(found, taken);
+        // none is left: only the records are put in order
+        let none = super::settle(&both, &homes(&[]), Some(PIXIV), &|_| false);
+        assert_eq!(none, settle(&both, &homes(&[]), Some(PIXIV)));
     }
 
     fn queued(db: &mut Db, platform: Platform, source: Source, url: &str) -> i64 {

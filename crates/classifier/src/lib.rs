@@ -356,7 +356,7 @@ impl Analyzer {
     }
 
     pub fn analyze(&mut self, picture: Picture) -> Result<Analysis> {
-        let seen = self.siglip.embed(picture.siglip)?;
+        let seen = self.see(&picture.siglip)?;
         let folder = self.folders.pick(&seen);
         let Some((scores, mut features)) = self.scores(picture.tagger, picture.pixai)? else {
             return Ok(Analysis {
@@ -379,18 +379,30 @@ impl Analyzer {
         let Some((_, mut features)) = self.scores(picture.tagger, picture.pixai)? else {
             return Ok(Vec::new());
         };
-        features.extend(self.siglip.embed(picture.siglip)?);
+        features.extend(self.see(&picture.siglip)?);
         Ok(features)
     }
 
     /// Only SigLIP's part of the features.
     pub fn siglip_features(&mut self, picture: Picture) -> Result<Vec<f32>> {
-        self.siglip.embed(picture.siglip)
+        self.see(&picture.siglip)
+    }
+
+    /// What SigLIP sees. The processor takes over when the card fails.
+    fn see(&mut self, input: &Array4<f32>) -> Result<Vec<f32>> {
+        match self.siglip.embed(input) {
+            Err(e) if self.siglip.gpu => {
+                tracing::warn!("SigLIP runs on the processor: {e:#}");
+                self.siglip = Siglip::load(&self.env, &self.paths.siglip, false)?;
+                self.siglip.embed(input)
+            }
+            seen => seen,
+        }
     }
 
     /// What the tagger says; None when only the folder is wanted. DirectML takes over from
-    /// TensorRT RTX if that one fails, and WD from PixAI, which needs much more memory of the
-    /// card.
+    /// TensorRT RTX if that one fails, WD from PixAI, which needs much more memory of the
+    /// card, and the processor from DirectML.
     fn scores(
         &mut self,
         input: Option<Array4<f32>>,
@@ -398,22 +410,26 @@ impl Analyzer {
     ) -> Result<Option<(Vec<f32>, Vec<f32>)>> {
         let Some(input) = input else { return Ok(None) };
         while let Some(tagger) = &mut self.tagger {
-            let (pixai, tensorrt) = (tagger.pixai, tagger.tensorrt);
+            let (pixai, tensorrt, gpu) = (tagger.pixai, tagger.tensorrt, tagger.gpu);
             let input = if pixai {
                 pixai_input.as_ref().context("the picture is not for PixAI")?
             } else {
                 &input
             };
             let error = match tagger.scores(input) {
-                Err(e) if pixai || tensorrt => Some(format!("{e:#}")),
+                Err(e) if gpu => format!("{e:#}"),
                 r => return r.map(Some),
             };
             // frees the memory first
             self.tagger = None;
             if tensorrt {
-                self.tensorrt_error = error;
+                self.tensorrt_error = Some(error);
+            } else if pixai {
+                self.pixai_error = Some(error);
             } else {
-                self.pixai_error = error;
+                tracing::warn!("WD runs on the processor: {error}");
+                self.tagger = Some(load_wd(&self.env, &self.paths, false)?.0);
+                continue;
             }
             self.replace_tagger(pixai && tensorrt)?;
         }

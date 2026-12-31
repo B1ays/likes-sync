@@ -43,6 +43,8 @@ pub struct App {
     pub resort_running: std::sync::atomic::AtomicBool,
     /// A re-analysis of every file is running or waiting.
     pub(crate) resort_all: std::sync::atomic::AtomicBool,
+    /// Passes that apply changed folders, running or waiting.
+    pub(crate) placing: std::sync::atomic::AtomicU32,
     /// Stops the pass in progress, when it may be stopped.
     pub(crate) sorting_cancel: Mutex<Option<Cancel>>,
     /// Stops the moving of files in progress; what is to be moved after it: files of one
@@ -152,6 +154,7 @@ impl App {
             sync_only: Mutex::new(None),
             sync_cancel: Mutex::new(None),
             resort_all: Default::default(),
+            placing: Default::default(),
             sorting_cancel: Mutex::new(None),
             classifier: Arc::new(Mutex::new(None)),
             classifier_used: Mutex::new(std::time::Instant::now()),

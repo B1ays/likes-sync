@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use futures::StreamExt;
 use likes_core::config::{Settings, sanitize_component};
 use likes_core::db::PendingMedia;
@@ -317,6 +317,17 @@ async fn download_pending(
     }
     // the models are loaded only when there is something to analyze
     ensure_classifier_ready(app, settings).await;
+    if !has_models(app) {
+        // files the user wants checked for 18+ are not stored unchecked
+        let all = pending.len();
+        pending.retain(|m| !checked_for_nsfw(settings, m.platform));
+        if pending.len() < all {
+            app.log(LogLevel::Warn, t!(log.unchecked_wait, n = all - pending.len()));
+        }
+        if pending.is_empty() {
+            return Ok((0, 0));
+        }
+    }
     let total = pending.len() as u64;
     app.update_status(|s| {
         s.phase = SyncPhase::Downloading;
@@ -402,6 +413,13 @@ async fn download_pending(
 
     let (failed, (files, errors)) = tokio::join!(downloads, sorting);
     Ok((files, errors + failed))
+}
+
+/// Whether pictures of the service that look 18+ are not to be stored.
+fn checked_for_nsfw(settings: &Settings, p: Platform) -> bool {
+    settings.ai() == AiLevel::Full
+        && settings.classifier.nsfw_from_image
+        && !settings.platform(p).download_nsfw
 }
 
 enum Got {
@@ -580,28 +598,31 @@ impl Step<'_> {
 
         // tags, characters, rating and folder; without a ready model the file goes to
         // "other" and is analyzed later (analyzed_at stays empty)
-        let analysis = {
-            let r = if has_models(app) {
-                match picture(bytes.clone(), settings).await? {
-                    Ok(p) => analyze(app, p).await?,
-                    Err(e) => Some(Err(e)),
-                }
-            } else {
-                None
-            };
-            match r {
-                Some(Ok(a)) => Some(a),
-                Some(Err(e)) => {
+        let checked = checked_for_nsfw(settings, platform);
+        let analysis = if has_models(app) {
+            // the models follow the present settings, not those the sync began with
+            match picture(bytes.clone(), &app.settings()).await? {
+                Ok(p) => match analyze(app, p).await? {
+                    Some(Err(e)) if !checked => {
+                        tracing::warn!("analyze media {}: {e:#}", m.id);
+                        None
+                    }
+                    found => found.transpose()?,
+                },
+                Err(e) => {
                     tracing::warn!("analyze media {}: {e:#}", m.id);
                     None
                 }
-                None => None,
             }
+        } else {
+            None
         };
+        if checked && analysis.is_none() && !has_models(app) {
+            bail!("no models to check the picture for 18+");
+        }
         if let Some(a) = &analysis
             && a.explicit()
-            && settings.classifier.nsfw_from_image
-            && !settings.platform(m.platform).download_nsfw
+            && checked
         {
             app.with_db(move |db| db.mark_skipped(id, likes_core::db::NSFW_IMAGE_SKIP)).await?;
             return Ok(false);

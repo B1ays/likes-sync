@@ -249,6 +249,52 @@ async fn own_files_are_only_read() {
     let Response::Stats(stats) = ask(Request::Stats).await else { panic!("no stats") };
     assert_eq!((stats.total_files, stats.total_bytes), (0, 0));
     assert_eq!(files(&elsewhere), now);
+
+    // two folders added one right after the other: the second does not wait for another sync.
+    // The first one, given under another name, has the program's folder with a file in it
+    let art = own.join("Likes/Art/x.png");
+    picture(&art, 7);
+    picture(&own.join("y.png"), 8);
+    {
+        let mut db = app.db.lock().unwrap();
+        let post = Post {
+            platform: Platform::X,
+            id: "x".into(),
+            author: "a".into(),
+            title: "t".into(),
+            permalink: "https://example.com/x".into(),
+            created_at: None,
+            community: None,
+            nsfw: false,
+            media: vec![MediaRef {
+                url: "https://example.com/x.png".into(),
+                kind: MediaKind::Image,
+            }],
+        };
+        db.upsert_post(&post, Source::X_LIKES, 0, false).unwrap();
+        let media = db.pending_media(1).unwrap()[0].id;
+        db.mark_done(media, "x", &text(&art), 1, Some("art"), None).unwrap();
+    }
+    #[cfg(windows)]
+    let alias = PathBuf::from(text(&own).to_uppercase());
+    #[cfg(unix)]
+    let alias = {
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&own, &link).unwrap();
+        link
+    };
+    for path in [&alias, &elsewhere] {
+        let add = Request::AddLocalFolder { path: text(path), skipped: vec![] };
+        assert!(matches!(ask(add).await, Response::Ok));
+    }
+    let checked = || {
+        let all = app.db.lock().unwrap().local_folders().unwrap();
+        all.len() == 2 && all.iter().all(|f| f.checked_at.is_some())
+    };
+    until("both folders", checked).await;
+    let list = folders().await;
+    assert_eq!(list[0].files, 1, "the program's own file is not added again");
+    assert!(list[1].files > 1);
     drop(app);
     let _ = std::fs::remove_dir_all(&dir);
 }

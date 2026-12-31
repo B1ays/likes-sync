@@ -422,10 +422,15 @@ async fn api_flow() {
             assert_eq!(s, StatusCode::FORBIDDEN, "{path}");
         }
     }
-    let patch = json!({ "services": { "pixiv": { "folder": dir.join("pixiv") } } });
-    c.send("PATCH", "/api/v1/settings", &full, Some(patch)).await;
+    let root = app.settings().storage_root;
+    let patch = json!({
+        "storage_root": dir.join("pixiv"),
+        "pixiv": { "folder": dir.join("pixiv") },
+    });
+    let (s, ..) = c.send("PATCH", "/api/v1/settings", &full, Some(patch)).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
     let folder = || app.settings().platform(Platform::PIXIV).folder.clone();
-    assert_eq!(folder(), None);
+    assert_eq!((folder(), app.settings().storage_root), (None, root));
     let (s, _, plan) = c.send("POST", "/api/v1/library/folders/plan", &me, Some(own.clone())).await;
     assert_eq!((s, &plan["files"]), (StatusCode::OK, &json!(0)));
     let (s, ..) = c.send("POST", "/api/v1/library/folders/set", &me, Some(own)).await;

@@ -32,6 +32,22 @@ fn start_daemon() -> Result<()> {
     spawn_detached(cmd)
 }
 
+/// Stops a service left running from an earlier version, after a package was installed over
+/// it, say: it does not understand this window. A newer one is left alone.
+fn stop_older() {
+    let Ok(Response::Pong { version: theirs }) = call(Request::Ping) else { return };
+    let number = likes_core::updates::version;
+    if number(&theirs) >= number(env!("CARGO_PKG_VERSION")) {
+        return;
+    }
+    eprintln!("replacing the service of version {theirs}");
+    let _ = call(Request::Shutdown);
+    let start = Instant::now();
+    while daemon_running() && start.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 #[cfg(unix)]
 fn spawn_detached(mut cmd: Command) -> Result<()> {
     use std::os::unix::process::CommandExt;
@@ -69,6 +85,7 @@ pub fn spawn_event_thread(tx: UnboundedSender<Msg>) {
         .name("daemon-events".into())
         .spawn(move || {
             let mut last_start: Option<Instant> = None;
+            stop_older();
             loop {
                 if !daemon_running()
                     && last_start.is_none_or(|t| t.elapsed() > Duration::from_secs(15))

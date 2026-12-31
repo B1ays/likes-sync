@@ -31,13 +31,13 @@ struct Walk {
     unread: Vec<String>,
 }
 
-/// Folders and files the walk goes past.
+/// Folders and files the walk goes past, as paths inside the walked folder with `/`.
 #[derive(Default)]
 struct Pass {
     /// The program's own folders.
-    dirs: Vec<PathBuf>,
+    dirs: HashSet<String>,
     /// Files of the services.
-    files: HashSet<PathBuf>,
+    files: HashSet<String>,
     skipped: Vec<String>,
 }
 
@@ -91,7 +91,7 @@ fn walk(root: &Path, pass: &Pass) -> Result<Walk> {
             let path = if inside.is_empty() { name } else { format!("{inside}/{name}") };
             let full = entry.path();
             if kind.is_dir() {
-                if !pass.skipped.contains(&path) && !pass.dirs.contains(&full) {
+                if !pass.skipped.contains(&path) && !pass.dirs.contains(&path) {
                     dirs.push((full, path));
                 }
                 continue;
@@ -100,7 +100,7 @@ fn walk(root: &Path, pass: &Pass) -> Result<Walk> {
             if !kind.is_file()
                 || !ending.is_some_and(|e| ENDINGS.contains(&e.as_str()))
                 || left_out(&pass.skipped, &path)
-                || pass.files.contains(&full)
+                || pass.files.contains(&path)
             {
                 continue;
             }
@@ -127,8 +127,30 @@ async fn own_files(app: &App, root: &Path, skipped: Vec<String>) -> Result<Pass>
         app.settings().homes().all().into_iter().map(Path::to_path_buf).collect();
     dirs.extend(likes_core::paths::data_dir());
     let root = root.to_path_buf();
-    let files = app.read_db(move |db| db.stored_inside(&root)).await?;
-    Ok(Pass { dirs, files, skipped })
+    let stored = app.read_db(|db| db.stored_files()).await?;
+    let work = move || {
+        // the same folder may have been given under another name
+        let root = real(&root);
+        let dirs = dirs.iter().filter_map(|dir| inside(&root, &real(dir))).collect();
+        let mut known: HashMap<&Path, PathBuf> = HashMap::new();
+        let mut files = HashSet::new();
+        for file in &stored {
+            let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else { continue };
+            let dir = known.entry(dir).or_insert_with(|| real(dir));
+            if dir.starts_with(&root) {
+                files.extend(inside(&root, &dir.join(name)));
+            }
+        }
+        Pass { dirs, files, skipped }
+    };
+    Ok(tokio::task::spawn_blocking(work).await?)
+}
+
+/// The path inside a folder, with `/`.
+fn inside(root: &Path, path: &Path) -> Option<String> {
+    let parts: Option<Vec<&str>> =
+        path.strip_prefix(root).ok()?.iter().map(|part| part.to_str()).collect();
+    parts.map(|p| p.join("/"))
 }
 
 /// The same place under one name, for comparing.
@@ -460,8 +482,8 @@ mod tests {
             std::fs::write(path, data).unwrap();
         }
         let pass = Pass {
-            dirs: vec![root.join("Own")],
-            files: [root.join("Trips").join("x.jpg")].into(),
+            dirs: ["Own".to_string()].into(),
+            files: ["Trips/x.jpg".to_string()].into(),
             skipped: vec!["Drafts".into()],
         };
         let paths = |pass: &Pass| -> Vec<String> {

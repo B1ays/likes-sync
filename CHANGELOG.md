@@ -2,6 +2,44 @@
 
 [Русская версия](CHANGELOG.ru.md)
 
+## 0.3.0 (2026-12-31)
+
+### New
+
+- **Local folders.** Pictures from your own folders join the library, with tags, search and copies: Sources → Local folders. The files are only read, never moved or changed.
+- **Search by description.** Type "a cat asleep on a window sill" and choose the first suggestion. It needs one more model, about 480 MB, which is downloaded only when you ask for it.
+- **A folder for each service.** The page of a service lets you choose where its files are kept. The program moves what is there already. The same is offered when you change the folder for all services.
+- **Updates.** The program looks for new versions once a day and shows what is new in them. On Windows and in the AppImage it installs them with one button; if the new version does not start, the old one comes back. This works from this version on. How often to check, or not at all, is in the settings.
+- **Moved libraries.** If the library folder was moved or its drive has another letter, show the program the new place, and everything is found again.
+- **Browser for signing in.** With the official API you can choose the browser, or copy the link and open it yourself.
+- **Arrow keys** move over the search suggestions, and Escape closes them.
+
+### Better
+
+- **Sorting into folders** is done by a trained classifier instead of hand-written rules. It is right more often and tells comics apart with the basic AI features too. News, quotes and instructions go to "Other".
+- **Tags.** On graphics cards with 6 GB of memory or more the PixAI model finds about twice as many characters. On GeForce RTX 30 and newer it can run with NVIDIA TensorRT RTX.
+- **Speed.** Sorting is up to ten times faster, and text in pictures is read about twice as fast and with fewer mistakes.
+- Downloads no longer wait for sorting.
+- The settings list what each level of the AI features does and how much space the components take.
+- "Accounts" is now called "Sources", and the title and buttons of a page stay in place while it scrolls.
+
+### Changed
+
+- Characters are no longer looked for in the text of posts, only in the picture. The list of your own characters is gone.
+- With the check of pictures for 18+ turned on, new files wait until the AI models are installed instead of being stored unchecked.
+- API: `/api/v1/accounts` is now `/api/v1/sources`, the event `accounts_changed` is `sources_changed`, and the component `clip` is `siglip`.
+
+### Updating from 0.2.0
+
+- Quit the program from the tray before replacing its files. The library, settings and sign-ins stay.
+- 0.2.0 cannot update itself: download this version by hand once more.
+- The program will ask to download new AI models. They replace the old ones; until then new files are not sorted.
+- After that the library is gone over in the background: some files get new tags, and the text in pictures is read again. A large library can take hours, and the program can be used and closed meanwhile.
+- Files already sorted stay in their folders. To sort them with the new classifier, press "Sort all files again" in the settings.
+- The database is updated at the first start, and 0.2.0 cannot work with it afterwards. A copy of the old one is kept as `backup/likes-v10.sqlite3` in the [data folder](https://github.com/B1ays/likes-sync/blob/v0.3.0/README.md#where-data-lives): to go back, quit the program and put it in place of `likes.sqlite3`.
+
+Choosing the browser for a sign-in was contributed by Ruslik31 ([#3](https://github.com/B1ays/likes-sync/pull/3)).
+
 ## 0.2.0 (2026-12-26)
 
 ### New
