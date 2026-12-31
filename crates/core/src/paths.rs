@@ -8,6 +8,8 @@ use directories::{ProjectDirs, UserDirs};
 pub const ENV_CONFIG_DIR: &str = "LIKES_SYNC_CONFIG_DIR";
 pub const ENV_DATA_DIR: &str = "LIKES_SYNC_DATA_DIR";
 pub const ENV_STORAGE_DIR: &str = "LIKES_SYNC_STORAGE_DIR";
+/// The components that come with the program, when they are not next to it.
+pub const ENV_COMPONENTS_DIR: &str = "LIKES_SYNC_COMPONENTS_DIR";
 
 fn env_dir(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
@@ -63,6 +65,21 @@ pub fn logs_dir() -> Result<PathBuf> {
 
 pub fn models_dir() -> Result<PathBuf> {
     Ok(data_dir()?.join("models"))
+}
+
+/// Components that come with the program: next to it, or where a package puts them.
+/// Only read; what is downloaded goes to `models_dir`.
+pub fn bundled_dir() -> Option<PathBuf> {
+    if let Some(d) = env_dir(ENV_COMPONENTS_DIR) {
+        return Some(d);
+    }
+    // a build to work on the program has nothing next to it
+    #[cfg(debug_assertions)]
+    let dir =
+        Some(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/components")));
+    #[cfg(not(debug_assertions))]
+    let dir = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("components")));
+    dir
 }
 
 /// Downloaded files waiting to be sorted.

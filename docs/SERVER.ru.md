@@ -33,6 +33,7 @@ HTTPS. Вход закрыт паролем и токенами самой пр�
 | `LIKES_SYNC_CONFIG_DIR` | `~/.config/likes-sync` | папка с `settings.toml` |
 | `LIKES_SYNC_DATA_DIR` | `~/.local/share/likes-sync` | база, секреты, модели |
 | `LIKES_SYNC_STORAGE_DIR` | `~/Pictures/LikesSync` | папка для картинок, пока она не задана в настройках |
+| `LIKES_SYNC_COMPONENTS_DIR` | `components` рядом с программой | компоненты из состава программы: классификатор папок и, если их туда положить, модели. Папка только читается |
 | `LIKES_SYNC_SECRET_KEY_FILE` | — | файл ключа, которым шифруются токены сервисов, cookie и пароль (`secrets.bin`). Если файла нет, программа создаст его с правами 0600 |
 | `RUST_LOG` | `info` | подробность журнала |
 

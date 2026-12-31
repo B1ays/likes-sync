@@ -1,23 +1,28 @@
 # Builds the portable version of Likes Sync: a folder and a zip in .\dist that
 # run on another computer without installing anything.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\build-portable.ps1 [-Quick] [-NoWeb] [-NoZip] [-Licenses] [-Out <dir>]
+#   powershell -ExecutionPolicy Bypass -File scripts\build-portable.ps1 [-Quick] [-NoWeb] [-NoZip] [-Licenses]
+#       [-Components cpu|gpu] [-Out <dir>]
 #
 #   -Quick  to try a change: builds much faster, the program is larger; no archive
 #   -NoWeb  skip the library in a browser (no wasm32 target or Node.js needed)
 #   -NoZip  only the folder, no archive
 #   -Licenses  add the licenses of the Rust libraries (needs cargo-about); for releases
+#   -Components  put the models and ONNX Runtime into the package too, so that it downloads
+#           nothing: cpu, or gpu with what the graphics card needs. TensorRT RTX is still
+#           downloaded. Read the licenses of the models before giving such a package to others
 #   -Out    where to put the result (default .\dist)
 #
 # The folder holds the program (likes-sync.exe), the browser client, README files and the
-# third-party licenses. Models and ONNX Runtime are not bundled: the program
-# downloads them on first start, as it does when built from source.
+# third-party licenses. The components folder has the classifier of folders; without
+# -Components the program downloads the models and ONNX Runtime on first start.
 
 param(
     [switch]$Quick,
     [switch]$NoWeb,
     [switch]$NoZip,
     [switch]$Licenses,
+    [ValidateSet("", "cpu", "gpu")][string]$Components = "",
     [string]$Out = ""
 )
 $ErrorActionPreference = "Stop"
@@ -31,6 +36,7 @@ $m = [regex]::Match($manifest, '(?ms)^\[workspace\.package\].*?^version\s*=\s*"(
 if (-not $m.Success) { throw "workspace version not found in Cargo.toml" }
 $version = $m.Groups[1].Value
 $name = "LikesSync-$version-win-x64"
+if ($Components) { $name += "-full-$Components" }
 
 Write-Host "== building $name"
 $cargoProfile = if ($Quick) { "quick" } else { "release" }
@@ -56,6 +62,20 @@ if (-not $NoWeb) {
     $web = Join-Path $built "web"
     if (-not (Test-Path (Join-Path $web "pkg\likes_web_bg*.wasm"))) { throw "browser client not built" }
     Copy-Item -Recurse $web (Join-Path $dir "web")
+}
+
+# what the program looks for next to itself
+$with = Join-Path $dir "components"
+New-Item -ItemType Directory -Force $with | Out-Null
+Copy-Item packaging\components\*.bin $with
+if ($Components) {
+    # kept between builds
+    $cache = Join-Path $root "target\components-$Components"
+    $fetch = @("run", "--profile", $cargoProfile, "-p", "likes-classifier", "--example", "fetch_components", "--", $cache)
+    if ($Components -eq "gpu") { $fetch += "--gpu" }
+    & cargo @fetch
+    if ($LASTEXITCODE -ne 0) { throw "components not downloaded" }
+    Copy-Item -Recurse (Join-Path $cache "*") $with
 }
 
 # README in English and Russian with the version filled in

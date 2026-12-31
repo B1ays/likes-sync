@@ -34,6 +34,7 @@ of its own.
 | `LIKES_SYNC_CONFIG_DIR` | `~/.config/likes-sync` | folder with `settings.toml` |
 | `LIKES_SYNC_DATA_DIR` | `~/.local/share/likes-sync` | database, secrets, models |
 | `LIKES_SYNC_STORAGE_DIR` | `~/Pictures/LikesSync` | folder for the pictures until one is chosen in the settings |
+| `LIKES_SYNC_COMPONENTS_DIR` | `components` next to the program | components that come with the program: the classifier of folders and, if you put them there, the models. Only read |
 | `LIKES_SYNC_SECRET_KEY_FILE` | — | file with the key that encrypts the service tokens, cookies and the password (`secrets.bin`). If the file does not exist, the program creates it with mode 0600 |
 | `RUST_LOG` | `info` | how detailed the log is |
 

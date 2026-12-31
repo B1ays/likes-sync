@@ -58,7 +58,8 @@ the connection is not encrypted.
 Updating
 --------
 Close the program (icon by the clock, "Quit") and replace likes-sync.exe and the
-web folder with the new ones. The files likes-syncd.exe and likes-login.exe from
+components and web folders with the new ones. Without the components folder
+pictures are not sorted. The files likes-syncd.exe and likes-login.exe from
 old versions are no longer needed and can be deleted. Settings and data stay.
 
 Removing the program

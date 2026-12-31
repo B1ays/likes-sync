@@ -114,8 +114,8 @@ same steps in the browser and waits for them.
 | AI features | What they do | Download |
 |---|---|---|
 | None | pictures are only downloaded; copies are still found | nothing |
-| Basic | SigLIP sorts pictures into folders: art, memes, photos, screenshots | about 75 MB |
-| Full | also a folder for comics, characters, fandoms, tags and search by text on pictures | about 600 MB |
+| Basic | SigLIP 2 sorts pictures into folders: art, comics, memes, photos, screenshots | about 75 MB |
+| Full | also characters, fandoms, tags, similar pictures and search by text on pictures | about 600 MB |
 
 GPU acceleration on Windows adds about 400 MB: DirectML from nuget.org and the fp16
 SigLIP from Hugging Face. On a card with 6 GB of memory or more the full features also
@@ -133,6 +133,10 @@ changed under **Settings → AI features**; missing components are downloaded af
 saving. **Settings → Components** retries a failed download.
 
 The installer checks SHA-256 for the models, tag list and runtime packages.
+
+The `components` folder next to the program holds the classifier that chooses the folder of a
+picture; [training/folders](training/folders/README.md) tells how it was made. Any other
+component is used from there too if all its files are in it.
 
 ## Usage
 
@@ -264,17 +268,21 @@ You need:
 # Windows: a portable folder and zip in dist\
 scripts\build-portable.cmd              # or -NoWeb, without the web interface
 scripts\build-portable.cmd -Quick       # to try a change: faster, larger, no zip
+scripts\build-portable.cmd -Components gpu  # with the models inside, or cpu
 ```
 
 ```bash
 # Linux (or WSL2): tar.gz, .deb and AppImage in dist/linux
 scripts/build-linux.sh                  # build packages: packaging/linux/BUILD.md
+scripts/build-linux.sh --components     # with the models inside
 ```
 
 ```bash
 cargo run -p likes-ui                   # the window, debug build
 cargo test --workspace --exclude likes-web
 ```
+
+A release build started from `target` needs `LIKES_SYNC_COMPONENTS_DIR=packaging/components`.
 
 ### Checks and releases
 

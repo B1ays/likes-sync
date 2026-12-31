@@ -10,6 +10,9 @@
 //! * for the graphics card option only: the DirectML build of ONNX Runtime and
 //!   DirectML.dll from Microsoft's NuGet packages (not published on GitHub);
 //! * for NVIDIA RTX 30 and newer also TensorRT RTX, NVIDIA's own package on PyPI.
+//!
+//! The classifier of folders is not downloaded, it comes with the program. Any other component
+//! may come with it too: one that is whole in `paths::bundled_dir` is used from there.
 
 use likes_core::t;
 use std::io::Read;
@@ -20,6 +23,7 @@ use futures::StreamExt;
 use likes_core::model::{AiLevel, Component, ComponentDownload};
 use sha2::{Digest, Sha256};
 
+use crate::folders::Folders;
 use crate::tensorrt::{MADE_FOR, TensorRt};
 use tokio::io::AsyncWriteExt;
 
@@ -178,6 +182,9 @@ const DML_LIB: Packaged = Packaged {
     file_sha256: "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1",
 };
 
+/// See `folders`.
+const FOLDERS: &str = "folders-siglip2.bin";
+
 const TENSORRT: &str = "tensorrt-rtx-0.5.1";
 const TENSORRT_URL: &str = "https://files.pythonhosted.org/packages/95/f0/9e95f800336a33d74161a2a03c5130928c1150d77a4438e759952bc6c5d1/onnxruntime_ep_nv_tensorrt_rtx_cu13-0.5.1-py3-none-win_amd64.whl";
 const TENSORRT_SHA256: &str = "0c07ab437d27711f92bd7caa57f7a23659d6e71124743ccfe5463f5cdc8c708a";
@@ -209,6 +216,10 @@ pub struct GpuRuntime {
 
 impl GpuRuntime {
     pub fn in_dir(models: &Path) -> Self {
+        Self::at(&place(models, Component::DirectMl))
+    }
+
+    fn at(models: &Path) -> Self {
         let d = models.join(DML_DIR);
         Self {
             onnxruntime: d.join(DML_ORT.file),
@@ -221,15 +232,17 @@ impl GpuRuntime {
 
     /// With PixAI for the tags, if it is installed.
     pub fn with_pixai(mut self, models: &Path) -> Self {
-        self.pixai = installed(models, Component::Pixai)
-            .then(|| (models.join(PIXAI.file), models.join(PIXAI_TAGS.file)));
+        let dir = place(models, Component::Pixai);
+        self.pixai = whole(&dir, Component::Pixai)
+            .then(|| (dir.join(PIXAI.file), dir.join(PIXAI_TAGS.file)));
         self
     }
 
     /// With TensorRT RTX for the tagger, if it is installed.
     pub fn with_tensorrt(mut self, models: &Path) -> Self {
-        self.tensorrt = installed(models, Component::TensorRt).then(|| TensorRt {
-            library: models.join(TENSORRT).join(TENSORRT_LIBRARY),
+        let dir = place(models, Component::TensorRt);
+        self.tensorrt = whole(&dir, Component::TensorRt).then(|| TensorRt {
+            library: dir.join(TENSORRT).join(TENSORRT_LIBRARY),
             prepared: models.join(PREPARED),
             version: format!("{TENSORRT}\n{}", PIXAI.sha256),
         });
@@ -264,7 +277,7 @@ fn client() -> Result<reqwest::Client> {
 }
 
 async fn install_gpu(models: &Path, progress: &impl Fn(&str, u64, Option<u64>)) -> Result<()> {
-    let rt = GpuRuntime::in_dir(models);
+    let rt = GpuRuntime::at(models);
     let dir = models.join(DML_DIR);
     tokio::fs::create_dir_all(&dir).await?;
     let http = client()?;
@@ -321,6 +334,7 @@ fn sha256_file(p: &Path) -> Result<String> {
 #[derive(Debug, Clone)]
 pub struct AssetPaths {
     pub siglip: PathBuf,
+    pub folders: PathBuf,
     pub tagger: PathBuf,
     pub tagger_tags: PathBuf,
     pub onnxruntime: PathBuf,
@@ -328,11 +342,13 @@ pub struct AssetPaths {
 
 impl AssetPaths {
     pub fn in_dir(dir: &Path) -> Self {
+        let tagger = place(dir, Component::Tagger);
         Self {
-            siglip: dir.join(SIGLIP.file),
-            tagger: dir.join(TAGGER.file),
-            tagger_tags: dir.join(TAGGER_TAGS.file),
-            onnxruntime: dir.join(ORT_DLL),
+            siglip: place(dir, Component::Siglip).join(SIGLIP.file),
+            folders: place(dir, Component::Folders).join(FOLDERS),
+            tagger: tagger.join(TAGGER.file),
+            tagger_tags: tagger.join(TAGGER_TAGS.file),
+            onnxruntime: place(dir, Component::Runtime).join(ORT_DLL),
         }
     }
 
@@ -340,6 +356,7 @@ impl AssetPaths {
     pub fn all_present(&self, level: AiLevel) -> bool {
         let tagger = [&self.tagger, &self.tagger_tags];
         [&self.siglip, &self.onnxruntime].iter().all(|p| present(p))
+            && Folders::load(&self.folders).is_ok()
             && (level != AiLevel::Full || tagger.iter().all(|p| present(p)))
     }
 }
@@ -356,6 +373,7 @@ pub struct OcrPaths {
 
 impl OcrPaths {
     pub fn in_dir(dir: &Path) -> Self {
+        let dir = place(dir, Component::Ocr);
         Self {
             lines: dir.join(OCR_LINES.file),
             main: dir.join(OCR_READER.file),
@@ -375,6 +393,7 @@ pub struct WordsPaths {
 
 impl WordsPaths {
     pub fn in_dir(dir: &Path) -> Self {
+        let dir = place(dir, Component::SiglipText);
         Self { model: dir.join(SIGLIP_TEXT.file), tokenizer: dir.join(SIGLIP_TOKENIZER.file) }
     }
 }
@@ -405,10 +424,25 @@ fn model_files(component: Component) -> &'static [Asset] {
     }
 }
 
+/// Where a component is: with the program if it is whole there, or in the folder for downloads.
+fn place(models: &Path, component: Component) -> PathBuf {
+    choose(likes_core::paths::bundled_dir(), models, component)
+}
+
+fn choose(bundled: Option<PathBuf>, models: &Path, component: Component) -> PathBuf {
+    bundled.filter(|dir| whole(dir, component)).unwrap_or_else(|| models.to_path_buf())
+}
+
 pub fn installed(dir: &Path, component: Component) -> bool {
+    whole(&place(dir, component), component)
+}
+
+/// All files of the component are in this folder.
+fn whole(dir: &Path, component: Component) -> bool {
     match component {
+        Component::Folders => Folders::load(&dir.join(FOLDERS)).is_ok(),
         Component::DirectMl => {
-            let rt = GpuRuntime::in_dir(dir);
+            let rt = GpuRuntime::at(dir);
             rt.runtime_present() && rt.siglip_present()
         }
         Component::TensorRt => TENSORRT_FILES.iter().all(|f| present(&dir.join(TENSORRT).join(f))),
@@ -419,10 +453,12 @@ pub fn installed(dir: &Path, component: Component) -> bool {
 
 /// Bytes the files of a component take on the disk.
 pub fn size(dir: &Path, component: Component) -> u64 {
+    let dir = &place(dir, component);
     let len = |path: PathBuf| path.metadata().map_or(0, |m| m.len());
     match component {
+        Component::Folders => len(dir.join(FOLDERS)),
         Component::DirectMl => {
-            let rt = GpuRuntime::in_dir(dir);
+            let rt = GpuRuntime::at(dir);
             len(rt.onnxruntime) + len(rt.directml) + len(rt.siglip)
         }
         Component::TensorRt => folder_size(&dir.join(TENSORRT)),
@@ -454,6 +490,9 @@ pub async fn ensure_component(
     let progress = |file: &str, done, total| {
         report(ComponentDownload { component, file: file.into(), done, total })
     };
+    if component == Component::Folders {
+        bail!(t!(components.folders_lost));
+    }
     if component == Component::DirectMl {
         return install_gpu(dir, &progress).await;
     }
@@ -662,6 +701,25 @@ mod tests {
         assert_eq!(prepared_size(&dir), 0);
         fs::write(dir.join(PREPARED).join(MADE_FOR), [1]).unwrap();
         assert_eq!(prepared_size(&dir), 6);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_whole_component_next_to_the_program_goes_first() {
+        let dir = std::env::temp_dir().join(format!("likes-bundled-{}", std::process::id()));
+        let (bundled, models) = (dir.join("components"), dir.join("models"));
+        fs::create_dir_all(&bundled).unwrap();
+        let from = |c| choose(Some(bundled.clone()), &models, c);
+        assert_eq!(from(Component::Tagger), models);
+        fs::write(bundled.join(TAGGER.file), [1]).unwrap();
+        assert_eq!(from(Component::Tagger), models);
+        fs::write(bundled.join(TAGGER_TAGS.file), [1]).unwrap();
+        assert_eq!(from(Component::Tagger), bundled);
+        assert_eq!(from(Component::Siglip), models);
+        assert_eq!(choose(None, &models, Component::Tagger), models);
+        // a damaged classifier is as good as none
+        fs::write(bundled.join(FOLDERS), [1; 100]).unwrap();
+        assert!(!whole(&bundled, Component::Folders));
         fs::remove_dir_all(dir).unwrap();
     }
 

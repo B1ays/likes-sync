@@ -31,6 +31,8 @@ enum Ready {
     SwitchedOff,
     /// Its model is downloaded only on request.
     NoModel,
+    /// The classifier of folders is lost, and nothing is analyzed without it.
+    NoClassifier,
 }
 
 impl From<bool> for Ready {
@@ -40,22 +42,23 @@ impl From<bool> for Ready {
 }
 
 /// What the AI features setting changes: the name, whether this level has it, and whether
-/// nothing else stops it. `reads`: the model for descriptions is there.
-fn feature_list(cls: &ClassifierSettings, reads: bool) -> [(Msg, bool, Ready); 7] {
+/// nothing else stops it. `reads`: the model for descriptions is there; `lost`: the classifier
+/// of folders is not.
+fn feature_list(cls: &ClassifierSettings, reads: bool, lost: bool) -> [(Msg, bool, Ready); 6] {
     let (sorts, full) = (cls.ai != AiLevel::None, cls.ai == AiLevel::Full);
+    let analyzed = |on: bool| if on && lost { Ready::NoClassifier } else { on.into() };
     [
-        (msg!(ai.folders), sorts, cls.enabled.into()),
-        (msg!(ai.comics), full, cls.enabled.into()),
-        (msg!(ai.tags), full, Ready::Yes),
+        (msg!(ai.folders), sorts, analyzed(cls.enabled)),
+        (msg!(ai.tags), full, analyzed(true)),
         (msg!(ai.similar), full, Ready::Yes),
         (msg!(ai.text), full, cls.read_text.into()),
         (msg!(ai.description), full, if reads { Ready::Yes } else { Ready::NoModel }),
-        (msg!(ai.nsfw), full, cls.nsfw_from_image.into()),
+        (msg!(ai.nsfw), full, analyzed(cls.nsfw_from_image)),
     ]
 }
 
-fn features(p: &Palette, cls: &ClassifierSettings, reads: bool) -> Div {
-    let rows = feature_list(cls, reads).into_iter().map(|(name, possible, ready)| {
+fn features(p: &Palette, cls: &ClassifierSettings, reads: bool, lost: bool) -> Div {
+    let rows = feature_list(cls, reads, lost).into_iter().map(|(name, possible, ready)| {
         let works = possible && ready == Ready::Yes;
         let (icon, color) =
             if works { (IconName::Check, p.ok) } else { (IconName::Close, p.muted) };
@@ -63,6 +66,7 @@ fn features(p: &Palette, cls: &ClassifierSettings, reads: bool) -> Div {
         let text = match ready {
             Ready::SwitchedOff if possible => t!(ai.switched_off, name = name),
             Ready::NoModel if possible => t!(ai.no_model, name = name),
+            Ready::NoClassifier if possible => t!(ai.no_classifier, name = name),
             _ => name.into(),
         };
         div()
@@ -138,13 +142,13 @@ impl SettingsPage {
                 cls.ai
                     .components((self.caps.windows && cls.gpu).then(|| c.card()))
                     .iter()
-                    .any(|x| !c.installed.contains(x))
+                    .any(|x| *x != Component::Folders && !c.installed.contains(x))
             });
         let reads = components.is_some_and(|c| c.installed.contains(&Component::SiglipText));
         section(p, t!(ai.title))
             .gap(px(12.))
             .child(ui::segmented(p, "ai-level", items))
-            .child(features(p, cls, reads))
+            .child(features(p, cls, reads, components.is_some_and(ComponentStatus::folders_lost)))
             .child(small(t!(ai.copies_note)))
             // DirectML is Windows only; on Linux the models run on the processor
             .when(self.caps.windows && cls.ai != AiLevel::None, |d| {
@@ -269,8 +273,9 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> Div {
         let cls = &self.draft.classifier;
-        let basic = cls.ai == AiLevel::Basic;
         let status = self.shell.upgrade().and_then(|s| s.read(cx).status.clone());
+        let components = status.as_ref().and_then(|st| st.components.as_ref());
+        let lost = components.is_some_and(ComponentStatus::folders_lost);
         ui::card(p)
             .px(px(18.))
             .py(px(16.))
@@ -290,17 +295,15 @@ impl SettingsPage {
                         },
                     ))),
             )
-            .child(div().text_size(px(12.)).text_color(p.muted).child(if basic {
-                t!(sorting.folders_by_look)
+            .child(if lost {
+                let other = cls.folders.get(FolderKind::Other);
+                let text = t!(sorting.folders_lost, other = other);
+                div().text_size(px(12.)).text_color(p.danger).child(text)
             } else {
-                t!(sorting.folders_note)
-            }))
+                div().text_size(px(12.)).text_color(p.muted).child(t!(sorting.folders_by_look))
+            })
             .children(self.folders.iter().map(|(k, input)| {
-                let hint = match k {
-                    FolderKind::Comics if basic => t!(sorting.comics_full),
-                    FolderKind::Memes if basic => t!(sorting.memes_look),
-                    _ => FOLDER_HINTS.iter().find(|h| h.0 == *k).map_or("", |h| h.1.get()),
-                };
+                let hint = FOLDER_HINTS.iter().find(|h| h.0 == *k).map_or("", |h| h.1.get());
                 ui::row_divider(p)
                     .flex()
                     .when(compact, |d| d.flex_col().gap(px(4.)))
@@ -351,12 +354,16 @@ mod tests {
                 nsfw_from_image: on,
                 ..Default::default()
             };
-            feature_list(&cls, on).map(|(_, possible, ready)| possible && ready == Ready::Yes)
+            feature_list(&cls, on, false)
+                .map(|(_, possible, ready)| possible && ready == Ready::Yes)
         };
-        assert_eq!(works(AiLevel::None, true), [false; 7]);
-        assert_eq!(works(AiLevel::Basic, true), [true, false, false, false, false, false, false]);
-        assert_eq!(works(AiLevel::Full, true), [true; 7]);
-        assert_eq!(works(AiLevel::Full, false), [false, false, true, true, false, false, false]);
+        assert_eq!(works(AiLevel::None, true), [false; 6]);
+        assert_eq!(works(AiLevel::Basic, true), [true, false, false, false, false, false]);
+        assert_eq!(works(AiLevel::Full, true), [true; 6]);
+        assert_eq!(works(AiLevel::Full, false), [false, true, true, false, false, false]);
+        let lost = feature_list(&ClassifierSettings::default(), true, true);
+        let works = lost.map(|(.., ready)| ready == Ready::Yes);
+        assert_eq!(works, [false, false, true, true, true, false]);
     }
 
     #[test]

@@ -609,7 +609,8 @@ async fn api_flow() {
     std::fs::write(&models, b"blocked").unwrap();
     likes_daemon::sync::ensure_classifier_ready(&desktop, &desktop.settings()).await;
     let status = phone.send("GET", "/api/v1/status", &me, None).await.2;
-    assert_eq!(status["components"]["installed"], json!([]));
+    // this one comes with the program
+    assert_eq!(status["components"]["installed"], json!(["folders"]));
     assert!(status["components"]["download"].is_null());
     assert!(status["components"]["error"].is_null());
     let download = "/api/v1/components/download";
@@ -644,7 +645,7 @@ async fn api_flow() {
         set(json!({ "onboarding": false, "classifier": { "ai": "basic" } })).await.0,
         StatusCode::NO_CONTENT
     );
-    assert_eq!(required().await, json!(["siglip", "runtime"]));
+    assert_eq!(required().await, json!(["siglip", "folders", "runtime"]));
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while desktop.status().components.unwrap().error.is_none() {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -666,7 +667,7 @@ async fn api_flow() {
     let paths = likes_classifier::AssetPaths::in_dir(&models);
     std::fs::write(paths.siglip, b"fixture").unwrap();
     let status = phone.send("GET", "/api/v1/status", &me, None).await.2;
-    assert_eq!(status["components"]["installed"], json!(["siglip"]));
+    assert_eq!(status["components"]["installed"], json!(["siglip", "folders"]));
     assert!(status["components"]["error"].is_null());
     assert_eq!(
         phone.send("POST", download, &me, Some(json!({"component":"siglip"}))).await.0,

@@ -1199,7 +1199,8 @@ components:
 
     Component:
       type: string
-      enum: [siglip, siglip_text, tagger, ocr, runtime, direct_ml, tensor_rt, pixai]
+      description: "`folders` comes with the program and cannot be downloaded"
+      enum: [siglip, folders, siglip_text, tagger, ocr, runtime, direct_ml, tensor_rt, pixai]
 
     ComponentStatus:
       type: object

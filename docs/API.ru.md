@@ -110,7 +110,7 @@
 | `POST /api/v1/sync` | пусто или `{"platform": "reddit"\|"x"\|"tumblr"\|"bluesky"\|"pixiv"}` | 204, синхронизация запущена |
 | `POST /api/v1/sync/cancel` | — | 204, остановить синхронизацию; нескачанное остаётся в очереди. Если ничего не запущено, тоже 204 |
 | `POST /api/v1/media/retry-failed` | — | 204, повторить неудачные загрузки |
-| `POST /api/v1/components/download` | `{"component":"siglip"}` или `{}` | 204, скачать один компонент (`siglip`, `siglip_text`, `tagger`, `ocr`, `runtime`, `direct_ml`, `tensor_rt`, `pixai`) или все недостающие для текущих настроек. Состояние доступно в `components` ответа `/api/v1/status` и событий `status` |
+| `POST /api/v1/components/download` | `{"component":"siglip"}` или `{}` | 204, скачать один компонент (`siglip`, `siglip_text`, `tagger`, `ocr`, `runtime`, `direct_ml`, `tensor_rt`, `pixai`) или все недостающие для текущих настроек. `folders`, классификатор папок, поставляется с программой: если он есть в `required`, но не в `installed`, его файл потерян и картинки не сортируются. Состояние доступно в `components` ответа `/api/v1/status` и событий `status` |
 | `POST /api/v1/library/reclassify` | — | 204, заново разобрать и разложить все файлы |
 | `POST /api/v1/library/folders/move` (сессия) | `{"old": "C:\\Old", "new": "D:\\New"}` | 204, файлы папки `old` (см. `folders` в `/api/v1/stats`) теперь в `new`. Сами файлы не перемещаются; 400, если их там нет |
 | `POST /api/v1/library/folders/plan` (сессия) | `{"platform": "pixiv", "path": "D:\\Pixiv"}` | `{"path", "files", "bytes", "copies", "free"}`: что перенесёт такая папка. Без `platform` — общая папка, без `path` — возврат в общую |

@@ -161,6 +161,8 @@ pub enum SyncPhase {
 #[serde(rename_all = "snake_case")]
 pub enum Component {
     Siglip,
+    /// Picks the folder by what SigLIP sees. Comes with the program, there is no download.
+    Folders,
     /// The other half of SigLIP: finds pictures by words. Only on request.
     SiglipText,
     Tagger,
@@ -184,8 +186,9 @@ pub struct Card {
 
 impl Component {
     /// In the order they are shown: the models, then what runs them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Siglip,
+        Self::Folders,
         Self::SiglipText,
         Self::Tagger,
         Self::Pixai,
@@ -219,10 +222,14 @@ impl AiLevel {
     pub fn components(self, card: Option<Card>) -> Vec<Component> {
         let mut list = match self {
             Self::None => return Vec::new(),
-            Self::Basic => vec![Component::Siglip, Component::Runtime],
-            Self::Full => {
-                vec![Component::Siglip, Component::Tagger, Component::Ocr, Component::Runtime]
-            }
+            Self::Basic => vec![Component::Siglip, Component::Folders, Component::Runtime],
+            Self::Full => vec![
+                Component::Siglip,
+                Component::Folders,
+                Component::Tagger,
+                Component::Ocr,
+                Component::Runtime,
+            ],
         };
         if let Some(card) = card {
             list.push(Component::DirectMl);
@@ -271,8 +278,15 @@ impl ComponentStatus {
         self.sizes.values().sum::<u64>() + self.prepared_size
     }
 
+    /// What is to be downloaded.
     pub fn missing(&self) -> impl Iterator<Item = Component> + '_ {
-        self.required.iter().copied().filter(|c| !self.installed.contains(c))
+        let lost = |c: &Component| !self.installed.contains(c) && *c != Component::Folders;
+        self.required.iter().copied().filter(lost)
+    }
+
+    /// The file of the classifier of folders is not where the program was unpacked, or damaged.
+    pub fn folders_lost(&self) -> bool {
+        self.required.contains(&Component::Folders) && !self.installed.contains(&Component::Folders)
     }
 }
 

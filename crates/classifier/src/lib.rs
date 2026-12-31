@@ -1,7 +1,8 @@
-//! Image analysis: content tags, characters and rating (WD tagger or PixAI), photo /
-//! screenshot / drawing detection (SigLIP 2), and the folder a file goes to.
+//! Image analysis: content tags, characters and rating (WD tagger or PixAI), and the folder a
+//! file goes to, by what SigLIP 2 sees in it.
 
 pub mod assets;
+mod folders;
 pub mod gpu;
 pub mod names;
 mod ocr;
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 pub use assets::{AssetPaths, GpuRuntime, ensure_assets, ensure_gpu_runtime};
 pub use assets::{OcrPaths, WordsPaths};
+pub use folders::Folders;
 pub use ocr::{Page, TextReader};
 pub use siglip::Siglip;
 pub use tensorrt::{TensorRt, fits as fits_tensorrt};
@@ -38,17 +40,6 @@ const STORE_CHARACTER: f32 = 0.5;
 const FANDOM_FROM_CHARACTER: f32 = likes_core::db::CHARACTER_MIN_SCORE;
 /// The source of a picture named by PixAI is as often right from this score up as a character.
 const SOURCE_MIN: f32 = 0.6;
-
-/// From what scores up a picture is a comic or a meme.
-#[derive(Debug, Clone, Copy)]
-pub struct Cuts {
-    comic: f32,
-    meme: f32,
-}
-
-const WD_CUTS: Cuts = Cuts { comic: 0.5, meme: 0.5 };
-/// Picked so that PixAI puts pictures into the same folders as WD.
-const PIXAI_CUTS: Cuts = Cuts { comic: 0.3, meme: 0.7 };
 
 pub(crate) fn session_builder(env: &Environment, gpu: bool) -> Result<SessionBuilder> {
     let mut b = Session::builder(env).map_err(|e| anyhow!("{e}"))?;
@@ -153,98 +144,6 @@ pub enum Accel {
     Gpu(GpuRuntime),
 }
 
-/// What SigLIP thinks an image without drawn characters is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Look {
-    Photo,
-    Screenshot,
-    Meme,
-    Drawing,
-}
-
-/// In the order of `looks.f32`: for each kind the sum, with the length of 1, of what the text
-/// half of SigLIP makes of these words (768 little-endian `f32`). The words do not change, so
-/// that half (280 MB at least) is not downloaded.
-/// * photo: "a photo", "a photograph of a real scene", "a photo of an object"
-/// * screenshot: "a screenshot of a website or app", "a screenshot of text", "a screenshot of
-///   a chat"
-/// * meme: "a meme with text", "a funny image with a caption"
-/// * drawing: "a drawing", "a digital illustration", "an anime drawing", "a cartoon"
-const LOOKS: [Look; 4] = [Look::Photo, Look::Screenshot, Look::Meme, Look::Drawing];
-static LOOK_NUMBERS: &[u8] = include_bytes!("looks.f32");
-const LOOK_MIN: f32 = 0.4;
-
-/// Tags that only appear on drawn characters and scenes.
-const DRAWN: &[&str] = &[
-    "1girl",
-    "2girls",
-    "3girls",
-    "4girls",
-    "5girls",
-    "6+girls",
-    "multiple_girls",
-    "1boy",
-    "2boys",
-    "3boys",
-    "multiple_boys",
-    "solo",
-    "chibi",
-    "animal_ears",
-    "horse_girl",
-    "anime_coloring",
-    "sketch",
-    "monochrome",
-    "greyscale",
-    "lineart",
-    "looking_at_viewer",
-    "blush",
-];
-const COMIC: &[&str] = &["comic", "2koma", "3koma", "4koma", "manga"];
-
-/// The folder for an image. `general` gives a content tag's score (0 when absent).
-pub fn decide_folder(
-    general: impl Fn(&str) -> f32,
-    has_character: bool,
-    cuts: Cuts,
-    look: Option<(Look, f32)>,
-) -> FolderKind {
-    let any = |list: &[&str], min| list.iter().any(|t| general(t) >= min);
-    if any(COMIC, cuts.comic) {
-        return FolderKind::Comics;
-    }
-    if general("meme") >= cuts.meme {
-        return FolderKind::Memes;
-    }
-    if has_character || any(DRAWN, 0.5) {
-        return FolderKind::Art;
-    }
-    match look {
-        Some((_, s)) if s < LOOK_MIN => FolderKind::Other,
-        Some((Look::Photo, _)) => FolderKind::Photos,
-        Some((Look::Screenshot, _)) => FolderKind::Screenshots,
-        Some((Look::Meme, _)) => FolderKind::Memes,
-        Some((Look::Drawing, _)) => FolderKind::Art,
-        None => FolderKind::Other,
-    }
-}
-
-/// A character the model saw from this score up makes an image "drawn"
-/// (the folder rule was calibrated with it).
-const DRAWN_CHARACTER: f32 = 0.6;
-
-fn model_score(tags: &[NewTag], kind: TagKind, key: &str) -> f32 {
-    tags.iter().find(|t| t.kind == kind && t.key == key).map(|t| t.score).unwrap_or(0.0)
-}
-
-fn model_character(tags: &[NewTag]) -> bool {
-    tags.iter().any(|t| t.kind == TagKind::Character && t.score >= DRAWN_CHARACTER)
-}
-
-/// Folder from the tags of an image.
-pub fn image_folder(tags: &[NewTag], cuts: Cuts, look: Option<(Look, f32)>) -> FolderKind {
-    decide_folder(|n| model_score(tags, TagKind::General, n), model_character(tags), cuts, look)
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Analysis {
     /// Characters, fandoms and content tags with raw scores (filtered on display).
@@ -334,6 +233,7 @@ pub struct Analyzer {
     /// Why TensorRT RTX was asked for but is not used. May appear during the work.
     pub tensorrt_error: Option<String>,
     siglip: Siglip,
+    folders: Folders,
     /// PixAI or WD. None with the basic features: SigLIP alone picks the folder.
     tagger: Option<Tagger>,
     /// For loading another tagger if this one stops working.
@@ -348,6 +248,7 @@ impl Analyzer {
     /// With `Accel::Gpu` the DirectML runtime is used; if the card can't run the
     /// models they run on the processor and `gpu_error` says why.
     pub fn load(paths: &AssetPaths, accel: &Accel, level: AiLevel) -> Result<Self> {
+        let folders = Folders::load(&paths.folders)?;
         let (env, want_gpu) = match accel {
             Accel::Gpu(rt) => (runtime(&rt.onnxruntime, Some(&rt.directml))?, true),
             // the DirectML runtime runs on the processor as well: keep whichever is loaded
@@ -427,6 +328,7 @@ impl Analyzer {
             pixai_error,
             tensorrt_error,
             siglip,
+            folders,
             tagger,
             env,
             paths,
@@ -452,26 +354,20 @@ impl Analyzer {
 
     pub fn analyze(&mut self, picture: Picture) -> Result<Analysis> {
         let seen = self.siglip.embed(picture.siglip)?;
+        let folder = self.folders.pick(&seen);
         let Some((scores, mut features)) = self.scores(picture.tagger, picture.pixai)? else {
-            let look = look(&seen);
             return Ok(Analysis {
                 tags: Vec::new(),
                 rating: None,
-                folder: image_folder(&[], WD_CUTS, Some(look)),
+                folder,
                 pixai: false,
                 features: Vec::new(),
             });
         };
         features.extend(&seen);
         let pixai = self.uses_pixai();
-        let cuts = if pixai { PIXAI_CUTS } else { WD_CUTS };
         let defs = self.tagger.as_ref().map_or(&[][..], |t| &t.tags);
         let (tags, rating) = read_tags(defs, &scores, &self.general);
-        let folder = match image_folder(&tags, cuts, None) {
-            // nothing drawn was seen: SigLIP decides
-            FolderKind::Other => image_folder(&tags, cuts, Some(look(&seen))),
-            drawn => drawn,
-        };
         Ok(Analysis { tags, rating: Some(rating.into()), folder, pixai, features })
     }
 
@@ -540,19 +436,6 @@ impl Analyzer {
         self.tagger = Some(wd);
         Ok(())
     }
-}
-
-/// What an image is, by what SigLIP sees in it, and how sure that is.
-fn look(seen: &[f32]) -> (Look, f32) {
-    let numbers = LOOK_NUMBERS.as_chunks().0;
-    let logits: Vec<f32> = numbers
-        .chunks_exact(numbers.len() / LOOKS.len())
-        .map(|l| 100. * l.iter().zip(seen).map(|(a, b)| f32::from_le_bytes(*a) * b).sum::<f32>())
-        .collect();
-    let max = logits.iter().copied().fold(f32::MIN, f32::max);
-    let sum: f32 = logits.iter().map(|l| (l - max).exp()).sum();
-    let best = logits.iter().position(|l| *l == max).unwrap_or(0);
-    (LOOKS[best], 1. / sum)
 }
 
 /// WD Tagger, on the processor if the card cannot run it: then with the reason.
@@ -667,71 +550,6 @@ pub fn normalize(v: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn tags(list: &'static [(&'static str, f32)]) -> impl Fn(&str) -> f32 {
-        move |n| list.iter().find(|(t, _)| *t == n).map(|(_, s)| *s).unwrap_or(0.0)
-    }
-
-    #[test]
-    fn folders() {
-        let decide_folder = |general: &'static [_], character, look| {
-            decide_folder(tags(general), character, WD_CUTS, look)
-        };
-        // comic beats meme and art
-        assert_eq!(
-            decide_folder(&[("comic", 0.9), ("meme", 0.6), ("1girl", 0.9)], true, None),
-            FolderKind::Comics
-        );
-        assert_eq!(decide_folder(&[("meme", 0.7), ("1girl", 0.9)], true, None), FolderKind::Memes);
-        // a drawn character with a photo inset is still art: SigLIP is not asked
-        assert_eq!(
-            decide_folder(&[("animal_ears", 0.9)], false, Some((Look::Photo, 0.9))),
-            FolderKind::Art
-        );
-        assert_eq!(decide_folder(&[], true, None), FolderKind::Art);
-        // nothing drawn: SigLIP decides
-        assert_eq!(
-            decide_folder(&[("plant", 0.8)], false, Some((Look::Photo, 0.8))),
-            FolderKind::Photos
-        );
-        assert_eq!(
-            decide_folder(&[("text_focus", 0.6)], false, Some((Look::Screenshot, 0.7))),
-            FolderKind::Screenshots
-        );
-        assert_eq!(decide_folder(&[], false, Some((Look::Meme, 0.6))), FolderKind::Memes);
-        assert_eq!(decide_folder(&[], false, Some((Look::Photo, 0.3))), FolderKind::Other);
-    }
-
-    #[test]
-    fn each_kind_is_the_closest_to_its_own_words() {
-        assert_eq!(LOOK_NUMBERS.len(), LOOKS.len() * 768 * 4);
-        for (own, numbers) in LOOKS.into_iter().zip(LOOK_NUMBERS.as_chunks().0.chunks(768)) {
-            let words: Vec<f32> = numbers.iter().map(|b| f32::from_le_bytes(*b)).collect();
-            let (seen, sure) = look(&words);
-            assert!(seen == own && sure > 0.9, "{own:?}: {seen:?} {sure}");
-        }
-    }
-
-    #[test]
-    fn a_character_makes_a_picture_art() {
-        let seen = [NewTag {
-            kind: TagKind::Character,
-            key: "white_rabbit_(looking_glass)".into(),
-            name: "White Rabbit".into(),
-            fandom: None,
-            score: 0.65,
-        }];
-        assert_eq!(image_folder(&seen, WD_CUTS, None), FolderKind::Art);
-    }
-
-    #[test]
-    fn a_comic_needs_less_from_pixai_and_a_meme_more() {
-        let folder = |general, cuts| decide_folder(tags(general), false, cuts, None);
-        assert_eq!(folder(&[("comic", 0.4), ("solo", 0.9)], WD_CUTS), FolderKind::Art);
-        assert_eq!(folder(&[("comic", 0.4), ("solo", 0.9)], PIXAI_CUTS), FolderKind::Comics);
-        assert_eq!(folder(&[("meme", 0.6), ("solo", 0.9)], WD_CUTS), FolderKind::Memes);
-        assert_eq!(folder(&[("meme", 0.6), ("solo", 0.9)], PIXAI_CUTS), FolderKind::Art);
-    }
 
     #[test]
     fn a_named_source_is_the_fandom() {

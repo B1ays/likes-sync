@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # Builds Likes Sync for Linux x86_64: a .tar.gz, a .deb and an AppImage in dist/linux.
 #
-#   scripts/build-linux.sh [--no-web] [--no-deb] [--no-appimage] [--licenses] [--out DIR]
+#   scripts/build-linux.sh [--no-web] [--no-deb] [--no-appimage] [--licenses]
+#                          [--components] [--out DIR]
 #
 #   --no-web       without the browser client
 #   --no-deb       skip the .deb package
 #   --no-appimage  skip the AppImage
 #   --licenses     add the licenses of the Rust libraries (needs cargo-about); for releases
+#   --components   put the models and ONNX Runtime into the packages too, so that the program
+#                  downloads nothing. Read the licenses of the models before giving such
+#                  packages to others
 #   --out DIR      where to put the result (default dist/linux)
 #
 # Needs: Rust 1.100+, the -dev packages listed in packaging/linux/BUILD.md
@@ -20,13 +24,14 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-WEB=1; DEB=1; APPIMAGE=1; LICENSES=0; OUT="$ROOT/dist/linux"
+WEB=1; DEB=1; APPIMAGE=1; LICENSES=0; COMPONENTS=0; OUT="$ROOT/dist/linux"
 while [ $# -gt 0 ]; do
     case "$1" in
         --no-web) WEB=0 ;;
         --no-deb) DEB=0 ;;
         --no-appimage) APPIMAGE=0 ;;
         --licenses) LICENSES=1 ;;
+        --components) COMPONENTS=1 ;;
         --out) OUT="$2"; shift ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
@@ -48,7 +53,8 @@ echo "== building Likes Sync $VERSION for Linux"
 cargo build --release -p likes-ui -p likes-login
 BIN="$CARGO_TARGET_DIR/release"
 
-NAME="LikesSync-$VERSION-linux-x64"
+FULL=""; [ "$COMPONENTS" = 1 ] && FULL="-full"
+NAME="LikesSync-$VERSION-linux-x64$FULL"
 STAGE="$OUT/$NAME"
 rm -rf "$STAGE"; mkdir -p "$STAGE/licenses"
 for b in likes-sync likes-login; do
@@ -57,6 +63,14 @@ for b in likes-sync likes-login; do
 done
 [ "$WEB" = 1 ] && cp -r "$WEB_DIR" "$STAGE/web"
 install -m 644 packaging/linux/likes-sync.png packaging/linux/likes-sync.desktop "$STAGE/"
+# what the program looks for next to itself
+mkdir -p "$STAGE/components"
+cp packaging/components/*.bin "$STAGE/components/"
+if [ "$COMPONENTS" = 1 ]; then
+    # kept between builds
+    cargo run --release -p likes-classifier --example fetch_components -- "$CARGO_TARGET_DIR/components"
+    cp -r "$CARGO_TARGET_DIR/components/." "$STAGE/components/"
+fi
 # server mode: systemd unit, proxy examples, docs
 mkdir -p "$STAGE/server"
 cp packaging/server/likes-sync.service packaging/server/server.env.example packaging/server/nginx.conf packaging/server/Caddyfile docs/SERVER.md docs/SERVER.ru.md docs/API.md docs/API.ru.md "$STAGE/server/"
@@ -83,7 +97,7 @@ echo "tar.gz:   $OUT/$NAME.tar.gz"
 install_tree() {
     local lib="$1/$2"
     mkdir -p "$lib"
-    cp -r "$STAGE/likes-sync" "$STAGE/likes-login" "$STAGE/licenses" "$STAGE/server" "$lib/"
+    cp -r "$STAGE/likes-sync" "$STAGE/likes-login" "$STAGE/licenses" "$STAGE/server" "$STAGE/components" "$lib/"
     [ "$WEB" = 1 ] && cp -r "$STAGE/web" "$lib/"
     return 0
 }
@@ -113,9 +127,9 @@ Description: Downloads the pictures you like and sorts them into folders
  pictures and sorts them by characters, fandoms and tags recognised by local
  models. The sign-in window needs WebKitGTK; servers sign in with cookies.
 EOF
-    dpkg-deb --root-owner-group --build "$PKG" "$OUT/likes-sync_${VERSION}_amd64.deb" >/dev/null
+    dpkg-deb --root-owner-group --build "$PKG" "$OUT/likes-sync${FULL}_${VERSION}_amd64.deb" >/dev/null
     rm -rf "$PKG"
-    echo "deb:      $OUT/likes-sync_${VERSION}_amd64.deb"
+    echo "deb:      $OUT/likes-sync${FULL}_${VERSION}_amd64.deb"
 fi
 
 if [ "$APPIMAGE" = 1 ]; then
@@ -135,7 +149,7 @@ if [ "$APPIMAGE" = 1 ]; then
     cp packaging/linux/likes-sync.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/"
     ln -s likes-sync.png "$APPDIR/.DirIcon"
     # without FUSE (containers, WSL) the tool unpacks itself instead of mounting
-    APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$TOOL" --no-appstream "$APPDIR" "$OUT/LikesSync-$VERSION-x86_64.AppImage" >/dev/null
+    APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$TOOL" --no-appstream "$APPDIR" "$OUT/LikesSync-$VERSION-x86_64$FULL.AppImage" >/dev/null
     rm -rf "$APPDIR"
-    echo "AppImage: $OUT/LikesSync-$VERSION-x86_64.AppImage"
+    echo "AppImage: $OUT/LikesSync-$VERSION-x86_64$FULL.AppImage"
 fi

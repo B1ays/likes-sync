@@ -256,6 +256,8 @@ fn tags_bytes(tags: &HashMap<String, Vec<i8>>) -> Vec<u8> {
 
 fn write_tags(tags: &HashMap<String, Vec<i8>>) -> Result<()> {
     let path = tags_file()?;
+    // the models may all be next to the program
+    std::fs::create_dir_all(likes_core::paths::models_dir()?)?;
     let new = path.with_extension("tags.new");
     let mut file = std::fs::File::create(&new)?;
     file.write_all(&tags_bytes(tags))?;

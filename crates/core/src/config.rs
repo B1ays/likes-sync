@@ -312,7 +312,8 @@ pub struct FolderNames {
 /// had other languages mean these folders, whatever the language is now.
 impl Default for FolderNames {
     fn default() -> Self {
-        Self::in_lang(Lang::Ru)
+        // the folder has had another name since
+        Self { other: "Разное".into(), ..Self::in_lang(Lang::Ru) }
     }
 }
 

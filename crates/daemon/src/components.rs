@@ -48,7 +48,9 @@ fn for_card(c: Component) -> bool {
 /// Everything for sorting is there; reading text and the graphics card are apart.
 /// Never without AI features: there is nothing to sort by.
 fn base_ready(state: &ComponentStatus) -> bool {
-    !state.required.is_empty() && !state.missing().any(|c| !for_card(c) && c != Component::Ocr)
+    !state.required.is_empty()
+        && !state.folders_lost()
+        && !state.missing().any(|c| !for_card(c) && c != Component::Ocr)
 }
 
 pub fn refresh(app: &App) {
@@ -67,8 +69,11 @@ pub fn refresh(app: &App) {
             s.classifier_message = None;
         } else if !base_ready(&state) {
             s.classifier_ready = false;
-            s.classifier_message =
-                (!state.required.is_empty()).then(|| t!(components.needed_for_analysis).into());
+            s.classifier_message = if state.folders_lost() {
+                Some(t!(components.folders_lost).into())
+            } else {
+                (!state.required.is_empty()).then(|| t!(components.needed_for_analysis).into())
+            };
         }
         s.components = Some(state);
     });
@@ -112,6 +117,9 @@ fn pending(component: Component) -> ComponentDownload {
 pub fn start(app: &Arc<App>, requested: Option<Component>) -> Response {
     if !cfg!(windows) && requested.is_some_and(for_card) {
         return Response::error(t!(components.windows_only));
+    }
+    if requested == Some(Component::Folders) {
+        return Response::error(t!(components.folders_lost));
     }
     let mut state = inventory(&app.settings());
     let queue: Vec<_> = match requested {

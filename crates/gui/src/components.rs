@@ -14,6 +14,7 @@ use crate::ui::{self, Kind};
 pub(crate) fn title(c: Component) -> &'static str {
     match c {
         Component::Siglip => "SigLIP 2 B/16",
+        Component::Folders => t!(components.folders_name),
         Component::SiglipText => t!(components.siglip_text_name),
         Component::Tagger => "WD ViT Tagger v3",
         Component::Ocr => "PP-OCRv6",
@@ -29,6 +30,7 @@ fn description(c: Component, level: AiLevel) -> &'static str {
         // similar pictures are found by the tagger's features too
         Component::Siglip if level == AiLevel::Basic => t!(components.siglip_basic),
         Component::Siglip => t!(components.siglip),
+        Component::Folders => t!(components.folders),
         Component::SiglipText => t!(components.siglip_text),
         Component::Tagger => t!(components.tagger),
         Component::Ocr => t!(components.ocr),
@@ -43,6 +45,8 @@ fn description(c: Component, level: AiLevel) -> &'static str {
 pub(crate) fn size_mb(c: Component) -> u32 {
     match c {
         Component::Siglip => 64,
+        // comes with the program
+        Component::Folders => 0,
         Component::SiglipText => 480,
         Component::Tagger => 379,
         Component::Ocr => 147,
@@ -205,8 +209,11 @@ pub fn settings(
     let row = |c: Component| {
         let installed = state.installed.contains(&c);
         let active = state.download.as_ref().is_some_and(|d| d.component == c);
+        let lost = c == Component::Folders && !installed;
         let (label, color) = if installed {
             (t!(components.installed), p.ok)
+        } else if lost {
+            (t!(components.file_lost), p.danger)
         } else if active {
             (t!(components.loading), p.accent_text)
         } else if c == Component::SiglipText || for_card(c) && !state.gpu_required {
@@ -215,17 +222,15 @@ pub fn settings(
             (t!(components.not_installed), p.warn)
         };
         let size = state.sizes.get(&c).copied().unwrap_or_default();
-        entry(p, title(c), size, label, color, description(c, level)).when(
-            !installed && !busy,
-            |row| {
-                row.child(div().flex().child(ui::link(
-                    ("component", c as usize),
-                    p,
-                    t!(components.download_size, size = size_mb(c)),
-                    action(shell.clone(), Some(c)),
-                )))
-            },
-        )
+        let note = if lost { t!(components.folders_lost) } else { description(c, level) };
+        entry(p, title(c), size, label, color, note).when(!installed && !lost && !busy, |row| {
+            row.child(div().flex().child(ui::link(
+                ("component", c as usize),
+                p,
+                t!(components.download_size, size = size_mb(c)),
+                action(shell.clone(), Some(c)),
+            )))
+        })
     };
     // nothing to download here, so there is a row only when they are made
     let mut prepared =

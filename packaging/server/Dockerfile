@@ -24,6 +24,7 @@ RUN apt-get update \
  && mkdir -p /data /pictures && chown likes:likes /data /pictures && chmod 700 /data
 COPY --from=build /src/target/release/likes-sync /opt/likes-sync/likes-sync
 COPY --from=build /src/target/release/web /opt/likes-sync/web
+COPY packaging/components/*.bin /opt/likes-sync/components/
 ENV LIKES_SYNC_LISTEN=0.0.0.0:8790 \
     LIKES_SYNC_CONFIG_DIR=/data/config \
     LIKES_SYNC_DATA_DIR=/data \
